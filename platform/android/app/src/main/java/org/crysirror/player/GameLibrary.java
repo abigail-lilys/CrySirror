@@ -47,6 +47,9 @@ final class GameLibrary extends LinearLayout {
         header.addView(counter, new LayoutParams(0, -1, 1));
         add = icon(header, "Open game folder", 0, host::openGameFolder);
         add.setEnabled(!importing);
+        View net = icon(header, "Add SMB / NFS game", 2, host::openNetworkGame);
+        net.setEnabled(!importing);
+        icon(header, "Cores & Mirrors", 3, host::openCoreManager);
         icon(header, "Settings", 1, host::librarySettings);
 
         FrameLayout stage = new FrameLayout(host);
@@ -189,6 +192,19 @@ final class GameLibrary extends LinearLayout {
                 if (id == 0) {
                     c.drawLine(-dp(8), 0, dp(8), 0, pen);
                     c.drawLine(0, -dp(8), 0, dp(8), pen);
+                } else if (id == 2) {
+                    pen.setStyle(Paint.Style.STROKE);
+                    c.drawCircle(0, 0, dp(9), pen);
+                    c.drawOval(-dp(4), -dp(9), dp(4), dp(9), pen);
+                    c.drawLine(-dp(9), 0, dp(9), 0, pen);
+                    pen.setStyle(Paint.Style.FILL);
+                } else if (id == 3) {
+                    pen.setStyle(Paint.Style.STROKE);
+                    c.drawRoundRect(-dp(9), -dp(9), -dp(2), -dp(2), dp(2), dp(2), pen);
+                    c.drawRoundRect(dp(2), -dp(9), dp(9), -dp(2), dp(2), dp(2), pen);
+                    c.drawRoundRect(-dp(9), dp(2), -dp(2), dp(9), dp(2), dp(2), pen);
+                    c.drawRoundRect(dp(2), dp(2), dp(9), dp(9), dp(2), dp(2), pen);
+                    pen.setStyle(Paint.Style.FILL);
                 } else {
                     for (int i = -1; i <= 1; i++) {
                         int x = i == 0 ? dp(4) : -dp(4), y = i * dp(7);

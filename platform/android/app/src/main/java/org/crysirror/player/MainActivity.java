@@ -308,9 +308,78 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),1);
     }
+    void openCoreManager() {
+        if(importing || playing) return;
+        CoreManager.show(this, io, main);
+    }
+    void openNetworkGame() {
+        if(importing || playing) return;
+        EditText input = new EditText(this);
+        input.setHint("smb://192.168.1.10/games/title or nfs://...");
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+        TextView hint = new TextView(this);
+        hint.setText("Direct LAN streaming (read-only). Saves remain stored locally on this device.");
+        hint.setTextSize(12);
+        box.addView(hint);
+        box.addView(input);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Add SMB / NFS game")
+            .setView(box)
+            .setPositiveButton("Connect", (d, w) -> {
+                String url = input.getText().toString().trim();
+                if (!url.startsWith("smb://") && !url.startsWith("nfs://")) {
+                    Toast.makeText(this, "URL must start with smb:// or nfs://", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                importing = true;
+                ++probeGeneration;
+                if (home != null) { home.ready(false); home.add.setEnabled(false); }
+                status.setText("Connecting to network game…");
+                io.execute(() -> {
+                    JSONObject result = parse(Native.probe(url));
+                    main.post(() -> {
+                        importing = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        if (result.has("error")) {
+                            library();
+                            status.setText("Network connect failed: " + result.optString("error"));
+                            return;
+                        }
+                        java.util.Set<String> paths = new java.util.HashSet<>(
+                            getPreferences(0).getStringSet("library", java.util.Collections.emptySet()));
+                        paths.add(url);
+                        String title = result.optString("title", "");
+                        if (title.isEmpty()) title = networkTail(url);
+                        getPreferences(0).edit()
+                            .putStringSet("library", paths)
+                            .putString("game", url)
+                            .putString("label:" + url, title)
+                            .apply();
+                        game = url;
+                        library();
+                    });
+                });
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+    static String networkTail(String url) {
+        String clean = url;
+        int q = clean.indexOf('?');
+        if (q >= 0) clean = clean.substring(0, q);
+        while (clean.endsWith("/") && clean.length() > 6) clean = clean.substring(0, clean.length() - 1);
+        int slash = clean.lastIndexOf('/');
+        return slash >= 0 && slash + 1 < clean.length() ? clean.substring(slash + 1) : url;
+    }
     String libraryTitle(String path) {
         String label=getPreferences(0).getString("label:"+path,"");
-        return label==null||label.isEmpty()?new File(path).getName():label;
+        if(label!=null && !label.isEmpty()) return label;
+        return (path.startsWith("smb://") || path.startsWith("nfs://")) ? networkTail(path) : new File(path).getName();
     }
     void selectLibraryGame(String path,boolean autoplay) {
         if(importing || playing)return;
@@ -351,6 +420,27 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         motion.setChecked(getPreferences(0).getBoolean("library.reduceMotion",false));
         settings.addView(motion);
         button(settings,"Controllers and keyboard",()->controllers.show());
+        if (game != null) {
+            String currentTsv = getPreferences(0).getString("translation:" + game, null);
+            String tsvLabel = (currentTsv != null && new File(currentTsv).isFile())
+                ? "Translation TSV: " + new File(currentTsv).getName() + " (tap to replace)"
+                : "Attach translation TSV (pc2android-l10n.tsv)";
+            button(settings, tsvLabel, () -> {
+                if (importing || playing) return;
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                startActivityForResult(intent, 2);
+            });
+            if (currentTsv != null) {
+                button(settings, "Clear translation TSV", () -> {
+                    File f = new File(currentTsv);
+                    if (f.getAbsolutePath().startsWith(new File(getFilesDir(), "translations").getAbsolutePath())) f.delete();
+                    getPreferences(0).edit().remove("translation:" + game).apply();
+                    Toast.makeText(this, "Translation TSV cleared", Toast.LENGTH_SHORT).show();
+                });
+            }
+        }
         new android.app.AlertDialog.Builder(this).setTitle("Settings").setView(scroll)
             .setPositiveButton("Done",(d,w)->{
                 if(encoding.getSelectedItem()!=null)
@@ -501,7 +591,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if(binding==null) {binding=new SurfaceBinding();surfaces.put(holder,binding);}
         if(session==0) {
             String saves=stateDirectory(game).getAbsolutePath();
-            JSONObject r=parse(Native.start(object("game",game,"state_dir",saves,"nls",selectedNls).toString(),holder.getSurface(),width,height));
+            JSONObject startRequest=object("game",game,"state_dir",saves,"nls",selectedNls);
+            String tsv=getPreferences(0).getString("translation:"+game,null);
+            if(tsv!=null && new File(tsv).isFile()) {
+                try { startRequest.put("translation",tsv); } catch(JSONException ignored) {}
+            }
+            JSONObject r=parse(Native.start(startRequest.toString(),holder.getSurface(),width,height));
             session=r.optLong("session",0);binding.session=session;binding.generation=r.optLong("surface_generation",0);
             if(r.has("error"))status.setText(r.optString("error"));
             command(object("op","pause","paused",!resumed));
@@ -645,6 +740,34 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override public void onBackPressed() {if(playing) {command(object("op","input","x",px,"y",py,"down",1L<<17));command(object("op","input","x",px,"y",py,"down",0));}else super.onBackPressed();}
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==2 && result==RESULT_OK && data!=null && data.getData()!=null && game!=null) {
+            Uri uri=data.getData();
+            String selectedGame=game;
+            io.execute(()-> {
+                try {
+                    File dir=new File(getFilesDir(),"translations");
+                    if(!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Create translations dir");
+                    String key=UUID.nameUUIDFromBytes(selectedGame.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+                    File dest=new File(dir,key+".tsv");
+                    long total=0;
+                    try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(dest)) {
+                        if(in==null) throw new IOException("Cannot read selected TSV");
+                        byte[] buf=new byte[32768];int n;
+                        while((n=in.read(buf))!=-1) {
+                            total+=n;
+                            if(total>64L*1024*1024) throw new IOException("Translation TSV exceeds 64 MiB");
+                            out.write(buf,0,n);
+                        }
+                    }
+                    final long attachedBytes = total;
+                    getPreferences(0).edit().putString("translation:"+selectedGame,dest.getAbsolutePath()).apply();
+                    main.post(()->Toast.makeText(this,"Translation TSV attached ("+(attachedBytes/1024)+" KiB)",Toast.LENGTH_SHORT).show());
+                } catch(Exception e) {
+                    main.post(()->Toast.makeText(this,"Translation import failed: "+e.getMessage(),Toast.LENGTH_LONG).show());
+                }
+            });
+            return;
+        }
         if(request!=1 || result!=RESULT_OK || data==null || data.getData()==null)return;
         Uri tree=data.getData();importing=true;++probeGeneration;home.ready(false);home.add.setEnabled(false);status.setText("Opening game folder…");
         File destination=new File(getFilesDir(),"importing/"+UUID.randomUUID());

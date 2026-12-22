@@ -10,7 +10,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
 crysirror-input-settings = { path = "../crysirror-input-settings", default-features = false }
-crysirror-desktop = { path = "../crysirror-desktop", default-features = false, features = ["audio", "embedded-host"] }
+crysirror-desktop = { path = "../crysirror-desktop", default-features = false, features = ["audio", "embedded-host", "smb", "nfs"] }
 anyhow.workspace = true
 serde_json.workspace = true
 wgpu.workspace = true
