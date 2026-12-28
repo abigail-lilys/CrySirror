@@ -16,17 +16,20 @@ path = "src/main.rs"
 # Every native VM and format provider is linked unconditionally: a plain
 # `cargo build` is the complete player, including nfs:// and smb:// game
 # sources on the host. Only host-device choices remain optional.
-default = ["audio", "gamepad", "nfs", "smb", "embedded-host"]
+default = ["audio", "gamepad", "nfs", "smb", "embedded-host", "core-3d-unity", "core-script-vm", "core-cmvs"]
 embedded-host = []
 audio = ["crysirror-audio/cpal-output"]
 gamepad = ["dep:crysirror-gamepad"]
-nfs = ["crysirror-launch/nfs", "crysirror-siglus-integrated/nfs", "crysirror-bgi-integrated/nfs", "crysirror-softpal/nfs", "crysirror-rfvp-integrated/nfs", "crysirror-cmvs-integrated/nfs"]
-smb = ["crysirror-launch/smb", "crysirror-siglus-integrated/smb", "crysirror-bgi-integrated/smb", "crysirror-softpal/smb", "crysirror-rfvp-integrated/smb", "crysirror-cmvs-integrated/smb"]
+core-3d-unity = ["crysirror-launch/core-3d-unity"]
+core-script-vm = ["crysirror-launch/core-script-vm"]
+core-cmvs = ["crysirror-launch/core-cmvs", "dep:crysirror-cmvs-integrated"]
+nfs = ["crysirror-launch/nfs", "crysirror-siglus-integrated/nfs", "crysirror-bgi-integrated/nfs", "crysirror-softpal/nfs", "crysirror-rfvp-integrated/nfs", "crysirror-cmvs-integrated?/nfs"]
+smb = ["crysirror-launch/smb", "crysirror-siglus-integrated/smb", "crysirror-bgi-integrated/smb", "crysirror-softpal/smb", "crysirror-rfvp-integrated/smb", "crysirror-cmvs-integrated?/smb"]
 acoustics-obvhs = ["crysirror-engine/acoustics-obvhs"]
 validation-bypass-license = ["crysirror-circus/validation-bypass-license"]
 
 [dependencies]
-crysirror-launch = { workspace = true, features = ["unity-player"] }
+crysirror-launch = { workspace = true, default-features = false }
 crysirror-library.workspace = true
 crysirror-qlie = {workspace=true,features=["runtime"]}
 crysirror-sugarpot = {workspace=true,features=["runtime"]}
@@ -35,7 +38,7 @@ crysirror-avg32.workspace = true
 crysirror-krkr.workspace = true
 crysirror-rfvp.workspace = true
 crysirror-rfvp-integrated = {path="../crysirror-rfvp-integrated"}
-crysirror-cmvs-integrated = { workspace = true, features = ["wgpu-renderer"] }
+crysirror-cmvs-integrated = { workspace = true, optional = true, features = ["wgpu-renderer"] }
 crysirror-rfvp-vm.workspace = true
 crysirror-siglus-integrated.workspace = true
 crysirror-nscripter.workspace = true

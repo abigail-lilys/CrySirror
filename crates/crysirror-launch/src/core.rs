@@ -38,6 +38,7 @@ pub fn adapter_registry() -> Result<AdapterRegistry> {
     crysirror_bgi_integrated::flash::register(&mut registry)?;
     crysirror_softpal::register(&mut registry)?;
     crysirror_circus::register(&mut registry)?;
+    #[cfg(feature = "core-cmvs")]
     crysirror_cmvs_integrated::register(&mut registry)?;
     crysirror_catsystem2::register(&mut registry)?;
     crysirror_majiro::adapter::register(&mut registry)?;
@@ -55,23 +56,31 @@ pub fn adapter_registry() -> Result<AdapterRegistry> {
     crysirror_aoi::adapter::register(&mut registry)?;
     crysirror_livemaker::register(&mut registry)?;
     crysirror_willplus::adapter::register(&mut registry)?;
+    #[cfg(feature = "core-3d-unity")]
     crysirror_cm3d2::register(&mut registry)?;
     crysirror_exhibit::register(&mut registry)?;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     crysirror_rgss::register(&mut registry)?;
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     crysirror_rpg2k::register(&mut registry)?;
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     crysirror_wolf::register(&mut registry)?;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     crysirror_rmmv::register(&mut registry)?;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     crysirror_vnm::register(&mut registry)?;
+    #[cfg(feature = "core-script-vm")]
     crysirror_renpy::adapter::register(&mut registry)?;
+    #[cfg(feature = "core-script-vm")]
     crysirror_cocos2d::adapter::register(&mut registry)?;
+    #[cfg(feature = "core-script-vm")]
     crysirror_tyrano::adapter::register(&mut registry)?;
+    #[cfg(feature = "core-3d-unity")]
     crysirror_amanatsu::register(&mut registry)?;
     crysirror_pasture::adapter::register(&mut registry)?;
     #[cfg(feature = "unity-player")]
     crysirror_unity::player::register(&mut registry)?;
+    #[cfg(feature = "core-3d-unity")]
     crysirror_naughty_dog::register(&mut registry)?;
     crysirror_srpgstudio::adapter::register(&mut registry)?;
     crysirror_artemis::adapter::register(&mut registry)?;
@@ -95,6 +104,7 @@ pub fn load_project(path: &Path) -> Result<Project> {
     for c in project.clients.iter().filter(|c| c.adapter == "rfvp") {
         serde_json::from_value::<crysirror_rfvp_integrated::Config>(c.config.clone())?.validate()?;
     }
+    #[cfg(feature = "core-cmvs")]
     for c in project.clients.iter().filter(|c| c.adapter == "cmvs") {
         serde_json::from_value::<crysirror_cmvs_integrated::Config>(c.config.clone())?.validate()?;
     }
@@ -113,12 +123,15 @@ pub fn load_project(path: &Path) -> Result<Project> {
     for c in project.clients.iter().filter(|c| c.adapter == "majiro") {
         serde_json::from_value::<crysirror_majiro::adapter::Config>(c.config.clone())?.validate()?;
     }
+    #[cfg(feature = "core-3d-unity")]
     for c in project.clients.iter().filter(|c| c.adapter == "cm3d2") {
         serde_json::from_value::<crysirror_cm3d2::Config>(c.config.clone())?.validate()?;
     }
+    #[cfg(feature = "core-3d-unity")]
     for c in project.clients.iter().filter(|c| c.adapter == "amanatsu") {
         serde_json::from_value::<crysirror_amanatsu::Config>(c.config.clone())?.validate()?;
     }
+    #[cfg(feature = "core-3d-unity")]
     for c in project.clients.iter().filter(|c| c.adapter == crysirror_naughty_dog::ENGINE_ID) {
         serde_json::from_value::<crysirror_naughty_dog::Config>(c.config.clone())?.validate()?;
     }

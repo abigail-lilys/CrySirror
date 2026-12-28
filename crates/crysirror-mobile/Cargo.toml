@@ -8,6 +8,14 @@ rust-version.workspace = true
 [lib]
 crate-type = ["rlib", "staticlib", "cdylib"]
 
+[features]
+default = ["full-engines"]
+full-engines = ["core-3d-unity", "core-script-vm", "core-cmvs"]
+core-3d-unity = ["crysirror-desktop/core-3d-unity"]
+core-script-vm = ["crysirror-desktop/core-script-vm"]
+core-cmvs = ["crysirror-desktop/core-cmvs"]
+vn-slim = []
+
 [dependencies]
 crysirror-input-settings = { path = "../crysirror-input-settings", default-features = false }
 crysirror-desktop = { path = "../crysirror-desktop", default-features = false, features = ["audio", "embedded-host", "smb", "nfs"] }

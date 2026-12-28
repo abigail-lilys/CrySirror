@@ -7,25 +7,36 @@
 //! no native executable or external launcher script runs.
 mod majiro;
 mod silky;
+#[cfg(feature = "core-script-vm")]
 mod cocos2d;
+#[cfg(feature = "core-script-vm")]
 mod tyrano;
 mod flash;
 mod minori;
 mod exhibit;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
 mod rgss;
+#[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
 mod rpg2k;
+#[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
 mod wolf;
+#[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
 mod rmmv;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
 mod vnm;
+#[cfg(feature = "core-script-vm")]
 mod renpy;
+#[cfg(feature = "core-3d-unity")]
 mod amanatsu;
 #[cfg(feature = "unity-player")]
 mod unity;
+#[cfg(feature = "core-3d-unity")]
 mod naughty_dog;
+#[cfg(feature = "core-3d-unity")]
 mod cm3d2;
+#[cfg(feature = "core-3d-unity")]
 mod com3d2;
+#[cfg(feature = "core-cmvs")]
 mod cmvs;
 mod system_nnn;
 mod system4;
@@ -271,25 +282,35 @@ fn detect_layout(dir: &SourcePath, explicit_exe: Option<&str>, _unity_executable
         if crate::source_path::SourceFile::open(path)?.read_exact(&mut signature).is_err() || signature != *b"KIF\0" { continue; }
         return catsystem2(dir,&local,&name,prefix,&format!("{config}/{startup}"));
     }
+    #[cfg(feature = "core-3d-unity")]
     if let Some(plan) = com3d2::detect(dir, &names, &name)? { return Ok(plan); }
+    #[cfg(feature = "core-3d-unity")]
     if let Some(plan) = cm3d2::detect(dir, &names, &name)? { return Ok(plan); }
+    #[cfg(feature = "core-script-vm")]
     if let Some(plan) = renpy::detect(dir, &name)? { return Ok(plan); }
+    #[cfg(feature = "core-script-vm")]
     if let Some(plan) = cocos2d::detect(dir, &names, &name)? { return Ok(plan); }
+    #[cfg(feature = "core-script-vm")]
     if let Some(plan) = tyrano::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = exhibit::detect(dir, &names, &name)? { return Ok(plan); }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     if let Some(plan) = rgss::detect(dir, &names, &name)? { return Ok(plan); }
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     if let Some(plan) = rpg2k::detect(dir, &names, &name)? { return Ok(plan); }
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     if let Some(plan) = wolf::detect(dir, &names, &name)? { return Ok(plan); }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     if let Some(plan) = rmmv::detect(dir, &names, &name)? { return Ok(plan); }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "core-script-vm"))]
     if let Some(plan) = vnm::detect(dir, &names, &name)? { return Ok(plan); }
+    #[cfg(feature = "core-3d-unity")]
     if let Some(plan) = amanatsu::detect(dir, &names, &name)? { return Ok(plan); }
+    #[cfg(feature = "core-3d-unity")]
     if let Some(plan) = naughty_dog::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = system4::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = majiro::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = silky::detect(dir, &names, &name, explicit_exe)? { return Ok(plan); }
+    #[cfg(feature = "core-cmvs")]
     if let Some(plan) = cmvs::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = system_nnn::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = bgi::detect(dir,&names,&name)? {return Ok(plan);}

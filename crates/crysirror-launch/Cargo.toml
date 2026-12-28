@@ -7,24 +7,28 @@ rust-version.workspace = true
 description = "Window-independent CrySirror player: engine detection, launch plans, runtime bootstrap and frame materialization (shared by the desktop and console hosts)"
 
 [features]
+default = ["core-3d-unity", "core-script-vm", "core-cmvs"]
 unity-player = ["dep:crysirror-unity"]
-nfs = ["crysirror-network/nfs", "crysirror-siglus-integrated/nfs", "crysirror-bgi-integrated/nfs", "crysirror-softpal/nfs", "crysirror-rfvp-integrated/nfs", "crysirror-cmvs-integrated/nfs"]
-smb = ["crysirror-network/smb", "crysirror-siglus-integrated/smb", "crysirror-bgi-integrated/smb", "crysirror-softpal/smb", "crysirror-rfvp-integrated/smb", "crysirror-cmvs-integrated/smb"]
+core-3d-unity = ["unity-player", "dep:crysirror-cm3d2", "dep:crysirror-amanatsu", "dep:crysirror-naughty-dog"]
+core-script-vm = ["dep:crysirror-renpy", "dep:crysirror-cocos2d", "dep:crysirror-tyrano", "dep:crysirror-rgss", "dep:crysirror-rpg2k", "dep:crysirror-wolf", "dep:crysirror-rmmv", "dep:crysirror-vnm"]
+core-cmvs = ["dep:crysirror-cmvs-native", "dep:crysirror-cmvs-integrated"]
+nfs = ["crysirror-network/nfs", "crysirror-siglus-integrated/nfs", "crysirror-bgi-integrated/nfs", "crysirror-softpal/nfs", "crysirror-rfvp-integrated/nfs", "crysirror-cmvs-integrated?/nfs"]
+smb = ["crysirror-network/smb", "crysirror-siglus-integrated/smb", "crysirror-bgi-integrated/smb", "crysirror-softpal/smb", "crysirror-rfvp-integrated/smb", "crysirror-cmvs-integrated?/smb"]
 
 [dependencies]
 crysirror-translation.workspace = true
-crysirror-unity = {workspace=true, optional=true, features=["player"]}
+crysirror-unity = { workspace = true, optional = true, features = ["player"] }
 crysirror-malie.workspace = true
-crysirror-cm3d2 = { workspace = true, features = ["runtime"] }
-crysirror-cocos2d.workspace = true
-crysirror-tyrano.workspace = true
+crysirror-cm3d2 = { workspace = true, optional = true, features = ["runtime"] }
+crysirror-cocos2d = { workspace = true, optional = true }
+crysirror-tyrano = { workspace = true, optional = true }
 crysirror-exhibit.workspace = true
-crysirror-renpy.workspace = true
-crysirror-amanatsu = { workspace = true, features = ["runtime"] }
+crysirror-renpy = { workspace = true, optional = true }
+crysirror-amanatsu = { workspace = true, optional = true, features = ["runtime"] }
 crysirror-pasture = { workspace = true, features = ["runtime"] }
-crysirror-naughty-dog = { workspace = true, features = ["runtime"] }
-crysirror-cmvs-native = { workspace = true, features = ["std-fs"] }
-crysirror-cmvs-integrated.workspace = true
+crysirror-naughty-dog = { workspace = true, optional = true, features = ["runtime"] }
+crysirror-cmvs-native = { workspace = true, optional = true, features = ["std-fs"] }
+crysirror-cmvs-integrated = { workspace = true, optional = true }
 crysirror-vita-io.workspace = true
 crysirror-qlie = {workspace=true,features=["runtime"]}
 crysirror-minori.workspace = true
@@ -86,11 +90,11 @@ core-foundation = "=0.10.1"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Power", "Win32_UI_Input_Ime", "Win32_Graphics_Gdi"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-crysirror-rgss.workspace = true
-crysirror-rpg2k.workspace = true
-crysirror-wolf.workspace = true
-crysirror-rmmv.workspace = true
-crysirror-vnm.workspace = true
+crysirror-rgss = { workspace = true, optional = true }
+crysirror-rpg2k = { workspace = true, optional = true }
+crysirror-wolf = { workspace = true, optional = true }
+crysirror-rmmv = { workspace = true, optional = true }
+crysirror-vnm = { workspace = true, optional = true }
 bzip2 = "0.6.1"
 sha2 = "0.10"
 

@@ -68,7 +68,7 @@ def framework(skip: bool) -> Path:
     run('xcodebuild', '-create-xcframework', *libs, '-output', output)
     return output
 
-def android(skip: bool, abis: list[str]) -> Path:
+def android(skip: bool, abis: list[str], core_profile: str = 'full') -> Path:
     sdk = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or Path.home() / 'Library/Android/sdk')
     env = os.environ.copy(); env['ANDROID_HOME'] = str(sdk)
     if platform.system() == 'Darwin' and not env.get('JAVA_HOME'):
@@ -80,6 +80,11 @@ def android(skip: bool, abis: list[str]) -> Path:
         env['ANDROID_NDK_HOME'] = str(ndks[-1])
     output = OUT / 'android/jniLibs'
     targets = {'arm64-v8a':'aarch64-linux-android', 'x86_64':'x86_64-linux-android'}
+    feature_args: list[str] = []
+    if core_profile == 'vn-slim':
+        feature_args = ['--no-default-features', '--features', 'vn-slim']
+    elif core_profile != 'full':
+        feature_args = ['--no-default-features', '--features', core_profile]
     if not skip:
         # Native decoders use C++; request both its link dependency and APK runtime.
         args = ['cargo', 'ndk', '--link-libcxx-shared']
@@ -87,7 +92,7 @@ def android(skip: bool, abis: list[str]) -> Path:
             args += ['-t', abi]
         # The explicit rustc argument also invalidates any older unlinked artifact.
         run(*args, '-P', '28', '-o', output, 'rustc', '--release', '-p', 'crysirror-mobile',
-            '--lib', '--crate-type', 'cdylib', '--', '-l', 'dylib=c++_shared', env=env)
+            '--lib', '--crate-type', 'cdylib', *feature_args, '--', '-l', 'dylib=c++_shared', env=env)
     for abi in abis:
         if not (output / abi / 'libcrysirror_mobile.so').is_file():
             raise RuntimeError(f'Missing Release library for {abi} ({targets[abi]})')
@@ -113,9 +118,10 @@ def main() -> None:
     parser.add_argument('platform', choices=['macos', 'ios', 'ios-sim', 'xcframework', 'android'])
     parser.add_argument('--skip-rust', action='store_true', help='Package previously built Release libraries')
     parser.add_argument('--abi', action='append', choices=['arm64-v8a','x86_64'], help='Android ABI; default arm64-v8a')
+    parser.add_argument('--core-profile', default='full', help='Android engine profile: full, vn-slim, or comma-separated features')
     args = parser.parse_args()
     if args.platform == 'android':
-        result = android(args.skip_rust, args.abi or ['arm64-v8a'])
+        result = android(args.skip_rust, args.abi or ['arm64-v8a'], args.core_profile)
     else:
         if platform.system() != 'Darwin':
             parser.error('Apple packages require macOS and Xcode')
