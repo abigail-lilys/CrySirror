@@ -6,9 +6,9 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| [Doki Doki Literature Club!](https://vndb.org/v21905) | [Blocked](../../validation/renpy.md) | The 6.99.12.4 test stopped during initialization before the title. Later SDK runs used different projects. |
-| [The Question](https://vndb.org/v3625) | [Menu](../../validation/renpy.md) | The SDK sample reached the first interaction across multiple engine releases. Only selected releases received input. |
-| Ren'Py Tutorial | [Menu](../../validation/renpy.md) | The SDK sample reached its first interaction. Some historical versions also reached choices. |
+| [Doki Doki Literature Club!](https://vndb.org/v21905) | Blocked | The 6.99.12.4 test stopped during initialization before the title. Later SDK runs used different projects. |
+| [The Question](https://vndb.org/v3625) | Menu | The SDK sample reached the first interaction across multiple engine releases. Only selected releases received input. |
+| Ren'Py Tutorial | Menu | The SDK sample reached its first interaction. Some historical versions also reached choices. |
 
 <!-- vndb:begin -->
 
@@ -78,6 +78,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-renpy/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/renpy.rs)
 
-## Validation
-
-- [renpy](../../validation/renpy.md)

@@ -33,8 +33,8 @@ fn comes_from(address: &ManagedByRef, cells: &HashSet<ObjectRef>) -> bool {
     match address {
         ManagedByRef::ArrayElement { array, .. } => cells.contains(array),
         ManagedByRef::StructField { parent, .. } => comes_from(parent, cells),
-        ManagedByRef::Reinterpreted { base, .. } => comes_from(base, cells),
-        ManagedByRef::MemoryView { owner, .. } => cells.contains(owner),
+        ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, .. } = &**view; comes_from(base, cells) },
+        ManagedByRef::MemoryView(view) => { let MemoryView { owner, .. } = &**view; cells.contains(owner) },
         _ => false,
     }
 }
@@ -548,7 +548,7 @@ impl Runtime {
             else {
                 return Err(invalid_il().into());
             };
-            types.push(ty);
+            types.push(std::sync::Arc::unwrap_or_clone(ty));
         }
         let init = self.emit_get(&body, INIT_LOCALS)?.as_i32()? != 0;
         let mut initialized = vec![true; argument_count];

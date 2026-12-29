@@ -140,7 +140,7 @@ fn original_modern_rigidbody2d_immediate_state_and_fixed_publication() -> anyhow
     write(&mut vm, "set_angularVelocity", Some(Value::F32(0.0)))?;
     assert_eq!(e.world()?.world_position(tr)?, Vec3::new(2.0, -5.0, 3.0));
 
-    crate::native::bind::physics2d::fixed(&e)?;
+    crate::native::bind::physics2d::fixed(&e, &mut vm)?;
     assert!(
         e.world()?
             .world_position(tr)?

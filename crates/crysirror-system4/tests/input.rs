@@ -37,7 +37,8 @@ fn native_key_clear_stays_cleared_until_a_new_physical_event() {
     assert_eq!(input.key(13).unwrap(), 1);
     input.clear(false);
     assert_eq!(input.key(13).unwrap(), 0);
-    assert!(input.key(0x42).is_err());
+    assert_eq!(input.key(0x42).unwrap(), 0);
+    assert!(input.key(0x07).is_err());
     assert_eq!(input.key(999).unwrap(), 0);
     input.observe(observation(5, 0, buttons::ENTER));
     assert_eq!(
@@ -82,6 +83,11 @@ fn clearing_one_delivery_latch_keeps_other_held_keys_and_physical_edges() {
         buttons::ENTER,
     ));
     assert_eq!(input.key(13).unwrap(), 1);
-    assert!(input.clear_one(0x42).is_err());
+    input.observe(observation(5, buttons::KEY_B | buttons::CTRL, buttons::KEY_B));
+    assert_eq!(input.key(0x42).unwrap(), 1);
+    input.clear_one(0x42).unwrap();
+    assert_eq!(input.key(0x42).unwrap(), 0);
+    assert_eq!(input.key(17).unwrap(), 1);
+    assert!(input.clear_one(0x07).is_err());
     assert!(input.clear_one(999).is_ok());
 }

@@ -23,7 +23,7 @@
 //! - type 2: quads for a crossing test, never a containing volume.
 //!
 //! The native search threshold is 0. The level origin (level +0x20) is
-//! taken as zero (SATD-nd-retail-runtime).
+//! taken as zero.
 //!
 //! Tags (+0x20, count `u16` +0x1e) are 8-byte `{key, cell}` pairs sorted by
 //! key, the cell holding a script lambda (`sub_110AD0`). The per-object

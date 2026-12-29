@@ -142,7 +142,7 @@ impl Programs {
                 label: Some("layer program"),
                 layout: Some(&self.layout),
                 vertex: wgpu::VertexState {
-                    module: &pipelines.quad_shader,
+                    module: &pipelines.quads.shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
@@ -320,5 +320,41 @@ impl Programs {
     pub(super) fn pipeline(&self, index: usize) -> Option<(&wgpu::RenderPipeline, &wgpu::BindGroup, &wgpu::BindGroup, Option<&wgpu::Buffer>)> {
         let f = self.frame.get(index)?;
         Some((self.pipelines.get(&f.key)?, &f.image, &f.params, f.varyings.as_ref()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crysirror_scene::projected_mesh::{NO_INNER_ARC, NO_OUTER_ARC, Part, Ramp, RampAddress, Vertex, shade_distance_glyphs, shade_ramp, shade_unit_arcs};
+
+    /// The shared mesh programs translate, with the parameters they are given.
+    #[test]
+    fn shared_mesh_programs_translate() {
+        let part = || Part {
+            vertices: vec![Vertex { position: [0., 0., 0.5, 1.], uv: [0.; 2], color: [1.; 4], varyings: Vec::new() }],
+            indices: Vec::new(),
+            texture: None,
+            blend: None,
+            add: [0.; 3],
+            linear: true,
+            program: None,
+            depth_test: false,
+            depth_write: false,
+        };
+        let arcs = [[NO_OUTER_ARC[0], NO_OUTER_ARC[1], NO_INNER_ARC[0], NO_INNER_ARC[1]]];
+        let (mut arc, mut ramp, mut glyph) = (part(), part(), part());
+        shade_unit_arcs(&mut arc, &arcs).unwrap();
+        let strip = Ramp { address: RampAddress::Mirror, focus: Some([0.5, 0.]), origin: [0., 1.], extent: [1., 0.] };
+        shade_ramp(&mut ramp, &strip, &arcs).unwrap();
+        shade_distance_glyphs(&mut glyph, 0.5, 0., 0., 1., [1.; 4], [0.; 4]);
+        for part in [arc, ramp, glyph] {
+            let program = part.program.unwrap();
+            for premultiplied in [false, true] {
+                let translated = crysirror_shaders::glsl_filter::translate_mesh(&program.glsl, &program.varyings, premultiplied).unwrap();
+                assert_eq!(translated.samplers.len(), program.images.len());
+                // An empty block still takes one vector.
+                assert_eq!(translated.block_size as usize, (program.params.len() * 4).max(16));
+            }
+        }
     }
 }

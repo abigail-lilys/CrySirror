@@ -1243,7 +1243,7 @@ impl<'a> Frame<'a> {
                 0x7a800000, 0x02070203, 0, 0x80068006, 0x03020303, 0x00010303,
             ])?,
             queue: 3000,
-            skin: None,
+            shared: Vec::new(), skin: None,
         })
     }
 }

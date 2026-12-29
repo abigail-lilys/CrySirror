@@ -521,7 +521,7 @@ Reference mnemonics: [MajiroTools Opcode.cs](https://github.com/AtomCrafty/Majir
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / MajiroVm::native
+### Adapter.rs / MajiroVm::native
 
 ```rust
 fn native(&mut self, h: &mut dyn HostServices, event: &Event) -> Result<Option<Vec<Value>>>
@@ -535,7 +535,7 @@ fn native(&mut self, h: &mut dyn HostServices, event: &Event) -> Result<Option<V
 | `condition; under *hash=0x0c93fcb4\|0x6501cc30\|0x9a1aceca` | `*hash==0x0c93fcb4` | Local state/value operations | Handled | [384](../../crates/crysirror-majiro/src/adapter.rs#L384) |
 | `*hash` | `_` | Local state/value operations | Unsupported: unsupported original Majiro syscall {hash:#010x}; pending call was not acknowledged | [392](../../crates/crysirror-majiro/src/adapter.rs#L392) |
 
-### adapter.rs / MajiroVm::run
+### Adapter.rs / MajiroVm::run
 
 ```rust
 fn run(&mut self, h: &mut dyn HostServices, budget: u32) -> Result<VmYield>
@@ -547,7 +547,7 @@ fn run(&mut self, h: &mut dyn HostServices, budget: u32) -> Result<VmYield>
 | `condition` | `let Event::Native { hash: 0xcf35f0e3, arguments, returns, .. } = &event` | Value::Integer, self.round_yields.remove, self.round_yields.insert | Handled | [594](../../crates/crysirror-majiro/src/adapter.rs#L594) |
 | `condition` | `matches!(&event,Event::Native{hash:0xe4e3b40d,..})` | Local state/value operations | Handled | [667](../../crates/crysirror-majiro/src/adapter.rs#L667) |
 
-### adapter/audio_wait.rs / MajiroVm::native_audio_wait
+### Adapter/audio_wait.rs / MajiroVm::native_audio_wait
 
 ```rust
 fn native_audio_wait(
@@ -563,7 +563,7 @@ fn native_audio_wait(
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [23](../../crates/crysirror-majiro/src/adapter/audio_wait.rs#L23) |
 | `condition` | `self.timed_waits.get(&key).is_some_and(\|deadline\| { (now as u32) < (*deadline as u32) && now.wrapping_sub(*deadline).wrapping_abs() <= 43_200_000 })` | Local state/value operations | Handled | [29](../../crates/crysirror-majiro/src/adapter/audio_wait.rs#L29) |
 
-### adapter/clock_policy.rs / MajiroVm::clock_native
+### Adapter/clock_policy.rs / MajiroVm::clock_native
 
 ```rust
 fn clock_native(
@@ -579,7 +579,7 @@ fn clock_native(
 | --- | --- | --- | --- | --- |
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [115](../../crates/crysirror-majiro/src/adapter/clock_policy.rs#L115) |
 
-### adapter/console.rs / MajiroVm::try_console
+### Adapter/console.rs / MajiroVm::try_console
 
 ```rust
 fn try_console(
@@ -596,7 +596,7 @@ fn try_console(
 | `condition; under hash=0xd4066e31 \| 0x4133d7a9` | `hash == 0xd4066e31` | Local state/value operations | Handled | [313](../../crates/crysirror-majiro/src/adapter/console.rs#L313) |
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [412](../../crates/crysirror-majiro/src/adapter/console.rs#L412) |
 
-### adapter/controllers.rs / aliases
+### Adapter/controllers.rs / aliases
 
 ```rust
 fn aliases(key: usize) -> &'static [usize]
@@ -612,7 +612,7 @@ fn aliases(key: usize) -> &'static [usize]
 | `key` | `39` | Local state/value operations | Handled | [64](../../crates/crysirror-majiro/src/adapter/controllers.rs#L64) |
 | `key` | `_` | Local state/value operations | Handled | [65](../../crates/crysirror-majiro/src/adapter/controllers.rs#L65) |
 
-### adapter/controllers.rs / syscalls::Input::update_sources
+### Adapter/controllers.rs / syscalls::Input::update_sources
 
 ```rust
 fn update_sources(&mut self, sources: &InputSourcesFrame, now: u64) -> ()
@@ -625,7 +625,7 @@ fn update_sources(&mut self, sources: &InputSourcesFrame, now: u64) -> ()
 | `self.joystick.mode` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [99](../../crates/crysirror-majiro/src/adapter/controllers.rs#L99) |
 | `condition` | `key < 128` | Local state/value operations | Handled | [108](../../crates/crysirror-majiro/src/adapter/controllers.rs#L108) |
 
-### adapter/fast_mode.rs / FastMode::mode
+### Adapter/fast_mode.rs / FastMode::mode
 
 ```rust
 fn mode(&mut self, mut mode: u32, neko_menu: i32) -> ()
@@ -642,7 +642,7 @@ fn mode(&mut self, mut mode: u32, neko_menu: i32) -> ()
 | `mode` | `6` | Local state/value operations | Handled | [80](../../crates/crysirror-majiro/src/adapter/fast_mode.rs#L80) |
 | `mode` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [86](../../crates/crysirror-majiro/src/adapter/fast_mode.rs#L86) |
 
-### adapter/fast_mode.rs / MajiroVm::fast_mode_native
+### Adapter/fast_mode.rs / MajiroVm::fast_mode_native
 
 ```rust
 fn fast_mode_native(
@@ -661,7 +661,7 @@ fn fast_mode_native(
 | `hash; under hash=0x818a4b92 \| 0x9ef1ddc3 \| 0x86f0f608 \| 0xfac4f361 \| 0x4b306c5c` | `_` | Local state/value operations | Handled | [278](../../crates/crysirror-majiro/src/adapter/fast_mode.rs#L278) |
 | `hash` | `_` | Local state/value operations | Handled | [364](../../crates/crysirror-majiro/src/adapter/fast_mode.rs#L364) |
 
-### adapter/fast_mode.rs / MajiroVm::update_fast_mode_input
+### Adapter/fast_mode.rs / MajiroVm::update_fast_mode_input
 
 ```rust
 fn update_fast_mode_input(&mut self, host: &mut dyn HostServices) -> Result<()>
@@ -671,7 +671,7 @@ fn update_fast_mode_input(&mut self, host: &mut dyn HostServices) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `key == 16` | Local state/value operations | Handled | [137](../../crates/crysirror-majiro/src/adapter/fast_mode.rs#L137) |
 
-### adapter/gfx.rs / Gfx::redraw
+### Adapter/gfx.rs / Gfx::redraw
 
 ```rust
 fn redraw(&mut self, page: u32) -> ()
@@ -682,7 +682,7 @@ fn redraw(&mut self, page: u32) -> ()
 | `condition` | `a[0] < tile[0]` | Local state/value operations | Handled | [404](../../crates/crysirror-majiro/src/adapter/gfx.rs#L404) |
 | `condition` | `a[1] < tile[1]` | Local state/value operations | Handled | [409](../../crates/crysirror-majiro/src/adapter/gfx.rs#L409) |
 
-### adapter/gfx.rs / MajiroVm::try_gfx
+### Adapter/gfx.rs / MajiroVm::try_gfx
 
 ```rust
 fn try_gfx(
@@ -711,7 +711,7 @@ fn try_gfx(
 | `condition; under hash=0x01b4517c \| 0x6f384a3d` | `hash == 0x01b4517c` | Local state/value operations | Handled | [1708](../../crates/crysirror-majiro/src/adapter/gfx.rs#L1708) |
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1732](../../crates/crysirror-majiro/src/adapter/gfx.rs#L1732) |
 
-### adapter/input_files.rs / MajiroVm::read_input_file
+### Adapter/input_files.rs / MajiroVm::read_input_file
 
 ```rust
 fn read_input_file(
@@ -727,7 +727,7 @@ fn read_input_file(
 | `condition` | `hash == 0xd6333b3c` | self.input_files.remove | Handled | [124](../../crates/crysirror-majiro/src/adapter/input_files.rs#L124) |
 | `hash` | `_` | Local state/value operations | Unsupported: Majiro unknown input-file operation | [142](../../crates/crysirror-majiro/src/adapter/input_files.rs#L142) |
 
-### adapter/libraries.rs / ModuleCatalog::prepare
+### Adapter/libraries.rs / ModuleCatalog::prepare
 
 ```rust
 fn prepare(
@@ -742,7 +742,7 @@ fn prepare(
 | `condition` | `name.to_ascii_lowercase().ends_with(".arc")` | Local state/value operations | Handled | [37](../../crates/crysirror-majiro/src/adapter/libraries.rs#L37) |
 | `condition` | `!key.ends_with(".mjo")` | Local state/value operations | Handled | [71](../../crates/crysirror-majiro/src/adapter/libraries.rs#L71) |
 
-### adapter/media.rs / MajiroVm::media_check
+### Adapter/media.rs / MajiroVm::media_check
 
 ```rust
 fn media_check(
@@ -758,7 +758,7 @@ fn media_check(
 | `kind` | `2` | Local state/value operations | Handled | [87](../../crates/crysirror-majiro/src/adapter/media.rs#L87) |
 | `kind` | `_` | Local state/value operations | Handled | [88](../../crates/crysirror-majiro/src/adapter/media.rs#L88) |
 
-### adapter/native_audio.rs / MajiroVm::audio_control
+### Adapter/native_audio.rs / MajiroVm::audio_control
 
 ```rust
 fn audio_control(
@@ -775,7 +775,7 @@ fn audio_control(
 | `hash` | `_` | Local state/value operations | Unsupported: Majiro unreviewed audio control | [71](../../crates/crysirror-majiro/src/adapter/native_audio.rs#L71) |
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [80](../../crates/crysirror-majiro/src/adapter/native_audio.rs#L80) |
 
-### adapter/native_flags.rs / MajiroVm::native_flags_native
+### Adapter/native_flags.rs / MajiroVm::native_flags_native
 
 ```rust
 fn native_flags_native(
@@ -790,7 +790,7 @@ fn native_flags_native(
 | --- | --- | --- | --- | --- |
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [67](../../crates/crysirror-majiro/src/adapter/native_flags.rs#L67) |
 
-### adapter/native_flags.rs / MajiroVm::play_native_voice
+### Adapter/native_flags.rs / MajiroVm::play_native_voice
 
 ```rust
 fn play_native_voice(
@@ -806,7 +806,7 @@ fn play_native_voice(
 | --- | --- | --- | --- | --- |
 | `condition` | `name.eq_ignore_ascii_case(b"NW")` | Local state/value operations | Handled | [113](../../crates/crysirror-majiro/src/adapter/native_flags.rs#L113) |
 
-### adapter/saves.rs / MajiroVm::try_saves
+### Adapter/saves.rs / MajiroVm::try_saves
 
 ```rust
 fn try_saves(
@@ -823,7 +823,7 @@ fn try_saves(
 | --- | --- | --- | --- | --- |
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [205](../../crates/crysirror-majiro/src/adapter/saves.rs#L205) |
 
-### adapter/syscalls.rs / MajiroVm::poll_regions
+### Adapter/syscalls.rs / MajiroVm::poll_regions
 
 ```rust
 fn poll_regions(&mut self, m: &mut Machine, returns: bool) -> Result<Out>
@@ -839,7 +839,7 @@ fn poll_regions(&mut self, m: &mut Machine, returns: bool) -> Result<Out>
 | `condition` | `key == 13 \|\| key == 32` | Local state/value operations | Handled | [903](../../crates/crysirror-majiro/src/adapter/syscalls.rs#L903) |
 | `condition` | `regions.list[idx].key != 0` | Local state/value operations | Handled | [982](../../crates/crysirror-majiro/src/adapter/syscalls.rs#L982) |
 
-### adapter/syscalls.rs / MajiroVm::try_syscall
+### Adapter/syscalls.rs / MajiroVm::try_syscall
 
 ```rust
 fn try_syscall(
@@ -873,7 +873,7 @@ fn try_syscall(
 | `condition; under hash=0x0c7a0e97 \| 0x6eaec2a0 \| 0x072e738c \| 0x6ed38886` | `hash == 0x0c7a0e97` | self.volume, host.submit_audio | Handled | [837](../../crates/crysirror-majiro/src/adapter/syscalls.rs#L837) |
 | `hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [843](../../crates/crysirror-majiro/src/adapter/syscalls.rs#L843) |
 
-### adapter/text.rs / MajiroVm::try_fontout
+### Adapter/text.rs / MajiroVm::try_fontout
 
 ```rust
 fn try_fontout(
@@ -890,7 +890,7 @@ fn try_fontout(
 | `condition` | `!matches!(hash, 0xe186d19a \| 0x90816c6e \| 0x57f6310d \| 0x35a89417)` | Local state/value operations | Handled | [241](../../crates/crysirror-majiro/src/adapter/text.rs#L241) |
 | `hash` | `_` | self.warn, self.ensure_glyphs, self.draw_text, self.fontout.get_mut | Handled | [278](../../crates/crysirror-majiro/src/adapter/text.rs#L278) |
 
-### machine.rs / integer_binary
+### Machine.rs / integer_binary
 
 ```rust
 fn integer_binary(op: u16, a: &Value, b: &Value) -> Result<Value>
@@ -918,7 +918,7 @@ fn integer_binary(op: u16, a: &Value, b: &Value) -> Result<Value>
 | `op` | `0x188` | Local state/value operations | Handled | [511](../../crates/crysirror-majiro/src/machine.rs#L511) |
 | `op` | `_` | Local state/value operations | Unsupported: Majiro integer operator | [512](../../crates/crysirror-majiro/src/machine.rs#L512) |
 
-### machine.rs / Machine::execute
+### Machine.rs / Machine::execute
 
 ```rust
 fn execute(&mut self, i: &Instruction) -> Result<Option<Event>>
@@ -938,7 +938,7 @@ fn execute(&mut self, i: &Instruction) -> Result<Option<Event>>
 | `(&i.opcode,&i.operand)` | `(0x82b,Operand::None) if self.frames.last().unwrap().bsel.destructor!=0` | self.frames.last_mut | Handled | [454](../../crates/crysirror-majiro/src/machine.rs#L454) |
 | `(&i.opcode,&i.operand)` | `_` | Local state/value operations | Unsupported: unsupported original Majiro instruction {:#x}; execution stopped without advancing | [472](../../crates/crysirror-majiro/src/machine.rs#L472) |
 
-### machine/arrays.rs / Machine::array_variable
+### Machine/arrays.rs / Machine::array_variable
 
 ```rust
 fn array_variable(&mut self, flags: u16, hash: u32, offset: i16) -> Result<ArrayRef>
@@ -948,7 +948,7 @@ fn array_variable(&mut self, flags: u16, hash: u32, offset: i16) -> Result<Array
 | --- | --- | --- | --- | --- |
 | `condition` | `scope < 3 && !self.banks[scope as usize].contains_key(&hash)` | Value::Array, ArrayRef::new | Handled | [19](../../crates/crysirror-majiro/src/machine/arrays.rs#L19) |
 
-### machine/arrays.rs / Machine::deliver_input
+### Machine/arrays.rs / Machine::deliver_input
 
 ```rust
 fn deliver_input(&mut self, latch: u8, fast: bool) -> Result<Vec<i32>>
@@ -958,7 +958,7 @@ fn deliver_input(&mut self, latch: u8, fast: bool) -> Result<Vec<i32>>
 | --- | --- | --- | --- | --- |
 | `condition` | `self.edit_thread_state(id, "input delivery", \|state, next_frame\| { state.click_input(latch, fast, next_frame) })?` | self.wake_thread | Handled | [231](../../crates/crysirror-majiro/src/machine/arrays.rs#L231) |
 
-### machine/arrays.rs / Machine::store_element
+### Machine/arrays.rs / Machine::store_element
 
 ```rust
 fn store_element(
@@ -974,7 +974,7 @@ fn store_element(
 | --- | --- | --- | --- | --- |
 | `condition` | `op >= 0x2d0` | Local state/value operations | Handled | [108](../../crates/crysirror-majiro/src/machine/arrays.rs#L108) |
 
-### machine/events.rs / Machine::native_thread_control
+### Machine/events.rs / Machine::native_thread_control
 
 ```rust
 fn native_thread_control(&mut self, event: &Event) -> Result<bool>
@@ -986,7 +986,7 @@ fn native_thread_control(&mut self, event: &Event) -> Result<bool>
 | `condition; under *hash=0x76ee6c90 \| 0x29f1ac40` | `id == -1` | Local state/value operations | Handled | [105](../../crates/crysirror-majiro/src/machine/events.rs#L105) |
 | `*hash` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [130](../../crates/crysirror-majiro/src/machine/events.rs#L130) |
 
-### machine/modules.rs / Machine::enter_library
+### Machine/modules.rs / Machine::enter_library
 
 ```rust
 fn enter_library(&mut self, name: String, program: Arc<Program>) -> Result<()>
@@ -996,7 +996,7 @@ fn enter_library(&mut self, name: String, program: Arc<Program>) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `*hash == 0x9627ddc3` | Local state/value operations | Handled | [129](../../crates/crysirror-majiro/src/machine/modules.rs#L129) |
 
-### machine/scalar.rs / binary
+### Machine/scalar.rs / binary
 
 ```rust
 fn binary(op: u16, left: &Value, right: &Value) -> Result<Value>
@@ -1026,7 +1026,7 @@ fn binary(op: u16, left: &Value, right: &Value) -> Result<Value>
 | `op` | `0x161` | Value::Integer, i32::from | Handled | [71](../../crates/crysirror-majiro/src/machine/scalar.rs#L71) |
 | `op` | `_` | Local state/value operations | Unsupported: Majiro unknown floating operator {op:#x} | [72](../../crates/crysirror-majiro/src/machine/scalar.rs#L72) |
 
-### machine/scalar.rs / case_branch
+### Machine/scalar.rs / case_branch
 
 ```rust
 fn case_branch(op: u16, selector: &Value, operand: &Value) -> Result<bool>
@@ -1047,7 +1047,7 @@ fn case_branch(op: u16, selector: &Value, operand: &Value) -> Result<bool>
 | `op; under operand=Value::Float(b)` | `0x839` | Local state/value operations | Handled | [117](../../crates/crysirror-majiro/src/machine/scalar.rs#L117) |
 | `op; under operand=Value::Float(b)` | `_` | Local state/value operations | Unsupported: Majiro invalid native case opcode {op:#x} | [118](../../crates/crysirror-majiro/src/machine/scalar.rs#L118) |
 
-### machine/threads.rs / Machine::retire_current
+### Machine/threads.rs / Machine::retire_current
 
 ```rust
 fn retire_current(&mut self) -> bool
@@ -1057,7 +1057,7 @@ fn retire_current(&mut self) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `id == 0` | self.scheduler.parked.clear, self.scheduler.order.clear, self.scheduler.ready.clear, self.scheduler.blocked.clear, self.scheduler.owner_deferred.clear | Handled | [419](../../crates/crysirror-majiro/src/machine/threads.rs#L419) |
 
-### machine/threads.rs / Machine::select_ready
+### Machine/threads.rs / Machine::select_ready
 
 ```rust
 fn select_ready(&mut self, now: u64) -> Result<bool>
@@ -1067,7 +1067,7 @@ fn select_ready(&mut self, now: u64) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `self.thread_alive(id) && !self.scheduler.blocked.get(&id).is_some_and(\|deadline\| { if *deadline == u64::MAX { return true; } let (now, deadline) = (now as u32, *deadline as u32); now < deadline && (now.wrapping_sub(deadline) as i32).wrapping_abs() <= 43_200_000 })` | self.switch_thread | Handled | [161](../../crates/crysirror-majiro/src/machine/threads.rs#L161) |
 
-### machine/threads.rs / Machine::spawn_thread
+### Machine/threads.rs / Machine::spawn_thread
 
 ```rust
 fn spawn_thread(
@@ -1082,7 +1082,7 @@ fn spawn_thread(
 | `condition` | `id >= 0xffff_fffd` | Local state/value operations | Handled | [345](../../crates/crysirror-majiro/src/machine/threads.rs#L345) |
 | `condition` | `id == 0xffff_fffd` | Local state/value operations | Handled | [379](../../crates/crysirror-majiro/src/machine/threads.rs#L379) |
 
-### native_abi.rs / branch_call_compare
+### Native_abi.rs / branch_call_compare
 
 ```rust
 fn branch_call_compare(code: &[u8],base:u64,hash:u32,prefix:&[u8]) -> Option<u64>
@@ -1099,7 +1099,7 @@ fn branch_call_compare(code: &[u8],base:u64,hash:u32,prefix:&[u8]) -> Option<u64
 | `op` | `0x70..=0x7f \| 0x0f` | i32::from_le_bytes, i32::from, usize::try_from | Handled | [377](../../crates/crysirror-majiro/src/native_abi.rs#L377) |
 | `op` | `_` | Local state/value operations | Handled | [404](../../crates/crysirror-majiro/src/native_abi.rs#L404) |
 
-### native_abi.rs / NativeAbi::inspect
+### Native_abi.rs / NativeAbi::inspect
 
 ```rust
 fn inspect(pe: &PeData<'_>) -> Result<Self>
@@ -1109,7 +1109,7 @@ fn inspect(pe: &PeData<'_>) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `[ (0x7a7b6ed4, key_address), (0x83d81f59, page_address), (0x6e6c641a, test_address), (0x266a3c79, upper_address), ] .into_iter() .all(\|(hash, target)\| branch_call(dispatch, base, hash) == Some(target))` | Local state/value operations | Handled | [169](../../crates/crysirror-majiro/src/native_abi.rs#L169) |
 
-### native_abi/legacy.rs / inspect
+### Native_abi/legacy.rs / inspect
 
 ```rust
 fn inspect(pe: &PeData<'_>) -> Result<Option<NativeAbi>>
@@ -1119,7 +1119,7 @@ fn inspect(pe: &PeData<'_>) -> Result<Option<NativeAbi>>
 | --- | --- | --- | --- | --- |
 | `condition` | `[(0x83d81f59, page), (0x266a3c79, upper), (0x6e6c641a, test)] .into_iter() .all(\|(hash, target)\| { branch_call_compare(code, address, hash, &[0x81, 0xfe]) == Some(target) })` | Local state/value operations | Handled | [96](../../crates/crysirror-majiro/src/native_abi/legacy.rs#L96) |
 
-### program.rs / encoding
+### Program.rs / encoding
 
 ```rust
 fn encoding(op: u16) -> Option<&'static str>

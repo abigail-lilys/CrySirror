@@ -1,6 +1,8 @@
 # SoftPAL upstream integration
 
-Mode: `integrated`.
+Mode: `integrated`. The desktop Git revision for `pal-vm` is pinned in
+[Cargo.lock](../../Cargo.lock). The import records below document the
+retained workspace port. See [desktop updates](../../docs/INTEGRATED_ENGINES.md).
 
 | Item | Recorded value |
 | --- | --- |
@@ -27,4 +29,4 @@ are outside the host integration.
 The audio mixer lives in [src/mixer](src/mixer) and uses the upstream vendored Kira 0.12.1. Its StreamingSound destructor
 signals the decoder worker to stop when the mixer releases a stream.
 See the [upstream patch record](https://github.com/xmoezzz/sena-rs/blob/5ea58b0a02bd591b0267c8b48b6969147c76ccd3/vendor/kira/UPSTREAM.md)
-and [integration validation](../../docs/validation/integrated-upstream-sync-2026-12-10.md).
+and integration validation.

@@ -62,6 +62,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                 let r = s.request_mut(id)?;
                 if let Some(op) = r.operation.take() {
                     r.phase = Phase::Done;
+                    r.pending_cache = None;
                     r.error = ABORTED;
                     let download = r.download;
                     if let Some(h) = download.and_then(|n| s.handlers.get_mut(&n)) {
@@ -102,7 +103,11 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             }
             let (wrapper, op) = e.new_operation(
                 vm,
-                "UnityEngine.Networking.UnityWebRequestAsyncOperation",
+                if legacy_request::active(e) {
+                    "UnityEngine.AsyncOperation"
+                } else {
+                    "UnityEngine.Networking.UnityWebRequestAsyncOperation"
+                },
                 Operation::default(),
             )?;
             let mut s = state(e)?;
@@ -135,6 +140,16 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             })
         });
     }
+    // UnityWebRequest.Result: InProgress, Success, ConnectionError,
+    // ProtocolError (DataProcessingError is not told apart).
+    instance(vm, e, "get_result", 0, |_, _, r, _| {
+        integer(match (&r.phase, r.error) {
+            (Phase::Done, OK) => 1,
+            (Phase::Done, HTTP_ERROR) => 3,
+            (Phase::Done, _) => 2,
+            _ => 0,
+        })
+    });
     for (n, which) in [
         ("get_uploadedBytes", 0),
         ("get_downloadedBytes", 1),
@@ -169,6 +184,28 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         r.url = url;
         integer(OK)
     });
+    if let Ok(ty) = e.managed_type(vm, REQUEST) {
+        // Linux 6000.7, 0x20a6950 / 0x20a6980. The native setter has its
+        // own state check, in addition to the public setter's exception.
+        if vm.find_method(ty.assembly, REQUEST, "GetHttpForcedVersion_Injected", 1).is_ok() {
+            instance(vm, e, "GetHttpForcedVersion", 0, |_, _, r, _| integer(r.forced_version));
+            instance(vm, e, "SetHttpForcedVersion", 1, |_, _, r, a| {
+                if !matches!(r.phase, Phase::Configuring) {
+                    return integer(31);
+                }
+                r.forced_version = a[0].as_i32()?;
+                integer(OK)
+            });
+        }
+        // 0x20a4f00 / 0x20a4f30: independent byte, writable after send.
+        if vm.find_method(ty.assembly, REQUEST, "get_profilerSource_Injected", 1).is_ok() {
+            instance(vm, e, "get_profilerSource", 0, |_, _, r, _| integer(r.profiler_source.into()));
+            instance(vm, e, "set_profilerSource", 1, |_, _, r, a| {
+                r.profiler_source = a[0].as_i32()? as u8;
+                Ok(None)
+            });
+        }
+    }
     instance(vm, e, "SetMethod", 1, |_, _, r, a| {
         r.method = match a[0].as_i32()? {
             0 => "GET",
@@ -302,6 +339,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     BAD_URL => "Malformed URL",
                     DENIED => "Access denied",
                     HTTP_ERROR => "HTTP error",
+                    WRITE_ERROR => "Write error",
                     READ_ERROR => "Failed to read data",
                     ABORTED => "Request aborted",
                     CANNOT_CONNECT => "Cannot connect to destination host",

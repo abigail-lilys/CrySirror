@@ -11,6 +11,7 @@ pub mod cluster;
 pub mod indices;
 pub mod interchange;
 pub mod pbr;
+pub mod rig;
 pub mod shapes;
 pub mod sky;
 pub mod spring;

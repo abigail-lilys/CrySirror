@@ -255,7 +255,11 @@ impl Configs {
                 if !matches!(a[1], Value::I32(_) | Value::F32(_)) {
                     return Err(host("non-scalar UNet option"));
                 }
-                settings.scalars.insert(key, a[1].clone());
+                if key == "IsAcksLong" {
+                    settings.scalars.insert("AcksType", Value::I32(if a[1].as_i32()? != 0 { 2 } else { 1 }));
+                } else {
+                    settings.scalars.insert(key, a[1].clone());
+                }
                 Ok((name == "SetPacketSize").then_some(Value::I32(1)))
             }
         }

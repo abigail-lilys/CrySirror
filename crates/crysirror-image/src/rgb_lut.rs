@@ -6,6 +6,7 @@
 //! RGBA; premultiplied input is explicitly rejected because they carry no
 //! association metadata. No VM policy, file parser or device lives here.
 use crate::ImageSurface;
+pub mod byte_table;
 mod constant;
 mod ramps;
 use anyhow::{Result, ensure};

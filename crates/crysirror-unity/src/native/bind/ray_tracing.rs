@@ -14,8 +14,10 @@ use super::{on, props};
 use crate::native::{Engine, R, Shared, host, text};
 use crysirror_dotnet::clr::{Runtime, Value};
 
-const AS: &str = "UnityEngine.Experimental.Rendering.RayTracingAccelerationStructure";
-const SHADER: &str = "UnityEngine.Experimental.Rendering.RayTracingShader";
+const AS_EXP: &str = "UnityEngine.Experimental.Rendering.RayTracingAccelerationStructure";
+const AS_STD: &str = "UnityEngine.Rendering.RayTracingAccelerationStructure";
+const SHADER_EXP: &str = "UnityEngine.Experimental.Rendering.RayTracingShader";
+const SHADER_STD: &str = "UnityEngine.Rendering.RayTracingShader";
 
 fn argument_null(name: &str) -> crysirror_dotnet::clr::Error {
     crysirror_dotnet::clr::Error::Managed {
@@ -45,83 +47,181 @@ fn object(e: &Engine, v: &Value, name: &str) -> R<i32> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2019, 1) {
         return;
     }
-    on(vm, e, AS, &["Create_Injected"], 1, true, |e, _, _| {
-        let mut s = e.device_settings()?;
-        s.next_structure = s.next_structure.checked_add(1).ok_or_else(|| host("acceleration structure handles exhausted"))?;
-        let ptr = s.next_structure;
-        s.acceleration_structures.insert(ptr);
-        Ok(Some(Value::NativeInt(ptr)))
-    });
-    on(vm, e, AS, &["Destroy"], 1, true, |e, vm, a| {
+    parameters::install_shared(vm,e);
+    for as_ty in [AS_EXP, AS_STD] {
+        install_as(vm, e, as_ty);
+    }
+    for shader_ty in [SHADER_EXP, SHADER_STD] {
+        install_shader(vm, e, shader_ty);
+    }
+}
+
+fn install_as(vm: &mut Runtime, e: &Shared, as_ty: &str) {
+    for arity in [0usize, 1] {
+        on(vm, e, as_ty, &["Create", "Create_Injected"], arity, true, |e, _, _| {
+            let mut s = e.device_settings()?;
+            s.next_structure = s
+                .next_structure
+                .checked_add(1)
+                .ok_or_else(|| host("acceleration structure handles exhausted"))?;
+            let ptr = s.next_structure;
+            s.acceleration_structures.insert(ptr);
+            Ok(Some(Value::NativeInt(ptr)))
+        });
+    }
+    on(vm, e, as_ty, &["Destroy"], 1, true, |e, vm, a| {
         if !a[0].is_null() {
             let ptr = vm.get_field(a[0].as_object()?, "m_Ptr")?.as_native_int()?;
             e.device_settings()?.acceleration_structures.remove(&ptr);
+            e.gfx()?.acceleration_bindings.retain(|_,p|*p!=ptr);
         }
         Ok(None)
     });
-    on(vm, e, AS, &["Build", "Update"], 0, false, |e, vm, a| {
-        structure(e, vm, &a[0])?;
-        Ok(None)
-    });
-    on(vm, e, AS, &["GetSize"], 0, false, |e, vm, a| {
+    for arity in [0usize, 1] {
+        on(
+            vm,
+            e,
+            as_ty,
+            &["Build", "Build_Injected", "Update", "Update_Injected"],
+            arity,
+            false,
+            |e, vm, a| {
+                structure(e, vm, &a[0])?;
+                Ok(None)
+            },
+        );
+    }
+    on(vm, e, as_ty, &["GetSize"], 0, false, |e, vm, a| {
         structure(e, vm, &a[0])?;
         Ok(Some(Value::I64(0)))
     });
-    on(vm, e, AS, &["AddInstance"], 6, false, |e, vm, a| {
+    on(vm, e, as_ty, &["GetInstanceCount"], 0, false, |e, vm, a| {
+        structure(e, vm, &a[0])?;
+        Ok(Some(Value::I32(0)))
+    });
+    on(vm, e, as_ty, &["ClearInstances"], 0, false, |e, vm, a| {
+        structure(e, vm, &a[0])?;
+        Ok(None)
+    });
+    on(vm, e, as_ty, &["CullInstances", "CullInstances_Injected"], 1, false, |e, vm, a| {
+        structure(e, vm, &a[0])?;
+        if let Some(ty) = e.managed_type_if_loaded(
+            vm,
+            "UnityEngine.Rendering.RayTracingInstanceCullingResults",
+        )? {
+            return Ok(Some(vm.default_value(&ty)?));
+        }
+        Ok(Some(Value::Null))
+    });
+    on(vm, e, as_ty, &["CullInstances_Injected"], 2, false, |e, vm, a| {
+        structure(e, vm, &a[0])?;
+        if let Some(ty) = e.managed_type_if_loaded(
+            vm,
+            "UnityEngine.Rendering.RayTracingInstanceCullingResults",
+        )? {
+            let v = vm.default_value(&ty)?;
+            crate::native::math::put(vm, &a[2], v)?;
+        }
+        Ok(None)
+    });
+    // The modern AddInstance overloads have real IL with distinct
+    // validation. Do not intercept them via the legacy arity catch-all.
+    if as_ty == AS_STD && unavailable::install(vm, e) {
+        return;
+    }
+    on(vm, e, as_ty, &["AddInstance"], 6, false, |e, vm, a| {
         structure(e, vm, &a[0])?;
         object(e, &a[1], "targetRenderer")?;
         Ok(None)
     });
-    on(vm, e, AS, &["UpdateInstanceTransform"], 1, false, |e, vm, a| {
+    for arity in [1usize, 2, 3, 4, 5, 7, 8] {
+        on(
+            vm,
+            e,
+            as_ty,
+            &[
+                "AddInstance",
+                "AddInstance_Injected",
+                "AddInstance_Renderer",
+                "AddInstance_Procedural",
+                "AddInstance_Procedural_Injected",
+                "AddInstances",
+                "AddInstances_Injected",
+                "AddVFXInstances",
+                "AddVFXInstances_Injected",
+            ],
+            arity,
+            false,
+            |e, vm, a| {
+                structure(e, vm, &a[0])?;
+                Ok(Some(Value::I32(-1)))
+            },
+        );
+    }
+    on(
+        vm,
+        e,
+        as_ty,
+        &[
+            "RemoveInstance",
+            "RemoveInstance_Renderer",
+            "RemoveInstance_InstanceID",
+            "RemoveVFXInstances",
+        ],
+        1,
+        false,
+        |e, vm, a| {
+            structure(e, vm, &a[0])?;
+            Ok(None)
+        },
+    );
+    on(vm, e, as_ty, &["UpdateInstanceTransform"], 1, false, |e, vm, a| {
         structure(e, vm, &a[0])?;
         object(e, &a[1], "renderer")?;
         Ok(None)
     });
+    on(
+        vm,
+        e,
+        as_ty,
+        &[
+            "UpdateInstanceTransform",
+            "UpdateInstanceTransform_Injected",
+            "UpdateInstanceMask",
+            "UpdateInstanceID",
+            "UpdateInstancePropertyBlock",
+        ],
+        2,
+        false,
+        |e, vm, a| {
+            structure(e, vm, &a[0])?;
+            Ok(None)
+        },
+    );
+}
 
-    on(vm, e, SHADER, &["get_maxRecursionDepth"], 0, false, |e, _, a| {
+fn install_shader(vm: &mut Runtime, e: &Shared, shader_ty: &str) {
+    on(vm, e, shader_ty, &["get_maxRecursionDepth"], 0, false, |e, _, a| {
         let id = e.world()?.id(&a[0])?;
         Ok(Some(Value::F32(props::get_num(e, id, "m_MaxRecursionDepth", 0.)? as f32)))
     });
-    for (name, arity) in [
-        ("SetFloat", 2),
-        ("SetInt", 2),
-        ("SetFloatArray", 2),
-        ("SetIntArray", 2),
-        ("SetVectorArray", 2),
-        ("SetMatrixArray", 2),
-        ("SetVector_Injected", 2),
-        ("SetMatrix_Injected", 2),
-        ("SetTextureFromGlobal", 2),
-    ] {
-        on(vm, e, SHADER, &[name], arity, false, |e, _, a| {
+    parameters::install(vm, e, shader_ty);
+    for arity in [5usize, 6] {
+        on(vm, e, shader_ty, &["Dispatch"], arity, false, |e, _, a| {
             e.world()?.id(&a[0])?;
             Ok(None)
         });
     }
-    for (name, param) in [("SetTexture", "texture"), ("SetBuffer", "buffer"), ("SetAccelerationStructure", "accelerationStrucure")] {
-        on(vm, e, SHADER, &[name], 2, false, move |e, vm, a| {
+    for arity in [3usize, 4] {
+        on(vm, e, shader_ty, &["DispatchIndirect"], arity, false, |e, _, a| {
             e.world()?.id(&a[0])?;
-            if a[2].is_null() {
-                return Err(argument_null(param));
-            }
-            if name == "SetAccelerationStructure" {
-                structure(e, vm, &a[2])?;
-            }
             Ok(None)
         });
     }
-    on(vm, e, SHADER, &["SetShaderPass"], 1, false, |e, vm, a| {
-        e.world()?.id(&a[0])?;
-        if !a[1].is_null() {
-            text(vm, &a[1])?;
-        }
-        Ok(None)
-    });
-    on(vm, e, SHADER, &["Dispatch"], 5, false, |e, _, a| {
-        e.world()?.id(&a[0])?;
-        Ok(None)
-    });
 }
+
+mod parameters;
+mod unavailable;

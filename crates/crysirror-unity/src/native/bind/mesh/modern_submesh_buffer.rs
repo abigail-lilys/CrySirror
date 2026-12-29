@@ -17,7 +17,7 @@ const ARRAY: &str = "SetAllSubMeshesAtOnceFromArray_Injected";
 const TRACKED: &str = "SetAllSubMeshesAtOnceFromNativeArray_Injected";
 const ROW: usize = 48;
 
-fn core(vm: &Runtime, e: &Shared) -> Option<usize> {
+pub(super) fn core(vm: &Runtime, e: &Shared) -> Option<usize> {
     vm.assemblies()
         .find(|(_, a)| {
             a.name == "UnityEngine.CoreModule" && mono6::verified_linux_core(e, a.module_version_id)
@@ -90,13 +90,10 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     && !mesh(&engine, id)?.verified_procedural_lod
                 {
                     return Err(host(
-                        "only the single implicit level of a verified procedural Mesh is supported",
+                        "Mesh LOD data has no verified constructor or index staging",
                     ));
                 }
-                // Original fresh Mesh initializes one LOD; the original index
-                // parameter allocation resets to one as well. No authored
-                // multi-LOD state is represented by explicit index staging.
-                Ok(Some(Value::I32(1)))
+                Ok(Some(Value::I32(mesh(&engine, id)?.lod_count() as i32)))
             },
         );
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Exact recent Mono material matrices and Texture2D slots.
-use super::super::{CLASS_MATERIAL, CLASS_TEXTURE_2D, material, update_material};
+use super::super::{CLASS_MATERIAL, CLASS_TEXTURE_2D, material};
 use super::{CORE, MATERIAL, register};
 use crate::native::{
     Shared,
@@ -67,7 +67,7 @@ pub(super) fn install(vm: &mut Runtime, engine: &Shared) {
                     e.layouts.put_mat4(vm, reference, m)?;
                 } else {
                     let m = e.layouts.mat4(vm, &v)?;
-                    update_material(e, vm, id, |data| {
+                    super::tracking::write(e, vm, id, property.as_i32()?, |data| {
                         data.matrices.insert(key, m);
                     })?;
                 }
@@ -100,7 +100,7 @@ pub(super) fn install(vm: &mut Runtime, engine: &Shared) {
                 let typed = mono6::asset_receiver(e, vm, &input, CLASS_TEXTURE_2D, reference)?;
                 Some(e.world()?.id(&typed)?)
             };
-            update_material(e, vm, id, |data| {
+            super::tracking::write(e, vm, id, property.as_i32()?, |data| {
                 data.textures
                     .entry(key)
                     .or_insert(TexEnv {

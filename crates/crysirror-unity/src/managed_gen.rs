@@ -19,6 +19,9 @@ use anyhow::{bail, Context, Result};
 use crysirror_dotnet::{table, Assembly, Token};
 use std::collections::HashMap;
 
+#[cfg(feature = "il2cpp-guest")]
+pub(crate) mod guest;
+
 const MAX_DEPTH: usize = 10;
 const ALIGN: u32 = 0x4000;
 
@@ -36,6 +39,8 @@ enum Ty {
 }
 
 pub struct Generator<'a> {
+    #[cfg(feature = "il2cpp-guest")]
+    reflected: Vec<guest::Class>,
     asms: Vec<Assembly>,
     by_name: HashMap<String, (usize, u32)>,
     /// Attribute type names per (assembly, field row).
@@ -48,6 +53,19 @@ pub struct Generator<'a> {
     /// Unity 2020.1+ serializes closed generic classes and structs; earlier
     /// players skip every generic instance field except `List<T>`.
     generic_instances: bool,
+    /// Declared types of `[SerializeReference]` fields met so far.
+    referenced: std::cell::RefCell<std::collections::HashSet<Referenced>>,
+    /// Unity 2021.2+ identifies references by a 64-bit `rid`; earlier
+    /// players number them with a 32-bit `id`.
+    stable_references: bool,
+}
+
+/// The declared type of a `[SerializeReference]` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Referenced {
+    Type(usize, u32),
+    /// `object`, or a type outside the player's assemblies.
+    Any,
 }
 
 fn prim(t: &str) -> Option<(&'static str, bool)> {
@@ -66,6 +84,33 @@ fn prim(t: &str) -> Option<(&'static str, bool)> {
         "System.Double" => ("double", false),
         _ => return None,
     })
+}
+
+/// Remember the node lists of the engine types inside a class tree. The
+/// first list of a type wins.
+fn harvest(harvested: &mut HashMap<String, Vec<TypeNode>>, tree: &TypeTree) {
+    for (i, n) in tree.nodes.iter().enumerate() {
+        if i == 0 || harvested.contains_key(&n.type_name) {
+            continue;
+        }
+        let end = (i + 1..tree.nodes.len()).find(|&j| tree.nodes[j].level <= n.level).unwrap_or(tree.nodes.len());
+        // Containers (a single array child) are not the type itself.
+        let children = &tree.nodes[i + 1..end];
+        if n.is_array || (children.first().is_some_and(|c| c.is_array)
+            && children[1..].iter().all(|c| c.level > children[0].level)) {
+            continue;
+        }
+        // ColorRGBA names both Color (floats) and Color32 (packed uint).
+        if n.type_name == "ColorRGBA" && children.first().is_some_and(|c| c.name == "rgba") {
+            continue;
+        }
+        // AnimationCurve also names the vector/quaternion curves of
+        // clips; scripts serialize float keyframes.
+        if n.type_name == "AnimationCurve" && tree.nodes[i..end].iter().any(|k| k.name == "value" && k.type_name != "float") {
+            continue;
+        }
+        harvested.insert(n.type_name.clone(), tree.nodes[i..end].to_vec());
+    }
 }
 
 /// Unity tree type names of engine value types by C# name.
@@ -122,38 +167,29 @@ impl<'a> Generator<'a> {
         }
         let mut harvested = HashMap::new();
         for tree in registry.trees() {
-            for (i, n) in tree.nodes.iter().enumerate() {
-                if i == 0 || harvested.contains_key(&n.type_name) {
-                    continue;
-                }
-                let end = (i + 1..tree.nodes.len()).find(|&j| tree.nodes[j].level <= n.level).unwrap_or(tree.nodes.len());
-                // Containers (a single array child) are not the type itself.
-                let children = &tree.nodes[i + 1..end];
-                if n.is_array || (children.first().is_some_and(|c| c.is_array)
-                    && children[1..].iter().all(|c| c.level > children[0].level)) {
-                    continue;
-                }
-                // ColorRGBA names both Color (floats) and Color32 (packed uint).
-                if n.type_name == "ColorRGBA" && children.first().is_some_and(|c| c.name == "rgba") {
-                    continue;
-                }
-                // AnimationCurve also names the vector/quaternion curves of
-                // clips; scripts serialize float keyframes.
-                if n.type_name == "AnimationCurve" && tree.nodes[i..end].iter().any(|k| k.name == "value" && k.type_name != "float") {
-                    continue;
-                }
-                harvested.insert(n.type_name.clone(), tree.nodes[i..end].to_vec());
-            }
+            harvest(&mut harvested, tree);
         }
         let framework = vec![false; asms.len()];
-        Ok(Self { asms, by_name, field_attrs, harvested, _registry: registry, framework, generic_instances: true })
+        Ok(Self {
+            #[cfg(feature = "il2cpp-guest")]
+            reflected: Vec::new(),
+            asms, by_name, field_attrs, harvested, _registry: registry, framework, generic_instances: true,
+            referenced: Default::default(), stable_references: true })
     }
 
     fn name_of(&self, asm: usize, row: u32) -> String {
+        #[cfg(feature = "il2cpp-guest")]
+        if asm == guest::IMAGE {
+            return self.reflected[row as usize].name.clone();
+        }
         self.asms[asm].type_name(Token { table: table::TYPE_DEF, row }).unwrap_or_default()
     }
 
     fn base_of(&self, asm: usize, row: u32) -> Result<Option<Ty>> {
+        #[cfg(feature = "il2cpp-guest")]
+        if asm == guest::IMAGE {
+            return Ok(self.reflected[row as usize].base.clone());
+        }
         let t = Token::from_u32(self.asms[asm].cell(table::TYPE_DEF, row, 3)?);
         if t.row == 0 {
             return Ok(None);
@@ -275,8 +311,26 @@ impl<'a> Generator<'a> {
         let node = |type_name: &str, meta: u32, is_array: bool| TypeNode { type_name: type_name.into(), name: name.into(), byte_size: -1, level, is_array, meta_flag: meta };
         if serialize_ref {
             *refs = true;
-            out.push(node("managedReference", 0, false));
-            out.push(TypeNode { type_name: "SInt64".into(), name: "rid".into(), byte_size: 8, level: level + 1, is_array: false, meta_flag: 0 });
+            let (id, id_name, size) = if self.stable_references { ("SInt64", "rid", 8) } else { ("int", "id", 4) };
+            let mut reference = |out: &mut Vec<TypeNode>, name: &str, level: u8| {
+                out.push(TypeNode { type_name: "managedReference".into(), name: name.into(), byte_size: size, level, is_array: false, meta_flag: 0 });
+                out.push(TypeNode { type_name: id.into(), name: id_name.into(), byte_size: size, level: level + 1, is_array: false, meta_flag: 0 });
+            };
+            // A list serializes its elements as references.
+            let declared = if let Ty::Array(element) = t {
+                out.push(node("vector", ALIGN, false));
+                out.push(TypeNode { type_name: "Array".into(), name: "Array".into(), byte_size: -1, level: level + 1, is_array: true, meta_flag: ALIGN });
+                out.push(TypeNode { type_name: "int".into(), name: "size".into(), byte_size: 4, level: level + 2, is_array: false, meta_flag: 0 });
+                reference(out, "data", level + 2);
+                element.as_ref()
+            } else {
+                reference(out, name, level);
+                t
+            };
+            self.referenced.borrow_mut().insert(match declared {
+                Ty::Named { asm, row, .. } if self.name_of(*asm, *row) != "System.Object" => Referenced::Type(*asm, *row),
+                _ => Referenced::Any,
+            });
             return Ok(true);
         }
         match t {
@@ -307,6 +361,11 @@ impl<'a> Generator<'a> {
                 }
                 if let Some(base) = self.base_of(*asm, *row)? {
                     if self.full_name(&base) == "System.Enum" {
+                        #[cfg(feature = "il2cpp-guest")]
+                        if *asm == guest::IMAGE {
+                            let repr = self.reflected[*row as usize].repr.as_ref().context("missing enum storage")?;
+                            return self.field(name, repr, level, depth, out, refs, false);
+                        }
                         let a = &self.asms[*asm];
                         let (fields, _) = a.members(*row)?;
                         for f in fields {
@@ -350,6 +409,9 @@ impl<'a> Generator<'a> {
                     self.splice(name, h, level, out);
                     return Ok(true);
                 }
+                if native_struct_nodes(&full, name, level, out) {
+                    return Ok(true);
+                }
                 // GUIStyle is serialized natively; without a harvested tree
                 // its 2017.4-2019.4 layout is written out here.
                 if full == "UnityEngine.GUIStyle" {
@@ -367,7 +429,7 @@ impl<'a> Generator<'a> {
                 let unity = unity_value(n).map(str::to_owned).unwrap_or_else(|| n.rsplit(['.', '/']).next().unwrap_or(n).to_owned());
                 match self.harvested.get(&unity) {
                     Some(h) => self.splice(name, h, level, out),
-                    None => return Ok(false),
+                    None => return Ok(native_struct_nodes(n, name, level, out)),
                 }
             }
             Ty::Var(_) | Ty::Unsupported => return Ok(false),
@@ -395,6 +457,94 @@ impl<'a> Generator<'a> {
         self
     }
 
+    /// Engine types no object of the player contains, from this release's
+    /// class layouts.
+    pub fn engine_layouts(mut self, trees: impl IntoIterator<Item = TypeTree>) -> Self {
+        for tree in trees {
+            harvest(&mut self.harvested, &tree);
+        }
+        self
+    }
+
+    /// The width of reference ids; see `stable_references`.
+    pub fn stable_references(mut self, stable: bool) -> Self {
+        self.stable_references = stable;
+        self
+    }
+
+    /// Trees of every class a `[SerializeReference]` field of the trees
+    /// generated so far can hold, including fields of those classes. Player
+    /// files name such classes only inside the object data.
+    pub fn reference_types(&self) -> Result<Vec<crate::typetree::RefType>> {
+        let mut interfaces: HashMap<(usize, u32), Vec<Token>> = HashMap::new();
+        for (asm, a) in self.asms.iter().enumerate() {
+            for r in 1..=a.rows(0x09) {
+                let class = a.cell(0x09, r, 0)?;
+                interfaces.entry((asm, class & 0x00ff_ffff)).or_default().push(Token::from_u32(a.cell(0x09, r, 1)?));
+            }
+        }
+        let mut done = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        loop {
+            let declared = self.referenced.borrow().clone();
+            let before = done.len();
+            for (asm, a) in self.asms.iter().enumerate() {
+                if declared.is_empty() || self.framework.get(asm).copied().unwrap_or(false) {
+                    continue;
+                }
+                for row in 1..=a.rows(table::TYPE_DEF) {
+                    let flags = a.cell(table::TYPE_DEF, row, 0)?;
+                    // Interface 0x20, abstract 0x80, serializable 0x2000.
+                    if flags & 0xa0 != 0 || flags & 0x2000 == 0 || done.contains(&(asm, row)) {
+                        continue;
+                    }
+                    let full = self.name_of(asm, row);
+                    if full.contains('`')
+                        || !(declared.contains(&Referenced::Any) || self.holds(&declared, &interfaces, asm, row, 0)?)
+                        || self.is_unity_object(&Ty::Named { asm, row, args: Vec::new() })?
+                    {
+                        continue;
+                    }
+                    done.insert((asm, row));
+                    let mut nodes = vec![TypeNode { type_name: full.clone(), name: "Base".into(), byte_size: -1, level: 0, is_array: false, meta_flag: 0 }];
+                    self.members(asm, row, &[], 1, 0, &mut nodes, &mut false)?;
+                    let (namespace, class) = match full.find('/').map_or(full.rfind('.'), |nested| full[..nested].rfind('.')) {
+                        Some(dot) => (full[..dot].to_owned(), full[dot + 1..].to_owned()),
+                        None => (String::new(), full),
+                    };
+                    out.push(crate::typetree::RefType { class, namespace, assembly: a.string(a.cell(0x20, 1, 7)?)?.to_owned(), tree: std::sync::Arc::new(TypeTree { nodes }) });
+                }
+            }
+            if done.len() == before && *self.referenced.borrow() == declared {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// Whether a declared reference type is this class, a base or an interface.
+    fn holds(
+        &self, declared: &std::collections::HashSet<Referenced>, interfaces: &HashMap<(usize, u32), Vec<Token>>,
+        asm: usize, row: u32, depth: usize,
+    ) -> Result<bool> {
+        if declared.contains(&Referenced::Type(asm, row)) {
+            return Ok(true);
+        }
+        if depth > 64 {
+            return Ok(false);
+        }
+        for &token in interfaces.get(&(asm, row)).map_or(&[][..], Vec::as_slice) {
+            if let Ty::Named { asm, row, .. } = self.token_ty(asm, token, &[])?
+                && self.holds(declared, interfaces, asm, row, depth + 1)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(match self.base_of(asm, row)? {
+            Some(Ty::Named { asm, row, .. }) => self.holds(declared, interfaces, asm, row, depth + 1)?,
+            _ => false,
+        })
+    }
+
     /// A `[Serializable]` class/struct written inline.
     #[allow(clippy::too_many_arguments)]
     fn inline(&self, name: &str, asm: usize, row: u32, args: &[Ty], level: u8, depth: usize, out: &mut Vec<TypeNode>, refs: &mut bool) -> Result<bool> {
@@ -404,8 +554,11 @@ impl<'a> Generator<'a> {
         if self.framework.get(asm).copied().unwrap_or(false) || (!args.is_empty() && !self.generic_instances) {
             return Ok(false);
         }
-        let a = &self.asms[asm];
-        let flags = a.cell(table::TYPE_DEF, row, 0)?;
+        let flags = match asm {
+            #[cfg(feature = "il2cpp-guest")]
+            guest::IMAGE => self.reflected[row as usize].flags,
+            _ => self.asms[asm].cell(table::TYPE_DEF, row, 0)?,
+        };
         // Interface 0x20, abstract 0x80, serializable 0x2000.
         if flags & 0x20 != 0 || flags & 0x80 != 0 || flags & 0x2000 == 0 {
             return Ok(false);
@@ -431,6 +584,16 @@ impl<'a> Generator<'a> {
                 }
             }
         }
+        #[cfg(feature = "il2cpp-guest")]
+        if asm == guest::IMAGE {
+            for (name, field) in &self.reflected[row as usize].fields {
+                let mark = out.len();
+                if !self.field(name, field, level, depth, out, refs, self.reflected[row as usize].references.contains(name))? {
+                    out.truncate(mark);
+                }
+            }
+            return Ok(());
+        }
         let a = &self.asms[asm];
         let (fields, _) = a.members(row)?;
         for f in fields {
@@ -450,7 +613,7 @@ impl<'a> Generator<'a> {
             let mut o = 1;
             let ty = self.sig_ty(asm, sig, &mut o, args)?;
             let mark = out.len();
-            if !self.field(&fname, &ty, level, depth, out, refs, serialize_ref && !matches!(ty, Ty::Array(_)))? {
+            if !self.field(&fname, &ty, level, depth, out, refs, serialize_ref)? {
                 out.truncate(mark);
             }
         }
@@ -476,6 +639,28 @@ impl<'a> Generator<'a> {
         }
         Ok(TypeTree { nodes })
     }
+}
+
+/// Engine structs the native serializer writes although their managed fields
+/// are private, for players none of whose engine objects contain one.
+fn native_struct_nodes(full: &str, name: &str, level: u8, out: &mut Vec<TypeNode>) -> bool {
+    let (ty, element, fields): (_, _, &[&str]) = match full {
+        "UnityEngine.Vector2Int" => ("int2_storage", "int", &["x", "y"]),
+        "UnityEngine.Vector3Int" => ("int3_storage", "int", &["x", "y", "z"]),
+        "UnityEngine.Rect" => ("Rectf", "float", &["x", "y", "width", "height"]),
+        "UnityEngine.LayerMask" => ("BitField", "unsigned int", &["m_Bits"]),
+        "UnityEngine.RenderingLayerMask" => ("RenderingLayerMask", "unsigned int", &["m_Bits"]),
+        "UnityEngine.Hash128" => ("Hash128", "UInt8", &[
+            "bytes[0]", "bytes[1]", "bytes[2]", "bytes[3]", "bytes[4]", "bytes[5]", "bytes[6]", "bytes[7]",
+            "bytes[8]", "bytes[9]", "bytes[10]", "bytes[11]", "bytes[12]", "bytes[13]", "bytes[14]", "bytes[15]",
+        ]),
+        _ => return false,
+    };
+    let size = if element == "UInt8" { 1 } else { 4 };
+    let node = |t: &str, n: &str, l: u8, size: i32| TypeNode { type_name: t.into(), name: n.into(), byte_size: size, level: l, is_array: false, meta_flag: 0 };
+    out.push(node(ty, name, level, size * fields.len() as i32));
+    out.extend(fields.iter().map(|f| node(element, f, level + 1, size)));
+    true
 }
 
 /// The native GUIStyle player transfer: name, eight GUIStyleStates

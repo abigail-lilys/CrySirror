@@ -23,6 +23,8 @@ on:
         options: ["vn-slim", "full", "core-cmvs", "core-script-vm", "core-3d-unity"]
         default: "vn-slim"
   push:
+    branches:
+      - android-next
     tags:
       - "android-v*"
 

@@ -102,9 +102,7 @@ Effekseer repository's sample effects and its TestData submodule from
 runtime sample loads completely; six development-format files the 1.70e
 runtime cannot read either are listed and must fail; every sample plays on
 the 1.52 runtime; every material outside the later `Materials_17` format
-loads, and those offsetting positions evaluate. Parity with the
-original is recorded in
-[docs/validation/effekseer-2026-12-08.md](../../docs/validation/effekseer-2026-12-08.md);
+loads, and those offsetting positions evaluate.
 `examples/efk_dump.rs` and `examples/efk_vdump.rs` print the renderer
 parameters and vertices in the format of the local reference harness used
 there.

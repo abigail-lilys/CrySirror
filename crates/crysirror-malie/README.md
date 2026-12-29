@@ -110,4 +110,3 @@ Desktop (macOS/Metal) offscreen behaviour is exercised. The adapter is
 device-free; mobile, browser and console hosts are not validated, and the
 `crysirror-squirrel` C++ boundary has only been built for desktop.
 
-Validation notes: [Silverio Ragnarok](../../docs/validation/malie-ragnarok.md).

@@ -446,6 +446,7 @@ pub struct ConfigDialog {
     tabs: Vec<Tab>,
     tab: Tab,
     voices: Vec<(usize, String)>,
+    font_names: Vec<String>,
     remember_tab: bool,
 }
 
@@ -503,9 +504,17 @@ impl ConfigDialog {
                 Some((i, label))
             })
             .collect();
+        let defaults = syscom::original_config_defaults(ctx);
+        let mut font_names = ctx.font_cache.menu_font_names(&ctx.project_dir);
+        for name in [&defaults.font_name, &state.font_name] {
+            if !name.is_empty() && !font_names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                font_names.push(name.clone());
+            }
+        }
         Self {
             state,
-            defaults: syscom::original_config_defaults(ctx),
+            defaults,
+            font_names,
             gameexe,
             tabs,
             tab,
@@ -654,12 +663,8 @@ impl ConfigDialog {
             egui::ComboBox::from_id_salt("font_name")
                 .selected_text(&self.state.font_name)
                 .show_ui(ui, |ui| {
-                    let mut names = vec!["ＭＳ ゴシック", "ＭＳ 明朝", "メイリオ"];
-                    if !names.contains(&self.defaults.font_name.as_str()) {
-                        names.push(&self.defaults.font_name);
-                    }
-                    for name in names {
-                        ui.selectable_value(&mut self.state.font_name, name.to_owned(), name);
+                    for name in &self.font_names {
+                        ui.selectable_value(&mut self.state.font_name, name.clone(), name.as_str());
                     }
                 });
         });

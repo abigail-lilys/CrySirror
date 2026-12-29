@@ -6,10 +6,10 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| [Da Capo](https://vndb.org/v264) | [Story](../../validation/circus-dc1-2026-11-12.md) | Start reached day 0. The options screen, backlog and return to title were exercised. |
-| [Da Capo 2](https://vndb.org/v266) | [Title](../../validation/circus-dc1-2026-11-12.md) | The PC build reached Click Start. The recorded load attempt stopped at opcode 0x55. |
-| [D.C. III ~Da Capo III~ With You](https://vndb.org/v17743) | [Startup](../../validation/circus-dc1-2026-11-12.md) | With You displayed the opening screen. |
-| [Da Capo 4 Plus Harmony](https://vndb.org/v24351) | [Story](../../validation/circus-dc4ph-2026-11-09.md) | Start and scripted input ran for 100,000 frames. This result covers the Plus Harmony release. |
+| [Da Capo](https://vndb.org/v264) | Story | Start reached day 0. The options screen, backlog and return to title were exercised. |
+| [Da Capo 2](https://vndb.org/v266) | Title | The PC build reached Click Start. The recorded load attempt stopped at opcode 0x55. |
+| [D.C. III ~Da Capo III~ With You](https://vndb.org/v17743) | Startup | With You displayed the opening screen. |
+| [D.C.4 ~Da Capo 4~](https://vndb.org/v24351) (Plus Harmony) | Story | Start and scripted input ran for 100,000 frames. This result covers the Plus Harmony release. |
 | [D.S. -Dal Segno-](https://vndb.org/v17742) | [Title](../../NATIVE_ADAPTERS.md#circus) | A special local validation build reached the title and opening movie. Standard launch remains unverified. |
 
 <!-- vndb:begin -->
@@ -49,6 +49,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Technical reference](../../native-api/circus.md)
 - [Implementation](../../../crates/crysirror-circus/src)
 
-## Validation
-
-- [Circus dc4ph (2026-11-09)](../../validation/circus-dc4ph-2026-11-09.md)

@@ -1,0 +1,858 @@
+// SPDX-License-Identifier: MPL-2.0
+// Generated from canonical WGSL by crysirror-shader-tools.
+int min(int a,int b){return a<b?a:b;}
+int max(int a,int b){return a>b?a:b;}
+int clamp(int a,int lo,int hi){return min(max(a,lo),hi);}
+int2 min(int2 a,int2 b){return a<b?a:b;}
+int2 max(int2 a,int2 b){return a>b?a:b;}
+int2 clamp(int2 a,int2 lo,int2 hi){return min(max(a,lo),hi);}
+int3 min(int3 a,int3 b){return a<b?a:b;}
+int3 max(int3 a,int3 b){return a>b?a:b;}
+int3 clamp(int3 a,int3 lo,int3 hi){return min(max(a,lo),hi);}
+int4 min(int4 a,int4 b){return a<b?a:b;}
+int4 max(int4 a,int4 b){return a>b?a:b;}
+int4 clamp(int4 a,int4 lo,int4 hi){return min(max(a,lo),hi);}
+
+
+// SGX has no general integer divide. Bias a full-width float estimate
+// below the quotient, refine its small remainder, then correct in integers.
+// The 2^-20 bias dominates f32 conversion/division error (all inputs normal).
+// The refinement quotient is below 2048, so three corrections are sufficient.
+int cg_div_positive(int a,int b){
+ if(b==1)return a;
+ bool negative=a<0;
+ int n=negative?-(a+1):a;
+ float estimate=float(n)/float(b);
+ int q=int(max(floor(estimate-max(estimate*0.00000095367431640625,2.0)),0.0));
+ int r=n-q*b;
+ int correction=max(int(floor(float(r)/float(b)))-2,0);
+ q+=correction;r-=correction*b;
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(negative)return -q-int(r==b-1);
+ return q;
+}
+int cg_div(int a,int b){
+ if(b==0)return a;
+ if(b==(-2147483647-1))return a==b?1:0;
+ if(a==(-2147483647-1)&&b==-1)return a;
+ return b<0?-cg_div_positive(a,-b):cg_div_positive(a,b);
+}
+int2 cg_div(int2 a,int2 b){return int2(cg_div(a.x,b.x),cg_div(a.y,b.y));}
+int3 cg_div(int3 a,int3 b){return int3(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z));}
+int4 cg_div(int4 a,int4 b){return int4(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z),cg_div(a.w,b.w));}
+float4 cg_load(sampler2D tex,int3 p,float4 size){
+ if(any(p.xy<0)||any(p.xy>=int2(size.xy))||p.z!=0)return float4(0,0,0,0);
+ return tex2Dlod(tex,float4((float2(p.xy)+0.5)*size.zw,0,0));
+}
+// Naga uses these for signed/unsigned integer wrapping, never float bitcasts.
+int asint(int v){return int(v);} int2 asint(int2 v){return int2(v);}
+int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
+int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
+int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
+
+struct CrsUniforms {
+    row_major float4x4 a_modelMat4_;
+    float2 a_size;
+    float u_count;
+    int _pad3_0;
+    float4 u_ops[32];
+    float4 u_params[32];
+    float u_seed;
+    int _pad6_0;
+    float2 u_res;
+};
+
+struct FragmentOutput {
+    float4 crs_frag_color : COLOR;
+};
+
+uniform CrsUniforms global;
+uniform sampler2D crs_t_s_tex0_ : TEXUNIT0;
+uniform float4 cg_size_crs_t_s_tex0_;
+static float2 v_texCoord_1_ = (float2)0;
+static float4 crs_frag_color = (float4)0;
+
+struct FragmentInput_main {
+    float2 v_texCoord_1 : TEXCOORD0;
+};
+
+float hash12_(float2 p)
+{
+    float2 p_1_ = (float2)0;
+    float3 p3_ = (float3)0;
+
+    p_1_ = p;
+    float2 _e3 = p_1_;
+    p3_ = frac((float3(_e3.xyx) * 0.1031));
+    float3 _e9 = p3_;
+    float3 _e10 = p3_;
+    float3 _e11 = p3_;
+    p3_ = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
+    float3 _e19 = p3_;
+    float3 _e20 = p3_;
+    float3 _e21 = p3_;
+    return frac(((_e19.x + _e20.y) * _e21.z));
+}
+
+float hue2rgb(float m1_, float m2_, float h)
+{
+    float m1_1_ = (float)0;
+    float m2_1_ = (float)0;
+    float h_1_ = (float)0;
+
+    m1_1_ = m1_;
+    m2_1_ = m2_;
+    h_1_ = h;
+    float _e6 = h_1_;
+    if ((_e6 < 0.0)) {
+        float _e9 = h_1_;
+        h_1_ = (_e9 + 1.0);
+    }
+    float _e12 = h_1_;
+    if ((_e12 > 1.0)) {
+        float _e15 = h_1_;
+        h_1_ = (_e15 - 1.0);
+    }
+    float _e18 = h_1_;
+    if ((_e18 < 0.16666667)) {
+        float _e21 = m1_1_;
+        float _e22 = m2_1_;
+        float _e23 = m1_1_;
+        float _e24 = h_1_;
+        return (_e21 + (((_e22 - _e23) * 6.0) * _e24));
+    }
+    float _e30 = h_1_;
+    if ((_e30 < 0.5)) {
+        float _e33 = m2_1_;
+        return _e33;
+    }
+    float _e34 = h_1_;
+    if ((_e34 < 0.6666667)) {
+        float _e37 = m1_1_;
+        float _e38 = m2_1_;
+        float _e39 = m1_1_;
+        float _e40 = h_1_;
+        return (_e37 + (((_e38 - _e39) * (0.6666667 - _e40)) * 6.0));
+    }
+    float _e48 = m1_1_;
+    return _e48;
+}
+
+float3 hslToRgb(float h_2_, float s, float l)
+{
+    float h_3_ = (float)0;
+    float s_1_ = (float)0;
+    float l_1_ = (float)0;
+    float local = (float)0;
+    float m2_2_ = (float)0;
+    float m1_2_ = (float)0;
+
+    h_3_ = h_2_;
+    s_1_ = s;
+    l_1_ = l;
+    float _e9 = s_1_;
+    if ((_e9 <= 0.0)) {
+        float _e12 = l_1_;
+        return (_e12).xxx;
+    }
+    float _e14 = l_1_;
+    if ((_e14 <= 0.5)) {
+        float _e17 = l_1_;
+        float _e18 = s_1_;
+        local = (_e17 * (1.0 + _e18));
+    } else {
+        float _e22 = l_1_;
+        float _e23 = s_1_;
+        float _e24 = l_1_;
+        float _e25 = s_1_;
+        local = ((_e22 + _e23) - (_e24 * _e25));
+    }
+    float _e29 = local;
+    m2_2_ = _e29;
+    float _e30 = l_1_;
+    float _e31 = m2_2_;
+    m1_2_ = ((2.0 * _e30) - _e31);
+    float _e35 = m1_2_;
+    float _e36 = m2_2_;
+    float _e37 = h_3_;
+    const float _e40 = hue2rgb(_e35, _e36, (_e37 + 0.33333334));
+    float _e41 = m1_2_;
+    float _e42 = m2_2_;
+    float _e43 = h_3_;
+    const float _e44 = hue2rgb(_e41, _e42, _e43);
+    float _e45 = m1_2_;
+    float _e46 = m2_2_;
+    float _e47 = h_3_;
+    const float _e50 = hue2rgb(_e45, _e46, (_e47 - 0.33333334));
+    return float3(_e40, _e44, _e50);
+}
+
+float3 rgbToHsl(float3 c)
+{
+    float3 c_1_ = (float3)0;
+    float cMax = (float)0;
+    float cMin = (float)0;
+    float delta = (float)0;
+    float add = (float)0;
+    float l_2_ = (float)0;
+    float h_4_ = 0.0;
+    float sat = 0.0;
+    float local_1_ = (float)0;
+
+    c_1_ = c;
+    float3 _e12 = c_1_;
+    float3 _e13 = c_1_;
+    float3 _e14 = c_1_;
+    cMax = max(max(_e12.x, _e13.y), _e14.z);
+    float3 _e20 = c_1_;
+    float3 _e21 = c_1_;
+    float3 _e22 = c_1_;
+    cMin = min(min(_e20.x, _e21.y), _e22.z);
+    float _e28 = cMax;
+    float _e29 = cMin;
+    delta = (_e28 - _e29);
+    float _e31 = cMax;
+    float _e32 = cMin;
+    add = (_e31 + _e32);
+    float _e34 = add;
+    l_2_ = (_e34 * 0.5);
+    float _e37 = delta;
+    if ((_e37 > 0.0)) {
+        {
+            float _e40 = l_2_;
+            if ((_e40 < 0.5)) {
+                float _e43 = delta;
+                float _e44 = add;
+                local_1_ = (_e43 / _e44);
+            } else {
+                float _e46 = delta;
+                float _e47 = add;
+                local_1_ = (_e46 / (2.0 - _e47));
+            }
+            float _e51 = local_1_;
+            sat = _e51;
+            float3 _e52 = c_1_;
+            float _e53 = cMax;
+            if ((_e52.x == _e53)) {
+                float3 _e56 = c_1_;
+                float3 _e57 = c_1_;
+                float _e58 = delta;
+                h_4_ = ((_e56.y - _e57.z) / _e58);
+            } else {
+                float3 _e63 = c_1_;
+                float _e64 = cMax;
+                if ((_e63.y == _e64)) {
+                    float3 _e67 = c_1_;
+                    float3 _e68 = c_1_;
+                    float _e69 = delta;
+                    h_4_ = (2.0 + ((_e67.z - _e68.x) / _e69));
+                } else {
+                    float3 _e76 = c_1_;
+                    float3 _e77 = c_1_;
+                    float _e78 = delta;
+                    h_4_ = (4.0 + ((_e76.x - _e77.y) / _e78));
+                }
+            }
+            float _e85 = h_4_;
+            h_4_ = (_e85 / 6.0);
+            float _e88 = h_4_;
+            if ((_e88 < 0.0)) {
+                float _e91 = h_4_;
+                h_4_ = (_e91 + 1.0);
+            }
+        }
+    }
+    float _e94 = h_4_;
+    float _e95 = sat;
+    float _e96 = l_2_;
+    return float3(_e94, _e95, _e96);
+}
+
+float3 bScreen(float3 d, float3 s_2_)
+{
+    float3 d_1_ = (float3)0;
+    float3 s_3_ = (float3)0;
+
+    d_1_ = d;
+    s_3_ = s_2_;
+    float3 _e4 = d_1_;
+    float3 _e5 = s_3_;
+    return ((1.0).xxx - (((1.0).xxx - _e4) * ((1.0).xxx - _e5)));
+}
+
+float bOverlay1_(float a, float b)
+{
+    float a_1_ = (float)0;
+    float b_1_ = (float)0;
+    float local_2_ = (float)0;
+
+    a_1_ = a;
+    b_1_ = b;
+    float _e5 = a_1_;
+    if ((_e5 < 0.5)) {
+        float _e8 = a_1_;
+        float _e9 = b_1_;
+        local_2_ = ((_e8 * _e9) * 2.0);
+    } else {
+        float _e13 = a_1_;
+        float _e14 = b_1_;
+        local_2_ = (1.0 - (((1.0 - _e13) * (1.0 - _e14)) * 2.0));
+    }
+    float _e24 = local_2_;
+    return _e24;
+}
+
+float3 bOverlay(float3 d_2_, float3 s_4_)
+{
+    float3 d_3_ = (float3)0;
+    float3 s_5_ = (float3)0;
+
+    d_3_ = d_2_;
+    s_5_ = s_4_;
+    float3 _e4 = d_3_;
+    float3 _e5 = s_5_;
+    const float _e8 = bOverlay1_(_e4.x, _e5.x);
+    float3 _e9 = d_3_;
+    float3 _e10 = s_5_;
+    const float _e13 = bOverlay1_(_e9.y, _e10.y);
+    float3 _e14 = d_3_;
+    float3 _e15 = s_5_;
+    const float _e18 = bOverlay1_(_e14.z, _e15.z);
+    return float3(_e8, _e13, _e18);
+}
+
+float bHard1_(float a_2_, float b_2_)
+{
+    float a_3_ = (float)0;
+    float b_3_ = (float)0;
+    float local_3_ = (float)0;
+
+    a_3_ = a_2_;
+    b_3_ = b_2_;
+    float _e5 = b_3_;
+    if ((_e5 < 0.5)) {
+        float _e8 = a_3_;
+        float _e9 = b_3_;
+        local_3_ = ((_e8 * _e9) * 2.0);
+    } else {
+        float _e13 = a_3_;
+        float _e14 = b_3_;
+        local_3_ = (1.0 - (((1.0 - _e13) * (1.0 - _e14)) * 2.0));
+    }
+    float _e24 = local_3_;
+    return _e24;
+}
+
+float3 bHard(float3 d_4_, float3 s_6_)
+{
+    float3 d_5_ = (float3)0;
+    float3 s_7_ = (float3)0;
+
+    d_5_ = d_4_;
+    s_7_ = s_6_;
+    float3 _e4 = d_5_;
+    float3 _e5 = s_7_;
+    const float _e8 = bHard1_(_e4.x, _e5.x);
+    float3 _e9 = d_5_;
+    float3 _e10 = s_7_;
+    const float _e13 = bHard1_(_e9.y, _e10.y);
+    float3 _e14 = d_5_;
+    float3 _e15 = s_7_;
+    const float _e18 = bHard1_(_e14.z, _e15.z);
+    return float3(_e8, _e13, _e18);
+}
+
+float bSoft1_(float a_4_, float b_4_)
+{
+    float a_5_ = (float)0;
+    float b_5_ = (float)0;
+    float local_4_ = (float)0;
+
+    a_5_ = a_4_;
+    b_5_ = b_4_;
+    float _e5 = b_5_;
+    if ((_e5 < 0.5)) {
+        float _e8 = a_5_;
+        float _e9 = b_5_;
+        float _e10 = a_5_;
+        float _e11 = a_5_;
+        float _e12 = b_5_;
+        local_4_ = (((2.0 * _e8) * _e9) + ((_e10 * _e11) * (1.0 - (2.0 * _e12))));
+    } else {
+        float _e23 = a_5_;
+        float _e24 = b_5_;
+        float _e25 = a_5_;
+        float _e26 = b_5_;
+        local_4_ = ((sqrt(_e23) * ((2.0 * _e24) - 1.0)) + ((2.0 * _e25) * (1.0 - _e26)));
+    }
+    float _e39 = local_4_;
+    return _e39;
+}
+
+float3 bSoft(float3 d_6_, float3 s_8_)
+{
+    float3 d_7_ = (float3)0;
+    float3 s_9_ = (float3)0;
+
+    d_7_ = d_6_;
+    s_9_ = s_8_;
+    float3 _e4 = d_7_;
+    float3 _e5 = s_9_;
+    const float _e8 = bSoft1_(_e4.x, _e5.x);
+    float3 _e9 = d_7_;
+    float3 _e10 = s_9_;
+    const float _e13 = bSoft1_(_e9.y, _e10.y);
+    float3 _e14 = d_7_;
+    float3 _e15 = s_9_;
+    const float _e18 = bSoft1_(_e14.z, _e15.z);
+    return float3(_e8, _e13, _e18);
+}
+
+float3 applyOver(float3 d_8_, float3 s_10_, float a_6_, int mode)
+{
+    float3 d_9_ = (float3)0;
+    float3 s_11_ = (float3)0;
+    float a_7_ = (float)0;
+    int mode_1_ = (int)0;
+
+    d_9_ = d_8_;
+    s_11_ = s_10_;
+    a_7_ = a_6_;
+    mode_1_ = mode;
+    int _e8 = mode_1_;
+    if ((_e8 == int(1))) {
+        float3 _e11 = s_11_;
+        float _e12 = a_7_;
+        return (_e11 * _e12);
+    } else {
+        int _e14 = mode_1_;
+        if ((_e14 == int(3))) {
+            float3 _e17 = d_9_;
+            float3 _e18 = s_11_;
+            return min((1.0).xxx, (_e17 + _e18));
+        } else {
+            int _e23 = mode_1_;
+            if ((_e23 == int(4))) {
+                float3 _e26 = d_9_;
+                float3 _e27 = s_11_;
+                return max((0.0).xxx, ((_e26 + _e27) - (1.0).xxx));
+            } else {
+                int _e35 = mode_1_;
+                if ((_e35 == int(5))) {
+                    float3 _e38 = d_9_;
+                    float3 _e39 = s_11_;
+                    return (_e38 * _e39);
+                } else {
+                    int _e41 = mode_1_;
+                    if ((_e41 == int(8))) {
+                        float3 _e44 = d_9_;
+                        float3 _e45 = s_11_;
+                        return min((1.0).xxx, (_e44 / ((1.0).xxx - _e45)));
+                    } else {
+                        int _e53 = mode_1_;
+                        if ((_e53 == int(9))) {
+                            float3 _e56 = d_9_;
+                            float3 _e57 = s_11_;
+                            return min(_e56, _e57);
+                        } else {
+                            int _e59 = mode_1_;
+                            if ((_e59 == int(10))) {
+                                float3 _e62 = d_9_;
+                                float3 _e63 = s_11_;
+                                return max(_e62, _e63);
+                            } else {
+                                int _e65 = mode_1_;
+                                if ((_e65 == int(11))) {
+                                    float3 _e68 = d_9_;
+                                    float3 _e69 = s_11_;
+                                    const float3 _e70 = bScreen(_e68, _e69);
+                                    return _e70;
+                                } else {
+                                    int _e71 = mode_1_;
+                                    if ((_e71 == int(12))) {
+                                        float3 _e74 = d_9_;
+                                        float _e75 = a_7_;
+                                        float3 _e76 = s_11_;
+                                        return min((1.0).xxx, ((_e74 * (1.0 - _e75)) + _e76));
+                                    } else {
+                                        int _e84 = mode_1_;
+                                        if ((_e84 == int(14))) {
+                                            float3 _e87 = d_9_;
+                                            float3 _e88 = d_9_;
+                                            float3 _e89 = s_11_;
+                                            float _e90 = a_7_;
+                                            return lerp(_e87, min((1.0).xxx, (_e88 + _e89)), (_e90).xxx);
+                                        } else {
+                                            int _e97 = mode_1_;
+                                            if ((_e97 == int(15))) {
+                                                float3 _e100 = d_9_;
+                                                float3 _e101 = d_9_;
+                                                float3 _e102 = s_11_;
+                                                float _e103 = a_7_;
+                                                return lerp(_e100, max((0.0).xxx, ((_e101 + _e102) - (1.0).xxx)), (_e103).xxx);
+                                            } else {
+                                                int _e113 = mode_1_;
+                                                if ((_e113 == int(16))) {
+                                                    float3 _e116 = d_9_;
+                                                    float3 _e117 = d_9_;
+                                                    float3 _e118 = s_11_;
+                                                    float _e119 = a_7_;
+                                                    return lerp(_e116, (_e117 * _e118), (_e119).xxx);
+                                                } else {
+                                                    int _e123 = mode_1_;
+                                                    if ((_e123 == int(17))) {
+                                                        float3 _e126 = d_9_;
+                                                        float3 _e127 = d_9_;
+                                                        float3 _e128 = s_11_;
+                                                        const float3 _e129 = bScreen(_e127, _e128);
+                                                        float _e130 = a_7_;
+                                                        return lerp(_e126, _e129, (_e130).xxx);
+                                                    } else {
+                                                        int _e133 = mode_1_;
+                                                        if ((_e133 == int(18))) {
+                                                            float3 _e136 = d_9_;
+                                                            float3 _e137 = d_9_;
+                                                            float3 _e138 = s_11_;
+                                                            const float3 _e139 = bOverlay(_e137, _e138);
+                                                            float _e140 = a_7_;
+                                                            return lerp(_e136, _e139, (_e140).xxx);
+                                                        } else {
+                                                            int _e143 = mode_1_;
+                                                            if ((_e143 == int(19))) {
+                                                                float3 _e146 = d_9_;
+                                                                float3 _e147 = d_9_;
+                                                                float3 _e148 = s_11_;
+                                                                const float3 _e149 = bHard(_e147, _e148);
+                                                                float _e150 = a_7_;
+                                                                return lerp(_e146, _e149, (_e150).xxx);
+                                                            } else {
+                                                                int _e153 = mode_1_;
+                                                                if ((_e153 == int(20))) {
+                                                                    float3 _e156 = d_9_;
+                                                                    float3 _e157 = d_9_;
+                                                                    float3 _e158 = s_11_;
+                                                                    const float3 _e159 = bSoft(_e157, _e158);
+                                                                    float _e160 = a_7_;
+                                                                    return lerp(_e156, _e159, (_e160).xxx);
+                                                                } else {
+                                                                    int _e163 = mode_1_;
+                                                                    if ((_e163 == int(21))) {
+                                                                        float3 _e166 = d_9_;
+                                                                        float3 _e167 = d_9_;
+                                                                        float3 _e168 = s_11_;
+                                                                        float _e169 = a_7_;
+                                                                        return lerp(_e166, min((1.0).xxx, (_e167 / ((1.0).xxx - _e168))), (_e169).xxx);
+                                                                    } else {
+                                                                        int _e179 = mode_1_;
+                                                                        if ((_e179 == int(22))) {
+                                                                            float3 _e182 = d_9_;
+                                                                            float3 _e183 = s_11_;
+                                                                            float _e184 = a_7_;
+                                                                            return min((1.0).xxx, (_e182 / ((1.0).xxx - (_e183 * _e184))));
+                                                                        } else {
+                                                                            int _e193 = mode_1_;
+                                                                            if ((_e193 == int(23))) {
+                                                                                float3 _e196 = d_9_;
+                                                                                float3 _e197 = d_9_;
+                                                                                float3 _e198 = s_11_;
+                                                                                float _e199 = a_7_;
+                                                                                return lerp(_e196, max((0.0).xxx, ((1.0).xxx - (((1.0).xxx - _e197) / _e198))), (_e199).xxx);
+                                                                            } else {
+                                                                                int _e212 = mode_1_;
+                                                                                if ((_e212 == int(24))) {
+                                                                                    float3 _e215 = d_9_;
+                                                                                    float3 _e216 = d_9_;
+                                                                                    float3 _e217 = s_11_;
+                                                                                    float _e218 = a_7_;
+                                                                                    return lerp(_e215, max(_e216, _e217), (_e218).xxx);
+                                                                                } else {
+                                                                                    int _e222 = mode_1_;
+                                                                                    if ((_e222 == int(25))) {
+                                                                                        float3 _e225 = d_9_;
+                                                                                        float3 _e226 = d_9_;
+                                                                                        float3 _e227 = s_11_;
+                                                                                        float _e228 = a_7_;
+                                                                                        return lerp(_e225, min(_e226, _e227), (_e228).xxx);
+                                                                                    } else {
+                                                                                        int _e232 = mode_1_;
+                                                                                        if ((_e232 == int(26))) {
+                                                                                            float3 _e235 = d_9_;
+                                                                                            float3 _e236 = d_9_;
+                                                                                            float3 _e237 = s_11_;
+                                                                                            float _e238 = a_7_;
+                                                                                            return lerp(_e235, abs((_e236 - _e237)), (_e238).xxx);
+                                                                                        } else {
+                                                                                            int _e243 = mode_1_;
+                                                                                            if ((_e243 == int(27))) {
+                                                                                                float3 _e246 = d_9_;
+                                                                                                float3 _e247 = s_11_;
+                                                                                                float _e248 = a_7_;
+                                                                                                return abs((_e246 - (_e247 * _e248)));
+                                                                                            } else {
+                                                                                                int _e252 = mode_1_;
+                                                                                                if ((_e252 == int(28))) {
+                                                                                                    float3 _e255 = d_9_;
+                                                                                                    float3 _e256 = d_9_;
+                                                                                                    float3 _e257 = s_11_;
+                                                                                                    float3 _e258 = s_11_;
+                                                                                                    float3 _e259 = d_9_;
+                                                                                                    float _e260 = a_7_;
+                                                                                                    return lerp(_e255, ((_e256 + _e257) - ((2.0 * _e258) * _e259)), (_e260).xxx);
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    float3 _e268 = d_9_;
+    float3 _e269 = s_11_;
+    float _e270 = a_7_;
+    return lerp(_e268, _e269, (_e270).xxx);
+}
+
+int naga_f2i32(float value) {
+    return int(clamp(value, -2147483600.0, 2147483500.0));
+}
+
+void main_1_()
+{
+    float4 c_2_ = (float4)0;
+    float2 px = (float2)0;
+    int i = int(0);
+    int op = (int)0;
+    float4 p_2_ = (float4)0;
+    float3 s255_ = (float3)0;
+    float y = (float)0;
+    float3 hsl = (float3)0;
+    float3 rgb = (float3)0;
+    float3 hsl_1_ = (float3)0;
+    float h_5_ = (float)0;
+    float ss = (float)0;
+    float ll = (float)0;
+    float local_5_ = (float)0;
+    float local_6_ = (float)0;
+    float lv = (float)0;
+    float n0_ = (float)0;
+    float n1_ = (float)0;
+    float n2_ = (float)0;
+    float nn = (float)0;
+
+    float2 _e22 = v_texCoord_1_;
+    float4 _e25 = tex2D(crs_t_s_tex0_,_e22);
+    c_2_ = _e25;
+    float2 _e27 = v_texCoord_1_;
+    float2 _e30 = global.u_res;
+    px = (_e27 * _e30);
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e286 = i;
+            i = asint(asuint(_e286) + asuint(int(1)));
+        }
+        loop_init = false;
+        int _e32 = i;
+        if (!((_e32 < int(32)))) {
+            break;
+        }
+        {
+            int _e36 = i;
+            float _e39 = global.u_count;
+            if ((float(_e36) >= _e39)) {
+                break;
+            }
+            int _e42 = i;
+            float4 _e46 = global.u_ops[_e42];
+            op = naga_f2i32((_e46.x + 0.5));
+            int _e51 = i;
+            float4 _e55 = global.u_params[_e51];
+            p_2_ = _e55;
+            int _e56 = op;
+            if ((_e56 >= int(100))) {
+                {
+                    float4 _e59 = c_2_;
+                    float4 _e60 = p_2_;
+                    float4 _e61 = p_2_;
+                    int _e62 = op;
+                    const float3 _e68 = applyOver(_e59.xyz, _e60.xyz, _e61.w, asint(asuint(_e62) - asuint(int(100))));
+                    c_2_.x = _e68.x;
+                    c_2_.y = _e68.y;
+                    c_2_.z = _e68.z;
+                }
+            } else {
+                int _e75 = op;
+                if ((_e75 == int(1))) {
+                    {
+                        float4 _e78 = c_2_;
+                        s255_ = (_e78.xyz * 255.0);
+                        float3 _e82 = s255_;
+                        float3 _e83 = s255_;
+                        float3 _e84 = s255_;
+                        y = floor(((((_e82.z * 19.0) + (_e83.y * 183.0)) + (_e84.x * 54.0)) / 256.0));
+                        float _e99 = y;
+                        float3 _e102 = ((_e99 / 255.0)).xxx;
+                        c_2_.x = _e102.x;
+                        c_2_.y = _e102.y;
+                        c_2_.z = _e102.z;
+                    }
+                } else {
+                    int _e109 = op;
+                    if ((_e109 == int(2))) {
+                        {
+                            float4 _e112 = c_2_;
+                            const float3 _e114 = rgbToHsl(_e112.xyz);
+                            hsl = _e114;
+                            float4 _e115 = p_2_;
+                            float4 _e116 = p_2_;
+                            float3 _e117 = hsl;
+                            const float3 _e121 = hslToRgb(_e115.x, _e116.y, _e117.z);
+                            rgb = _e121;
+                            float4 _e122 = c_2_;
+                            float3 _e123 = rgb;
+                            float4 _e124 = p_2_;
+                            float3 _e128 = lerp(_e122.xyz, _e123, (_e124.z).xxx);
+                            c_2_.x = _e128.x;
+                            c_2_.y = _e128.y;
+                            c_2_.z = _e128.z;
+                        }
+                    } else {
+                        int _e135 = op;
+                        if ((_e135 == int(3))) {
+                            {
+                                float4 _e138 = c_2_;
+                                const float3 _e140 = rgbToHsl(_e138.xyz);
+                                hsl_1_ = _e140;
+                                float3 _e141 = hsl_1_;
+                                float4 _e142 = p_2_;
+                                h_5_ = frac((_e141.x + _e142.x));
+                                float3 _e147 = hsl_1_;
+                                ss = _e147.y;
+                                float3 _e149 = hsl_1_;
+                                ll = _e149.z;
+                                float _e151 = ss;
+                                float4 _e152 = p_2_;
+                                if ((_e152.y > 0.0)) {
+                                    float _e156 = ss;
+                                    float4 _e157 = p_2_;
+                                    local_5_ = ((1.0 - _e156) * _e157.y);
+                                } else {
+                                    float _e162 = ss;
+                                    float4 _e163 = p_2_;
+                                    local_5_ = (_e162 * _e163.y);
+                                }
+                                float _e166 = local_5_;
+                                ss = (_e151 + _e166);
+                                float _e168 = ll;
+                                float4 _e169 = p_2_;
+                                if ((_e169.z > 0.0)) {
+                                    float _e173 = ll;
+                                    float4 _e174 = p_2_;
+                                    local_6_ = ((1.0 - _e173) * _e174.z);
+                                } else {
+                                    float _e179 = ll;
+                                    float4 _e180 = p_2_;
+                                    local_6_ = (_e179 * _e180.z);
+                                }
+                                float _e183 = local_6_;
+                                ll = (_e168 + _e183);
+                                float _e185 = h_5_;
+                                float _e186 = ss;
+                                float _e187 = ll;
+                                const float3 _e188 = hslToRgb(_e185, _e186, _e187);
+                                c_2_.x = _e188.x;
+                                c_2_.y = _e188.y;
+                                c_2_.z = _e188.z;
+                            }
+                        } else {
+                            int _e195 = op;
+                            if ((_e195 == int(4))) {
+                                {
+                                    float4 _e198 = p_2_;
+                                    lv = (_e198.x / 255.0);
+                                    float2 _e202 = px;
+                                    float _e205 = global.u_seed;
+                                    const float _e209 = hash12_((_e202 + float2(_e205, 1.0)));
+                                    float _e210 = lv;
+                                    n0_ = ((_e209 - 0.5) * _e210);
+                                    float2 _e214 = px;
+                                    float _e217 = global.u_seed;
+                                    const float _e221 = hash12_((_e214 + float2(7.0, _e217)));
+                                    float _e222 = lv;
+                                    n1_ = ((_e221 - 0.5) * _e222);
+                                    float2 _e226 = px;
+                                    float _e229 = global.u_seed;
+                                    float _e232 = global.u_seed;
+                                    const float _e237 = hash12_((_e226 + float2(_e229, (_e232 + 3.0))));
+                                    float _e238 = lv;
+                                    n2_ = ((_e237 - 0.5) * _e238);
+                                    float4 _e242 = c_2_;
+                                    float _e243 = n0_;
+                                    float _e244 = n1_;
+                                    float _e245 = n2_;
+                                    float3 _e253 = clamp((_e242.xyz + float3(_e243, _e244, _e245)), (0.0).xxx, (1.0).xxx);
+                                    c_2_.x = _e253.x;
+                                    c_2_.y = _e253.y;
+                                    c_2_.z = _e253.z;
+                                }
+                            } else {
+                                int _e260 = op;
+                                if ((_e260 == int(5))) {
+                                    {
+                                        float2 _e263 = px;
+                                        float _e266 = global.u_seed;
+                                        float _e269 = global.u_seed;
+                                        const float _e272 = hash12_((_e263 + float2(_e266, _e269)));
+                                        nn = (floor((_e272 * 255.0)) / 255.0);
+                                        float _e278 = nn;
+                                        float3 _e279 = (_e278).xxx;
+                                        c_2_.x = _e279.x;
+                                        c_2_.y = _e279.y;
+                                        c_2_.z = _e279.z;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    float4 _e289 = c_2_;
+    crs_frag_color = _e289;
+    return;
+}
+
+FragmentOutput ConstructFragmentOutput(float4 arg0) {
+    FragmentOutput ret = (FragmentOutput)0;
+    ret.crs_frag_color = arg0;
+    return ret;
+}
+
+FragmentOutput main(FragmentInput_main fragmentinput_main)
+{
+    float2 v_texCoord = fragmentinput_main.v_texCoord_1;
+    v_texCoord_1_ = v_texCoord;
+    main_1_();
+    float4 _e3 = crs_frag_color;
+    const FragmentOutput fragmentoutput = ConstructFragmentOutput(_e3);
+    return fragmentoutput;
+}

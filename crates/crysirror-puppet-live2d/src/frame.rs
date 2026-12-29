@@ -83,6 +83,7 @@ pub fn frame_mapped(model: &Model, textures: &[String], size: [f32; 2], map: &dy
             screen: if mask { Vec::new() } else { screen_colors(d.screen_color, n) },
             blend: if mask { PartBlend::Normal } else { part_blend(model.drawables[i].blend) },
             masks: Vec::new(),
+            alpha_transfer: None,
             invert_mask: false,
             visible: !mask,
         }
@@ -230,6 +231,7 @@ fn composite(model: &Model, host: &mut Open, layer: Open, size: [f32; 2], part: 
         colors: vec![[r, g, b, state.opacity]; 4],
         blend: part_blend(o.blend[s]),
         screen: screen_colors(state.screen_color, 4),
+        alpha_transfer: None,
         invert_mask: inverted && !masks.is_empty(),
         masks,
         visible: true,
@@ -297,6 +299,7 @@ pub fn frame2_mapped(model: &crate::cubism2::Model2, textures: &[String], size: 
             },
             masks: Vec::new(),
             screen: Vec::new(),
+            alpha_transfer: None,
             invert_mask: false,
             visible: !mask,
         })

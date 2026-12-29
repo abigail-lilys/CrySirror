@@ -357,7 +357,7 @@ fn array_index_for_set(name: &str, len: usize) -> Option<usize> {
 /// (`tjsTypes.h:59`), wrapping on overflow.  So `"1e3"` is not a number at all
 /// and stays an ordinary member name, `"1.5"` is element 1, and
 /// `"4294967296"` is element 0 rather than a four-billion element index.
-fn parse_array_index_name(name: &str) -> Option<i64> {
+pub(crate) fn parse_array_index_name(name: &str) -> Option<i64> {
     let chars: Vec<char> = name.chars().collect();
     let mut position = 0;
     while position < chars.len() && is_tjs_space(chars[position]) {

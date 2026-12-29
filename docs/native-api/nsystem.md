@@ -229,7 +229,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / load_window_regions
+### Adapter.rs / load_window_regions
 
 ```rust
 fn load_window_regions(
@@ -246,7 +246,7 @@ fn load_window_regions(
 | `condition` | `!name.ends_with(".mgd")` | Local state/value operations | Handled | [1922](../../crates/crysirror-nsystem/src/adapter.rs#L1922) |
 | `condition` | `out.contains_key(&format!("mgd/{name}"))` | Local state/value operations | Handled | [1925](../../crates/crysirror-nsystem/src/adapter.rs#L1925) |
 
-### adapter.rs / name
+### Adapter.rs / name
 
 ```rust
 fn name(id: u16) -> &'static str
@@ -331,7 +331,7 @@ fn name(id: u16) -> &'static str
 | `id` | `0` | Local state/value operations | Handled | [354](../../crates/crysirror-nsystem/src/adapter.rs#L354) |
 | `id` | `_` | Local state/value operations | Handled | [355](../../crates/crysirror-nsystem/src/adapter.rs#L355) |
 
-### adapter.rs / NSystemVm::execute
+### Adapter.rs / NSystemVm::execute
 
 ```rust
 fn execute(&mut self, h: &mut dyn HostServices, c: &Command, now: u64) -> Result<Flow>
@@ -347,7 +347,7 @@ fn execute(&mut self, h: &mut dyn HostServices, c: &Command, now: u64) -> Result
 | `op; under c.id=IF` | `5` | Local state/value operations | Handled | [1163](../../crates/crysirror-nsystem/src/adapter.rs#L1163) |
 | `op; under c.id=IF` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1164](../../crates/crysirror-nsystem/src/adapter.rs#L1164) |
 
-### adapter.rs / NSystemVm::overlap
+### Adapter.rs / NSystemVm::overlap
 
 ```rust
 fn overlap(&mut self, h: &mut dyn HostServices, c: &Command, now: u64) -> Result<Flow>
@@ -367,7 +367,7 @@ fn overlap(&mut self, h: &mut dyn HostServices, c: &Command, now: u64) -> Result
 | `kind; under self.phase=1` | `14` | self.ints | Handled | [1695](../../crates/crysirror-nsystem/src/adapter.rs#L1695) |
 | `kind; under self.phase=1` | `other` | Local state/value operations | Unsupported: OVERLAP effect type {other} is not mapped | [1700](../../crates/crysirror-nsystem/src/adapter.rs#L1700) |
 
-### adapter.rs / NSystemVm::submit
+### Adapter.rs / NSystemVm::submit
 
 ```rust
 fn submit(&mut self, h: &mut dyn HostServices, mut layers: Vec<Json>, ui: Vec<Json>) -> Result<()>
@@ -379,7 +379,7 @@ fn submit(&mut self, h: &mut dyn HostServices, mut layers: Vec<Json>, ui: Vec<Js
 | `(op["op"].as_str(), op["id"].as_u64(), op["layer"]["id"].as_u64())` | `(Some("put"), _, Some(id))` | self.live.insert | Handled | [561](../../crates/crysirror-nsystem/src/adapter.rs#L561) |
 | `(op["op"].as_str(), op["id"].as_u64(), op["layer"]["id"].as_u64())` | `_` | Local state/value operations | Handled | [565](../../crates/crysirror-nsystem/src/adapter.rs#L565) |
 
-### adapter.rs / NSystemVm::value
+### Adapter.rs / NSystemVm::value
 
 ```rust
 fn value(&self, o: &Operand) -> Result<i32>
@@ -397,7 +397,7 @@ fn value(&self, o: &Operand) -> Result<i32>
 | `op; under o=Operand::Expr(pairs)` | `2..=6` | Local state/value operations | Handled | [509](../../crates/crysirror-nsystem/src/adapter.rs#L509) |
 | `op; under o=Operand::Expr(pairs)` | `other` | Local state/value operations | Unsupported: N-System expression operator {other} | [520](../../crates/crysirror-nsystem/src/adapter.rs#L520) |
 
-### adapter/omake.rs / NSystemVm::entries
+### Adapter/omake.rs / NSystemVm::entries
 
 ```rust
 fn entries(&self, mode: usize, character: usize) -> usize
@@ -407,7 +407,7 @@ fn entries(&self, mode: usize, character: usize) -> usize
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == 0` | self.lists.cg.iter | Handled | [84](../../crates/crysirror-nsystem/src/adapter/omake.rs#L84) |
 
-### adapter/omake.rs / NSystemVm::entry_open
+### Adapter/omake.rs / NSystemVm::entry_open
 
 ```rust
 fn entry_open(&self, mode: usize, character: usize, entry: usize) -> Result<bool>
@@ -417,7 +417,7 @@ fn entry_open(&self, mode: usize, character: usize, entry: usize) -> Result<bool
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == 0` | self.system.cg.get | Handled | [90](../../crates/crysirror-nsystem/src/adapter/omake.rs#L90) |
 
-### adapter/omake.rs / NSystemVm::grid_sheet
+### Adapter/omake.rs / NSystemVm::grid_sheet
 
 ```rust
 fn grid_sheet(&self, mode: usize, character: usize, page: usize) -> Result<Option<String>>
@@ -428,7 +428,7 @@ fn grid_sheet(&self, mode: usize, character: usize, page: usize) -> Result<Optio
 | `condition` | `mode == 0` | Local state/value operations | Handled | [72](../../crates/crysirror-nsystem/src/adapter/omake.rs#L72) |
 | `condition` | `c.operands[0] == Operand::Int(5) && c.operands[1] == Operand::Int(key)` | self.value, self.string | Handled | [74](../../crates/crysirror-nsystem/src/adapter/omake.rs#L74) |
 
-### adapter/omake.rs / NSystemVm::omake_layers
+### Adapter/omake.rs / NSystemVm::omake_layers
 
 ```rust
 fn omake_layers(&mut self, h: &mut dyn HostServices, o: &Omake) -> Result<Vec<Json>>
@@ -438,7 +438,7 @@ fn omake_layers(&mut self, h: &mut dyn HostServices, o: &Omake) -> Result<Vec<Js
 | --- | --- | --- | --- | --- |
 | `condition` | `o.mode == 0` | Local state/value operations | Handled | [151](../../crates/crysirror-nsystem/src/adapter/omake.rs#L151) |
 
-### adapter/omake.rs / NSystemVm::omake_mode
+### Adapter/omake.rs / NSystemVm::omake_mode
 
 ```rust
 fn omake_mode(&mut self, o: &mut Omake, mode: usize) -> Result<()>
@@ -450,7 +450,7 @@ fn omake_mode(&mut self, o: &mut Omake, mode: usize) -> Result<()>
 | `condition` | `mode == 0` | Local state/value operations | Handled | [107](../../crates/crysirror-nsystem/src/adapter/omake.rs#L107) |
 | `condition` | `mode == 0` | Local state/value operations | Handled | [108](../../crates/crysirror-nsystem/src/adapter/omake.rs#L108) |
 
-### adapter/omake.rs / NSystemVm::omake_replay
+### Adapter/omake.rs / NSystemVm::omake_replay
 
 ```rust
 fn omake_replay(&mut self, h: &mut dyn HostServices, o: Box<Omake>, entry: usize) -> Result<()>
@@ -460,7 +460,7 @@ fn omake_replay(&mut self, h: &mut dyn HostServices, o: Box<Omake>, entry: usize
 | --- | --- | --- | --- | --- |
 | `condition` | `o.mode == 0` | self.omake_script, self.value, self.lists.cg.iter, self.slots.clear, self.system.cg.get | Handled | [240](../../crates/crysirror-nsystem/src/adapter/omake.rs#L240) |
 
-### adapter/slots.rs / NSystemVm::apply_slot
+### Adapter/slots.rs / NSystemVm::apply_slot
 
 ```rust
 fn apply_slot(&mut self, h: &mut dyn HostServices, slot: &Slot) -> Result<()>
@@ -472,7 +472,7 @@ fn apply_slot(&mut self, h: &mut dyn HostServices, slot: &Slot) -> Result<()>
 | `a.kind` | `2` | i32::from_le_bytes, usize::try_from, u64::from | Handled | [222](../../crates/crysirror-nsystem/src/adapter/slots.rs#L222) |
 | `a.kind` | `k` | Local state/value operations | Unsupported: N-System slot action family {k} is not mapped | [230](../../crates/crysirror-nsystem/src/adapter/slots.rs#L230) |
 
-### save.rs / read_screen
+### Save.rs / read_screen
 
 ```rust
 fn read_screen(b: &[u8]) -> Result<Screen>
@@ -484,7 +484,7 @@ fn read_screen(b: &[u8]) -> Result<Screen>
 | `kind` | `2` | Local state/value operations | Handled | [222](../../crates/crysirror-nsystem/src/save.rs#L222) |
 | `kind` | `other` | Local state/value operations | Unsupported: N-System save action family {other} has no reviewed layout | [223](../../crates/crysirror-nsystem/src/save.rs#L223) |
 
-### save.rs / write_screen
+### Save.rs / write_screen
 
 ```rust
 fn write_screen(s: &Screen) -> Result<Vec<u8>>
@@ -496,7 +496,7 @@ fn write_screen(s: &Screen) -> Result<Vec<u8>>
 | `(a.kind, a.elapsed)` | `(2, Some(e))` | Local state/value operations | Handled | [272](../../crates/crysirror-nsystem/src/save.rs#L272) |
 | `(a.kind, a.elapsed)` | `(k, _)` | Local state/value operations | Unsupported: N-System save action family {k} has no reviewed layout | [273](../../crates/crysirror-nsystem/src/save.rs#L273) |
 
-### script.rs / operand
+### Script.rs / operand
 
 ```rust
 fn operand(b: &[u8], mut i: usize, end: usize) -> Result<(Operand, usize)>

@@ -125,10 +125,10 @@ pub(crate) fn dispatch(
     #[cfg(feature = "native-text")]
     {
         use crysirror_text_legacy::{
-            ByteNumberSymbols, ByteStringContext, ByteStringLimits, ByteStringProfile,
+            ByteNumberSymbols, ByteStringContext, ByteStringLimits,
         };
         let context = ByteStringContext::new(
-            ByteStringProfile::SHIFT_JIS_CRT,
+            m.program.code_page.native_bytes(),
             ByteStringLimits::default(),
             &|| Ok(()),
         )?;
@@ -193,7 +193,7 @@ pub(crate) fn dispatch(
                 usize::try_from((*figures).max(0))?,
                 *zero != 0,
                 if name == b"IntToZenkaku" {
-                    ByteNumberSymbols::ShiftJis
+                    m.program.code_page.digits()
                 } else {
                     ByteNumberSymbols::Ascii
                 },

@@ -9,6 +9,9 @@ use tiny_skia::{
     Point, Shader, SpreadMode, Transform,
 };
 mod filters;
+mod paint;
+pub use paint::painted_bounds;
+pub(crate) use paint::stroke_outlines;
 const IDENTITY: [f32; 6] = [1., 0., 0., 1., 0., 0.];
 fn transform(m: [f32; 6]) -> Transform {
     Transform::from_row(m[0], m[1], m[2], m[3], m[4], m[5])
@@ -125,6 +128,9 @@ fn paint<'a>(brush: &VectorBrush, bitmaps: &'a BTreeMap<u32, Pixmap>) -> Result<
             1.,
             transform(*m),
         ),
+        VectorBrush::Hatch { .. } | VectorBrush::Texture { .. } | VectorBrush::PathGradient { .. } => {
+            anyhow::bail!("vector brush requires the masked painter")
+        }
     };
     Ok(Paint {
         shader,
@@ -142,11 +148,24 @@ fn blend_mode(mode: VectorBlend) -> BlendMode {
         VectorBlend::Difference => BlendMode::Difference,
         VectorBlend::Add => BlendMode::Plus,
         VectorBlend::Alpha => BlendMode::DestinationIn,
+        VectorBlend::Xor => BlendMode::Xor,
         VectorBlend::Erase => BlendMode::DestinationOut,
         VectorBlend::Overlay => BlendMode::Overlay,
         VectorBlend::HardLight => BlendMode::HardLight,
-        VectorBlend::Subtract | VectorBlend::Invert => unreachable!("custom vector blending"),
+        VectorBlend::Subtract | VectorBlend::Invert | VectorBlend::RasterOp { .. } => unreachable!("custom vector blending"),
     }
+}
+// ROP3 truth table index = (pattern << 2) | (source << 1) | destination.
+fn raster_channel(table: u8, pattern: u8, source: u8, dest: u8) -> u8 {
+    let mut value = 0;
+    for i in 0..8 {
+        if table & (1 << i) != 0 {
+            value |= (if i & 4 == 0 { !pattern } else { pattern })
+                & (if i & 2 == 0 { !source } else { source })
+                & (if i & 1 == 0 { !dest } else { dest });
+        }
+    }
+    value
 }
 fn composite(
     destination: &mut Pixmap,
@@ -155,7 +174,7 @@ fn composite(
     blend: VectorBlend,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
-    if !matches!(blend, VectorBlend::Subtract | VectorBlend::Invert) {
+    if !matches!(blend, VectorBlend::Subtract | VectorBlend::Invert | VectorBlend::RasterOp { .. }) {
         destination.draw_pixmap(
             0,
             0,
@@ -185,6 +204,11 @@ fn composite(
                 let dp = f32::from(d[c]) / 255.;
                 let cs = if sa > 0. { sp / sa } else { 0. };
                 let cd = if da > 0. { dp / da } else { 0. };
+                if let VectorBlend::RasterOp { table, pattern } = blend {
+                    let value = raster_channel(table, pattern[c], (cs*255.).round() as u8, (cd*255.).round() as u8);
+                    d[c] = ((1.-sa)*f32::from(d[c]) + sa*f32::from(value)).round() as u8;
+                    continue;
+                }
                 let mixed = match blend {
                     VectorBlend::Subtract => (cd - cs).max(0.),
                     VectorBlend::Invert => 1. - cd,
@@ -218,44 +242,23 @@ impl Painter<'_> {
                     fill,
                     stroke,
                     even_odd,
+                    anti_alias,
                 } => {
-                    let path = crate::vector_geometry::build_path(commands)?;
-                    let m = transform(concat(parent, *m)?);
+                    let m = concat(parent, *m)?;
                     if let Some(brush) = fill {
-                        target.fill_path(
-                            &path,
-                            &paint(brush, &self.bitmaps)?,
-                            if *even_odd {
-                                tiny_skia::FillRule::EvenOdd
-                            } else {
-                                tiny_skia::FillRule::Winding
-                            },
-                            m,
-                            None,
-                        );
+                        if let Some(mask) =
+                            paint::coverage(self.size, commands, m, Some(*even_odd), None, *anti_alias)?
+                        {
+                            paint::paint_masked(target, brush, m, &mask, &self.bitmaps, self.check)?;
+                        }
                     }
+                    (self.check)()?;
                     if let Some(stroke) = stroke {
-                        target.stroke_path(
-                            &path,
-                            &paint(&stroke.brush, &self.bitmaps)?,
-                            &tiny_skia::Stroke {
-                                width: stroke.width,
-                                miter_limit: stroke.miter_limit,
-                                line_cap: match stroke.cap {
-                                    VectorLineCap::Butt => tiny_skia::LineCap::Butt,
-                                    VectorLineCap::Round => tiny_skia::LineCap::Round,
-                                    VectorLineCap::Square => tiny_skia::LineCap::Square,
-                                },
-                                line_join: match stroke.join {
-                                    VectorLineJoin::Miter => tiny_skia::LineJoin::Miter,
-                                    VectorLineJoin::Round => tiny_skia::LineJoin::Round,
-                                    VectorLineJoin::Bevel => tiny_skia::LineJoin::Bevel,
-                                },
-                                dash: None,
-                            },
-                            m,
-                            None,
-                        );
+                        if let Some(mask) =
+                            paint::coverage(self.size, commands, m, None, Some(stroke), *anti_alias)?
+                        {
+                            paint::paint_masked(target, &stroke.brush, m, &mask, &self.bitmaps, self.check)?;
+                        }
                     }
                 }
                 VectorNode::Bitmap {
@@ -366,4 +369,211 @@ pub fn render(spec: &VectorSceneSpec, check: &dyn Fn() -> Result<()>) -> Result<
         height: spec.size[1],
         rgba: target.take_demultiplied(),
     })
+}
+
+/// Draw nodes over an existing straight-RGBA image with source-over
+/// composition. Pixels no node touches keep their exact original bytes.
+/// `bitmaps` supplies the images bitmap/texture brushes reference by id.
+pub fn draw_onto(
+    image: &ImageSurface,
+    nodes: &[VectorNode],
+    bitmaps: &BTreeMap<u32, &ImageSurface>,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<ImageSurface> {
+    image.validate()?;
+    ensure!(
+        u64::from(image.width) * u64::from(image.height) <= crate::effects::MAX_EFFECT_PIXELS,
+        "vector pixel budget"
+    );
+    let sizes = bitmaps
+        .iter()
+        .map(|(id, b)| (*id, [b.width, b.height]))
+        .collect();
+    crysirror_core::vector_scene::validate_nodes(nodes, &sizes)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut pixmaps = BTreeMap::new();
+    for (&id, b) in bitmaps {
+        pixmaps.insert(id, premultiply([b.width, b.height], b.rgba.clone(), check)?);
+    }
+    let size = [image.width, image.height];
+    let painter = Painter {
+        size,
+        bitmaps: pixmaps,
+        check,
+    };
+    let mut target = premultiply(size, image.rgba.clone(), check)?;
+    painter.draw(&mut target, nodes, IDENTITY)?;
+    check()?;
+    let mut rgba = target.take();
+    let row = image.width as usize * 4;
+    for (out, original) in rgba.chunks_mut(row).zip(image.rgba.chunks(row)) {
+        check()?;
+        for (p, o) in out.chunks_exact_mut(4).zip(original.chunks_exact(4)) {
+            let untouched = p[3] == o[3]
+                && (0..3).all(|c| p[c] == ((u16::from(o[c]) * u16::from(o[3]) + 127) / 255) as u8);
+            if untouched {
+                p.copy_from_slice(o);
+                continue;
+            }
+            for c in 0..3 {
+                p[c] = if p[3] == 0 {
+                    0
+                } else {
+                    ((u32::from(p[c]) * 255 + u32::from(p[3]) / 2) / u32::from(p[3])).min(255) as u8
+                };
+            }
+        }
+    }
+    Ok(ImageSurface {
+        width: image.width,
+        height: image.height,
+        rgba,
+    })
+}
+#[cfg(test)]
+mod gdi_tests {
+    use super::*;
+    use crate::vector_geometry as g;
+    fn path(commands: Vec<PathCommand>, fill: Option<VectorBrush>, stroke: Option<VectorStroke>) -> VectorNode {
+        VectorNode::Path { commands, transform: IDENTITY, fill, stroke, even_odd: false, anti_alias: false }
+    }
+    fn pen(width: f32) -> VectorStroke {
+        VectorStroke {
+            brush: VectorBrush::Solid { color: [255, 0, 0, 255] },
+            width,
+            cap: VectorLineCap::Butt,
+            join: VectorLineJoin::Miter,
+            miter_limit: 10.,
+            dash: vec![],
+            dash_offset: 0.,
+            start_cap: None,
+            end_cap: None,
+            inset: false, outset: false, side: 0, compound: vec![],
+            min_device_width: 0.,
+        }
+    }
+    fn at(img: &ImageSurface, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * img.width + x) * 4) as usize;
+        img.rgba[i..i + 4].try_into().unwrap()
+    }
+    #[test]
+    fn dashes_caps_and_inset_pens() {
+        let base = ImageSurface::filled(40, 20, [0; 4]).unwrap();
+        let line = g::gdi_lines(&[[5., 10.], [35., 10.]]);
+        let mut dashed = pen(2.);
+        dashed.dash = vec![6., 2.];
+        let out = draw_onto(&base, &[path(line.clone(), None, Some(dashed))], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert_eq!(at(&out, 7, 10), [255, 0, 0, 255]);
+        assert_eq!(at(&out, 12, 10), [0; 4]); // gap 11..13
+        let mut capped = pen(4.);
+        capped.end_cap = Some(VectorEndCap::RoundAnchor);
+        let out = draw_onto(&base, &[path(line.clone(), None, Some(capped))], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert_eq!(at(&out, 35, 7), [255, 0, 0, 255]); // anchor radius 4 above the end
+        assert_eq!(at(&out, 5, 7), [0; 4]);
+        let mut inset = pen(4.);
+        inset.inset = true;
+        let rect = g::gdi_rectangle([10., 5., 20., 10.]);
+        let out = draw_onto(&base, &[path(rect, None, Some(inset))], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert_eq!(at(&out, 9, 10), [0; 4]);
+        assert_eq!(at(&out, 13, 10), [255, 0, 0, 255]);
+        let b = painted_bounds(&line, IDENTITY, Some(&pen(2.))).unwrap().unwrap();
+        assert_eq!(b.map(|v| v.round()), [5., 9., 30., 2.]);
+    }
+    #[test]
+    fn compound_pen_leaves_a_gap_and_outset_preserves_the_interior() {
+        let base = ImageSurface::filled(40, 20, [0; 4]).unwrap();
+        let mut stroke = pen(8.);
+        stroke.compound = vec![0., 0.25, 0.75, 1.];
+        let line = g::gdi_lines(&[[5., 10.], [35., 10.]]);
+        let out = draw_onto(&base, &[path(line, None, Some(stroke))], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert_eq!([6, 9, 12, 14].map(|y| at(&out, 12, y)[3]), [255, 0, 255, 0]);
+        let mut stroke = pen(4.);
+        stroke.outset = true;
+        let rect = g::gdi_rectangle([10., 5., 20., 10.]);
+        let out = draw_onto(&base, &[path(rect, None, Some(stroke))], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert_eq!([5, 6, 9, 10].map(|x| at(&out, x, 10)[3]), [0, 255, 255, 0]);
+    }
+
+    #[test]
+    fn directed_pens_swap_sides_on_reversed_lines_and_closed_paths() {
+        let base = ImageSurface::filled(32, 32, [0; 4]).unwrap();
+        for side in [-1, 1] {
+            let mut stroke = pen(3.);
+            stroke.side = side;
+            for reversed in [false, true] {
+                let mut points = [[4., 6.], [28., 6.]];
+                let mut corners = [[8., 14.], [24., 14.], [24., 26.], [8., 26.]];
+                if reversed {
+                    points.reverse();
+                    corners.reverse();
+                }
+                let out = draw_onto(
+                    &base,
+                    &[
+                        path(g::gdi_lines(&points), None, Some(stroke.clone())),
+                        path(g::gdi_polygon(&corners), None, Some(stroke.clone())),
+                    ],
+                    &BTreeMap::new(),
+                    &|| Ok(()),
+                ).unwrap();
+                let expected = if (side < 0) != reversed { [255, 0] } else { [0, 255] };
+                for pair in [[4, 7], [3, 8], [12, 15]] {
+                    assert_eq!(pair.map(|y| at(&out, 12, y)[3]), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn asymmetric_bands_follow_the_direction_of_each_open_figure() {
+        let base = ImageSurface::filled(40, 36, [0; 4]).unwrap();
+        let mut stroke = pen(8.);
+        stroke.compound = vec![0., 0.25, 0.5, 1.];
+        let mut lines = g::gdi_lines(&[[5., 10.], [35., 10.]]);
+        lines.extend(g::gdi_lines(&[[35., 26.], [5., 26.]]));
+        let out = draw_onto(&base, &[path(lines, None, Some(stroke))], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert_eq!([6, 9, 10, 13].map(|y| at(&out, 12, y)[3]), [255, 0, 255, 255]);
+        assert_eq!([22, 25, 26, 29].map(|y| at(&out, 12, y)[3]), [255, 255, 0, 255]);
+    }
+
+    #[test]
+    fn gradient_focus_scales_each_axis_before_interpolating() {
+        let points = [[-4., -4.], [4., -4.], [4., 4.], [-4., 4.]];
+        let sample = |p, gamma| paint::path_gradient_at(&points, [0.; 2], [255; 4],
+            &[[0; 4]], [0.75, 0.], gamma, &[], &[], p).unwrap();
+        assert_eq!(sample([2., 0.], false), [255.; 4]);
+        assert_eq!(sample([0., 2.], false), [127.5; 4]);
+        let linear = sample([0., 2.], true);
+        assert!(linear[0] > 180. && linear[3] == 127.5);
+    }
+    #[test]
+    fn hatch_texture_and_path_gradient_brushes() {
+        let base = ImageSurface::filled(16, 16, [0; 4]).unwrap();
+        let hatch = VectorBrush::Hatch { style: VectorHatch::Horizontal, fore: [0, 0, 255, 255], back: [0, 255, 0, 255] };
+        let out = draw_onto(&base, &[path(g::gdi_rectangle([0., 0., 16., 16.]), Some(hatch), None)], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert_eq!(at(&out, 3, 7), [0, 0, 255, 255]);
+        assert_eq!(at(&out, 3, 6), [0, 255, 0, 255]);
+        let tex = ImageSurface { width: 2, height: 1, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255] };
+        let brush = VectorBrush::Texture { id: 0, source: [0., 0., 2., 1.], wrap: VectorWrap::TileFlipX, transform: IDENTITY, smoothing: false };
+        let out = draw_onto(&base, &[path(g::gdi_rectangle([0., 0., 16., 16.]), Some(brush), None)], &BTreeMap::from([(0, &tex)]), &|| Ok(())).unwrap();
+        // Tile [R B][B R] repeats every four pixels.
+        assert_eq!([at(&out, 0, 0)[0], at(&out, 1, 0)[0], at(&out, 2, 0)[0], at(&out, 3, 0)[0], at(&out, 4, 0)[0]], [255, 0, 0, 255, 255]);
+        let pg = VectorBrush::PathGradient {
+            points: vec![[0., 0.], [16., 0.], [16., 16.], [0., 16.]],
+            center: [8., 8.],
+            center_color: [255, 255, 255, 255],
+            surround: vec![[0, 0, 0, 255]],
+            focus: 0.,
+            focus_y: None,
+            gamma: false,
+            blend: vec![],
+            preset: vec![],
+            wrap: VectorWrap::Clamp,
+            transform: IDENTITY,
+        };
+        let out = draw_onto(&base, &[path(g::gdi_rectangle([0., 0., 16., 16.]), Some(pg), None)], &BTreeMap::new(), &|| Ok(())).unwrap();
+        assert!(at(&out, 8, 8)[0] > 230);
+        assert!(at(&out, 0, 8)[0] < 20);
+        assert_eq!(at(&out, 4, 8)[3], 255);
+    }
 }

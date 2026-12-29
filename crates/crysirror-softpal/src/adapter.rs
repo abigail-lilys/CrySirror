@@ -1,24 +1,25 @@
 //! CrySirror owner/worker boundary for the original SoftPAL runtime.
 //! The owner publishes immutable pictures and PCM; only the worker touches PAL.
-use crate::native_vm::{
-    scene::{rasterize_scene_rgba, FrameScene},
-    system::PalWindowRequest,
+use crate::native_vm as backend;
+use anyhow::{Context, Result, ensure};
+use backend::{
     AudioConfig, Engine, EngineConfig, InputEvent, MouseButton, PalEvent, RuntimeStatus,
+    scene::{FrameScene, rasterize_scene_rgba},
+    system::PalWindowRequest,
 };
-use anyhow::{ensure, Context, Result};
 use crysirror_core::{
-    service::{buttons, HostServices, InputFrame, PresentationScale, WindowGeometry},
+    Error,
+    service::{HostServices, InputFrame, PresentationScale, WindowGeometry, buttons},
     state::{ClientId, Color, Command, Rect, Sprite, Visual, VisualNode},
     vm::{VmAdapter, VmYield},
-    Error,
 };
-use crysirror_runtime::{model::ClientSpec, runtime::VmFactory, AdapterRegistry};
+use crysirror_runtime::{AdapterRegistry, model::ClientSpec, runtime::VmFactory};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
     sync::{
-        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
         Arc,
+        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
     thread,
     time::Duration,
@@ -109,6 +110,7 @@ pub fn register(registry: &mut AdapterRegistry) -> Result<()> {
 
 struct Tick {
     delta_ms: u64,
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     instruction_budget: u32,
     events: Vec<PalEvent>,
     geometry: Option<WindowGeometry>,
@@ -126,7 +128,7 @@ struct CompletedFrame {
     index: u64,
 }
 enum Response {
-    Ready([u32; 2]),
+    Ready([u32; 2], bool),
     Frame(CompletedFrame),
     Failed(String),
 }
@@ -141,6 +143,7 @@ pub struct SoftpalVm {
     // It can finish its current native slice without blocking the desktop owner.
     _worker: Option<thread::JoinHandle<()>>,
     preparing: bool,
+    gpu_renderer: bool,
     in_flight: bool,
     halted: bool,
     events: Vec<PalEvent>,
@@ -157,7 +160,7 @@ impl SoftpalVm {
     pub fn new(client: ClientId, config: Config) -> Result<Self> {
         config.validate()?;
         let aspect_modes = config.aspect_modes;
-        let (storage,storage_rx)=mpsc::sync_channel(1);
+        let (storage, storage_rx) = mpsc::sync_channel(1);
         let (requests, incoming) = mpsc::sync_channel(1);
         let (outgoing, responses) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
@@ -185,11 +188,12 @@ impl SoftpalVm {
         Ok(Self {
             client,
             aspect_modes,
-            storage:Some(storage),
+            storage: Some(storage),
             requests: Some(requests),
             responses,
             _worker: Some(worker),
             preparing: true,
+            gpu_renderer: false,
             in_flight: false,
             halted: false,
             events: Vec::new(),
@@ -393,10 +397,18 @@ impl VmAdapter for SoftpalVm {
         input: InputFrame,
         instruction_budget: u32,
     ) -> crysirror_core::Result<VmYield> {
-        if let Some(sender)=self.storage.take(){sender.try_send(host.storage(self.client)?).map_err(|_|Error::Io("SoftPAL resource capability delivery failed".into()))?;}
+        if instruction_budget == 0 {
+            return Ok(VmYield::BudgetExhausted);
+        }
+        if let Some(sender) = self.storage.take() {
+            sender
+                .try_send(host.storage(self.client)?)
+                .map_err(|_| Error::Io("SoftPAL resource capability delivery failed".into()))?;
+        }
         self.observe(host, input)?;
         match self.responses.try_recv() {
-            Ok(Response::Ready(size)) => {
+            Ok(Response::Ready(size, gpu)) => {
+                self.gpu_renderer = gpu;
                 self.preparing = false;
                 self.size = size;
                 host.request_canvas_size(self.client, size)?;
@@ -410,7 +422,7 @@ impl VmAdapter for SoftpalVm {
             }
             Ok(Response::Failed(message)) => return Err(Error::Io(format!("SoftPAL: {message}"))),
             Err(TryRecvError::Disconnected) if !self.halted => {
-                return Err(Error::Io("SoftPAL worker disconnected".into()))
+                return Err(Error::Io("SoftPAL worker disconnected".into()));
             }
             Err(_) => {}
         }
@@ -424,6 +436,7 @@ impl VmAdapter for SoftpalVm {
                     .last_dispatch
                     .map_or(16, |previous| now.saturating_sub(previous))
                     .min(100),
+                #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
                 instruction_budget,
                 events: std::mem::take(&mut self.events),
                 geometry: host.window_geometry(self.client)?,
@@ -456,7 +469,7 @@ impl VmAdapter for SoftpalVm {
         Err(Error::Unsupported("SoftPAL framework snapshot"))
     }
     fn diagnostics(&self) -> Vec<u8> {
-        serde_json::to_vec(&serde_json::json!({"engine":"softpal","preparing":self.preparing,"worker_pending":self.in_flight,"completed_frames":self.completed_frames,"size":self.size,"status":self.status})).unwrap_or_default()
+        serde_json::to_vec(&serde_json::json!({"engine":"softpal","backend":std::any::type_name::<Engine>(),"preparing":self.preparing,"gpu_renderer":self.gpu_renderer,"worker_pending":self.in_flight,"completed_frames":self.completed_frames,"size":self.size,"status":self.status})).unwrap_or_default()
     }
 }
 impl Drop for SoftpalVm {
@@ -481,55 +494,112 @@ fn worker(
     config: Config,
     requests: Receiver<Request>,
     responses: &SyncSender<Response>,
-    storage_rx:Receiver<Arc<dyn crysirror_core::service::ClientStorage>>,
+    storage_rx: Receiver<Arc<dyn crysirror_core::service::ClientStorage>>,
 ) -> Result<()> {
-    let storage=storage_rx.recv().context("resource capability disconnected")?;
-    #[cfg(any(feature="nfs",feature="smb"))]
-    let _mount=if let Some(prefix)=&config.remote_root {Some(game_network::fs::Mount::from_directory(game_network::Directory::from_client_storage(storage,prefix)?,&config.user_root)?)}else{None};
-    #[cfg(not(any(feature="nfs",feature="smb")))]
-    ensure!(config.remote_root.is_none(),"enable SoftPAL nfs or smb feature for remote resources");
+    let storage = storage_rx
+        .recv()
+        .context("resource capability disconnected")?;
+    #[cfg(not(any(feature = "nfs", feature = "smb")))]
+    ensure!(
+        config.remote_root.is_none(),
+        "enable SoftPAL nfs or smb feature for remote resources"
+    );
     let game_root = config
         .resource_root
         .canonicalize()
         .context("SoftPAL resource_root")?;
-    #[cfg(any(feature="nfs",feature="smb"))]
-    let game_root=_mount.as_ref().map_or(game_root.clone(),|mount|mount.path().to_path_buf());
-    ensure!(
-        crate::native_asset::vfs::directory_exists(&game_root),
-        "SoftPAL resource_root is not a directory"
-    );
     std::fs::create_dir_all(&config.user_root).context("SoftPAL user_root")?;
     let save_root = config.user_root.canonicalize()?;
     ensure!(
         !save_root.starts_with(&game_root),
         "SoftPAL writable user_root must be outside resource_root"
     );
-    crate::native_vm::host_paths::install(save_root);
-    crate::native_vm::font::install_host_fallback(config.font_file.as_deref())?;
-    let mut engine = Engine::new(EngineConfig {
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let _mount = config
+        .remote_root
+        .as_deref()
+        .map(|prefix| {
+            game_network::fs::Mount::from_directory(
+                game_network::Directory::from_client_storage(storage.clone(), prefix)?,
+                &save_root,
+            )
+        })
+        .transpose()?;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let game_root = _mount
+        .as_ref()
+        .map_or(game_root, |mount| mount.path().to_owned());
+    let options = EngineConfig {
         game_root: Some(game_root),
         nls: config.nls.parse().map_err(anyhow::Error::msg)?,
         lang: config.lang.parse().map_err(anyhow::Error::msg)?,
-        font_file: config.font_file,
+        font_file: None,
         audio: AudioConfig {
             enabled: config.audio,
         },
         ..EngineConfig::default()
-    })?;
+    };
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    let mut engine = {
+        let directory = game_network::Directory::from_client_storage(
+            storage,
+            config.remote_root.as_deref().unwrap_or(""),
+        )?;
+        let resources = game_network::embedded_directory!(pal_vm::storage, directory)?;
+        let mut engine = Engine::new_with_resources(options, resources, &save_root)?;
+        if let Some(font) = config.font_file {
+            engine.install_host_font(std::fs::read(font).context("SoftPAL host font")?)?;
+        }
+        engine
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let mut engine = {
+        crate::native_vm::host_paths::install(save_root);
+        crate::native_vm::font::install_host_fallback(config.font_file.as_deref())?;
+        Engine::new(EngineConfig {
+            font_file: config.font_file,
+            ..options
+        })?
+    };
     ensure!(
         !config.audio || engine.audio().is_enabled(),
         "SoftPAL requested audio backend did not initialize"
     );
-    // CPU composition and host PCM are explicit; no original GPU or device.
-    engine.set_host_gpu_renderer(false);
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let gpu = false;
     engine.set_host_touch_available(false);
     let (width, height) = engine.logical_size_from_config(
         FrameScene::PAL_DEFAULT_WIDTH,
         FrameScene::PAL_DEFAULT_HEIGHT,
     );
     dimensions([width, height])?;
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    let mut graphics = {
+        use crysirror_wgpu::EmbeddedTarget;
+        match pollster::block_on(EmbeddedTarget::request([width, height])) {
+            Ok(target) => {
+                let renderer = pal_vm::HostRenderer::for_host(
+                    &target.gpu.device,
+                    &target.gpu.queue,
+                    EmbeddedTarget::FORMAT,
+                    false,
+                )?;
+                Some((target, renderer))
+            }
+            Err(e) => {
+                log::warn!("SoftPAL software composition: {e}");
+                None
+            }
+        }
+    };
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    let gpu = graphics.is_some();
+    engine.set_host_gpu_renderer(gpu);
     engine.handle_event(PalEvent::Resized { width, height });
-    if responses.send(Response::Ready([width, height])).is_err() {
+    if responses
+        .send(Response::Ready([width, height], gpu))
+        .is_err()
+    {
         return Ok(());
     }
     let sink = engine.audio().host_sink();
@@ -551,6 +621,7 @@ fn worker(
         for event in tick.events {
             engine.handle_event(event);
         }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         engine.set_host_instruction_budget(tick.instruction_budget.max(1) as usize);
         let frame = engine.update_with_delta(Duration::from_millis(tick.delta_ms))?;
         match &frame.runtime_status {
@@ -564,15 +635,38 @@ fn worker(
         }
         let size = [frame.scene.logical_width, frame.scene.logical_height];
         dimensions(size)?;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let rgba: Arc<[u8]> = if let Some((target, renderer)) = &mut graphics {
+            target.resize(size)?;
+            target
+                .render(|view, encoder| {
+                    renderer.render_to(&frame.scene, wgpu::Color::BLACK, view, size, encoder)?;
+                    Ok(())
+                })?
+                .into_raw()
+                .into()
+        } else {
+            rasterize_scene_rgba(&frame.scene).into()
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         let rgba: Arc<[u8]> = rasterize_scene_rgba(&frame.scene).into();
         let sample_frames = (frame.timing.delta.as_millis() as usize).min(100) * 48;
-        let mut samples = vec![0i16; if config.audio { sample_frames * 2 } else { 0 }];
-        sink.render_i16(&mut samples);
-        let pcm: Arc<[[f32; 2]]> = samples
-            .chunks_exact(2)
-            .map(|s| [s[0] as f32 / 32768., s[1] as f32 / 32768.])
-            .collect::<Vec<_>>()
-            .into();
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let pcm = {
+            let mut frames = vec![[0.; 2]; if config.audio { sample_frames } else { 0 }];
+            sink.render_stereo(&mut frames);
+            frames.into()
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        let pcm = {
+            let mut samples = vec![0i16; if config.audio { sample_frames * 2 } else { 0 }];
+            sink.render_i16(&mut samples);
+            samples
+                .chunks_exact(2)
+                .map(|s| [s[0] as f32 / 32768., s[1] as f32 / 32768.])
+                .collect::<Vec<_>>()
+                .into()
+        };
         let window = engine.take_window_requests();
         for request in &window {
             if let PalWindowRequest::ChangeMode { mode } = request {

@@ -145,16 +145,11 @@ fn forged_span_shapes_and_readonly_storage_reject_without_mutation() {
         let Value::ByRef(mut address) = descriptor.clone() else {
             unreachable!()
         };
-        let ManagedByRef::MemoryView {
-            source_element,
-            target_element,
-            byte_offset,
-            read_only,
-            ..
-        } = &mut address
+        let ManagedByRef::MemoryView(view) = &mut address
         else {
             unreachable!()
         };
+        let MemoryView { source_element, target_element, byte_offset, read_only, .. } = &mut **view;
         match variation {
             0 => *source_element = TypeHandle::builtin(5),
             1 => *target_element = TypeHandle::builtin(8),
@@ -192,10 +187,7 @@ fn forged_span_shapes_and_readonly_storage_reject_without_mutation() {
     let address = vm.span_element_address(&roundtrip, 0).unwrap();
     assert!(matches!(
         address,
-        ManagedByRef::MemoryView {
-            read_only: true,
-            ..
-        }
+        ManagedByRef::MemoryView(view) if view.read_only
     ));
     assert!(vm.write_byref(&address, Value::I32(99)).is_err());
     assert_eq!(vm.array_elements(&Value::Object(owner)).unwrap(), original);

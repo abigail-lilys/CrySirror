@@ -220,7 +220,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Results {
-    camera: Option<i32>,
+    cameras: Vec<i32>,
     culls: BTreeMap<isize, Cull>,
     pending: Vec<commands::Pending>,
 }
@@ -258,8 +258,33 @@ impl Cull {
     }
 }
 
+// 5.6 DoRenderLoop_Internal receives the entire sorted camera array.
+// Culling data and queued commands cannot escape that invocation.
+pub(super) fn run_automatic(e: &Engine, vm: &mut Runtime, pipe: Value) -> R<()> {
+    let mut cameras = Vec::new();
+    for id in super::camera::cameras(e)? {
+        if super::camera::culling_2017::can_render(e, vm, id)? {
+            cameras.push(id);
+        }
+    }
+    {
+        let mut g = e.gfx()?;
+        if g.srp.running {
+            return Err(host("recursive Unity 5.6 render loop"));
+        }
+        g.srp.legacy2017.cameras.clone_from(&cameras);
+    }
+    let result = super::invoke_pipeline(e, vm, pipe, cameras, false);
+    let mut g = e.gfx()?;
+    g.srp.legacy2017 = Results::default();
+    if result.is_err() {
+        g.srp.active = false;
+    }
+    result
+}
+
 pub(crate) fn run_manual(e: &Engine, vm: &mut Runtime, id: i32) -> R<bool> {
-    if e.unity_version != "2017.4.24f1" {
+    if !super::camera::sorting_2017::active(e) {
         return Ok(false);
     }
     let (f, file) = auto::static_fields(e, "UnityEngine.Rendering.GraphicsSettings")?;
@@ -278,7 +303,7 @@ pub(crate) fn run_manual(e: &Engine, vm: &mut Runtime, id: i32) -> R<bool> {
         if g.srp.running {
             return Err(host("recursive Unity 2017 camera render"));
         }
-        g.srp.legacy2017.camera = Some(id);
+        g.srp.legacy2017.cameras = vec![id];
     }
     let result = super::invoke_pipeline(e, vm, pipe, vec![id], false);
     {
@@ -292,7 +317,7 @@ pub(crate) fn run_manual(e: &Engine, vm: &mut Runtime, id: i32) -> R<bool> {
 }
 
 /// Exact 64-bit original mono input value, including user-edited fixed planes.
-fn inputs(vm: &mut Runtime, a: &Value) -> R<Vec<u8>> {
+fn inputs(e:&Engine, vm: &mut Runtime, a: &Value) -> R<Vec<u8>> {
     let v = math::deref(vm, a)?;
     let Value::Struct(s) = &v else {
         return Err(host("Unity 2017 ScriptableCullingParameters value"));
@@ -301,7 +326,8 @@ fn inputs(vm: &mut Runtime, a: &Value) -> R<Vec<u8>> {
     let size = vm
         .unmanaged_size(&ty)?
         .ok_or_else(|| host("managed culling layout"))?;
-    if size != 1552 {
+    let five=e.unity_version.starts_with("5.");
+    if size != if five {super::camera::culling_2017::SIZE56} else {1552} {
         return Err(host("incorrect Unity 2017 culling ABI"));
     }
     let buf = vm.allocate_domain_storage(size, 16)?;
@@ -309,7 +335,7 @@ fn inputs(vm: &mut Runtime, a: &Value) -> R<Vec<u8>> {
         .native_typed_write(buf, &ty, &v)
         .and_then(|_| vm.read_native(buf, size));
     vm.release_domain_storage(buf)?;
-    Ok(bytes?)
+    if five { super::camera::culling_2017::expand56(e,vm,&bytes?) } else { Ok(bytes?) }
 }
 struct DirectionalCamera {
     camera_to_world: Mat4,
@@ -392,13 +418,13 @@ impl Params {
 
 fn build(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
     context::validate(e, member(vm, &a[1], "m_Ptr")?.as_native_int()?)?;
-    let p = Params::parse(&inputs(vm, &a[0])?)?;
+    let p = Params::parse(&inputs(e,vm, &a[0])?)?;
     if p.flags & !(2 | 4) != 0 {
         return Err(host(
             "Unity 2017 culling flags require an unsupported renderer path",
         ));
     }
-    if e.gfx()?.srp.legacy2017.camera != Some(p.id) {
+    if !e.gfx()?.srp.legacy2017.cameras.contains(&p.id) {
         return Err(host(
             "Unity 2017 cull camera is not owned by the active render context",
         ));
@@ -568,6 +594,14 @@ fn build(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
             }
         }
     }
+    if e.unity_version.starts_with("5.") {
+        // 5.6 returns fresh arrays. 2017 populates caller-owned List<T>s.
+        let l=e.managed_type(vm,"UnityEngine.Experimental.Rendering.VisibleLight")?;
+        let p=e.managed_type(vm,"UnityEngine.Experimental.Rendering.VisibleReflectionProbe")?;
+        let lights=Value::Object(vm.new_array(l,vl)?);
+        let probes=Value::Object(vm.new_array(p,Vec::new())?);
+        put_fields(vm,&a[2],&[("visibleLights",lights),("visibleReflectionProbes",probes)])?;
+    } else {
     for (n, v) in [
         ("visibleLights", vl),
         ("visibleReflectionProbes", vec![]),
@@ -575,6 +609,7 @@ fn build(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
     ] {
         let list = member(vm, &a[2], n)?.as_object()?;
         vm.list_assign(list, v)?;
+    }
     }
     let id = {
         let mut g = e.gfx()?;
@@ -597,6 +632,10 @@ fn build(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
         );
         srp.serial
     };
+    if e.unity_version.starts_with("5.") {
+        put_fields(vm,&a[2],&[("cullResults",Value::NativeInt(id))])?;
+        return Ok(None);
+    }
     let filter = named(
         e,
         vm,

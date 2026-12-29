@@ -270,7 +270,7 @@ impl NativeFile {
             );
             let raw = bytes.split(|b| *b == 0).next().unwrap();
             let raw =
-                crysirror_resource::text_stream::decode_shift_jis(raw, 4096)?.replace('\\', "/");
+                m.program.code_page.text(raw, 4096)?.replace('\\', "/");
             Ok(Location {
                 writable: VfsPath::new(Mount::Save, &name)?,
                 original: VfsPath::new(Mount::Asset, &raw)?,
@@ -321,15 +321,14 @@ impl NativeFile {
                         !raw.is_empty() && raw.len() < 260,
                         "System4 File find name extent"
                     );
-                    let name = crysirror_resource::text_stream::decode_shift_jis(raw, 4096)?
+                    let name = m.program.code_page.text(raw, 4096)?
                         .replace('\\', "/");
                     let (directory, pattern) = name.rsplit_once('/').unwrap_or(("", name.as_str()));
                     let original_directory = directory.to_owned();
                     let (mount, directory) = if directory.is_empty() {
                         (Mount::Save, String::new())
                     } else {
-                        let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(directory);
-                        ensure!(!errors, "System4 File directory encoding");
+                        let bytes = m.program.code_page.encode(directory).context("System4 File directory encoding")?;
                         files.hll_path(&bytes, Mount::Save)?
                     };
                     Request::SetFind(mount, directory, original_directory, pattern.to_owned())
@@ -670,9 +669,8 @@ fn execute(
                 return Ok(0);
             };
             let name = entry.path.relative().rsplit('/').next().unwrap();
-            let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(name);
-            ensure!(!errors, "System4 File find name not representable in CP932");
-            m.heap.set_string(slot, Arc::new(bytes.into_owned()))?;
+            let bytes = m.program.code_page.encode(name).context("System4 File find name in the game's encoding")?;
+            m.heap.set_string(slot, Arc::new(bytes))?;
             find.cursor += 1;
             if entry.metadata.is_directory { 2 } else { 1 }
         }

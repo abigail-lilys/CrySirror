@@ -1,6 +1,6 @@
 # crysirror-amanatsu
 
-Onboarding mode: **adopt** (ADR 0102). 甘夏ろけーしょん (ILLGAMES
+Onboarding mode: **adopt** (ADR 0102). Amanatsu Location (ILLGAMES
 `AmanatsuLocation`, Unity 6000.0.65f1, IL2CPP). Game logic is ported from the
 original program (method bodies from `GameAssembly.dll` under IDA, type and
 method names from `global-metadata.dat` through Cpp2IL); all assets are read
@@ -88,4 +88,4 @@ distributed.
 `AMANATSU_ROOT=<game> cargo test --release -p crysirror-amanatsu --test owner_corpus -- --ignored --nocapture`:
 2,678 scenarios (35,224 commands, 45 command kinds in use) decode; textures
 and meshes of `lib` decode through the shared readers (see
-`crysirror-unity` README). Scope still to port: [SATD.md](SATD.md).
+`crysirror-unity` README). Scope still to port: the [wiki page](../../docs/wiki/engines/amanatsu.md#known-gaps).

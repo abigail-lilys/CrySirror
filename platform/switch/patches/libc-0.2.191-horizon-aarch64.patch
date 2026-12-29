@@ -32,3 +32,19 @@ diff --color -ru a/src/unix/newlib/mod.rs b/src/unix/newlib/mod.rs
      } else if #[cfg(target_os = "rtems")] {
          pub type dev_t = u64;
          pub type ino_t = u64;
+--- a/src/unix/newlib/horizon/mod.rs
++++ b/src/unix/newlib/horizon/mod.rs
+@@ -3,4 +3,12 @@
+ use crate::off_t;
+ use crate::prelude::*;
+-
++
++// devkitA64 newlib sys/_default_fcntl.h, used by zip's Unix file handling.
++#[cfg(target_arch = "aarch64")]
++pub const O_NOFOLLOW: c_int = 0x100000;
++#[cfg(target_arch = "aarch64")]
++pub const O_DIRECTORY: c_int = 0x200000;
++#[cfg(target_arch = "aarch64")]
++pub const AT_SYMLINK_NOFOLLOW: c_int = 0x0002;
++
+ pub type wchar_t = c_uint;

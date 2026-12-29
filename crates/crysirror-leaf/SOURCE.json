@@ -1,0 +1,22 @@
+{
+  "research": [
+    {
+      "repository": "https://github.com/codescv/wa2port",
+      "commit": "85f8402eb5a2c4a800e9d6c2d3ff98feb2c14afd",
+      "license": "MIT",
+      "credit": "2026 wa2port contributors",
+      "scope": "White Album 2 formats, LSCR and profile tables. See src/profile.LICENSE."
+    },
+    {
+      "repository": "https://github.com/jeeb/aquaplus-sources",
+      "commit": "a791523b087ae5388bba029509df69ed528bbb51",
+      "license": "GPL-2.0-or-later",
+      "credit": "2005 AQUAPLUS",
+      "scope": "ToHeart2 LF format and behavior, older-engine references for unconfirmed LSCR effects."
+    }
+  ],
+  "local": {
+    "implementation": "Rust interpreters and game profiles over CrySirror host services",
+    "license": "MPL-2.0"
+  }
+}

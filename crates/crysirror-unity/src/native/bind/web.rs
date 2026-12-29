@@ -2,7 +2,16 @@
 //! Standalone UnityWebRequest. Guest file URLs use player storage; HTTP jobs
 //! are admitted and polled by the owning client at the host frame boundary.
 mod bindings;
+mod curl;
+pub(crate) mod buffers;
+mod bundle_cache5;
+mod cloud5;
 mod handlers;
+mod streams;
+#[cfg(test)]
+mod bundle_tests;
+mod legacy_www;
+mod legacy_request;
 use super::{on, scenes::Operation};
 use crate::native::{Engine, R, Shared, host, math::boolean, text};
 use crysirror_core::{
@@ -29,6 +38,7 @@ const BAD_URL: i32 = 4;
 const CANNOT_CONNECT: i32 = 7;
 const DENIED: i32 = 8;
 const HTTP_ERROR: i32 = 9;
+const WRITE_ERROR: i32 = 10;
 const READ_ERROR: i32 = 11;
 const ABORTED: i32 = 16;
 
@@ -38,6 +48,9 @@ pub(crate) struct Requests {
     requests: BTreeMap<isize, Request>,
     handlers: HashMap<isize, Handler>,
     callbacks: Vec<isize>,
+    cache: bundle_cache5::Cache,
+    cloud: cloud5::Cloud,
+    curl: curl::Handles,
 }
 impl Requests {
     fn allocate(&mut self) -> R<isize> {
@@ -71,6 +84,8 @@ fn ptr(vm: &mut Runtime, v: &Value) -> R<isize> {
 enum Sink {
     #[default]
     Buffer,
+    StreamUpload { pending: Vec<u8>, closed: bool },
+    StreamDownload { receiver: Option<crysirror_dotnet::clr::heap::RootedObject>, offset: usize, closed: bool },
     /// DownloadHandlerTexture: decoded on request.
     Texture { readable: bool },
     /// DownloadHandlerAudioClip: decoded on request.
@@ -95,11 +110,21 @@ struct Handler {
     upload: bool,
     released: bool,
     bundle_crc: Option<u32>,
+    // Transfer and Unity object publication have distinct lifetimes.
+    downloaded_bundle: bool,
+    auto_load: bool,
+    deferred: Option<Box<PreparedBundle>>,
+    /// Native copy handed out by `InternalGetByteArray`.
+    image: Option<(Arc<[u8]>, buffers::Buffer)>,
+    version: Option<[u8; 16]>,
+    movie: Option<crysirror_dotnet::clr::heap::RootedObject>,
     bundle: Option<crysirror_dotnet::clr::heap::RootedObject>,
 }
 struct Request {
     url: String,
     method: String,
+    forced_version: i32,
+    profiler_source: u8,
     headers: Vec<(String, String)>,
     response_headers: Vec<(String, String)>,
     status: i64,
@@ -110,6 +135,9 @@ struct Request {
     chunked: bool,
     download: Option<isize>,
     upload: Option<isize>,
+    // Unity 5 stores handler identity natively. Newer wrappers keep their
+    // own managed references, so they do not need these roots.
+    legacy_handlers: [Option<crysirror_dotnet::clr::heap::RootedObject>; 2],
     /// Redirect limit, error suppression, `Expect: 100-continue` and the
     /// certificate handler as configured (redirects follow the host's
     /// HTTP policy).
@@ -120,7 +148,10 @@ struct Request {
     uploaded: u64,
     downloaded: u64,
     phase: Phase,
+    pending_cache: Option<([u8; 16], Arc<dyn crysirror_core::service::AssetReader>)>,
     operation: Option<isize>,
+    /// WWW.threadPriority; ThreadPriority.Normal is 2.
+    priority: i32,
 }
 enum Phase {
     Configuring,
@@ -137,6 +168,8 @@ impl Default for Request {
         Self {
             url: String::new(),
             method: "GET".into(),
+            forced_version: 0,
+            profiler_source: 0,
             headers: vec![],
             response_headers: vec![],
             status: 0,
@@ -145,6 +178,7 @@ impl Default for Request {
             chunked: false,
             download: None,
             upload: None,
+            legacy_handlers: [None, None],
             redirect_limit: 32,
             suppress_errors: false,
             use_100_continue: true,
@@ -152,7 +186,9 @@ impl Default for Request {
             uploaded: 0,
             downloaded: 0,
             phase: Phase::Configuring,
+            pending_cache: None,
             operation: None,
+            priority: 2,
         }
     }
 }
@@ -183,6 +219,20 @@ struct PreparedBundle {
     size: u64,
     path: VfsPath,
 }
+// Do not hold the request mutex during wrapper construction.
+fn publish(e: &Engine, vm: &mut Runtime, prepared: PreparedBundle)
+    -> R<Option<crysirror_dotnet::clr::heap::RootedObject>>
+{
+    match super::assets::publish_bundle(e, vm, &prepared.path, prepared.bundle) {
+        Ok(Some(obj)) => Ok(Some(vm.root(obj)?)),
+        Ok(None) => Ok(None),
+        Err(err) => {
+            e.warn(format!("AssetBundle download: {err}"));
+            Ok(None)
+        }
+    }
+}
+
 fn prepare_bundle(
     source: Arc<dyn crysirror_core::service::AssetReader>,
     path: VfsPath,
@@ -201,7 +251,7 @@ fn prepare_bundle(
 fn submit(
     e: &Engine,
     r: &mut Request,
-    upload: Option<&Handler>,
+    upload: Option<&mut Handler>,
     bundle_crc: Option<u32>,
     begin: &mut BeginHttp<'_>,
     pool: &TaskPool,
@@ -261,6 +311,11 @@ fn submit(
             Ok(Phase::File(job))
         }
         "https" | "http" => {
+            // The scoped HTTP backend currently speaks HTTP/1.1. Do not
+            // silently downgrade an explicit HTTP/2 or HTTP/1.0 request.
+            if !matches!(r.forced_version, 0 | 2) {
+                return Err(BAD_PROTOCOL);
+            }
             let method = match r.method.as_str() {
                 "GET" => HttpMethod::Get,
                 "PUT" => HttpMethod::Put,
@@ -270,12 +325,15 @@ fn submit(
                 _ => return Err(BAD_PROTOCOL),
             };
             let mut headers = r.headers.clone();
-            if let Some(content_type) = upload.and_then(|u| u.content_type.as_ref())
+            if let Some(content_type) = upload.as_ref().and_then(|u| u.content_type.as_ref())
                 && header(&headers, "Content-Type").is_none()
             {
                 headers.push(("Content-Type".into(), content_type.clone()))
             }
-            let body = upload.map_or_else(Vec::new, |u| u.bytes.to_vec());
+            let body = upload.map_or_else(Vec::new, |u| match &mut u.sink {
+                Sink::StreamUpload { pending, .. } => std::mem::take(pending),
+                _ => u.bytes.to_vec(),
+            });
             let count = body.len() as u64;
             let job = begin(HttpRequest {
                 url: r.url.clone(),
@@ -289,7 +347,14 @@ fn submit(
                     60_000
                 },
             })
-            .map_err(|_| DENIED)?;
+            .map_err(|err| {
+                // Report only the origin. Paths, queries and credentials
+                // can contain private data. Keep the host grant mandatory.
+                if matches!(err, crysirror_core::Error::Unsupported("HTTP origin is not authorized")) {
+                    e.warn(format!("UnityWebRequest: HTTP origin {} is not authorized", url.origin().ascii_serialization()));
+                }
+                DENIED
+            })?;
             r.uploaded = count;
             Ok(Phase::Http(job))
         }
@@ -303,6 +368,8 @@ pub(crate) fn poll(
     begin: &mut BeginHttp<'_>,
     pool: &TaskPool,
 ) -> R<()> {
+    if cloud5::supported(e) {cloud5::poll(e,vm,begin)?;}
+    curl::poll(e, vm, begin, pool)?;
     let mut ready_bundles = Vec::new();
     let mut finished: Vec<(isize, bool)> = Vec::new();
     let mut store = state(e)?;
@@ -310,6 +377,7 @@ pub(crate) fn poll(
         requests,
         handlers,
         callbacks,
+        cache,
         ..
     } = &mut *store;
     for (&key, r) in requests.iter_mut() {
@@ -317,17 +385,28 @@ pub(crate) fn poll(
             .download
             .and_then(|id| handlers.get(&id))
             .and_then(|h| h.bundle_crc);
+        let version = r.download.and_then(|id| handlers.get(&id)).and_then(|h| h.version);
         let outcome = match &mut r.phase {
             Phase::Configuring | Phase::Done | Phase::Publishing => continue,
             Phase::Queued => {
-                match submit(
-                    e,
-                    r,
-                    r.upload.and_then(|id| handlers.get(&id)),
-                    bundle_crc,
-                    begin,
-                    pool,
-                ) {
+                if let (Some(stamp), Some(crc)) = (version, bundle_crc)
+                    && cache.hit(r, stamp, crc, key)? {
+                    if let Some(h) = r.download.and_then(|id| handlers.get_mut(&id)) {
+                        h.downloaded_bundle = true;
+                    }
+                    continue;
+                }
+                let upload = r.upload.and_then(|id| handlers.get_mut(&id));
+                // The host accepts an owned HTTP body. Keep the request queued
+                // while managed code supplies more chunks, without blocking the VM.
+                let next = match upload {
+                    Some(Handler { sink: Sink::StreamUpload { closed: false, .. }, released, .. }) => {
+                        if !*released { continue; }
+                        Err(ABORTED)
+                    }
+                    other => submit(e, r, other, bundle_crc, begin, pool),
+                };
+                match next {
                     Ok(phase) => {
                         r.phase = phase;
                         continue;
@@ -344,6 +423,23 @@ pub(crate) fn poll(
                 Ok(None) => continue,
                 Err(_) => Err(READ_ERROR),
                 Ok(Some(prepared)) => {
+                    if let Some(h) = r.download.and_then(|id| handlers.get_mut(&id)) {
+                        h.downloaded_bundle = true;
+                        if !h.auto_load {
+                            r.downloaded = prepared.size;
+                            if let Some((stamp, reader)) = r.pending_cache.take() {
+                                cache.insert(&r.url, stamp, reader, prepared.size);
+                            }
+                            h.deferred = Some(Box::new(prepared));
+                            h.done = true;
+                            r.error = OK;
+                            r.phase = Phase::Done;
+                            if let Some(op) = r.operation.take() {
+                                callbacks.push(op);
+                            }
+                            continue;
+                        }
+                    }
                     ready_bundles.push((key, prepared));
                     r.phase = Phase::Publishing;
                     continue;
@@ -352,6 +448,10 @@ pub(crate) fn poll(
             Phase::Http(job) => match job.poll() {
                 Ok(HttpRequestState::Pending) => continue,
                 Ok(HttpRequestState::Ready(data)) if bundle_crc.is_some() && data.status < 400 => {
+                    if let Some(h) = r.download.and_then(|id| handlers.get_mut(&id)) {
+                        h.downloaded_bundle = true;
+                    }
+                    r.downloaded = data.body.len() as u64;
                     r.status = i64::from(data.status);
                     r.response_headers = data.headers;
                     let path = VfsPath::new(
@@ -362,6 +462,11 @@ pub(crate) fn poll(
                     let source =
                         Arc::new(crysirror_core::service::MemoryAssetReader(data.body.into()));
                     let crc = bundle_crc.unwrap_or(0);
+                    if let Some(stamp) = version && r.method == "GET" && r.headers.is_empty()
+                        && r.upload.is_none() && data.status == 200
+                    {
+                        r.pending_cache = Some((stamp, source.clone()));
+                    }
                     r.phase = Phase::DownloadedBundle(source, path, crc);
                     continue;
                 }
@@ -404,6 +509,7 @@ pub(crate) fn poll(
                 }
             }
             Err(code) => {
+                r.pending_cache = None;
                 r.error = code;
                 if let Some(h) = handler {
                     h.done = true;
@@ -428,21 +534,17 @@ pub(crate) fn poll(
         // Wrapper construction can resolve types and allocate managed objects.
         // It must never run under the transport lock.
         let size = prepared.size;
-        let wrapper = match super::assets::publish_bundle(e, vm, &prepared.path, prepared.bundle) {
-            Ok(Some(obj)) => Some(vm.root(obj)?),
-            Ok(None) => None,
-            Err(err) => {
-                e.warn(format!("AssetBundle download: {err}"));
-                None
-            }
-        };
+        let wrapper = publish(e, vm, prepared)?;
         let mut store = state(e)?;
         let Requests {
-            requests, handlers, ..
+            requests, handlers, cache, ..
         } = &mut *store;
         if let Some(r) = requests.get_mut(&key)
             && matches!(r.phase, Phase::Publishing)
         {
+            if let Some((stamp, reader)) = r.pending_cache.take() && wrapper.is_some() {
+                cache.insert(&r.url, stamp, reader, size);
+            }
             r.error = if wrapper.is_some() { OK } else { READ_ERROR };
             r.downloaded = size;
             if let Some(h) = r.download.and_then(|id| handlers.get_mut(&id)) {
@@ -461,9 +563,20 @@ pub(crate) fn poll(
     Ok(())
 }
 
+pub(super) fn install_cache5(vm: &mut Runtime, e: &Shared) -> bool {
+    if !legacy_request::active(e) && !bundle_cache5::middle(e) { return false; }
+    bundle_cache5::install(vm, e);
+    true
+}
+
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
+    curl::install(vm,e);
+    cloud5::install(vm,e);
     bindings::install(vm, e);
     handlers::install(vm, e);
+    streams::install(vm, e);
     handlers::install_kinds(vm, e);
     handlers::install_request_settings(vm, e);
+    legacy_www::install(vm, e);
+    legacy_request::install(vm, e);
 }

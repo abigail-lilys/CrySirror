@@ -185,7 +185,7 @@ fn object_json(e: &Engine, vm: &mut Runtime, o: ObjectRef, ty: &TypeHandle, dept
     for f in crysirror_dotnet::clr::unity::serialized_field_handles(vm, ty)? {
         let name = vm.assembly(f.assembly)?.field(f.token)?.name.clone();
         let fty = vm.field_type(&f)?;
-        let v = vm.read_byref(&ManagedByRef::Field { object: o, field: f })?;
+        let v = vm.read_byref(&ManagedByRef::Field { object: o, field: f.into() })?;
         m.insert(name, json_value(e, vm, &v, &fty, depth)?);
     }
     Ok(Json::Object(m))

@@ -867,7 +867,7 @@ pub fn joint_partners(names: &[String]) -> Vec<usize> {
 /// and `apReference` are reflected the same way. The mirrored states'
 /// clips (`ledge-shimmy-left` plays `ledge-grab-shuffle-r-hurt`) are
 /// built this way; the native `SKELETON_FLIPDATA` joint-pair programs are
-/// not decoded (SATD-nd-retail-runtime).
+/// not decoded.
 pub fn mirror(clip: &Clip, skel: &crate::skeleton::Skeleton) -> Clip {
     use glam::Mat4;
     let n = skel.names.len();
@@ -1027,7 +1027,7 @@ mod tests {
             (Vec3::new(0.3, 1.4, 0.), Quat::from_rotation_z(0.4), Vec3::ONE),
             (Vec3::new(-0.3, 1.4, 0.), Quat::from_rotation_z(-0.4) * Quat::from_rotation_x(std::f32::consts::PI), Vec3::ONE),
         ];
-        Skeleton { animation_bank: 0, hash: 1, names: vec!["root".into(), "l_arm".into(), "r_arm".into()], parents: vec![None, Some(0), Some(0)], animated: 3, inverse_bind: vec![[0.; 16]; 3], rest }
+        Skeleton { animation_bank: 0, hash: 1, names: vec!["root".into(), "l_arm".into(), "r_arm".into()], parents: vec![None, Some(0), Some(0)], animated: 3, inverse_bind: vec![[0.; 16]; 3], rest, rig: None }
     }
 
     fn clip(rotations: [Quat; 2]) -> Clip {

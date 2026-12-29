@@ -740,7 +740,7 @@ impl RegisterFrame {
                 0x0001_0303,
             ])?,
             queue: 3000,
-            skin: None,
+            shared: Vec::new(), skin: None,
         };
         spec.validate()?;
         Ok(spec)

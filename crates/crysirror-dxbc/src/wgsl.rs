@@ -145,7 +145,7 @@ fn dim_of(code: u32) -> Result<TextureDim> {
     })
 }
 
-fn decls(p: &Program) -> Result<Decls> {
+fn decls(p: &Program, visibility: Option<u32>) -> Result<Decls> {
     let mut d = Decls {
         temps: 0,
         indexable: Vec::new(),
@@ -210,7 +210,7 @@ fn decls(p: &Program) -> Result<Decls> {
             _ => {}
         }
     }
-    for slot in compared {
+    for slot in compared.into_iter().filter(|s| Some(*s) != visibility) {
         if let Some(t) = d.textures.get_mut(&slot) {
             t.1 = SampleType::Depth;
         }
@@ -243,6 +243,19 @@ struct Emitter<'a> {
     out: String,
     depth: usize,
     tmp: u32,
+    switches: Vec<Switch>,
+    /// Registers in the array a relatively indexed input reads.
+    input_count: u32,
+    indexed_inputs: bool,
+    options: Options,
+}
+
+#[derive(Default)]
+struct Switch {
+    /// Labels whose block has not started.
+    labels: Vec<String>,
+    open: bool,
+    default: bool,
 }
 
 fn swz(s: [u8; 4]) -> String {
@@ -281,7 +294,11 @@ impl Emitter<'_> {
                 ensure!(op.indices.len() == 1, "multi-dimensional DXBC input");
                 match &op.indices[0].rel {
                     None => format!("v{}", op.reg()),
-                    Some(_) => bail!("dynamically indexed DXBC input"),
+                    Some(rel) => {
+                        let at = self.scalar(rel, Ty::U)?;
+                        self.indexed_inputs = true;
+                        format!("inputs[min({}u + {at}, {}u)]", op.reg(), self.input_count.max(1) - 1)
+                    }
                 }
             }
             RegType::Output => format!("o{}", op.reg()),
@@ -466,6 +483,10 @@ impl Emitter<'_> {
                 };
                 format!("textureSampleGrad({t}, {s}, {coord}{layer}, {ddx}.{n}, {ddy}.{n}{off})")
             }
+            // The mask holds the result of the comparison for each pixel.
+            70 | 71 if self.options.visibility == Some(slot) => {
+                format!("textureLoad({t}, screen_pixel(vec2<i32>(textureDimensions({t}))), 0).x")
+            }
             70 | 71 => {
                 ensure!(depth, "comparison sampling of a non-depth texture");
                 let reference = self.scalar(rest.first().context("sample_c reference")?, Ty::F)?;
@@ -483,7 +504,8 @@ impl Emitter<'_> {
             other => bail!("sample opcode {other}"),
         };
         let gathered = i.opcode == 109;
-        let (v, ty) = if gathered && depth { (call, Ty::F) } else { self.texel(call, sample, res) };
+        let masked = matches!(i.opcode, 70 | 71) && !depth;
+        let (v, ty) = if gathered && depth { (call, Ty::F) } else { self.texel(call, if masked { SampleType::Depth } else { sample }, res) };
         let v = if gathered && depth { let sw = swz(res.swizzle()); if sw == "xyzw" { v } else { format!("({v}).{sw}") } } else { v };
         self.store(dst, &v, ty, i.saturate)
     }
@@ -496,15 +518,17 @@ impl Emitter<'_> {
         let t = format!("t{slot}");
         let call = match dim {
             TextureDim::Buffer => format!("textureLoad({t}, {a}.x)"),
-            TextureDim::D1 => format!("textureLoad({t}, {a}.x, {a}.y)"),
-            TextureDim::D2 => format!("textureLoad({t}, {a}.xy, {a}.z)"),
+            // SM4 ld takes the mip in the post-swizzle w lane, regardless of dimension.
+            TextureDim::D1 => format!("textureLoad({t}, {a}.x, {a}.w)"),
+            TextureDim::D2 => format!("textureLoad({t}, {a}.xy, {a}.w)"),
             TextureDim::D3 => format!("textureLoad({t}, {a}.xyz, {a}.w)"),
-            TextureDim::D1Array => format!("textureLoad({t}, {a}.x, {a}.y, {a}.z)"),
+            TextureDim::D1Array => format!("textureLoad({t}, {a}.x, {a}.y, {a}.w)"),
             TextureDim::D2Array => format!("textureLoad({t}, {a}.xy, {a}.z, {a}.w)"),
             TextureDim::D2Ms => {
                 let sample_index = self.scalar(i.operands.get(3).context("ld_ms sample")?, Ty::I)?;
                 format!("textureLoad({t}, {a}.xy, {sample_index})")
             }
+            TextureDim::D2MsArray => bail!("unsupported: multisampled array textures"),
             other => bail!("ld from {other:?}"),
         };
         let (v, ty) = self.texel(call, sample, res);
@@ -575,6 +599,15 @@ impl Emitter<'_> {
                 let v = format!("select(vec4<u32>(0u), vec4<u32>(0xffffffffu), {a} {} {b})", $op);
                 self.store(&ops[0], &v, Ty::U, false)?;
             }};
+        }
+        if !matches!(i.opcode, 6 | 10 | 23)
+            && let Some(s) = self.switches.last_mut()
+            && !s.labels.is_empty()
+        {
+            let labels = std::mem::take(&mut s.labels).join(", ");
+            s.open = true;
+            self.line(&format!("case {labels}: {{"));
+            self.depth += 1;
         }
         match i.opcode {
             // Declarations and no-ops.
@@ -706,6 +739,46 @@ impl Emitter<'_> {
                 self.store(&ops[1], &format!("select({ta} % {safe}, vec4<u32>(0xffffffffu), {zero})"), Ty::U, false)?;
             }
             134 => un!(Ty::U, "countOneBits({a})"),
+            // firstbit_hi/shi count from the top; none gives all ones.
+            135 | 137 => {
+                let a = self.src(&ops[1], if i.opcode == 135 { Ty::U } else { Ty::I })?;
+                let t = self.fresh();
+                self.line(&format!("let {t} = vec4<u32>(firstLeadingBit({a}));"));
+                self.store(&ops[0], &format!("select(vec4<u32>(31u) - {t}, {t}, {t} == vec4<u32>(0xffffffffu))"), Ty::U, false)?;
+            }
+            136 => un!(Ty::U, "firstTrailingBit({a})"),
+            138 | 139 => {
+                // ubfe/ibfe: a field reaching past bit 31 keeps what is there.
+                let ty = if i.opcode == 138 { Ty::U } else { Ty::I };
+                let (w, o, a) = (self.src(&ops[1], Ty::U)?, self.src(&ops[2], Ty::U)?, self.src(&ops[3], ty)?);
+                let (tw, to) = (self.fresh(), self.fresh());
+                self.line(&format!("let {tw} = {w} & vec4<u32>(31u);"));
+                self.line(&format!("let {to} = min({o} & vec4<u32>(31u), vec4<u32>(32u) - max({tw}, vec4<u32>(1u)));"));
+                let field = format!("(({a} << ((vec4<u32>(32u) - {tw} - {to}) & vec4<u32>(31u))) >> ((vec4<u32>(32u) - {tw}) & vec4<u32>(31u)))");
+                // Past the end the plain shift already drops the low bits.
+                let past = format!("(({o} & vec4<u32>(31u)) + {tw} >= vec4<u32>(32u))");
+                let name = if ty == Ty::U { "u32" } else { "i32" };
+                let v = format!("select(select({field}, {a} >> ({o} & vec4<u32>(31u)), {past}), vec4<{name}>(0), {tw} == vec4<u32>(0u))");
+                self.store(&ops[0], &v, ty, false)?;
+            }
+            140 => {
+                let (w, o) = (self.src(&ops[1], Ty::U)?, self.src(&ops[2], Ty::U)?);
+                let (a, b) = (self.src(&ops[3], Ty::U)?, self.src(&ops[4], Ty::U)?);
+                let (to, mask) = (self.fresh(), self.fresh());
+                self.line(&format!("let {to} = {o} & vec4<u32>(31u);"));
+                self.line(&format!("let {mask} = ((vec4<u32>(1u) << ({w} & vec4<u32>(31u))) - vec4<u32>(1u)) << {to};"));
+                self.store(&ops[0], &format!("((({a} << {to}) & {mask}) | ({b} & ~{mask}))"), Ty::U, false)?;
+            }
+            142 => {
+                // swapc writes both outputs from the values before it.
+                let (c, a, b) = (self.src(&ops[2], Ty::U)?, self.src(&ops[3], Ty::U)?, self.src(&ops[4], Ty::U)?);
+                let (tc, ta, tb) = (self.fresh(), self.fresh(), self.fresh());
+                self.line(&format!("let {tc} = {c} != vec4<u32>(0u);"));
+                self.line(&format!("let {ta} = {a};"));
+                self.line(&format!("let {tb} = {b};"));
+                self.store(&ops[0], &format!("select({ta}, {tb}, {tc})"), Ty::U, false)?;
+                self.store(&ops[1], &format!("select({tb}, {ta}, {tc})"), Ty::U, false)?;
+            }
             141 => un!(Ty::U, "reverseBits({a})"),
             130 => {
                 let a = self.src(&ops[1], Ty::F)?;
@@ -732,7 +805,38 @@ impl Emitter<'_> {
                 self.line("} else {");
                 self.depth += 1;
             }
-            21 | 22 | 23 => {
+            76 => {
+                let v = self.scalar(&ops[0], Ty::U)?;
+                self.line(&format!("switch {v} {{"));
+                self.depth += 1;
+                self.switches.push(Switch::default());
+            }
+            6 | 10 => {
+                let label = if i.opcode == 10 { "default".to_owned() } else { format!("{}u", ops[0].imm.first().context("case label")?) };
+                let s = self.switches.last_mut().context("case without switch")?;
+                s.default |= i.opcode == 10;
+                s.labels.push(label);
+                if std::mem::take(&mut s.open) {
+                    self.depth = self.depth.checked_sub(1).context("unbalanced DXBC switch")?;
+                    self.line("}");
+                }
+            }
+            23 => {
+                let s = self.switches.pop().context("endswitch without switch")?;
+                if s.open {
+                    self.depth = self.depth.checked_sub(1).context("unbalanced DXBC switch")?;
+                    self.line("}");
+                }
+                if !s.labels.is_empty() {
+                    self.line(&format!("case {}: {{}}", s.labels.join(", ")));
+                }
+                if !s.default {
+                    self.line("default: {}");
+                }
+                self.depth = self.depth.checked_sub(1).context("unbalanced DXBC switch")?;
+                self.line("}");
+            }
+            21 | 22 => {
                 self.depth = self.depth.checked_sub(1).context("unbalanced DXBC control flow")?;
                 self.line("}");
             }
@@ -811,7 +915,7 @@ pub fn translate(
     group: u32,
     linkage: &Linkage,
 ) -> Result<Translation> {
-    translate_stage(p, inputs, outputs, group, linkage, false)
+    translate_stage(p, inputs, outputs, group, linkage, Options::default())
 }
 
 /// Fragment stage for a target using SrcAlpha / OneMinusSrcAlpha RGB
@@ -819,10 +923,24 @@ pub fn translate(
 /// (e.g. log2(0) * 0 in a disabled layer) would otherwise poison the HDR
 /// destination via NaN * 0. Keep the alpha, depth and discard semantics.
 pub fn translate_straight_alpha(shader: &crate::Shader, group: u32, linkage: &Linkage) -> Result<Translation> {
+    translate_pixel(shader, group, linkage, Options { straight_alpha: true, ..Default::default() })
+}
+
+/// Adaptations of a pixel stage to the pass which draws it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// See [`translate_straight_alpha`].
+    pub straight_alpha: bool,
+    /// A shadow map slot supplied as a screen-sized visibility mask, bottom
+    /// row first: comparison samples read the pixel's own visibility.
+    pub visibility: Option<u32>,
+}
+
+pub fn translate_pixel(shader: &crate::Shader, group: u32, linkage: &Linkage, options: Options) -> Result<Translation> {
     if shader.program.stage != Stage::Pixel {
-        bail!("straight alpha requires a pixel stage");
+        bail!("straight alpha and screen visibility require a pixel stage");
     }
-    translate_stage(&shader.program, &shader.inputs, &shader.outputs, group, linkage, true)
+    translate_stage(&shader.program, &shader.inputs, &shader.outputs, group, linkage, options)
 }
 
 fn translate_stage(
@@ -831,8 +949,9 @@ fn translate_stage(
     outputs: &[SigElement],
     group: u32,
     linkage: &Linkage,
-    straight_alpha: bool,
+    options: Options,
 ) -> Result<Translation> {
+    let straight_alpha = options.straight_alpha;
     let (entry, attr) = match p.stage {
         Stage::Vertex => ("vs_main", "@vertex"),
         Stage::Pixel => ("fs_main", "@fragment"),
@@ -845,14 +964,15 @@ fn translate_stage(
     if inputs.iter().chain(outputs).any(|e| e.semantic.eq_ignore_ascii_case("SV_RenderTargetArrayIndex") || e.semantic.eq_ignore_ascii_case("SV_ViewportArrayIndex")) {
         bail!("unsupported: per-primitive render target layer or viewport selection");
     }
-    let d = decls(p)?;
-    let mut e = Emitter { p, d, out: String::new(), depth: 0, tmp: 0 };
+    let d = decls(p, options.visibility)?;
+    let mut e = Emitter { p, d, out: String::new(), depth: 0, tmp: 0, switches: Vec::new(), input_count: inputs.iter().map(|e| e.register + 1).max().unwrap_or(0), indexed_inputs: false, options };
     // Body first: it fixes which temporaries exist.
     for i in &e.p.instructions {
         e.instruction(i).with_context(|| format!("opcode {}", i.opcode))?;
     }
     ensure!(e.depth == 0, "unterminated DXBC control flow");
     let body = std::mem::take(&mut e.out);
+    let (indexed_inputs, input_count) = (e.indexed_inputs, e.input_count);
     let d = &e.d;
 
     let mut w = String::new();
@@ -964,6 +1084,22 @@ fn translate_stage(
         for k in 0..count.min(4 - first) {
             copy_in.push(format!("v{}.{} = {t}.{};", el.register, LANES[first + k], LANES[k]));
         }
+    }
+    if options.visibility.is_some() {
+        let position = match ins.iter().position(|io| io.element.semantic.eq_ignore_ascii_case("SV_POSITION")) {
+            Some(n) => format!("i{n}"),
+            None => {
+                in_fields.push("@builtin(position) screen_position: vec4<f32>".into());
+                "screen_position".into()
+            }
+        };
+        writeln!(w, "var<private> screen: vec2<f32>;")?;
+        writeln!(w, "fn screen_pixel(size: vec2<i32>) -> vec2<i32> {{ return clamp(vec2<i32>(i32(screen.x), size.y - 1 - i32(screen.y)), vec2<i32>(0), size - 1); }}")?;
+        copy_in.push(format!("screen = input.{position}.xy;"));
+    }
+    if indexed_inputs {
+        writeln!(w, "var<private> inputs: array<vec4<u32>, {input_count}>;")?;
+        copy_in.extend(in_regs.iter().map(|r| format!("inputs[{r}] = v{r};")));
     }
     let mut out_fields = Vec::new();
     let mut copy_out = Vec::new();

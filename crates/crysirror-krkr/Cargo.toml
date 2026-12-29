@@ -7,17 +7,45 @@ rust-version.workspace = true
 publish = false
 description = "KiriKiri TJS2/KAG semantic adapter onto CrySirror engine APIs"
 
+[features]
+flash = ["dep:crysirror-flash"]
+
+[target.'cfg(not(target_arch="wasm32"))'.dependencies]
+crysirror-flash = { workspace = true, optional = true }
+
 [dependencies]
+chrono = { version = "0.4.45", features = ["clock", "wasmbind"] }
+blake2 = "0.10.6"
+boa_engine = "=0.21.1"
+regex = "1"
+fancy-regex = "=0.22.0"
+vbscript = "=0.5.1"
+roxmltree = "0.21.3"
+sxd-document = "=0.3.2"
+sxd-xpath = "=0.4.2"
+scoped-tls-hkt = "=0.1.5"
+crysirror-squirrel.workspace = true
+crysirror-ruby = { workspace = true, features = ["compiler"] }
 crysirror-core.workspace = true
+crysirror-audio.workspace = true
+crysirror-effekseer.workspace = true
 crysirror-runtime.workspace = true
 crysirror-resource.workspace = true
 crysirror-text.workspace = true
-crysirror-image.workspace = true
+crysirror-io = { workspace = true, features = ["sqlite"] }
+crysirror-richtext.workspace = true
+crysirror-image = { workspace = true, features = ["clip"] }
 crysirror-video = { path = "../crysirror-video" }
 eluna = { package = "crysirror-codec-emote", path = "../crysirror-codec-emote" }
 crysirror-scene.workspace = true
+crysirror-physics.workspace = true
+glam.workspace = true
+crysirror-tasks.workspace = true
+# GLSL reflection and the kzgpu built-in program sources (gpu_canvas).
+crysirror-shaders.workspace = true
 crysirror-puppet.workspace = true
 crysirror-puppet-eluna.workspace = true
+crysirror-puppet-live2d.workspace = true
 crysirror-tjs2.workspace = true
 crysirror-kag.workspace = true
 anyhow.workspace = true
@@ -26,11 +54,28 @@ serde_json.workspace = true
 lz4_flex = { version = "=0.11.6", default-features = false, features = ["safe-encode", "safe-decode"] }
 encoding_rs = "0.8"
 base64 = "0.22"
+crysirror-html.workspace = true
+crysirror-pocket.workspace = true
+chm-rs = "0.3.0"
 crc32fast = "1.5"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+adler2 = "2"
 web-time = "1"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+crysirror-sqlite-vfs = { path = "../crysirror-sqlite-vfs" }
+
+# Independent SQLite reader/writer for interop fixtures.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rusqlite = { version = "=0.41.1", features = ["bundled", "hooks", "limits", "serialize"] }
+
 [dev-dependencies]
+pocket-package = "=0.17.0"
 lz4_flex = { version = "=0.11.6", default-features = false, features = ["safe-encode", "safe-decode", "frame"] }
 crysirror-formats-arc.workspace = true
 tempfile = "3.12"
 image.workspace = true
+# GPU program device for the Canvas integration tests.
+crysirror-wgpu.workspace = true
+wgpu.workspace = true
+pollster.workspace = true

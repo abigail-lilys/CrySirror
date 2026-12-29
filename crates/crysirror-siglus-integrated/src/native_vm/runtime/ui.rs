@@ -2,13 +2,15 @@
 
 use crate::native_vm::image_manager::ImageHandle;
 use crate::native_vm::layer::{LayerId, Sprite, SpriteFit, SpriteId, SpriteSizeMode};
-use crate::native_vm::platform_time::{Duration, Instant};
+use crate::native_vm::platform_time::Duration;
 use crate::native_vm::runtime::globals::HashMap;
 use crate::native_vm::runtime::globals::{
     EditBoxListState, ScriptRuntimeState, SyscomRuntimeState,
 };
 use crate::native_vm::text_render::{FontCache, PositionedTextGlyph, TextSpriteLayer, TextStyle};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy)]
 struct UiRect {
@@ -135,7 +137,7 @@ pub struct MwndKeyIconRuntime {
     pub page_speed: i64,
     pub appear: bool,
     pub mode: i64,
-    pub anime_start: Option<Instant>,
+    pub anime_start: Option<Duration>,
     pub icon_pos_type: i64,
     pub icon_pos_base: i64,
     pub icon_pos: (i64, i64, i64),
@@ -173,12 +175,14 @@ pub struct MwndMsgRuntime {
     pub emoji: Vec<MwndEmojiRuntime>,
     pub glyph_offset: (i32, i32),
     pub waiting: bool,
-    pub wait_started_at: Option<Instant>,
+    pub wait_started_at: Option<Duration>,
+    pub(super) wait_for_voice: bool,
+    pub(super) voice_ended_at: Option<Duration>,
     pub wait_message_len: usize,
-    pub reveal_start: Option<Instant>,
+    pub reveal_start: Option<Duration>,
     pub visible_chars: usize,
     pub reveal_base: usize,
-    pub slide_started_at: Option<Instant>,
+    pub slide_started_at: Option<Duration>,
     pub slide_enabled: bool,
     pub slide_time_ms: u64,
     pub clear_on_wait_end: MessageWaitClearAction,
@@ -216,7 +220,7 @@ pub struct MwndAnimRuntime {
     pub progress: f32,
     pub from: f32,
     pub to: f32,
-    pub started_at: Option<Instant>,
+    pub started_at: Option<Duration>,
     pub duration_ms: u64,
     pub anim_type: i64,
     pub clear_text_on_close_end: bool,
@@ -277,7 +281,8 @@ pub struct MsgBackImageProjection {
 
 #[derive(Debug, Clone)]
 pub struct MsgBackEntryButtonProjection {
-    pub history_index: usize,
+    pub action: Option<MsgBackHitAction>,
+    pub pattern: super::tables::ButtonActionPattern,
     pub file: Option<String>,
     pub x: i32,
     pub y: i32,
@@ -308,12 +313,16 @@ pub struct MsgBackUiProjection {
     pub separators: Vec<MsgBackImageProjection>,
     pub koe_buttons: Vec<MsgBackEntryButtonProjection>,
     pub load_buttons: Vec<MsgBackEntryButtonProjection>,
+    pub close_btn_pattern: super::tables::ButtonActionPattern,
     pub close_btn_file: Option<String>,
     pub close_btn_pos: (i32, i32),
+    pub msg_up_btn_pattern: super::tables::ButtonActionPattern,
     pub msg_up_btn_file: Option<String>,
     pub msg_up_btn_pos: (i32, i32),
+    pub msg_down_btn_pattern: super::tables::ButtonActionPattern,
     pub msg_down_btn_file: Option<String>,
     pub msg_down_btn_pos: (i32, i32),
+    pub slider_pattern: super::tables::ButtonActionPattern,
     pub slider_file: Option<String>,
     pub slider_rect: (i32, i32, i32, i32),
     pub slider_pos: (i32, i32),
@@ -336,6 +345,7 @@ pub enum MsgBackHitAction {
     Down,
     Slider,
     ReplayKoe(usize),
+    Load(usize),
 }
 
 #[derive(Debug, Default)]
@@ -349,12 +359,16 @@ pub struct MsgBackButtonRuntime {
 
 #[derive(Debug, Default)]
 pub struct MsgBackTextRuntime {
+    dirty: bool,
+    offset: (i32, i32),
     pub sprite: Option<SpriteId>,
     pub image: Option<ImageHandle>,
 }
 
 #[derive(Debug, Default)]
 pub struct MsgBackRuntime {
+    pub hovered: Option<MsgBackHitAction>,
+    pub pressed: Option<MsgBackHitAction>,
     pub projection: Option<MsgBackUiProjection>,
     pub waku_sprite: Option<SpriteId>,
     pub filter_sprite: Option<SpriteId>,
@@ -366,7 +380,6 @@ pub struct MsgBackRuntime {
     pub text_image: Option<ImageHandle>,
     pub cached_waku_file: Option<String>,
     pub cached_filter_file: Option<String>,
-    pub text_dirty: bool,
     pub text_entries: Vec<MsgBackTextRuntime>,
     pub separators: Vec<MsgBackButtonRuntime>,
     pub koe_buttons: Vec<MsgBackButtonRuntime>,
@@ -391,7 +404,7 @@ pub struct EditBoxOverlayEntry {
     pub last_composition_range: Option<(usize, usize)>,
     pub last_scroll_x_px: i32,
     pub last_caret_visible: bool,
-    pub caret_blink_started_at: Option<Instant>,
+    pub caret_blink_started_at: Option<Duration>,
     pub last_w: u32,
     pub last_h: u32,
     pub last_font_px: u32,
@@ -531,10 +544,15 @@ pub struct MwndProjectionState {
 
 #[derive(Debug, Default)]
 pub struct UiRuntime {
+    // Session time, advanced before the script runs. All projections share
+    // the same clock even if a new window starts halfway through a frame.
+    clock: Duration,
     pub(crate) layout_profile: crate::native_vm::text_layout::TextLayoutProfile,
     pub mwnd: MwndRuntime,
     pub mwnd_instances: HashMap<(u32, i64, usize), Box<UiRuntime>>,
     pub primary_mwnd_key: Option<(u32, i64, usize)>,
+    // History and system prompts outlive changes of message-window focus.
+    overlay_layer: Option<LayerId>,
     pub sys: SysOverlayRuntime,
     pub msg_back: MsgBackRuntime,
     pub editbox: EditBoxOverlayRuntime,
@@ -548,12 +566,31 @@ pub struct UiRuntime {
     name_fuchi_enabled: bool,
     font_shadow_mode: i64,
     font_bold: bool,
-    font_paths: Vec<PathBuf>,
-    font_scanned: bool,
     font_cache: FontCache,
 }
 
 impl UiRuntime {
+    pub(super) fn advance_clock(&mut self, dt_ms: u32) {
+        let now = self
+            .clock
+            .saturating_add(Duration::from_millis(u64::from(dt_ms)));
+        self.advance_window(now);
+        for child in self.mwnd_instances.values_mut() {
+            child.advance_window(now);
+        }
+    }
+
+    fn advance_window(&mut self, now: Duration) {
+        self.clock = now;
+        // Complete a close before the waiting script opens the next window.
+        self.update_message_window_anim();
+        if self.mwnd.msg.slide_started_at.is_some_and(|start| {
+            now.saturating_sub(start) >= Duration::from_millis(self.mwnd.msg.slide_time_ms)
+        }) {
+            self.mwnd.msg.slide_started_at = None;
+        }
+    }
+
     pub(crate) fn with_layout_profile(
         profile: crate::native_vm::text_layout::TextLayoutProfile,
     ) -> Self {
@@ -1137,7 +1174,7 @@ impl UiRuntime {
         self.mwnd.anim.visible = true;
         self.mwnd.anim.from = current;
         self.mwnd.anim.to = if target_visible { 1.0 } else { 0.0 };
-        self.mwnd.anim.started_at = Some(Instant::now());
+        self.mwnd.anim.started_at = Some(self.clock);
         self.mwnd.anim.duration_ms = duration_ms;
     }
 
@@ -1147,7 +1184,7 @@ impl UiRuntime {
             return;
         };
         let dur = self.mwnd.anim.duration_ms.max(1);
-        let t = (start.elapsed().as_secs_f32() / (dur as f32 / 1000.0)).clamp(0.0, 1.0);
+        let t = (self.clock.saturating_sub(start).as_secs_f32() / (dur as f32 / 1000.0)).clamp(0.0, 1.0);
         self.mwnd.anim.progress =
             self.mwnd.anim.from + (self.mwnd.anim.to - self.mwnd.anim.from) * t;
         self.mwnd.anim.visible = self.mwnd.anim.progress > 0.0;
@@ -1588,7 +1625,7 @@ impl UiRuntime {
             return 0;
         };
         let dur = self.mwnd.msg.slide_time_ms.max(1);
-        let t = (start.elapsed().as_secs_f32() / (dur as f32 / 1000.0)).clamp(0.0, 1.0);
+        let t = (self.clock.saturating_sub(start).as_secs_f32() / (dur as f32 / 1000.0)).clamp(0.0, 1.0);
         ((1.0 - t) * 36.0).round() as i32
     }
 
@@ -1966,7 +2003,7 @@ impl UiRuntime {
         self.sync_msg_back_ui(layers, images, project_dir);
         self.sync_editbox_overlay(layers, images, editbox_lists, focused_editbox);
 
-        if let Some(ui_layer) = self.mwnd.layer {
+        if let Some(ui_layer) = self.overlay_layer {
             if let Some(sys_bg) = self.sys.bg_sprite
                 && let Some(s) = layers
                     .layer_mut(ui_layer)
@@ -1998,9 +2035,7 @@ impl UiRuntime {
         script: &ScriptRuntimeState,
         syscom: &SyscomRuntimeState,
     ) {
-        self.update_message_window_anim();
-        self.scan_font_dir(project_dir);
-        let font_name = if script.font_name.is_empty() {
+        let font_name = if syscom.msg_back_open || script.font_name.is_empty() {
             syscom.original_config.font_name.as_str()
         } else {
             script.font_name.as_str()
@@ -2014,6 +2049,9 @@ impl UiRuntime {
             // The original clears G_moji_manager when the effective font
             // changes.  This UI path is atlas-like, so invalidate its baked
             // images at the same boundary.
+            for row in &mut self.msg_back.text_entries {
+                row.dirty = true;
+            }
             self.mwnd.msg.text_dirty = true;
             self.mwnd.name.text_dirty = true;
         }
@@ -2332,14 +2370,14 @@ impl UiRuntime {
         }
     }
 
-    fn message_button_hit_for_instance(
+    /// Inverse of the window animation, text origin and slide transform.
+    pub(super) fn message_local_point(
         &self,
-        key: (u32, i64, usize),
         mouse_x: i32,
         mouse_y: i32,
         screen_w: u32,
         screen_h: u32,
-    ) -> Option<MwndMessageButtonHit> {
+    ) -> Option<(f32, f32)> {
         if !self.mwnd.anim.visible || !self.mwnd.anim.target_visible {
             return None;
         }
@@ -2360,6 +2398,18 @@ impl UiRuntime {
         y = y / anim.scale_y.max(0.001) + py - anim.dy as f32;
         let (mx, my, _, _) = self.msg_rect(screen_w, screen_h);
         let slide = self.current_slide_offset_px();
+        Some((x - mx as f32 - slide as f32, y - my as f32))
+    }
+
+    fn message_button_hit_for_instance(
+        &self,
+        key: (u32, i64, usize),
+        mouse_x: i32,
+        mouse_y: i32,
+        screen_w: u32,
+        screen_h: u32,
+    ) -> Option<MwndMessageButtonHit> {
+        let (x, y) = self.message_local_point(mouse_x, mouse_y, screen_w, screen_h)?;
         for glyph in self.mwnd.msg.glyphs.iter().rev() {
             let Some(button) = &glyph.message_button else {
                 continue;
@@ -2367,8 +2417,8 @@ impl UiRuntime {
             if !(glyph.appeared || glyph.reveal_index <= self.mwnd.msg.visible_chars) {
                 continue;
             }
-            let gx = mx + glyph.x + slide;
-            let gy = my + glyph.y;
+            let gx = glyph.x;
+            let gy = glyph.y;
             let size = glyph.size.max(1);
             if x >= gx as f32 && x < (gx + size) as f32 && y >= gy as f32 && y < (gy + size) as f32
             {
@@ -2424,6 +2474,55 @@ impl UiRuntime {
             .map(|(_, hit)| hit)
     }
 
+    // Keep the full sprite tree, reveal state and animation with their
+    // original stage slot. Focus only selects which one receives input.
+    pub(super) fn select_mwnd(&mut self, key: (u32, i64, usize)) {
+        match self.primary_mwnd_key.replace(key) {
+            Some(previous) if previous != key => {
+                let mut child = self
+                    .mwnd_instances
+                    .remove(&key)
+                    .unwrap_or_else(|| Box::new(Self::with_layout_profile(self.layout_profile)));
+                child.clock = self.clock;
+                std::mem::swap(&mut self.mwnd, &mut child.mwnd);
+                self.mwnd_instances.insert(previous, child);
+            }
+            None => {
+                // Clearing a stage can leave a projected child on another stage.
+                if let Some(child) = self.mwnd_instances.remove(&key) {
+                    self.mwnd = child.mwnd;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn window_mut(&mut self, key: (u32, i64, usize)) -> &mut Self {
+        if self.primary_mwnd_key.is_none() {
+            self.select_mwnd(key);
+        }
+        if self.primary_mwnd_key == Some(key) {
+            return self;
+        }
+        self.mwnd_instances.entry(key).or_insert_with(|| {
+            let mut child = Self::with_layout_profile(self.layout_profile);
+            child.clock = self.clock;
+            Box::new(child)
+        })
+    }
+
+    pub(super) fn finish_window_wait(&mut self, form: u32, stage: i64, index: Option<usize>) {
+        let matches = |(f, s, i)| form == f && stage == s && index.is_none_or(|n| n == i);
+        if self.primary_mwnd_key.is_some_and(matches) {
+            self.finish_mwnd_animation();
+        }
+        for (&key, child) in &mut self.mwnd_instances {
+            if matches(key) {
+                child.finish_mwnd_animation();
+            }
+        }
+    }
+
     pub fn apply_mwnd_projection_set(
         &mut self,
         projections: Vec<((u32, i64, usize), MwndProjectionState)>,
@@ -2432,25 +2531,29 @@ impl UiRuntime {
         let primary = preferred
             .filter(|key| projections.iter().any(|(candidate, _)| candidate == key))
             .or_else(|| {
+                self.primary_mwnd_key.filter(|key| {
+                    projections
+                        .iter()
+                        .any(|(candidate, p)| candidate == key && p.open)
+                })
+            })
+            .or_else(|| {
                 projections
                     .iter()
                     .find(|(_, proj)| proj.open)
                     .map(|(key, _)| *key)
             })
             .or_else(|| projections.first().map(|(key, _)| *key));
-        self.primary_mwnd_key = primary;
+        if let Some(key) = primary {
+            self.select_mwnd(key);
+        } else {
+            self.primary_mwnd_key = None;
+        }
 
         let mut active = std::collections::HashSet::new();
         for (key, proj) in projections {
             active.insert(key);
-            if Some(key) == primary {
-                self.apply_mwnd_projection(&proj);
-            } else {
-                let child = self.mwnd_instances.entry(key).or_insert_with(|| {
-                    Box::new(UiRuntime::with_layout_profile(self.layout_profile))
-                });
-                child.apply_mwnd_projection(&proj);
-            }
+            self.window_mut(key).apply_mwnd_projection(&proj);
         }
         self.mwnd_instances.retain(|key, child| {
             if active.contains(key) {
@@ -2648,6 +2751,19 @@ impl UiRuntime {
     pub fn begin_mwnd_close(&mut self, anime_type: i64, duration_ms: i64) {
         self.mwnd.key_icon.appear = false;
         self.begin_message_window_anim(false, anime_type, duration_ms.max(0) as u64, true);
+    }
+
+    pub(super) fn end_mwnd_close(&mut self, key: (u32, i64, usize)) {
+        let window = if self.primary_mwnd_key.is_none_or(|primary| primary == key) {
+            self
+        } else if let Some(child) = self.mwnd_instances.get_mut(&key) {
+            child.as_mut()
+        } else {
+            return;
+        };
+        if !window.mwnd.anim.target_visible && window.mwnd.anim.started_at.is_some() {
+            window.finish_mwnd_animation();
+        }
     }
 
     pub fn finish_mwnd_animation(&mut self) {
@@ -2993,9 +3109,9 @@ impl UiRuntime {
         // Start the reveal clock for this initial text chunk. Subsequent PRINT
         // chunks update the clock again via append_message(), matching
         // C_elm_mwnd::set_last_moji_disp_time().
-        self.mwnd.msg.reveal_start = Some(Instant::now());
+        self.mwnd.msg.reveal_start = Some(self.clock);
         if self.mwnd.msg.slide_enabled {
-            self.mwnd.msg.slide_started_at = Some(Instant::now());
+            self.mwnd.msg.slide_started_at = Some(self.clock);
         }
     }
 
@@ -3012,9 +3128,9 @@ impl UiRuntime {
         // added text chunk. Already-visible glyphs stay visible, while the next
         // undisplayed glyph starts a fresh character-delay interval from now.
         self.mwnd.msg.reveal_base = self.mwnd.msg.visible_chars;
-        self.mwnd.msg.reveal_start = Some(Instant::now());
+        self.mwnd.msg.reveal_start = Some(self.clock);
         if self.mwnd.msg.slide_enabled {
-            self.mwnd.msg.slide_started_at = Some(Instant::now());
+            self.mwnd.msg.slide_started_at = Some(self.clock);
         }
     }
 
@@ -3025,7 +3141,7 @@ impl UiRuntime {
         }
         self.mwnd.msg.text_dirty = true;
         if self.mwnd.msg.slide_enabled {
-            self.mwnd.msg.slide_started_at = Some(Instant::now());
+            self.mwnd.msg.slide_started_at = Some(self.clock);
         }
     }
 
@@ -3064,7 +3180,9 @@ impl UiRuntime {
 
     pub fn begin_message_reveal_wait(&mut self) {
         self.mwnd.msg.waiting = true;
-        self.mwnd.msg.wait_started_at = Some(Instant::now());
+        self.mwnd.msg.wait_started_at = Some(self.clock);
+        self.mwnd.msg.wait_for_voice = false;
+        self.mwnd.msg.voice_ended_at = None;
         self.mwnd.msg.wait_message_len = self.message_reveal_len();
         self.mwnd.msg.clear_on_wait_end = MessageWaitClearAction::None;
         self.mwnd.key_icon.appear = false;
@@ -3086,7 +3204,9 @@ impl UiRuntime {
 
     fn begin_wait_message_with_icon_mode(&mut self, icon_mode: i64) {
         self.mwnd.msg.waiting = true;
-        self.mwnd.msg.wait_started_at = Some(Instant::now());
+        self.mwnd.msg.wait_started_at = Some(self.clock);
+        self.mwnd.msg.wait_for_voice = false;
+        self.mwnd.msg.voice_ended_at = None;
         self.mwnd.msg.wait_message_len = self.message_reveal_len();
         self.mwnd.key_icon.appear = true;
         if self.mwnd.key_icon.mode != icon_mode {
@@ -3127,6 +3247,9 @@ impl UiRuntime {
         script: &ScriptRuntimeState,
         syscom: &SyscomRuntimeState,
     ) -> bool {
+        if self.mwnd_instances.values().any(|child| child.needs_continuous_frame(script, syscom)) {
+            return true;
+        }
         if self.mwnd.anim.started_at.is_some() {
             return true;
         }
@@ -3205,18 +3328,35 @@ impl UiRuntime {
         self.mwnd.name.text.as_deref()
     }
 
+    pub(super) fn update_voice_wait(&mut self, playing: bool) {
+        let msg = &mut self.mwnd.msg;
+        if msg.waiting && msg.wait_for_voice {
+            if playing {
+                msg.voice_ended_at = None;
+            } else {
+                msg.voice_ended_at.get_or_insert(self.clock);
+            }
+        }
+    }
+
     pub fn auto_advance_due(
         &self,
         script: &ScriptRuntimeState,
         syscom: &SyscomRuntimeState,
     ) -> bool {
-        if !self.mwnd.msg.waiting {
+        if !self.mwnd.msg.waiting || syscom.msg_back_open || syscom.menu_open {
             return false;
         }
-        if script.msg_nowait {
-            return true;
-        }
         let auto_mode = script.auto_mode_flag || syscom.auto_mode.onoff;
+        if self.mwnd.msg.wait_for_voice {
+            let Some(end) = self.mwnd.msg.voice_ended_at else {
+                return false;
+            };
+            let elapsed = self.clock.saturating_sub(end).as_millis();
+            let minimum = super::forms::syscom::configured_auto_waits(syscom).1;
+            return (syscom.original_config.koe_mode == 2 && elapsed > 500)
+                || (auto_mode && elapsed > minimum.max(0) as u128);
+        }
         if !auto_mode {
             return false;
         }
@@ -3224,10 +3364,12 @@ impl UiRuntime {
             return false;
         };
         let (moji_wait, min_wait) = auto_mode_timing(script, syscom);
-        let len = self.mwnd.msg.wait_message_len.max(1) as i64;
-        let by_len = moji_wait.saturating_mul(len);
-        let total = by_len.max(min_wait).max(0) as u64;
-        start.elapsed() >= Duration::from_millis(total)
+        // The script manual's その他のメッセージ制御 adds the base
+        // delay to the per-character delay, including for a graphical R.
+        let total = moji_wait
+            .saturating_mul(script.auto_mode_moji_cnt.max(0))
+            .saturating_add(min_wait) as u64;
+        self.clock.saturating_sub(start) >= Duration::from_millis(total)
     }
 
     fn update_message_reveal(&mut self, script: &ScriptRuntimeState, syscom: &SyscomRuntimeState) {
@@ -3266,7 +3408,7 @@ impl UiRuntime {
         let Some(start) = self.mwnd.msg.reveal_start else {
             return;
         };
-        let elapsed = start.elapsed().as_millis() as usize;
+        let elapsed = self.clock.saturating_sub(start).as_millis() as usize;
         let inc = if ms_per_char == 0 {
             total
         } else {
@@ -3520,13 +3662,13 @@ impl UiRuntime {
         };
 
         if self.mwnd.key_icon.anime_start.is_none() {
-            self.mwnd.key_icon.anime_start = Some(Instant::now());
+            self.mwnd.key_icon.anime_start = Some(self.clock);
         }
         let elapsed_ms = self
             .mwnd
             .key_icon
             .anime_start
-            .map(|t| t.elapsed().as_millis() as i64)
+            .map(|t| self.clock.saturating_sub(t).as_millis() as i64)
             .unwrap_or(0);
         let pat_cnt = pat_cnt.max(1);
         let speed = speed.max(1);
@@ -3894,7 +4036,7 @@ impl UiRuntime {
                     || entry.last_scroll_x_px != eb.scroll_x_px;
                 if focused {
                     if !entry.last_focused || activity_changed {
-                        entry.caret_blink_started_at = Some(Instant::now());
+                        entry.caret_blink_started_at = Some(self.clock);
                     }
                 } else {
                     entry.caret_blink_started_at = None;
@@ -3902,7 +4044,7 @@ impl UiRuntime {
                 let caret_visible = focused
                     && entry
                         .caret_blink_started_at
-                        .map(|started| started.elapsed().as_millis() % 1000 < 500)
+                        .map(|started| self.clock.saturating_sub(started).as_millis() % 1000 < 500)
                         .unwrap_or(true);
                 let rendered_selection = if focused { selection } else { None };
 
@@ -4011,18 +4153,28 @@ impl UiRuntime {
     }
 
     pub fn set_msg_back_projection(&mut self, projection: Option<MsgBackUiProjection>) {
-        match projection {
-            Some(next) => {
-                self.msg_back.projection = Some(next);
-                self.msg_back.text_dirty = true;
+        if let Some(next) = &projection {
+            // Scrolling and button animation change sprite geometry independently
+            // of the rendered glyphs. Only invalidate rows whose pixels change.
+            let previous = self.msg_back.projection.as_ref().filter(|prev| {
+                prev.moji_size == next.moji_size && prev.moji_space == next.moji_space
+            });
+            for (i, (row, entry)) in self.msg_back.text_entries.iter_mut()
+                .zip(&next.text_entries)
+                .enumerate()
+            {
+                row.dirty |= previous.and_then(|prev| prev.text_entries.get(i)).is_none_or(|old| {
+                    old.text != entry.text
+                        || old.style != entry.style
+                        || old.width != entry.width
+                        || old.height != entry.height
+                });
             }
-            None => {
-                if self.msg_back.projection.is_some() {
-                    self.msg_back.projection = None;
-                    self.msg_back.text_dirty = true;
-                }
-            }
+        } else {
+            self.msg_back.hovered = None;
+            self.msg_back.pressed = None;
         }
+        self.msg_back.projection = projection;
     }
 
     pub fn msg_back_slider_size(&self) -> Option<(u32, u32)> {
@@ -4035,6 +4187,23 @@ impl UiRuntime {
             projection.window_x + projection.slider_pos.0,
             projection.window_y + projection.slider_pos.1,
         ))
+    }
+
+    pub(super) fn msg_back_text_at(&self, x: i32, y: i32) -> Option<usize> {
+        let projection = self.msg_back.projection.as_ref()?;
+        let x = x.saturating_sub(projection.window_x);
+        let y = y.saturating_sub(projection.window_y);
+        let (left, top, right, bottom) = projection.disp_margin;
+        if x < left as i32 || y < top as i32
+            || x >= projection.window_w as i32 - right as i32
+            || y >= projection.window_h as i32 - bottom as i32
+        {
+            return None;
+        }
+        projection.text_entries.iter().find(|row| {
+            x >= row.x && x.abs_diff(row.x) < row.width
+                && y >= row.y && y.abs_diff(row.y) < row.height
+        }).map(|row| row.history_index)
     }
 
     pub fn msg_back_hit_action(&self, x: i32, y: i32) -> Option<MsgBackHitAction> {
@@ -4088,19 +4257,12 @@ impl UiRuntime {
             && y >= projection.window_y + dt as i32
             && y < projection.window_y + projection.window_h as i32 - db as i32
         {
-            for (entry, button) in projection
-                .koe_buttons
-                .iter()
-                .zip(&self.msg_back.koe_buttons)
-            {
-                if let Some(action) = Self::msg_back_button_hit(
-                    projection,
-                    button,
-                    (entry.x, entry.y),
-                    x,
-                    y,
-                    MsgBackHitAction::ReplayKoe(entry.history_index),
-                ) {
+            let buttons = projection.load_buttons.iter().zip(&self.msg_back.load_buttons)
+                .chain(projection.koe_buttons.iter().zip(&self.msg_back.koe_buttons));
+            for (entry, button) in buttons {
+                if let Some(action) = entry.action
+                    && Self::msg_back_button_hit(projection, button, (entry.x, entry.y), x, y, action).is_some()
+                {
                     return Some(action);
                 }
             }
@@ -4129,7 +4291,7 @@ impl UiRuntime {
     }
 
     fn hide_msg_back_sprites(&mut self, layers: &mut crate::native_vm::layer::LayerManager) {
-        let Some(ui_layer) = self.mwnd.layer else {
+        let Some(ui_layer) = self.overlay_layer else {
             return;
         };
         let mut hide = |slot: Option<SpriteId>| {
@@ -4243,45 +4405,6 @@ impl UiRuntime {
         }
     }
 
-    fn sync_msg_back_button_sprite(
-        layers: &mut crate::native_vm::layer::LayerManager,
-        ui_layer: LayerId,
-        images: &crate::native_vm::image_manager::ImageManager,
-        button: &mut MsgBackButtonRuntime,
-        projection: &MsgBackUiProjection,
-        pos: (i32, i32),
-        order: i32,
-    ) {
-        let sprite_id = Self::ensure_msg_back_button_sprite(layers, ui_layer, button);
-        if let Some(s) = layers
-            .layer_mut(ui_layer)
-            .and_then(|l| l.sprite_mut(sprite_id))
-        {
-            s.visible = button.image.is_some();
-            s.image_id = button.image.clone();
-            s.fit = SpriteFit::PixelRect;
-            s.size_mode = SpriteSizeMode::Intrinsic;
-            s.x = projection.window_x + pos.0;
-            s.y = projection.window_y + pos.1;
-            s.order = order;
-            s.alpha = 255;
-            s.tr = 255;
-            s.alpha_test = true;
-            s.alpha_blend = true;
-            s.color_rate = 0;
-            s.color_add_r = 0;
-            s.color_add_g = 0;
-            s.color_add_b = 0;
-            s.color_r = 0;
-            s.color_g = 0;
-            s.color_b = 0;
-            s.mask_mode = 0;
-            Self::apply_msg_back_pct_anchor(s, images, button.image.clone());
-            s.dst_clip = None;
-            s.src_clip = None;
-        }
-    }
-
     fn hide_msg_back_button_sprite(
         layers: &mut crate::native_vm::layer::LayerManager,
         ui_layer: LayerId,
@@ -4296,14 +4419,15 @@ impl UiRuntime {
         }
     }
 
-    fn sync_msg_back_abs_button_sprite(
+    fn sync_msg_back_button_sprite(
         layers: &mut crate::native_vm::layer::LayerManager,
         ui_layer: LayerId,
-        images: &crate::native_vm::image_manager::ImageManager,
+        images: &mut crate::native_vm::image_manager::ImageManager,
         button: &mut MsgBackButtonRuntime,
         pos: (i32, i32),
         order: i32,
         clip: Option<crate::native_vm::layer::ClipRect>,
+        pattern: super::tables::ButtonActionPattern,
     ) {
         let sprite_id = Self::ensure_msg_back_button_sprite(layers, ui_layer, button);
         if let Some(s) = layers
@@ -4330,6 +4454,11 @@ impl UiRuntime {
             s.color_b = 0;
             s.mask_mode = 0;
             Self::apply_msg_back_pct_anchor(s, images, button.image.clone());
+            // Keep hit testing on cut zero even when the pressed image moves.
+            s.bright = 0;
+            s.dark = 0;
+            let file = button.cached_file.as_deref().filter(|_| pattern.rep_pat_no != 0);
+            super::apply_button_pattern(images, s, file, 0, pattern);
             s.dst_clip = clip;
             s.src_clip = None;
         }
@@ -4345,7 +4474,7 @@ impl UiRuntime {
             self.hide_msg_back_sprites(layers);
             return;
         };
-        let ui_layer = Self::ensure_layer(layers, &mut self.mwnd.layer);
+        let ui_layer = Self::ensure_layer(layers, &mut self.overlay_layer);
 
         let waku_sprite =
             Self::ensure_text_sprite(layers, ui_layer, &mut self.msg_back.waku_sprite);
@@ -4519,7 +4648,7 @@ impl UiRuntime {
                 project_dir,
                 sep.file.as_ref(),
             );
-            Self::sync_msg_back_abs_button_sprite(
+            Self::sync_msg_back_button_sprite(
                 layers,
                 ui_layer,
                 images,
@@ -4527,6 +4656,7 @@ impl UiRuntime {
                 (projection.window_x + sep.x, projection.window_y + sep.y),
                 msg_back_packed_sorter_key(projection.order, projection.waku_layer_rep),
                 Some(clip),
+                Default::default(),
             );
         }
         for i in projection.separators.len()..self.msg_back.separators.len() {
@@ -4542,17 +4672,37 @@ impl UiRuntime {
             let entry = &projection.text_entries[i];
             let runtime = &mut self.msg_back.text_entries[i];
             let sprite_id = Self::ensure_text_sprite(layers, ui_layer, &mut runtime.sprite);
-            let render_text = entry.text.replace('\u{0007}', "\n");
-            runtime.image = self.font_cache.render_mwnd_text_styled_into(
-                images,
-                runtime.image.clone(),
-                &render_text,
-                projection.moji_size.max(1) as f32,
-                entry.width.max(1),
-                entry.height.max(1),
-                projection.moji_space,
-                entry.style,
-            );
+            if runtime.dirty || runtime.image.is_none() {
+                let mut glyphs = Vec::new();
+                let size = projection.moji_size.max(1) as i32;
+                super::backlog_text::layout(
+                    &self.font_cache,
+                    &entry.text,
+                    size,
+                    projection.moji_space.unwrap_or((-1, 10)),
+                    (entry.width as i32, entry.height as i32),
+                    |ch, x, y| glyphs.push(PositionedTextGlyph {
+                        ch,
+                        x,
+                        y,
+                        size: size as f32,
+                        vertical: false,
+                        style: entry.style,
+                    }),
+                );
+                // The measured cells stay fixed for hit testing. Ink can
+                // overhang them in either direction, including the outline.
+                let rendered = self.font_cache.render_positioned_glyphs_into(
+                    images,
+                    runtime.image.take(),
+                    &glyphs,
+                    1,
+                    1,
+                );
+                runtime.offset = rendered.as_ref().map_or((0, 0), |r| (r.offset_x, r.offset_y));
+                runtime.image = rendered.map(|r| r.image);
+                runtime.dirty = false;
+            }
             if let Some(s) = layers
                 .layer_mut(ui_layer)
                 .and_then(|l| l.sprite_mut(sprite_id))
@@ -4568,8 +4718,8 @@ impl UiRuntime {
                         height: entry.height.max(1),
                     };
                 }
-                s.x = projection.window_x + entry.x;
-                s.y = projection.window_y + entry.y;
+                s.x = projection.window_x + entry.x + runtime.offset.0;
+                s.y = projection.window_y + entry.y + runtime.offset.1;
                 // C_elm_msg_back::frame gives the message container layer 0 and
                 // C_elm_mwnd_msg::add_msg_sub offsets each glyph by
                 // MWND.MOJI_LAYER_REP, so the final sorter is (order,
@@ -4615,7 +4765,7 @@ impl UiRuntime {
                 project_dir,
                 btn.file.as_ref(),
             );
-            Self::sync_msg_back_abs_button_sprite(
+            Self::sync_msg_back_button_sprite(
                 layers,
                 ui_layer,
                 images,
@@ -4623,6 +4773,7 @@ impl UiRuntime {
                 (projection.window_x + btn.x, projection.window_y + btn.y),
                 msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep),
                 Some(clip),
+                btn.pattern,
             );
         }
         for i in projection.koe_buttons.len()..self.msg_back.koe_buttons.len() {
@@ -4642,7 +4793,7 @@ impl UiRuntime {
                 project_dir,
                 btn.file.as_ref(),
             );
-            Self::sync_msg_back_abs_button_sprite(
+            Self::sync_msg_back_button_sprite(
                 layers,
                 ui_layer,
                 images,
@@ -4650,59 +4801,48 @@ impl UiRuntime {
                 (projection.window_x + btn.x, projection.window_y + btn.y),
                 msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep),
                 Some(clip),
+                btn.pattern,
             );
         }
         for i in projection.load_buttons.len()..self.msg_back.load_buttons.len() {
             Self::hide_msg_back_button_sprite(layers, ui_layer, &self.msg_back.load_buttons[i]);
         }
 
-        Self::sync_msg_back_button_sprite(
-            layers,
-            ui_layer,
-            images,
-            &mut self.msg_back.close_btn,
-            &projection,
-            projection.close_btn_pos,
-            msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep),
-        );
-        Self::sync_msg_back_button_sprite(
-            layers,
-            ui_layer,
-            images,
-            &mut self.msg_back.msg_up_btn,
-            &projection,
-            projection.msg_up_btn_pos,
-            msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep),
-        );
-        Self::sync_msg_back_button_sprite(
-            layers,
-            ui_layer,
-            images,
-            &mut self.msg_back.msg_down_btn,
-            &projection,
-            projection.msg_down_btn_pos,
-            msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep),
-        );
-        Self::sync_msg_back_button_sprite(
-            layers,
-            ui_layer,
-            images,
-            &mut self.msg_back.slider,
-            &projection,
-            projection.slider_pos,
-            msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep),
-        );
-        for i in 0..4 {
-            let button = &mut self.msg_back.ex_buttons[i];
+        let order = msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep);
+        let mut sync_fixed = |button: &mut MsgBackButtonRuntime, pos: (i32, i32), pattern| {
             Self::sync_msg_back_button_sprite(
                 layers,
                 ui_layer,
                 images,
                 button,
-                &projection,
-                projection.ex_btn_pos[i],
-                msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep),
+                (projection.window_x + pos.0, projection.window_y + pos.1),
+                order,
+                None,
+                pattern,
             );
+        };
+        sync_fixed(
+            &mut self.msg_back.close_btn,
+            projection.close_btn_pos,
+            projection.close_btn_pattern,
+        );
+        sync_fixed(
+            &mut self.msg_back.msg_up_btn,
+            projection.msg_up_btn_pos,
+            projection.msg_up_btn_pattern,
+        );
+        sync_fixed(
+            &mut self.msg_back.msg_down_btn,
+            projection.msg_down_btn_pos,
+            projection.msg_down_btn_pattern,
+        );
+        sync_fixed(
+            &mut self.msg_back.slider,
+            projection.slider_pos,
+            projection.slider_pattern,
+        );
+        for (button, pos) in self.msg_back.ex_buttons.iter_mut().zip(projection.ex_btn_pos) {
+            sync_fixed(button, pos, Default::default());
         }
     }
 
@@ -4714,7 +4854,7 @@ impl UiRuntime {
         h: u32,
     ) {
         if !self.sys.active {
-            if let Some(ui_layer) = self.mwnd.layer {
+            if let Some(ui_layer) = self.overlay_layer {
                 if let Some(sprite_id) = self.sys.bg_sprite
                     && let Some(s) = layers
                         .layer_mut(ui_layer)
@@ -4732,7 +4872,7 @@ impl UiRuntime {
             }
             return;
         }
-        let ui_layer = Self::ensure_layer(layers, &mut self.mwnd.layer);
+        let ui_layer = Self::ensure_layer(layers, &mut self.overlay_layer);
         let bg = self.ensure_sys_bg_sprite(layers, ui_layer);
         let text = Self::ensure_text_sprite(layers, ui_layer, &mut self.sys.text_sprite);
 
@@ -4811,23 +4951,17 @@ impl UiRuntime {
 }
 
 fn auto_mode_timing(script: &ScriptRuntimeState, syscom: &SyscomRuntimeState) -> (i64, i64) {
-    const GET_AUTO_MODE_MOJI_WAIT: i32 = 254;
-    const GET_AUTO_MODE_MIN_WAIT: i32 = 257;
-
+    let (configured_char, configured_min) = super::forms::syscom::configured_auto_waits(syscom);
     let moji_wait = if script.auto_mode_moji_wait >= 0 {
         script.auto_mode_moji_wait
     } else {
-        *syscom
-            .config_int
-            .get(&GET_AUTO_MODE_MOJI_WAIT)
-            .unwrap_or(&-1)
+        configured_char
     };
     let min_wait = if script.auto_mode_min_wait >= 0 {
         script.auto_mode_min_wait
     } else {
-        *syscom.config_int.get(&GET_AUTO_MODE_MIN_WAIT).unwrap_or(&0)
+        configured_min
     };
-
     let moji_wait = if moji_wait >= 0 { moji_wait } else { 80 };
     let min_wait = if min_wait >= 0 { min_wait } else { 0 };
     (moji_wait, min_wait)
@@ -4836,10 +4970,7 @@ fn auto_mode_timing(script: &ScriptRuntimeState, syscom: &SyscomRuntimeState) ->
 fn message_speed_ms(script: &ScriptRuntimeState, syscom: &SyscomRuntimeState) -> Option<u64> {
     const GET_MESSAGE_SPEED: i32 =
         crate::native_vm::runtime::constants::elm_value::SYSCOM_GET_MESSAGE_SPEED;
-    const GET_MESSAGE_NOWAIT: i32 =
-        crate::native_vm::runtime::constants::elm_value::SYSCOM_GET_MESSAGE_NOWAIT;
-
-    if script.msg_nowait || *syscom.config_int.get(&GET_MESSAGE_NOWAIT).unwrap_or(&0) != 0 {
+    if script.msg_nowait || super::forms::syscom::instant_messages(syscom) {
         return None;
     }
     let speed = if script.msg_speed >= 0 {
@@ -4850,43 +4981,60 @@ fn message_speed_ms(script: &ScriptRuntimeState, syscom: &SyscomRuntimeState) ->
     if speed <= 0 { None } else { Some(speed as u64) }
 }
 
-impl UiRuntime {
-    fn scan_font_dir(&mut self, project_dir: &Path) {
-        if self.font_scanned {
-            return;
-        }
-        self.font_scanned = true;
-        for dir in [project_dir.join("font"), project_dir.join("fonts")] {
-            let Some(dir) = crate::native_vm::resource::resolve_game_path(&dir)
-                .ok()
-                .flatten()
-            else {
-                continue;
-            };
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let ext = path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if ext == "ttf" || ext == "otf" || ext == "ttc" {
-                    self.font_paths.push(path);
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod projection_dirty_tests {
     use super::*;
+
+    #[test]
+    fn host_clock_tracks_unicode_reveal_and_retires_the_last_slide() {
+        let mut ui = UiRuntime::with_layout_profile(
+            crate::native_vm::text_layout::TextLayoutProfile::UnicodeCells,
+        );
+        let mut script = ScriptRuntimeState::default();
+        script.msg_speed = 40;
+        let syscom = SyscomRuntimeState::default();
+        ui.mwnd.msg.slide_enabled = true;
+        ui.mwnd.msg.slide_time_ms = 80;
+        ui.append_message("e\u{301}中");
+        ui.advance_clock(39);
+        ui.update_message_reveal(&script, &syscom);
+        assert_eq!(ui.message_visible_chars(), 0);
+        ui.advance_clock(1);
+        ui.update_message_reveal(&script, &syscom);
+        assert_eq!(ui.visible_message_text(), "e\u{301}");
+        assert_eq!(ui.current_slide_offset_px(), 18);
+        ui.advance_clock(40);
+        ui.update_message_reveal(&script, &syscom);
+        assert_eq!(ui.visible_message_text(), "e\u{301}中");
+        assert!(!ui.needs_continuous_frame(&script, &syscom));
+    }
+
+    #[test]
+    fn auto_wait_uses_player_settings_after_clearing_a_script_override() {
+        use super::super::forms::codes::syscom_op;
+        let mut ui = UiRuntime::default();
+        let mut script = ScriptRuntimeState::default();
+        let mut syscom = SyscomRuntimeState::default();
+        syscom
+            .config_int
+            .insert(syscom_op::GET_AUTO_MODE_MOJI_WAIT, 100);
+        syscom
+            .config_int
+            .insert(syscom_op::GET_AUTO_MODE_MIN_WAIT, 400);
+        syscom.auto_mode.onoff = true;
+        script.auto_mode_moji_cnt = 3;
+        ui.begin_wait_message();
+        ui.advance_clock(699);
+        assert!(!ui.auto_advance_due(&script, &syscom));
+        ui.advance_clock(1);
+        assert!(ui.auto_advance_due(&script, &syscom));
+        script.auto_mode_moji_wait = 800;
+        assert!(!ui.auto_advance_due(&script, &syscom));
+        script.auto_mode_moji_wait = -1;
+        assert!(ui.auto_advance_due(&script, &syscom));
+        syscom.msg_back_open = true;
+        assert!(!ui.auto_advance_due(&script, &syscom));
+    }
 
     #[test]
     fn cropped_waku_and_filter_share_intrinsic_geometry_and_animation_origin() {
@@ -5085,11 +5233,54 @@ mod projection_dirty_tests {
     }
 
     #[test]
-    fn backlog_text_is_sorted_above_background_and_filter() {
-        let mut ui = UiRuntime::default();
-        let mut images = crate::native_vm::image_manager::ImageManager::new(PathBuf::from("."));
+    #[ignore = "local Summer Pockets Steam G00 button album"]
+    fn steam_backlog_button_switches_cuts_and_resets_without_moving_the_hit_area() {
+        let root = PathBuf::from(std::env::var_os("CRYSIRROR_TEST_SIGLUS_SAVES").unwrap());
+        let mut images = crate::native_vm::image_manager::ImageManager::new(root.clone());
         let mut layers = crate::native_vm::layer::LayerManager::new();
-        ui.set_msg_back_projection(Some(MsgBackUiProjection {
+        let layer = layers.create_layer();
+        let mut button = MsgBackButtonRuntime::default();
+        let file = String::from("__sys_sel_btn01");
+        UiRuntime::refresh_msg_back_button_image(&mut button, &mut images, &root, Some(&file));
+        let normal = button.image.clone().unwrap();
+        let bounds = (button.center, button.size);
+        for (cut, x, tr, bright, dark) in [
+            (0, 0, 255, 0, 0),
+            (1, 2, 200, 15, 0),
+            (2, 4, 180, 0, 40),
+            (0, 0, 255, 0, 0),
+        ] {
+            let expected = images.load_g00(&file, cut).unwrap();
+            assert_eq!(normal == expected, cut == 0);
+            UiRuntime::sync_msg_back_button_sprite(
+                &mut layers,
+                layer,
+                &mut images,
+                &mut button,
+                (100, 75),
+                20,
+                None,
+                super::super::tables::ButtonActionPattern {
+                    rep_pat_no: cut as i64,
+                    rep_pos_x: x as i64,
+                    rep_tr: tr as i64,
+                    rep_bright: bright as i64,
+                    rep_dark: dark as i64,
+                    ..Default::default()
+                },
+            );
+            let s = layers.layer(layer).unwrap().sprite(button.sprite.unwrap()).unwrap();
+            assert_eq!(s.image_id.as_ref(), Some(&expected));
+            assert_eq!((s.x, s.y, s.tr, s.bright, s.dark), (100 + x, 75, tr, bright, dark));
+            let img = images.get(&expected).unwrap();
+            assert_eq!((s.texture_center_x, s.texture_center_y), (img.center_x as f32, img.center_y as f32));
+            assert_eq!(button.image.as_ref(), Some(&normal));
+            assert_eq!((button.center, button.size), bounds);
+        }
+    }
+
+    fn history_projection() -> MsgBackUiProjection {
+        MsgBackUiProjection {
             window_x: 0,
             window_y: 0,
             window_w: 1280,
@@ -5120,21 +5311,153 @@ mod projection_dirty_tests {
             separators: Vec::new(),
             koe_buttons: Vec::new(),
             load_buttons: Vec::new(),
+            close_btn_pattern: Default::default(),
             close_btn_file: None,
             close_btn_pos: (0, 0),
+            msg_up_btn_pattern: Default::default(),
             msg_up_btn_file: None,
             msg_up_btn_pos: (0, 0),
+            msg_down_btn_pattern: Default::default(),
             msg_down_btn_file: None,
             msg_down_btn_pos: (0, 0),
+            slider_pattern: Default::default(),
             slider_file: None,
             slider_rect: (0, 0, 0, 0),
             slider_pos: (0, 0),
             ex_btn_files: [None, None, None, None],
             ex_btn_pos: [(0, 0); 4],
-        }));
+        }
+    }
+
+    #[test]
+    #[ignore = "local Summer Pockets Steam message windows"]
+    fn steam_window_sprites_keep_their_layers_when_focus_moves_under_history() {
+        let root = PathBuf::from(std::env::var_os("CRYSIRROR_TEST_SIGLUS_SAVES").unwrap());
+        let mut images = crate::native_vm::image_manager::ImageManager::new(root.clone());
+        let mut layers = crate::native_vm::layer::LayerManager::new();
+        let mut ui = UiRuntime::default();
+        let keys = [(1, 0, 0), (1, 0, 1)];
+        let files = ["__sys_mw01a", "__sys_mw01b"];
+        let expected = files.map(|file| images.load_g00(file, 0).unwrap());
+        assert_ne!(expected[0], expected[1]);
+        let mut ids = [None; 2];
+        let mut history = None;
+        for (frame, focus) in [0, 1, 0].into_iter().enumerate() {
+            let projections = keys
+                .iter()
+                .enumerate()
+                .map(|(i, &key)| {
+                    (
+                        key,
+                        MwndProjectionState {
+                            open: true,
+                            bg_file: Some(files[i].into()),
+                            open_anime_type: 1,
+                            open_anime_time: if i == 0 { 200 } else { 400 },
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+            ui.apply_mwnd_projection_set(projections, Some(keys[focus]));
+            ui.set_msg_back_projection((focus == 1).then(history_projection));
+            let mut syscom = SyscomRuntimeState::default();
+            syscom.msg_back_open = focus == 1;
+            ui.advance_clock(100);
+            ui.tick(
+                &mut layers,
+                &mut images,
+                &root,
+                1920,
+                1080,
+                &ScriptRuntimeState::default(),
+                &syscom,
+                &HashMap::default(),
+                None,
+            );
+            for (i, key) in keys.iter().enumerate() {
+                let window = if i == focus {
+                    &ui
+                } else {
+                    &*ui.mwnd_instances[key]
+                };
+                let layer = window.mwnd.layer.unwrap();
+                assert_ne!(Some(layer), ui.overlay_layer);
+                assert_eq!(*ids[i].get_or_insert(layer), layer);
+                let sprite = layers
+                    .layer(layer)
+                    .unwrap()
+                    .sprite(window.mwnd.waku.bg_sprite.unwrap())
+                    .unwrap();
+                assert_eq!(sprite.image_id.as_ref(), Some(&expected[i]));
+                assert_eq!(sprite.visible, !syscom.msg_back_open);
+                assert_eq!(sprite.alpha, [[128, 40], [255, 128], [255, 215]][frame][i]);
+            }
+            if syscom.msg_back_open {
+                history = Some((
+                    ui.overlay_layer.unwrap(),
+                    ui.msg_back.text_entries[0].sprite.unwrap(),
+                ));
+            }
+            if let Some((layer, row)) = history {
+                let sprite = layers.layer(layer).unwrap().sprite(row).unwrap();
+                assert_eq!(sprite.visible, syscom.msg_back_open);
+            }
+            assert_ne!(ids[0], ids[1]);
+        }
+    }
+
+    #[test]
+    fn backlog_scroll_reuses_pixels_and_hover_only_repaints_the_changed_line() {
+        let mut ui = UiRuntime::default();
+        let mut images = crate::native_vm::image_manager::ImageManager::new(PathBuf::from("."));
+        let mut layers = crate::native_vm::layer::LayerManager::new();
+        let mut projection = history_projection();
+        let mut second = projection.text_entries[0].clone();
+        second.y = 42;
+        second.history_index = 1;
+        second.text = "next".into();
+        projection.text_entries.push(second);
+        let mut draw = |projection: &MsgBackUiProjection| {
+            ui.set_msg_back_projection(Some(projection.clone()));
+            ui.sync_msg_back_ui(&mut layers, &mut images, Path::new("."));
+            [0, 1].map(|index| {
+                let row = &ui.msg_back.text_entries[index];
+                let image = row.image.as_ref().unwrap();
+                let layer = layers.layer(ui.overlay_layer.unwrap()).unwrap();
+                let sprite = layer.sprite(row.sprite.unwrap()).unwrap();
+                assert_eq!(sprite.y - row.offset.1, projection.text_entries[index].y);
+                (image.clone(), images.get_entry(image).unwrap().1)
+            })
+        };
+        let start = draw(&projection);
+        projection.text_entries[0].y -= 8;
+        projection.text_entries[1].y -= 8;
+        projection.close_btn_pattern.rep_pos_x = 1;
+        assert_eq!(draw(&projection), start);
+        projection.text_entries[0].style.color = (1, 2, 3);
+        let hover = draw(&projection);
+        assert_ne!(hover[0], start[0]);
+        assert_eq!(hover[1], start[1]);
+        projection.text_entries[1].text.push('!');
+        let added = draw(&projection);
+        assert_eq!(added[0], hover[0]);
+        assert_ne!(added[1], hover[1]);
+        projection.moji_size += 1;
+        let resized = draw(&projection);
+        assert_ne!(resized[0], added[0]);
+        assert_ne!(resized[1], added[1]);
+    }
+
+    #[test]
+    fn backlog_text_is_sorted_above_background_and_filter() {
+        let mut ui = UiRuntime::default();
+        let mut images = crate::native_vm::image_manager::ImageManager::new(PathBuf::from("."));
+        let mut layers = crate::native_vm::layer::LayerManager::new();
+        ui.set_msg_back_projection(Some(history_projection()));
         ui.sync_msg_back_ui(&mut layers, &mut images, Path::new("."));
 
-        let layer = layers.layer(ui.mwnd.layer.unwrap()).unwrap();
+        let layer = layers.layer(ui.overlay_layer.unwrap()).unwrap();
         let waku_order = layer
             .sprite(ui.msg_back.waku_sprite.unwrap())
             .unwrap()

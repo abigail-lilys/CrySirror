@@ -13,7 +13,7 @@ struct Call<'a> {
 }
 
 fn msgbk_state_mut(ctx: &mut CommandContext, form_id: u32) -> &mut MsgBackState {
-    ctx.globals.msgbk_forms.entry(form_id).or_default()
+    ctx.msg_back_mut(form_id)
 }
 
 fn parse_call<'a>(ctx: &CommandContext, args: &'a [Value]) -> Option<(u32, Call<'a>)> {

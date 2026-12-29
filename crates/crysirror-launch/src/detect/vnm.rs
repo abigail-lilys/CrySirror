@@ -46,7 +46,9 @@ fn font_faces(css: &str) -> Vec<(String, String)> {
 
 pub(super) fn detect(dir: &SourcePath, names: &[String], name: &str) -> Result<Option<Plan>> {
     let root = dir.canonicalize()?;
-    let Some(data) = find(names, "data") else { return Ok(None) };
+    let Some(data) = find(names, "data").filter(|d| root.join(d).is_dir()) else {
+        return Ok(None);
+    };
     let data_names = listing(&root.join(data))?;
     if find(&data_names, "ENGINE.js").is_none() {
         return Ok(None);

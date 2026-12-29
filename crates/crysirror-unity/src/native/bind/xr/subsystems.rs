@@ -35,7 +35,7 @@ impl Registry {
     }
 }
 pub(super) fn discover(e: &Engine, vm: &mut Runtime) -> R<()> {
-    if !e.unity_version.starts_with("2018.2.") {
+    if !e.since(2018, 1) || e.since(2019, 1) {
         return Ok(());
     }
     {
@@ -62,7 +62,7 @@ pub(super) fn discover(e: &Engine, vm: &mut Runtime) -> R<()> {
     Ok(())
 }
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if !e.unity_version.starts_with("2018.2.") {
+    if !e.since(2018, 1) || e.since(2019, 1) {
         return;
     }
     on(

@@ -9,8 +9,8 @@
 //! TmAsyncMagnify from the current rectangle (this[649..652]) to it. Flag
 //! bit 0 only asks for the HQ resample of the settled frame; a positive
 //! blur blends each animated frame with the previous output. The host has
-//! no frame feedback, so neither changes the sampled rectangles
-//! (SATD-exhibit-rld). cmdLeaveClip (0xcc310, late 0x181b10) keeps the v1
+//! no frame feedback, so neither changes the sampled rectangles.
+//! cmdLeaveClip (0xcc310, late 0x181b10) keeps the v1
 //! leaveClip forms.
 use crate::{Vm, VmYield, clip};
 use anyhow::{Context, Result, bail, ensure};

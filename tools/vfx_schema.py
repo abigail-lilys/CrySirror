@@ -284,16 +284,26 @@ def falling_atlas(value):
 
 
 def emitter(value, parameters):
-    obj(value, set(), {"id", "enabled", "enabled_parameter", "target", "space", "capacity", "seed", "overflow", "spawn", "initialize", "update", "render", "events", "screen", "falling_atlas"})
+    obj(value, set(), {"id", "enabled", "enabled_parameter", "target", "space", "capacity", "seed", "overflow", "spawn", "initialize", "update", "render", "events", "screen", "falling_atlas",
+                       "revision", "paused", "draw_stage", "drifting_atlas", "orbit_atlas"})
     _name(value.get("id", "emitter"))
-    _flags(value, ("enabled",))
+    _flags(value, ("enabled", "paused"))
+    require(integer(value.get("revision", 0), 0, 2**64 - 1), "VFX emitter revision")
+    require(value.get("draw_stage", "auto") in ("auto", "background", "far", "middle", "near", "distance", "foreground"),
+            "VFX particle draw stage")
+    # Serde includes absent atlas nodes as null. Keep rejecting populated
+    # nodes until the tooling validates their native motion fields.
+    require(value.get("drifting_atlas") is None and value.get("orbit_atlas") is None,
+            "VFX drifting and orbit atlas nodes require native validation")
     require(value.get("target", "cpu") in ("cpu", "gpu") and value.get("space", "world") in ("world", "local"), "VFX target/space")
     require(value.get("overflow", "drop_new") in ("drop_new", "kill_oldest"), "VFX overflow policy")
     require(integer(value.get("capacity", 1024), 1, 200000) and integer(value.get("seed", 1), 0, 2**32-1), "VFX capacity/seed")
     if value.get("enabled_parameter") is not None:
         _binding(parameters, value["enabled_parameter"], "bool")
     spawn = value.get("spawn", {})
-    obj(spawn, set(), {"rate", "bursts", "duration", "looping", "burst_looping", "auto_start"})
+    obj(spawn, set(), {"rate", "bursts", "duration", "delay", "looping", "burst_looping", "auto_start"})
+    delay = _number(spawn.get("delay", 0), 0, 86400)
+    require(value.get("target", "cpu") != "gpu" or delay == 0, "GPU VFX start delay unsupported")
     require(scalar(spawn.get("rate", 20), parameters) >= 0, "VFX spawn rate")
     duration = _number(spawn.get("duration", 5), _float(.0001), 86400)
     _flags(spawn, ("looping", "burst_looping", "auto_start"))
@@ -301,7 +311,15 @@ def emitter(value, parameters):
         obj(burst, {"time", "count"})
         require(0 <= _number(burst["time"]) < duration and integer(burst["count"], 0, 200000), "VFX burst bounds")
     init = value.get("initialize", {})
-    obj(init, set(), {"shape", "lifetime", "speed", "direction", "spread_degrees", "color", "size", "rotation", "ribbon_id", "color_parameter", "size_parameter"})
+    obj(init, set(), {"shape", "lifetime", "speed", "direction", "spread_degrees", "color", "size", "rotation", "ribbon_id", "color_parameter", "size_parameter", "color_max", "size_max", "radial"})
+    _flags(init, ("radial",))
+    if init.get("color_max") is not None:
+        _hdr(init["color_max"])
+    if init.get("size_max") is not None:
+        _vector(init["size_max"], 2, 0)
+    if value.get("target", "cpu") == "gpu":
+        require(init.get("color_max") is None and init.get("size_max") is None and not init.get("radial", False),
+                "GPU VFX birth ranges and radial emission unsupported")
     shape(init.get("shape", {"kind": "point"}))
     life = _vector(init.get("lifetime", [1, 2]), 2)
     speed = _vector(init.get("speed", [1, 2]), 2)

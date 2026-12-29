@@ -10,8 +10,7 @@
 //!
 //! 5D2878 can advance intro → sync without another press. Only the
 //! singleton receiver allow-list path below is decoded. Other entries,
-//! press windows and later stages still use the adapter's approximation
-//! (SATD-nd-retail-runtime).
+//! press windows and later stages still use the adapter's approximation.
 use crate::dc::{Dc, sid};
 use anyhow::{Context, Result, ensure};
 

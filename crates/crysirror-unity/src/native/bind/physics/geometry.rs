@@ -6,7 +6,7 @@ use crate::{
 };
 use glam::{Mat4, Quat, Vec3};
 
-pub(super) fn collider_class(class: i32) -> bool {
+pub(in crate::native::bind) fn collider_class(class: i32) -> bool {
     matches!(class, 64 | 65 | 135 | 136 | 143 | 146 | 154)
 }
 
@@ -66,7 +66,7 @@ pub(super) fn primitive_desc(class: i32, f: &Fields, matrix: Mat4, rotation: Qua
     Ok((shape, pose))
 }
 
-pub(super) fn eligible(e: &Engine, mask: i32, triggers: bool) -> R<Vec<i32>> {
+pub(in crate::native::bind) fn eligible(e: &Engine, mask: i32, triggers: bool) -> R<Vec<i32>> {
     let w = e.world()?;
     let mut ids = Vec::new();
     for &id in w.ordered_colliders() {
@@ -93,7 +93,7 @@ pub(super) fn eligible(e: &Engine, mask: i32, triggers: bool) -> R<Vec<i32>> {
     Ok(ids)
 }
 
-pub(super) fn placed(e: &Engine, vm: &mut Runtime, id: i32) -> R<Option<ShapeQuery>> {
+pub(in crate::native::bind) fn placed(e: &Engine, vm: &mut Runtime, id: i32) -> R<Option<ShapeQuery>> {
     at_pose(e, vm, id, None)
 }
 

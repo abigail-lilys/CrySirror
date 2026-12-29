@@ -860,7 +860,7 @@ impl Mounted {
                 depth_bias_slope: 0.,
             },
             queue: 2980,
-            skin: None,
+            shared: Vec::new(), skin: None,
         };
         spec.validate()?;
         Ok(spec)

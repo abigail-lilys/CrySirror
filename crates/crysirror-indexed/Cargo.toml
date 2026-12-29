@@ -1,0 +1,8 @@
+[package]
+name = "crysirror-indexed"
+description = "Palette image codecs, mixed indexed/RGB surfaces and coverage compositing"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+rust-version.workspace = true
+publish = false

@@ -126,10 +126,16 @@ fn ternary_third_input_and_output_are_admitted_before_large_allocations() {
             color: [0; 4],
         })
     };
+    // Each 16 Mi-pixel plane is 64 MiB. Each composite also needs
+    // its own output, so adding the destination crosses 256 MiB.
+    let composite = || Box::new(ImageInput::Composite {
+        base: solid([4096, 4096]),
+        layers: vec![],
+    });
     let bad = ImageInput::Ternary {
         destination: solid([1, 1]),
-        first: solid([4096, 4096]),
-        second: solid([4096, 4096]),
+        first: composite(),
+        second: composite(),
     };
     assert!(images
         .begin_process(bad, effect())
@@ -138,7 +144,7 @@ fn ternary_third_input_and_output_are_admitted_before_large_allocations() {
         .to_string()
         .contains("composition byte budget"));
     let bad = ImageInput::Ternary {
-        destination: solid([4097, 1024]),
+        destination: solid([4097, 3072]),
         first: solid([1, 1]),
         second: solid([1, 1]),
     };
@@ -147,7 +153,7 @@ fn ternary_third_input_and_output_are_admitted_before_large_allocations() {
         .err()
         .unwrap()
         .to_string()
-        .contains("effect pixel budget"));
+        .contains("image effect output pixel budget"));
     let nested = ImageInput::Ternary {
         destination: solid([1, 1]),
         first: solid([1, 1]),

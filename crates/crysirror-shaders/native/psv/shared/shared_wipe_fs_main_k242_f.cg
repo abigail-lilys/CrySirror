@@ -186,21 +186,25 @@ int naga_f2i32(float value) {
 float4 affected_color(float2 uv_3, float2 random_center)
 {
     bool local_1 = (bool)0;
+    bool local_2 = (bool)0;
+    bool local_3 = (bool)0;
+    float2 src_1 = (float2)0;
+    bool local_4 = (bool)0;
     float2 off = (0.0).xx;
     float r = (float)0;
-    float2 src_1 = (float2)0;
+    float2 src_2 = (float2)0;
     float a = (float)0;
     float2 q = (float2)0;
     bool ok = true;
-    bool local_2 = (bool)0;
+    bool local_5 = (bool)0;
     bool base_is_current = false;
     float2 center_1 = (0.5).xx;
     float2 muv = (float2)0;
     float mask_value = 1.0;
-    bool local_3 = (bool)0;
-    bool local_4 = (bool)0;
-    bool local_5 = (bool)0;
     bool local_6 = (bool)0;
+    bool local_7 = (bool)0;
+    bool local_8 = (bool)0;
+    bool local_9 = (bool)0;
 
     float _e5 = wipe.kind_progress.y;
     float _e8 = clamp(_e5, 0.0, 1.0);
@@ -212,8 +216,8 @@ float4 affected_color(float2 uv_3, float2 random_center)
     if ((_e8 >= 1.0)) {
         return _e14;
     }
-    local_1 = false;
-    bool _e22 = local_1;
+    local_4 = false;
+    bool _e22 = local_4;
     if (_e22) {
         float4 _e25 = wipe.kind_progress;
         float2 _e29 = max(_e25.zw, (1.0).xx);
@@ -253,11 +257,11 @@ float4 affected_color(float2 uv_3, float2 random_center)
             float _e106 = (_e47 + (_e102 * sin(_e103)));
             bool _e107 = ok;
             if (_e107) {
-                local_2 = (_e106 > (0.1 * _e47));
+                local_5 = (_e106 > (0.1 * _e47));
             } else {
-                local_2 = false;
+                local_5 = false;
             }
-            bool _e114 = local_2;
+            bool _e114 = local_5;
             ok = _e114;
             float _e116 = q.y;
             float _e118 = q.x;

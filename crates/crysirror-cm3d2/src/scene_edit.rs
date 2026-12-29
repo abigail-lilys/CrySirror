@@ -667,7 +667,7 @@ fn update_selected_color(game: &mut Game, e: &Edit, mpn: usize) {
             game.level.as_mut().unwrap().states.entry(*f).or_default().active = Some(on);
         }
     }
-    // SATD-cm3d2-game-logic: ColorPaletteMgr.OpenColorPalette for 無限色 items.
+    // TODO: ColorPaletteMgr.OpenColorPalette for 無限色 items.
 }
 
 /// `SceneEdit.UpdateSliders`: value (prop − min)/(max − min), label = value.
@@ -819,7 +819,7 @@ fn click(game: &mut Game, opener: &mut Opener, e: &mut Edit, node: usize) -> Res
             }
             if e.auto_cam {
                 if let Some((bone, distance, angle)) = e.tables.camera.get(&(pt.mpn as i64)).cloned() {
-                    // SATD-cm3d2-rendering: the bone's world position needs
+                    // TODO: the bone's world position needs
                     // the CPU skeleton; the reset target is used for both.
                     let _ = bone;
                     game.camera = (e.cam_reset.0, distance, angle);

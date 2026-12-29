@@ -578,6 +578,13 @@ impl Switch {
                 .map(|p| p.queue.len())
                 .sum::<usize>() as i32,
             "GetCurrentIncomingMessageAmount" => self.events.len() as i32,
+            "GetCurrentOutgoingMessageAmount" => self.hosts.values()
+                .flat_map(|host| host.peers.values()).map(|peer| peer.queue.len()).sum::<usize>() as i32,
+            "GetPacketReceivedRate" => (1000 * counts.received / self.now().max(1)) as i32,
+            "GetRemotePacketReceivedRate" => {
+                let remote = self.peer((h, c))?.remote;
+                (1000 * self.peer(remote)?.counts.received / self.now().max(1)) as i32
+            }
             "GetIncomingPacketCountForAllHosts" | "GetIncomingPacketCount" => {
                 counts.received as i32
             }
@@ -618,6 +625,7 @@ impl Domain {
         let err = || a.last().expect("error slot of registered UNet method");
         s.poll();
         match name {
+            "GetNetIOTimeuS" => number(self.last_io_us),
             "InitWithNoParameters"
             | "InitializeClass"
             | "InitWithParameters"
@@ -744,7 +752,7 @@ impl Domain {
             "Receive" | "ReceiveFromHost" | "PopData" | "PopDataFromHost" => {
                 s.receive(vm, a, name.ends_with("FromHost"))
             }
-            "SendWrapper" | "QueueMessageForSendingWrapper" => {
+            "Send" | "SendWrapper" | "QueueMessageForSendingWrapper" => {
                 let msg = packet(vm, &a[2..])?;
                 status(
                     vm,
@@ -800,7 +808,7 @@ impl Domain {
                 put(vm, err(), result.err().unwrap_or(0))?;
                 Ok(None)
             }
-            "StartBroadcastDiscoveryWithData" | "StartBroadcastDiscoveryWithoutData" => {
+            "StartBroadcastDiscovery" | "StartBroadcastDiscoveryWithData" | "StartBroadcastDiscoveryWithoutData" => {
                 let h = arg(0)?;
                 let port = arg(1)?;
                 let interval = arg(a.len() - 2)?;
@@ -919,6 +927,22 @@ mod tests {
             bytes: vec![byte; len].into(),
         }
     }
+    #[test]
+    fn legacy_queue_and_rates_follow_both_endpoints() {
+        let (mut s, ep, to) = pair(0.);
+        let queued = |s: &Switch| s.statistic("GetCurrentOutgoingMessageAmount",0,0,0,0).unwrap();
+        assert_eq!(queued(&s),0);
+        s.send(ep, message(0, 7, 8), true).unwrap();
+        assert_eq!(queued(&s),1);
+        s.flush(ep).unwrap();
+        assert_eq!(queued(&s),0);
+        let rate = |name, (h,c)| s.statistic(name,h,c,3,0).unwrap();
+        assert!(rate("GetPacketReceivedRate",to)>0);
+        assert!(rate("GetRemotePacketReceivedRate",ep)>0);
+        assert_eq!(rate("GetPacketReceivedRate",ep),0);
+        assert_eq!(rate("GetRemotePacketReceivedRate",to),0);
+    }
+
     #[test]
     fn unet_reassembles_one_message_and_tracks_fragments() {
         let (mut s, ep, to) = pair(0.);

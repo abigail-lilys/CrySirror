@@ -1,7 +1,17 @@
 {
-  "purpose": "Common engine software MP4 and CMV video codecs",
+  "purpose": "Common engine software AVI, MP4, CMV and WebM video codecs",
   "integration": "Workspace codecs and pinned dependencies",
   "packages": [
+    {
+      "crate": "rusty_vp9",
+      "version": "0.2.1",
+      "repository": "https://github.com/Remade-With-Rust/remade_ffmpeg_rs",
+      "commit": "ba5b94843c45713d66f99f3792cf66c8d2324967",
+      "license": "Apache-2.0",
+      "license_sha256": "615853bfaaac274883e826894fa8ac2c441e6ff7d23733822b2992b8ea5bfd1a",
+      "source": "crates.io release, commit from packaged .cargo_vcs_info.json",
+      "inspection": "Profile 0 header and reference sizes, superframe index and hidden picture handling, packet queue, visible plane layout, stride and PTS."
+    },
     {
       "crate": "oxideav-core",
       "version": "0.1.42",
@@ -22,6 +32,28 @@
       "license_sha256": "4ecae6b086e0d2663c8629e7d3d7ab7d8b39958e8853f9e1371159499a0c3bf2",
       "source": "crates.io release; commit from packaged .cargo_vcs_info.json",
       "inspection": "Pinned-source API, decoder adapter, packet/flush/reset/output metadata, MP4 sample and edit handling, decoder limits; full released source available in Cargo registry. No upstream engine copied or hosted.",
+      "upstream_author": "Mark Karpeles (see upstream MIT LICENSE)"
+    },
+    {
+      "crate": "oxideav-mpeg4video",
+      "version": "0.1.12",
+      "repository": "https://github.com/OxideAV/oxideav-mpeg4video",
+      "commit": "a45209db6ed403bf24e0ee6d86c20df18f476896",
+      "license": "MIT",
+      "license_sha256": "4ecae6b086e0d2663c8629e7d3d7ab7d8b39958e8853f9e1371159499a0c3bf2",
+      "source": "crates.io release; commit from packaged .cargo_vcs_info.json",
+      "inspection": "Elementary stream decoder, VOL and VOP parsing, compatibility options, display order, flush, planar frame storage and test encoder.",
+      "upstream_author": "Mark Karpeles (see upstream MIT LICENSE)"
+    },
+    {
+      "crate": "oxideav-msmpeg4",
+      "version": "0.0.12",
+      "repository": "https://github.com/OxideAV/oxideav-msmpeg4",
+      "commit": "3356db1226546f2bd72fa2b34b5d02e0c4c39e7c",
+      "license": "MIT",
+      "license_sha256": "4ecae6b086e0d2663c8629e7d3d7ab7d8b39958e8853f9e1371159499a0c3bf2",
+      "source": "crates.io release; commit from packaged .cargo_vcs_info.json",
+      "inspection": "AVI FourCC mapping, picture dimensions, v1/v2/v3 picture decoders, reference picture ownership, planar strides and test encoder.",
       "upstream_author": "Mark Karpeles (see upstream MIT LICENSE)"
     },
     {

@@ -1,6 +1,8 @@
 # BGI upstream integration
 
-Mode: `integrated`.
+Mode: `integrated`. The desktop Git revision for `ethornell-vm` is pinned in
+[Cargo.lock](../../Cargo.lock). The import records below document the
+retained workspace port. See [desktop updates](../../docs/INTEGRATED_ENGINES.md).
 
 | Item | Recorded value |
 | --- | --- |
@@ -29,8 +31,6 @@ The host selects explicit scripts and owns input, presentation and PCM.
 When updating, compare the new upstream revision with the source record and
 retain the host changes above. Update this record and SOURCE.json together.
 Later selected imports, rendering/output paths and platform boundaries are in
-[the integration reference](../../docs/INTEGRATED_ENGINES.md). Compilation and
-observed behavior belong in the linked validation notes, separately from the
-imported source revision.
+[the integration reference](../../docs/INTEGRATED_ENGINES.md).
 
-Latest synchronization: [2026-12-22 validation](../../docs/validation/bgi-upstream-sync-2026-12-22.md).
+Latest synchronization: 2026-12-22 validation.

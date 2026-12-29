@@ -84,6 +84,18 @@ pub fn parse_signature_blob(blob: &[u8]) -> Result<Vec<u8>, SignatureError> {
     Ok(signature)
 }
 
+/// libtomcrypt's relaxed Base64 decoding: characters outside the alphabet
+/// are skipped and padding is optional. Fails only on a dangling sextet.
+pub fn decode_base64_relaxed(bytes: &[u8]) -> Option<Vec<u8>> {
+    let compact: Vec<u8> = bytes
+        .iter()
+        .copied()
+        .take_while(|&b| b != b'=')
+        .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        .collect();
+    base64::engine::general_purpose::STANDARD_NO_PAD.decode(compact).ok()
+}
+
 fn decode_base64(bytes: &[u8]) -> Result<Vec<u8>, ()> {
     let mut compact = Vec::with_capacity(bytes.len());
     for &byte in bytes {
@@ -246,6 +258,52 @@ impl RsaPssSha256Verifier {
             return Err(SignatureError::Read("asset length changed".into()));
         }
         Ok(self.verify_hash(digest, &signature))
+    }
+
+    /// Parse an SPKI (`SubjectPublicKeyInfo`) or PKCS#1 `RSAPublicKey` DER
+    /// object, in that order, as libtomcrypt's `rsa_import` accepts both.
+    pub fn from_spki_or_pkcs1_der(der: &[u8]) -> Result<Self, SignatureError> {
+        if der.len() > MAX_PUBLIC_KEY_BYTES {
+            return Err(SignatureError::LimitExceeded("public key"));
+        }
+        use rsa::pkcs8::DecodePublicKey;
+        match RsaPublicKey::from_public_key_der(der) {
+            Ok(key) => Self::from_pkcs1_der(
+                &rsa::pkcs1::EncodeRsaPublicKey::to_pkcs1_der(&key)
+                    .map_err(|_| SignatureError::InvalidPublicKey)?
+                    .into_vec(),
+            ),
+            Err(_) => Self::from_pkcs1_der(der),
+        }
+    }
+
+    /// Modulus size in bytes, the only signature length that can verify.
+    pub fn signature_len(&self) -> usize {
+        self.signature_bytes
+    }
+
+    /// Hash the segments in order and verify a raw (already decoded)
+    /// signature. `progress(segment, done)` runs after each chunk with the
+    /// bytes hashed so far in that segment; returning false abandons the
+    /// check and yields `None`.
+    pub fn verify_segments(
+        &self,
+        segments: &[&[u8]],
+        signature: &[u8],
+        mut progress: impl FnMut(usize, u64) -> bool,
+    ) -> Option<bool> {
+        let mut digest = Sha256::new();
+        for (index, segment) in segments.iter().enumerate() {
+            let mut done = 0u64;
+            for chunk in segment.chunks(CHUNK_BYTES) {
+                digest.update(chunk);
+                done += chunk.len() as u64;
+                if !progress(index, done) {
+                    return None;
+                }
+            }
+        }
+        Some(self.verify_hash(digest, signature))
     }
 
     fn verify_hash(&self, digest: Sha256, signature: &[u8]) -> bool {

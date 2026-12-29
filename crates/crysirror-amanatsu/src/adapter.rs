@@ -297,7 +297,7 @@ enum HFinish {
 
 /// The state sequence of a finish (finish → `_ST` → the `_A` idle;
 /// the two service finishes through `_IN` → `` → `_A`).
-/// SATD-amanatsu-port: reconstructed from the state classes and the
+/// TODO: reconstructed from the state classes and the
 /// animators (the transitions live in compiler-generated lambdas of
 /// `AL.H.Motion.Base.Controller`); states the animator lacks are skipped.
 fn finish_states(kind: HFinish) -> &'static [&'static str] {
@@ -645,14 +645,14 @@ impl Game {
                     self.apply_save(file);
                 }
                 self.overlays.push((select, Ui::new(1)));
-                self.log.push("SATD-amanatsu-port: ActionMap tutorial ConfirmDialog, player card and ActionMapUI not ported".into());
+                self.log.push("not ported: ActionMap tutorial ConfirmDialog, player card and ActionMapUI not ported".into());
                 Controller::ActionMap(c)
             }
             // The editor and memory controllers finish installing their bundle
             // UI after the scene replacement has committed.
             "CustomScene" | "Memory" => Controller::Static,
             _ => {
-                self.log.push(format!("SATD-amanatsu-port: {name} scene controller not ported"));
+                self.log.push(format!("not ported: {name} scene controller not ported"));
                 Controller::Static
             }
         };
@@ -776,7 +776,7 @@ impl Game {
             // leave the prepared-asset budget.
             match self.h_point {
                 Some(_) => self.h_spawn_sun = Some(world.chara_key()),
-                None => self.log.push("SATD-amanatsu-port: H map without H00".into()),
+                None => self.log.push("not ported: H map without H00".into()),
             }
         }
         let massage_entry = self.massage.as_ref().filter(|m| m.phase == MassagePhase::Enter).map(|m| m.card.clone());
@@ -784,7 +784,7 @@ impl Game {
             if let Some((_, pos, rot)) = world.points.iter().find(|p| p.0 == "Est00").cloned() {
                 self.spawn_oil_heroine(host, client, &card, pos, rot, world.chara_key())?;
             } else {
-                self.log.push("SATD-amanatsu-port: esthetics map without Est00".into());
+                self.log.push("not ported: esthetics map without Est00".into());
             }
         }
         if let Some(m) = self.movie.as_mut().filter(|m| m.entering) {
@@ -1114,7 +1114,7 @@ impl Game {
         let (name, card) = crate::custom::preset(&mut self.unity, self.lists.as_ref().context("character lists")?, female)?;
         let chunks = self.spawn_card_motion(host, client, &name, &card, female, None, 0.7, None)?;
         // The main camera's authored transform frames the character
-        // (characters are about 16 units tall). SATD-amanatsu-port:
+        // (characters are about 16 units tall). not ported:
         // `CameraController` orbit/zoom input is not ported.
         if let Some(cam) = self.level.find("CustomScene/Camera/MainCamera") {
             let fov = self.level.scene.nodes[cam].components.iter().find(|c| c.class_id == 20).and_then(|c| c.fields.float("field of view")).unwrap_or(23.);
@@ -1126,7 +1126,7 @@ impl Game {
         }
         // `Cvs_BackGround` (screen space – camera, behind the character)
         // shows the background image: drawn as an image plane filling the
-        // view far behind the character. SATD-amanatsu-port: the default
+        // view far behind the character. not ported: the default
         // background is the first `DefaultData/common/bg` sample, not the
         // custom scene's saved choice.
         if let (Some(v), Ok(bytes)) = (self.view.clone(), self.unity.read_all(DEFAULT_CUSTOM_BG)) {
@@ -1291,7 +1291,7 @@ impl Game {
     /// unplaced heroines in shuffled order each take the first map of a
     /// shuffled map list with fewer than `_mapLimitFull` heroines (map 0
     /// when all are full). `clear` resets every heroine first (a new zone).
-    /// SATD-amanatsu-port: link partners (`isLink`) are not kept together.
+    /// TODO: link partners (`isLink`) are not kept together.
     fn place_heroines(&mut self, clear: bool) {
         if clear {
             self.placement.clear();
@@ -1423,7 +1423,7 @@ impl Game {
     }
 
     /// The state as `SaveData`/`PlayerData`/`NPCData` (`SaveData.Save`).
-    /// SATD-amanatsu-port: the player is the default male card
+    /// TODO: the player is the default male card
     /// (`_defaultMaleCardFileName`), tutorial progress and versions are 0,
     /// motion/link state is not kept.
     fn save_file(&mut self, zone: i32, comment: &str) -> crate::save::SaveFile {
@@ -1517,7 +1517,7 @@ impl Game {
 
     /// `HScene.Initialize`: the heroine and the male (the default male
     /// card) at the H place in the starting posture, framed by its camera.
-    /// SATD-amanatsu-port: the posture comes from the posture list's first
+    /// TODO: the posture comes from the posture list's first
     /// first `aib` posture instead of `PostureMainSelecter`.
     fn spawn_h_pair(&mut self, host: &mut dyn HostServices, client: ClientId, card: &str, pos: [f32; 3], rot: [f32; 4], sun: f32) -> Result<()> {
         if self.h_postures.is_none() {
@@ -1533,7 +1533,7 @@ impl Game {
         let mut random = |n: usize| game_random(&mut rng, n);
         let postures = self.h_postures.as_deref().unwrap_or(&[]);
         // `FindPosture(isFirst)`, or the posture chosen in `PostureSelect`.
-        // SATD-amanatsu-port: exhaustion (`isWeakness`) is not tracked.
+        // TODO: exhaustion (`isWeakness`) is not tracked.
         let posture = match &change {
             Some((file, id)) => postures.iter().find(|p| &p.file == file && p.id == *id),
             None => crate::h::first_posture(postures, place, lv, &mut random),
@@ -1762,7 +1762,7 @@ impl Game {
 
     /// The speaking mouth between its openness range (an H breath's
     /// `OpenMouthMin`/`Max`, a talk voice's expression openness up to 0.8)
-    /// for the voice's length (SATD-amanatsu-port: `LipSync` follows the
+    /// for the voice's length (not ported: `LipSync` follows the
     /// voice level; this is a 3 Hz approximation), updated every 60 ms.
     fn lip_sync(&mut self, now: u64) {
         let Some((card, (lo, hi), start, until)) = self.h_mouth.clone() else { return };
@@ -1819,7 +1819,7 @@ impl Game {
 
     /// `AL.H.Motion.Base.Controller`: a click on the scene starts the loop
     /// from Idle or an after-idle and toggles its strength, the wheel sets
-    /// it; the loops fill both gauges (SATD-amanatsu-port: rates 4/s weak,
+    /// it; the loops fill both gauges (not ported: rates 4/s weak,
     /// 8/s strong, 10/s SP; IK not ported); finishes play their state
     /// sequence (`h_finish`).
     fn h_update(&mut self, clicked: bool, wheel: i32, now: u64) {
@@ -1903,7 +1903,7 @@ impl Game {
             // The transition controller's `Update` in `Idle_IN_A`/`Idle_OF_A`:
             // the wheel forward resumes `WLoop`, back plays the exit
             // transition, which falls to the `_OUT_A` idle (after the male
-            // finish through the second exit state). SATD-amanatsu-port:
+            // finish through the second exit state). not ported:
             // `GetNextHash`'s exact order is inferred from the state names.
             let s = if h.motion.starts_with("S_") { "S_" } else { "" };
             let has = |n: &str| h.finishes.iter().any(|f| f == n);
@@ -1977,7 +1977,7 @@ impl Game {
     /// `PointSetting`: the point canvas over the map's overview camera with
     /// a marker on every other H point.
     fn open_h_points(&mut self) {
-        // SATD-amanatsu-port: the point mode's free camera is not ported;
+        // TODO: the point mode's free camera is not ported;
         // the H camera stays and points outside it are marked at the screen
         // edge toward them.
         let Some(view) = self.view.clone() else { return };
@@ -2074,7 +2074,7 @@ impl Game {
             }
             "Exit" => {
                 // `HScene.End` → `AddHCount`, the evaluation scenario.
-                // SATD-amanatsu-port: the evaluation index is the female finish count.
+                // TODO: the evaluation index is the female finish count.
                 let Some(h) = self.h.as_mut().filter(|h| h.phase == MassagePhase::Play) else { return Ok(()) };
                 h.phase = MassagePhase::Evaluation;
                 let index = (h.orgasms as usize).min(19);
@@ -2100,7 +2100,7 @@ impl Game {
                     self.start_talk(0, list)?;
                 }
             }
-            other => self.log.push(format!("SATD-amanatsu-port: HScene button {other} not ported")),
+            other => self.log.push(format!("not ported: HScene button {other} not ported")),
         }
         Ok(())
     }
@@ -2174,7 +2174,7 @@ impl Game {
     /// part's level rises by one (`SetSiruFlags`, at most `Many`). Here a
     /// fan of ballistic arcs from the emitter bone against the posed hit
     /// volumes at the shot.
-    /// SATD-amanatsu-port: the Obi particle simulation (emitter speed and
+    /// TODO: the Obi particle simulation (emitter speed and
     /// shape, droplet flight and contact), the `OffsetPos` and lerped
     /// emitter values.
     fn h_paste(&mut self, card: &str, sex: i32, emitter_bone: &str, offset_rot: [f32; 3], state: &str) {
@@ -2281,7 +2281,7 @@ impl Game {
     }
 
     /// `ClothesSettingMenu`: the `Clothes`/`Acs`/`Coodenate` buttons open
-    /// their panel (again: close). SATD-amanatsu-port: coordinate card loading
+    /// their panel (again: close). not ported: coordinate card loading
     /// and the menu animation are not ported.
     fn h_clothes_menu(&mut self, which: &str) {
         let Some(oi) = self.overlays.iter().position(|(l, _)| l.name == crate::h::SCENE_PREFAB) else { return };
@@ -2407,7 +2407,7 @@ impl Game {
     /// cards the empty note shows; `Deside` is interactable only with a
     /// selection and a part toggle on (`InteractableDecide`), and nothing
     /// is selected on opening.
-    /// SATD-amanatsu-port: listing and loading cards
+    /// TODO: listing and loading cards
     /// (`HumanDataCoordinate.LoadFileLimited` with the part flags) are not
     /// ported; present cards are reported.
     fn h_coordinate_cards(&mut self) {
@@ -2424,7 +2424,7 @@ impl Game {
             level.set_interactable(n, false);
         }
         if cards > 0 {
-            self.log.push(format!("SATD-amanatsu-port: {cards} coordinate cards in {dir} not listed"));
+            self.log.push(format!("not ported: {cards} coordinate cards in {dir} not listed"));
         }
     }
 
@@ -2615,7 +2615,7 @@ impl Game {
             E::StandFind { actor, child } => {
                 let (Some(card), Some((pos, rot))) = (self.adv_actor(&actor), self.event_cg.as_ref().map(|e| e.cha)) else { return Ok(()) };
                 if child != "chaPos" {
-                    self.log.push(format!("SATD-amanatsu-port: CharaStandFind {child}"));
+                    self.log.push(format!("not ported: CharaStandFind {child}"));
                 }
                 // An actor not on the map yet spawns there with its
                 // `CharaMotion` (the event motions place both at the root).
@@ -2698,7 +2698,7 @@ impl Game {
                         }
                         self.refresh_cloth(&card);
                     }
-                    other => self.log.push(format!("SATD-amanatsu-port: CharaVisible {other}")),
+                    other => self.log.push(format!("not ported: CharaVisible {other}")),
                 }
             }
             E::Moz { actor, on } => {
@@ -2711,7 +2711,7 @@ impl Game {
             E::ClothState { actor, part, state } => {
                 let Some(card) = self.adv_actor(&actor) else { return Ok(()) };
                 let Some(list) = adv_cloth_list(&part) else {
-                    self.log.push(format!("SATD-amanatsu-port: CharaClothState {part}"));
+                    self.log.push(format!("not ported: CharaClothState {part}"));
                     return Ok(());
                 };
                 let pending = self.adv_cloth.entry(card.clone()).or_default();
@@ -2742,7 +2742,7 @@ impl Game {
                 }
                 self.log.push(format!("CharaCoordinate {actor}: {kind}"));
             }
-            other => self.log.push(format!("SATD-amanatsu-port: ADV {other:?}")),
+            other => self.log.push(format!("not ported: ADV {other:?}")),
         }
         Ok(())
     }
@@ -2965,7 +2965,7 @@ impl Game {
 
     /// `MouseTouch.Update` while dragging: the touched hit object (posed
     /// on the CPU from the playing clip) gains satisfaction.
-    /// SATD-amanatsu-port: `GetMouseMove` is read as the Unity mouse axis
+    /// TODO: `GetMouseMove` is read as the Unity mouse axis
     /// (pixels × 0.1) and the rate applied per second of rubbing.
     fn massage_touch(&mut self, x: f32, y: f32, down: bool, now: u64) {
         let Some(m) = self.massage.as_mut() else { return };
@@ -3139,7 +3139,7 @@ impl Game {
                 self.next_time_zone(map_id, now);
             }
             H::Config => self.open_config(),
-            H::Help | H::CameraPrev | H::CameraNext | H::CameraReset => self.log.push(format!("SATD-amanatsu-port: ActionMapUI {action:?} not ported")),
+            H::Help | H::CameraPrev | H::CameraNext | H::CameraReset => self.log.push(format!("not ported: ActionMapUI {action:?} not ported")),
         }
         Ok(())
     }
@@ -3248,7 +3248,7 @@ impl Game {
         }
         let mut level = Level::prefab(&mut self.unity, actionmap::UI_BUNDLE, crate::saveload::PREFAB)?;
         let Some(mut sl) = crate::saveload::SaveLoad::new(&mut level, is_title) else {
-            self.log.push("SATD-amanatsu-port: SaveLoadUI controls not found".into());
+            self.log.push("not ported: SaveLoadUI controls not found".into());
             return Ok(());
         };
         sl.new_time = now_text().0;
@@ -3473,7 +3473,7 @@ impl Game {
     /// `NightEvent` after `Night`: by `NightEventCount` (the first three
     /// in order, then at random) `Night_Morning` with `Judge`, or the
     /// greeting movie.
-    /// SATD-amanatsu-port: the flag that turns events 1 and 2 into 3 and
+    /// TODO: the flag that turns events 1 and 2 into 3 and
     /// the morning movie (`_nightEventSMID`) are not ported.
     fn night_morning(&mut self, host: &mut dyn HostServices, client: ClientId) -> Result<()> {
         let Some(card) = self.night.as_ref().map(|n| n.card.clone()) else { return Ok(()) };
@@ -3516,7 +3516,7 @@ impl Game {
     }
 
     /// A rest item under the pointer (the item's screen position within
-    /// 96 px; SATD-amanatsu-port: the `OutlineCollider` shapes and the
+    /// 96 px; not ported: the `OutlineCollider` shapes and the
     /// hover outline are not ported).
     fn pick_item(&self, x: f32, y: f32) -> Option<usize> {
         let v = self.view.as_ref()?;
@@ -3648,7 +3648,7 @@ impl Game {
     }
 
     /// `Graphic/Bloom` and `Graphic/Fog` of the config on a map's
-    /// environment (SATD-amanatsu-port: `SSAO`, `DepthOfField`,
+    /// environment (not ported: `SSAO`, `DepthOfField`,
     /// `Vignette`, `Quality`, `Antialiasing` and `Map`/`Shield` are not
     /// applied).
     fn config_environment(&self, env: &mut serde_json::Value) {
@@ -3664,7 +3664,7 @@ impl Game {
 
     /// `EyeLookController`/`CmpEyeLookMaterial`: the eyes of placed
     /// characters follow the camera with their selected TARGET pattern's
-    /// limits. SATD-amanatsu-port: animated eye bones, LeapSpeed easing,
+    /// limits. not ported: animated eye bones, LeapSpeed easing,
     /// micro saccades and CONTROL, AWAY and FORWARD target construction.
     fn eye_look(&mut self) {
         let Some(view) = self.view.clone() else { return };
@@ -3695,7 +3695,7 @@ impl Game {
     }
 
     /// `FaceBlendShape.BlinkCtrl`: the eyes shut for 0.15 s every 2–6 s
-    /// (SATD-amanatsu-port: `BlinkFrequency`'s random draw and the blink
+    /// (not ported: `BlinkFrequency`'s random draw and the blink
     /// curve are approximated; `IsBlink` false is not honoured).
     fn blink(&mut self, now: u64) {
         let cards: Vec<String> = self.faces.keys().filter(|c| !self.no_blink.contains(*c)).cloned().collect();
@@ -3786,7 +3786,7 @@ impl Game {
         let Some((card, id, states, base)) = self.movie.as_ref().map(|m| (m.card.clone(), m.movie.id, m.movie.heroine_states(), m.base)) else { return Ok(()) };
         let (pos, rot) = base.unwrap_or(([0.; 3], [0., 0., 0., 1.]));
         if base.is_none() {
-            self.log.push(format!("SATD-amanatsu-port: short movie point {id} not on the map"));
+            self.log.push(format!("not ported: short movie point {id} not on the map"));
         }
         let q = glam::Quat::from_array(crysirror_unity::gltf::mirror_quat(rot));
         let (x, y, z) = q.to_euler(glam::EulerRot::XYZ);
@@ -5060,7 +5060,7 @@ impl AmanatsuVm {
                 // `EventManager.Invite` ("別マップに誘う"): an H map other
                 // than this one (`_mapID.HMaps`) with its `_invite`
                 // scenario; unless declined, the H there.
-                // SATD-amanatsu-port: the water-gun variants and the invite
+                // TODO: the water-gun variants and the invite
                 // point's camera are not ported.
                 let here = game.current_map();
                 let dests: Vec<(i32, &str)> = [(12, "Normal_Hotel"), (11, "Normal_Rock")].into_iter().filter(|d| d.0 != here).collect();
@@ -5071,7 +5071,7 @@ impl AmanatsuVm {
             } else if name == "btnWith" {
                 // `EventManager.With`: the agree line, the short movie and
                 // `_shortMoiveAfterAssets[LV]`, then the favourability level.
-                // SATD-amanatsu-port: the ShortMovie timeline is not played.
+                // TODO: the ShortMovie timeline is not played.
                 let mut rng = game.rng;
                 let mut random = |n: usize| game_random(&mut rng, n);
                 list.extend(crate::commands::choose(&game.adv_assets.agree("With", fav_lv, false), &mut random));
@@ -5115,7 +5115,7 @@ impl AmanatsuVm {
                 game.visit_played = true;
 
             } else if name != "btnWaterGun" {
-                game.log.push(format!("SATD-amanatsu-port: command {name} not ported"));
+                game.log.push(format!("not ported: command {name} not ported"));
             }
             if name == "btnWaterGun" {
                 if let Err(e) = game.open_water_gun(host, ci) {

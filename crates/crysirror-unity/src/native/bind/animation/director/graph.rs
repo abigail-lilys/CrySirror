@@ -370,6 +370,13 @@ impl Track {
                         values.push((b.clone(), channel, 0.0, 0.0));
                         values.len() - 1
                     });
+                    if b.pptr {
+                        // References do not blend: the heaviest clip shows.
+                        if weight > values[index].3 {
+                            (values[index].2, values[index].3) = (v, weight);
+                        }
+                        continue;
+                    }
                     values[index].2 += v * weight;
                     values[index].3 += weight;
                 }
@@ -404,7 +411,9 @@ impl Track {
                         (v.2, v.3)
                     })
                     .unwrap_or((0., 0.));
-                let v = if w >= 1. {
+                let v = if b.pptr {
+                    if w >= 0.5 { sum } else { (*base)? }
+                } else if w >= 1. {
                     sum / w
                 } else if let Some(v) = base {
                     sum + (1. - w) * v

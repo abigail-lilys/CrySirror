@@ -1,9 +1,6 @@
 # 0051: Hardware ray queries with capability-based backend selection
 
-Date: 2026-10-26. Status: accepted; implementation, compilation and physical
-hardware behavior must be recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). This decision
-introduces an initial hardware ray-query path, not a completed path tracer or
-blanket compatibility with every PBR material/geometry variant.
+Status: accepted.
 
 The initial single-world-BLAS profile below is extended by [ADR 0052](0052-frame-pipeline-streaming-and-profiling.md): PBR shadows now share local mesh BLAS across TLAS instances. The simple primary profile retains its original bounds.
 
@@ -121,21 +118,6 @@ ready flag which `Proceed` reads without resetting, making a conventional
 implementation was verified on Metal. Adding alpha-tested or procedural
 candidate handling requires revisiting this backend/version constraint rather
 than reusing the opaque-only assumption.
-
-## Validation and remaining boundaries
-
-Record three distinct results: implemented source/contracts; successful
-compilation/CPU tests; explicit GPU rendering on identified hardware. Tests must
-cover unsupported-device rejection, adapter-versus-device capability reporting,
-negotiated limits, primary hits/occlusion or hybrid shadows, changed/removed
-geometry, 2D/UI overlays and the existing raster/compute regressions. An ignored
-GPU test is not a pass. CPU mocks are not hardware results.
-
-This decision does not claim full ray-tracing pipelines/SBTs, general path
-tracing, denoising, unlimited scene sizes, multi-bounce GI, transparent/alpha-test
-any-hit shading, complete dynamic BLAS refit/compaction or performance gains.
-Each additional feature needs an engine-owned implementation and its own
-behavioral evidence.
 
 ## Source references
 

@@ -335,10 +335,10 @@ impl Runtime {
             vec![input.clone()],
             vec![
                 (OP, Value::I32(ORDER)),
-                (INPUT_TYPE, Value::Token(RuntimeToken::Type(input))),
+                (INPUT_TYPE, Value::Token(RuntimeToken::Type(input.into()))),
                 (INDEXED, Value::I32(0)),
                 (SOURCE, source),
-                (KEY_TYPE, Value::Token(RuntimeToken::Type(key_type))),
+                (KEY_TYPE, Value::Token(RuntimeToken::Type(key_type.into()))),
                 (FUNCTION, function),
                 (COMPARER, comparer),
                 (NUMBER, Value::I32(i32::from(descending))),
@@ -520,8 +520,8 @@ impl Runtime {
                     vec![
                         (SOURCE, args[0].clone()),
                         (FUNCTION, args[1].clone()),
-                        (KEY_TYPE, Value::Token(RuntimeToken::Type(key))),
-                        (ELEMENT_TYPE, Value::Token(RuntimeToken::Type(element))),
+                        (KEY_TYPE, Value::Token(RuntimeToken::Type(key.into()))),
+                        (ELEMENT_TYPE, Value::Token(RuntimeToken::Type(element.into()))),
                         (ELEMENT_SELECTOR, element_selector),
                         (RESULT_FUNCTION, result_selector),
                         (COMPARER, comparer),
@@ -551,8 +551,8 @@ impl Runtime {
                         (INNER_KEY_SELECTOR, args[3].clone()),
                         (RESULT_FUNCTION, args[4].clone()),
                         (COMPARER, args.get(5).cloned().unwrap_or(Value::Null)),
-                        (INNER_TYPE, Value::Token(RuntimeToken::Type(inner))),
-                        (KEY_TYPE, Value::Token(RuntimeToken::Type(key))),
+                        (INNER_TYPE, Value::Token(RuntimeToken::Type(inner.into()))),
+                        (KEY_TYPE, Value::Token(RuntimeToken::Type(key.into()))),
                     ],
                 )?)
             }

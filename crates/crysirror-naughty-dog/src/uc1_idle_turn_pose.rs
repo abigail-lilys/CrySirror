@@ -501,7 +501,7 @@ mod tests {
     fn uc1_short_return_retains_three_fades_and_separate_neutral_clocks() -> Result<()> {
         let rig = Skeleton {
             animation_bank: 0, hash: 7, names: vec!["root".into()], parents:vec![None],
-            animated: 1, inverse_bind: Vec::new(), rest: vec![(Vec3::ZERO,Quat::IDENTITY,Vec3::ONE)],
+            animated: 1, inverse_bind: Vec::new(), rest: vec![(Vec3::ZERO,Quat::IDENTITY,Vec3::ONE)], rig: None,
         };
         let track = |a,b| vec![JointTrack { translation:Some(vec![Vec3::X*a,Vec3::X*b]), ..Default::default() }];
         let idle = clip("same stock idle",false,track(0.,2.));
@@ -530,7 +530,7 @@ mod tests {
             animation_bank: 0, hash: 7,
             names: ["hips", "hand", "foot"].map(str::to_owned).to_vec(),
             parents: vec![None,Some(0),Some(0)], animated: 3, inverse_bind: Vec::new(),
-            rest: vec![(Vec3::splat(99.),Quat::IDENTITY,Vec3::ONE);3],
+            rest: vec![(Vec3::splat(99.),Quat::IDENTITY,Vec3::ONE);3], rig: None,
         };
         let track=|a,b|JointTrack{translation:Some(vec![Vec3::X*a,Vec3::X*b]),..Default::default()};
         let a=clip("a", false, vec![track(1.,5.),track(4.,4.)]);
@@ -560,7 +560,7 @@ mod tests {
             parents: vec![None,Some(0),Some(0),Some(0)],
             animated: 4,
             inverse_bind: Vec::new(),
-            rest: vec![(Vec3::splat(99.), Quat::IDENTITY, Vec3::ONE);4],
+            rest: vec![(Vec3::splat(99.), Quat::IDENTITY, Vec3::ONE);4], rig: None,
         };
         let trans = |p| JointTrack {translation:Some(vec![p,p]),..Default::default()};
         let neutral = clip("neutral", false, vec![

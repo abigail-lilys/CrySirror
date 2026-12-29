@@ -464,7 +464,18 @@ fn scope_cancel_release_and_framework_epoch_never_admit_stale_results() {
     assert!(next.serial > ticket.serial);
     assert_eq!(settle(&mut rt, next), OriginalRestoreStatus::Ready);
     let path = control.path.lock().unwrap().clone().unwrap();
+    let reserved = rt.inspect()["published_images"].clone();
+    assert!(reserved["reserved_bytes"].as_u64().unwrap() > 0);
+    assert!(rt.snapshot().is_err());
+    assert!(rt.restore(&snapshot[..snapshot.len() - 1]).is_err());
+    assert_eq!(rt.inspect()["published_images"], reserved);
+    assert_eq!(
+        rt.original_save_restore_status(ClientId(1), next).unwrap(),
+        OriginalRestoreStatus::Ready
+    );
     rt.restore(&snapshot).unwrap();
+    assert_eq!(rt.inspect()["published_images"]["reserved_bytes"], 0);
+    assert_eq!(rt.inspect()["published_images"]["reserved_count"], 0);
     assert_eq!(
         rt.original_save_restore_status(ClientId(1), next).unwrap(),
         OriginalRestoreStatus::Cancelled
@@ -879,7 +890,7 @@ fn native_restore_rejects_target_host_media_world_continuations_and_keeps_peer_p
 }
 
 #[test]
-fn native_restore_font_gate_rejects_missing_or_dynamic_faces_without_publishing_partial_images() {
+fn native_restore_font_gate_rejects_missing_or_foreign_faces_without_publishing_partial_images() {
     for alias in ["missing", "__font/1/foreign"] {
         let (_dir, mut runtime, control) = runtime();
         *control.font.lock().unwrap() = Some(alias.into());
@@ -1020,5 +1031,105 @@ fn native_restore_invalidates_only_target_ui_events_and_focus_after_successful_a
                 );
             }
         }
+    }
+}
+
+fn bitmap_font(rt: &mut Runtime, owner: ClientId) -> (Arc<dyn FontLibrary>, FontInfo) {
+    let lib = rt.host.font_library(owner).unwrap();
+    let mut writer = crysirror_text::precomputed_font::writer::Writer::default();
+    writer.push(65, [1, 1], [0, 1, 1, 0, 1], &[64]).unwrap();
+    let job = lib
+        .begin(FontLoadSpec {
+            name: "publication".into(),
+            face_index: 0,
+            source: FontLoadSource::PrecomputedBytes {
+                bytes: writer.finish().unwrap().into(),
+                pixel_size: 16,
+            },
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let info = loop {
+        match lib.status(job).unwrap() {
+            FontLoadState::Ready(info) => break info,
+            FontLoadState::Failed(reason) => panic!("{reason}"),
+            FontLoadState::Pending => {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
+    };
+    lib.release_job(job).unwrap();
+    (lib, info)
+}
+
+#[test]
+fn restored_font_pins_only_active_local_aliases_while_the_scene_uses_them() {
+    for (owner, release_before, use_friendly) in [
+        (1, true, false),
+        (2, false, false),
+        (1, false, true),
+        (1, false, false),
+    ] {
+        let (_dir, mut rt, control) = runtime();
+        let client = ClientId(1);
+        let (lib, face) = bitmap_font(&mut rt, ClientId(owner));
+        let alias = face.alias.as_str();
+        assert_eq!(lib.glyph_advances(alias, 16., 1).unwrap(), [1., 0.]);
+        assert!(lib.glyph_advances(alias, 17., 1).is_err());
+        assert!(lib.glyph_advances(alias, 16., 0).is_err());
+        *control.font.lock().unwrap() = Some(if use_friendly {
+            face.logical_alias.clone()
+        } else {
+            alias.to_owned()
+        });
+        control.gate.store(true, Ordering::SeqCst);
+        let ticket = rt
+            .begin_original_save_restore(client, vec![14].into())
+            .unwrap();
+        assert_eq!(settle(&mut rt, ticket), OriginalRestoreStatus::Ready);
+        // A prior renderer snapshot can keep retired bytes readable. That
+        // snapshot gives no authority to bind a new restored scene.
+        let text = rt.host.text.for_client(ClientId(owner));
+        let frozen = text.frozen_font(alias).unwrap();
+        if release_before {
+            lib.release_font(face.handle).unwrap();
+        }
+        let result = rt.commit_original_save_restore(client, ticket);
+        drop(frozen);
+        if release_before || owner != 1 || use_friendly {
+            assert!(result.is_err());
+            assert!(rt.host.engine.layers.get(client, 31).is_none());
+            if !release_before {
+                lib.release_font(face.handle).unwrap();
+            }
+            assert!(text.font_digest(alias).is_err());
+            continue;
+        }
+        result.unwrap();
+        lib.release_font(face.handle).unwrap();
+        assert!(lib.resolve(alias).unwrap().is_none());
+        assert_eq!(text.font_digest(alias).unwrap(), face.digest);
+        assert_eq!(
+            rt.assets
+                .text
+                .for_client(client)
+                .glyph_id(alias, 'A')
+                .unwrap(),
+            1
+        );
+        assert!(
+            rt.host
+                .text
+                .for_client(ClientId(2))
+                .font_digest(alias)
+                .is_err()
+        );
+        assert!(rt.snapshot().is_err());
+        rt.host
+            .submit_engine(client, 1, br#"{"layers":[{"op":"remove","id":31}]}"#)
+            .unwrap();
+        rt.tick(1, Default::default()).unwrap();
+        assert!(text.font_digest(alias).is_err());
     }
 }

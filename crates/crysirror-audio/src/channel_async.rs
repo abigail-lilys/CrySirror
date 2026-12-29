@@ -103,6 +103,8 @@ impl ChannelAudio {
     pub fn reset(&mut self) {
         self.replacement_epoch = self.replacement_epoch.saturating_add(1);
         self.replacement_versions.clear();
+        self.midi_banks = Default::default();
+        self.live_midi.clear();
         self.sequences.clear();
         self.seeks.clear();
         self.clear_releases();
@@ -249,7 +251,7 @@ impl ChannelAudio {
             !realtime || workers.is_some(),
             "configure audio workers before realtime preparation"
         );
-        let midi_bank = self.midi_banks.get(&client).and_then(std::sync::Weak::upgrade);
+        let banks = self.midi_banks.clone();
         // A live MIDI channel gets a fresh queue now, so messages sent while
         // the SoundFont loads are delivered once the voice starts.
         let live = matches!(&request, AudioRequest::PlayMidiStream { .. }).then(|| {
@@ -296,18 +298,15 @@ impl ChannelAudio {
                 } => {
                     let gain = p.decode_gain;
                     (
-                        asset(input, gain, storage.as_ref(), midi_bank.as_deref())?,
+                        asset(input, gain, &storage, &banks, client)?,
                         intro
-                            .map(|v| asset(v, gain, storage.as_ref(), midi_bank.as_deref()))
+                            .map(|v| asset(v, gain, &storage, &banks, client))
                             .transpose()?,
                         p,
                     )
                 }
                 AudioRequest::PlayMidiStream { parameters: p, .. } => {
-                    let font = match midi_bank.as_deref() {
-                        Some(bank) => bank.font()?,
-                        None => crate::synth::midi::read_bank(storage.as_ref())?,
-                    };
+                    let font = banks.get(client, &storage).font()?;
                     let queue = live.context("live MIDI queue")?;
                     let source = crate::synth::midi::live(font, queue)?;
                     (crate::channels::wrap_source(source, None, p.decode_gain)?, None, p)

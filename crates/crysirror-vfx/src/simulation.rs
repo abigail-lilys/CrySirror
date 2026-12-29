@@ -677,6 +677,18 @@ impl CpuWorld {
         instances: &[SystemInstance],
         delta: f64,
     ) -> Result<FrameSnapshot> {
+        self.advance_seconds_with_contacts(instances, delta, None)
+    }
+
+    /// Resolve external scene contacts after each CPU motion step and before
+    /// events, retirement and publication. Coordinates use the emitter's
+    /// simulation space. Return true for contact, set age to lifetime to kill.
+    pub fn advance_seconds_with_contacts(
+        &mut self,
+        instances: &[SystemInstance],
+        delta: f64,
+        mut contacts: Option<&mut dyn FnMut(u64, &str, &mut Particle) -> Result<bool>>,
+    ) -> Result<FrameSnapshot> {
         ensure!(
             delta.is_finite() && delta >= 0. && delta <= self.budget.max_pending_seconds,
             "VFX input delta exceeds explicit backlog budget"
@@ -949,7 +961,7 @@ impl CpuWorld {
                 && state.pending + 1e-10 >= dt
                 && steps < input.spec.max_steps_per_advance.min(gpu_budget)
             {
-                tick_system(state, input, dt as f32, &self.budget, &mut frame)?;
+                tick_system(state, input, dt as f32, &self.budget, &mut frame, &mut contacts)?;
                 state.completed_tick = state
                     .completed_tick
                     .checked_add(1)
@@ -1367,6 +1379,7 @@ fn tick_system(
     dt: f32,
     budget: &WorldBudget,
     frame: &mut FrameSnapshot,
+    contacts: &mut Option<&mut dyn FnMut(u64, &str, &mut Particle) -> Result<bool>>,
 ) -> Result<()> {
     let mut spawned_events = std::mem::take(&mut state.pending_events);
     for spec in &input.spec.emitters {
@@ -1482,7 +1495,13 @@ fn tick_system(
                     let size = e.birth_sizes.get(slot).copied();
                     update_particle_with_birth(&mut particle, size, e.birth_colors.get(slot).copied(), &compiled, input.transform, dt, e.age as f32, e.velocity)?
                 };
-                if collision {
+                let external = if let Some(resolve) = contacts.as_deref_mut() {
+                    let hit = resolve(input.key, &spec.id, &mut particle)?;
+                    ensure!(particle.position.iter().chain(&particle.velocity).all(|x| x.is_finite())
+                        && particle.age.is_finite(), "nonfinite VFX scene contact");
+                    hit
+                } else { false };
+                if collision || external {
                     defer(
                         &mut spawned_events,
                         spec,
@@ -1493,7 +1512,7 @@ fn tick_system(
                     );
                     event(frame, budget, e, &particle, EventKind::Collision);
                 }
-                if alive {
+                if alive && (!external || particle.age < particle.lifetime) {
                     e.slots[slot] = Some(particle);
                 } else {
                     if e.falling.is_some() {

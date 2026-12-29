@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Behaviour tree definitions and per-entity AI state (ADR 0014). The
+//! Behaviour tree definitions and per-entity AI state. The
 //! executor lives in crysirror-engine (it needs physics, navigation and the
 //! gameplay system); everything here is saved data.
 use anyhow::{Result, ensure};

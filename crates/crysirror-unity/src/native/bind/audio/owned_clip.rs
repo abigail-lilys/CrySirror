@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Original AudioSource CIL clip references backed by the live audio asset.
-use super::{CLASS_AUDIO_CLIP, CLASS_AUDIO_SOURCE, Shared, props};
+use super::{CLASS_AUDIO_CLIP, CLASS_AUDIO_SOURCE, Shared, props, random_container};
 use crate::native::{
     bind::props::mono6::{
         asset_receiver, component_receiver, install_owned_handle_marshaller, matches_call,
@@ -47,6 +47,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     if !direct && !install_owned_handle_marshaller(vm, e) {
         return;
     }
+    super::control_context::install(vm, e);
     super::modern_clip::install(vm, e, asm, &clip, direct);
     super::modern_transport::install(vm, e, asm, &source);
     let slots: &[&str] = match version {
@@ -56,6 +57,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         _ => &["generatorObject"],
     };
     for slot in slots {
+        let resource = *slot != "clip";
         for setter in [false, true] {
             let name = format!("{}_{slot}_Injected", if setter { "set" } else { "get" });
             let (params, names, ret): (&[TypeSig], &[&str], TypeSig) = if setter {
@@ -96,15 +98,31 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     let id = e.world()?.id(&receiver)?;
                     match (setter, values) {
                         (true, [ptr]) => {
+                            if resource && let Value::NativeInt(raw) = ptr && *raw != 0 {
+                                let cid = i32::try_from(*raw).map_err(|_| world::destroyed())?;
+                                let class = e.world()?.obj(cid)?.class;
+                                if class == random_container::CLASS_ARC {
+                                    let ty = vm.find_type(asm, random_container::ARC)?;
+                                    asset_receiver(&e, vm, &ty, class, ptr)?;
+                                    random_container::assign(&e, vm, id, cid)?;
+                                    return Ok(None);
+                                }
+                            }
                             let value = if *ptr == Value::NativeInt(0) {
                                 Value::Null
                             } else {
                                 asset_receiver(&e, vm, &clip, CLASS_AUDIO_CLIP, ptr)?
                             };
                             props::set_object(&e, id, "m_audioClip", &value)?;
+                            random_container::clear(&e, id)?;
                             Ok(None)
                         }
                         (false, []) => {
+                            if resource && let Some(cid) = random_container::assigned(&e, id)? {
+                                let ty = vm.find_type(asm, random_container::ARC)?;
+                                asset_receiver(&e, vm, &ty, random_container::CLASS_ARC, &Value::NativeInt(cid as isize))?;
+                                return Ok(Some(Value::NativeInt(e.world()?.marshal_handle(vm, cid)?)));
+                            }
                             let object = props::get_object(&e, vm, id, "m_audioClip")?;
                             if object.is_null() {
                                 return Ok(Some(if direct { object } else { Value::NativeInt(0) }));

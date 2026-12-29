@@ -136,7 +136,7 @@ impl Script {
         Self::from_payload(header, payload)
     }
 
-    // SATD-cmvs-x64-dispatch. The slot codec is isolated until the native
+    // x64 dispatch. The slot codec is isolated until the native
     // checkpoint restore can bind this image and all its resources atomically.
     #[cfg(any(test, feature = "runtime"))]
     pub(crate) fn decode_saved(mut bytes: Vec<u8>, format: ScriptFormat) -> Result<Self> {

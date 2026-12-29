@@ -1,7 +1,8 @@
 KAGParserEx semantic reference (wamsoft)
 Repository: https://github.com/wamsoft/KAGParserEx
 Pinned commit: 61d5f1e65f500b5aef5a621333f86f3457939b31
-Reference: KAGParser.cpp ArgValue::add/getReturn and native GetNextTag;
+Reference: KAGParser.cpp ArgValue::add/getReturn, EntryParam, GetNextTag,
+TVP_KAG_STEP_NEXT, Assign, Store and Restore,
 readme.txt ordered tag list and licence paragraphs.
 
 Source notice:
@@ -13,5 +14,6 @@ The distribution readme states:
 
 The retained KiriKiri licence/copyright notices accompany this reference in
 krkrz.txt in this same directory. CrySirror implements the native ordered tag
-metadata in Rust; the Windows plugin binary and original renderer are not
+metadata, parameter macros and multiline parsing in Rust.
+The Windows plugin binary and original renderer are not
 included or executed. The existing first-class parser source notices remain.

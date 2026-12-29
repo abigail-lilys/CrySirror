@@ -80,6 +80,9 @@ pub struct Config {
     /// Loose asset paths in the game folder that shadow packed archive entries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loose_overrides: Vec<String>,
+    /// Read-only, game-relative source for an empty local SystemData profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc_system_data_path: Option<String>,
 }
 #[derive(Default)]
 struct EmbeddedMedia {
@@ -215,6 +218,7 @@ pub struct QlieVm {
     config: Config,
     pool: TaskPool,
     boot: Option<Task<resources::Prepared>>,
+    translation: crysirror_translation::qlie::Patch,
     machine: Option<Machine>,
     text: BTreeMap<String, String>,
     objects: BTreeMap<String, Object>,
@@ -262,7 +266,6 @@ pub struct QlieVm {
     /// Button clicked while a btn wait runs.
     button_clicked: Option<String>,
     thread_image: Option<(String, u32, crysirror_core::image_processing::ImageJob)>,
-    file_hash: Option<(String, Task<Option<String>>)>,
     pack_slots: BTreeSet<u32>,
     filter_job: Option<filters::Preparation>,
     wait: Option<Wait>,
@@ -381,6 +384,9 @@ impl QlieVm {
             "QLIE parameter budget"
         );
         VfsPath::new(Mount::Asset, &config.script)?;
+        if let Some(path) = &config.pc_system_data_path {
+            VfsPath::new(Mount::Asset, path).context("QLIE PC SystemData asset path")?;
+        }
         for (path, value) in &config.assets {
             ensure!(
                 valid_asset_catalog_mapping(path, value)?,
@@ -403,6 +409,7 @@ impl QlieVm {
             config,
             pool: TaskPool::new("qlie-resource", 4, 32)?,
             boot: None,
+            translation: Default::default(),
             machine: None,
             text: BTreeMap::new(),
             objects: BTreeMap::new(),
@@ -434,7 +441,6 @@ impl QlieVm {
             frame_waits: BTreeMap::new(),
             button_clicked: None,
             thread_image: None,
-            file_hash: None,
             pack_slots: BTreeSet::new(),
             filter_job: None,
             wait: None,
@@ -552,7 +558,6 @@ impl QlieVm {
             || self.glyph_sheet.is_some()
             || self.sound_scan.is_some()
             || self.thread_image.is_some()
-            || self.file_hash.is_some()
             || self.filter_job.is_some()
             || self.audio_ticket.is_some()
             || self.audio_seek.is_some()
@@ -579,14 +584,21 @@ impl QlieVm {
             _ => VmYield::WaitUntil(now + 1),
         })
     }
-    fn resolve_movie(&self, m: &Machine, name: &str) -> Result<String> {
-        // Native standalone movie loaders (BIMAN 513464/517F14) search the
-        // installed movie directory in addition to FilePack resources. The
-        // script's path manager remains ordered; no arbitrary basename match.
-        let mut candidates = self.resource_candidates(m, name)?;
-        candidates.extend(["GameData/Movie", "Movie"].into_iter().filter_map(|directory| {
-            crate::program::canonical(&format!("{directory}/{name}")).ok()
-        }));
+    fn resolve_movie_catalog(&self, m: &Machine, name: &str) -> Result<Option<String>> {
+        if let Some(actual) = self.resolve_catalog(m, name)? {
+            return Ok(Some(actual));
+        }
+        if name.is_empty() {
+            return Ok(None);
+        }
+        // Native standalone movie loaders (BIMAN 513464/517F14) and \fexs
+        // (6D8434) search the installed movie directory in addition to FilePack
+        // resources. The script's path manager remains ordered; no arbitrary
+        // basename match.
+        let mut candidates: Vec<String> = ["GameData/Movie", "Movie"]
+            .into_iter()
+            .filter_map(|directory| crate::program::canonical(&format!("{directory}/{name}")).ok())
+            .collect();
         // Chinese repacks transcode filenames between CP932 and GBK across
         // scripts/archives/loose folders; after exact/resource candidates miss,
         // try standalone movie folders under transcoded spellings too.
@@ -607,8 +619,14 @@ impl QlieVm {
         }
         for logical in candidates {
             if let Some(actual) = self.config.assets.get(&logical) {
-                return Ok(actual.clone());
+                return Ok(Some(actual.clone()));
             }
+        }
+        Ok(None)
+    }
+    fn resolve_movie(&self, m: &Machine, name: &str) -> Result<String> {
+        if let Some(actual) = self.resolve_movie_catalog(m, name)? {
+            return Ok(actual);
         }
         crate::program::canonical(name)
             .with_context(|| format!("QLIE movie name {name} at {}", m.frame.path))
@@ -689,6 +707,7 @@ impl QlieVm {
                 return Ok(VmYield::WaitUntil(h.now_ms() + 1));
             };
             self.machine = Some(Machine::new(prepared.programs, &self.config.script)?);
+            self.translation = prepared.translation;
             self.text = prepared.text;
             self.pack_slots = prepared.pack_slots;
             self.boot = None;
@@ -1205,6 +1224,17 @@ impl QlieVm {
         m: &mut Machine,
         ins: &Instruction,
     ) -> Result<bool> {
+        m.arm_result_clear();
+        let result = self.native_inner(h, m, ins);
+        m.disarm_result_clear();
+        result
+    }
+    fn native_inner(
+        &mut self,
+        h: &mut dyn HostServices,
+        m: &mut Machine,
+        ins: &Instruction,
+    ) -> Result<bool> {
         self.selection = m.frame.selection.clone();
         m.scope = self
             .selection
@@ -1219,7 +1249,6 @@ impl QlieVm {
         }
         match ins.op.as_str() {
             "thrd" | "srct" | "tsub" => return self.thread_instruction(h, m, ins),
-            "fsha" => return self.file_hash(h, m, a),
             "vget" | "vset" => {
                 ensure!(a.len() == 2, "QLIE cross-thread object value ABI");
                 let (destination, source) = if ins.op == "vget" {
@@ -1312,7 +1341,7 @@ impl QlieVm {
                 self.wait = Some(Wait::Clock(h.now_ms() + 1));
             }
             "stop" => {
-                let label = m.eval(a.first().context("QLIE stop handler")?)?.text();
+                let label = m.eval_label(a.first().context("QLIE stop handler")?)?;
                 let duration = a
                     .get(1)
                     .map(|v| m.eval(v)?.integer())
@@ -1346,7 +1375,12 @@ impl QlieVm {
                     .text();
                 // An unset variable name answers "not present", as the native
                 // file manager does; invalid paths still fail visibly below.
-                if self.resolve_catalog(m, &name).is_ok_and(|actual| actual.is_some()) {
+                // Native 6D8434 also probes GameData\Movie\<name> after the
+                // path manager misses.
+                if self
+                    .resolve_movie_catalog(m, &name)
+                    .is_ok_and(|actual| actual.is_some())
+                {
                     m.result(0, Value::Int(1));
                 } else {
                     let path = crate::program::canonical(&name)?;
@@ -1550,7 +1584,7 @@ impl QlieVm {
             }
             "lexs" => {
                 ensure!(a.len() == 1, "QLIE label existence ABI");
-                let label = m.call_parameter(&a[0])?.text();
+                let label = m.eval_label(&a[0])?;
                 m.result(0, Value::Int(i32::from(m.source_label_exists(&label)?)));
             }
             "char" => {
@@ -1572,56 +1606,24 @@ impl QlieVm {
                 m.assign(&a[1], first)?;
             }
             "fmt" => {
+                // 6D85FD / 6B044E: `\fmt` formats `(format, value)` pairs via
+                // Delphi `SysUtils.Format` (WideFormatBuf), swallowing per-pair
+                // conversion errors and clearing all result slots before writing
+                // `ResultStr[0]`.
                 let mut output = String::new();
-                let mut i = 0;
-                while i < a.len() {
-                    let format = m.eval(&a[i])?.text();
-                    i += 1;
-                    let chars = format.chars().collect::<Vec<_>>();
-                    let mut at = 0;
-                    while at < chars.len() {
-                        if chars[at] == '%' && at + 1 < chars.len() {
-                            if chars[at + 1] == '%' {
-                                output.push('%');
-                                at += 2;
-                                continue;
-                            }
-                            let start = at;
-                            at += 1;
-                            while at < chars.len() && !chars[at].is_ascii_alphabetic() {
-                                at += 1;
-                            }
-                            ensure!(at < chars.len() && i < a.len(), "QLIE format arguments");
-                            let spec = chars[start..=at].iter().collect::<String>();
-                            let value = m.eval(&a[i])?;
-                            i += 1;
-                            use crysirror_text::printf32::{
-                                Printf32Argument, format_printf32_bytes,
-                            };
-                            let text = value.text();
-                            let argument = if chars[at] == 's' {
-                                ensure!(
-                                    spec == "%s",
-                                    "QLIE Unicode string field formatting profile is not installed"
-                                );
-                                Printf32Argument::Bytes(text.as_bytes())
-                            } else {
-                                Printf32Argument::Word(value.integer()? as u32)
-                            };
-                            let formatted = format_printf32_bytes(
-                                spec.as_bytes(),
-                                &[argument],
-                                1024 * 1024 - output.len(),
-                            )?;
-                            output += &String::from_utf8(formatted.bytes)
-                                .context("QLIE formatted Unicode output")?;
-                            at += 1;
-                        } else {
-                            output.push(chars[at]);
-                            at += 1
-                        }
+                for pair in a.chunks_exact(2) {
+                    if pair[0].trim().is_empty() {
+                        continue;
+                    }
+                    let format = m.eval(&pair[0])?.text();
+                    let value = m.eval(&pair[1])?;
+                    if let Some(piece) =
+                        format_native_fmt_pair(&format, &value, FMT_OUTPUT_LIMIT - output.len())?
+                    {
+                        output.push_str(&piece);
                     }
                 }
+                m.clear_results();
                 m.result_text(0, output);
             }
             "rep" | "div" => {
@@ -1649,12 +1651,14 @@ impl QlieVm {
                         .transpose()?
                         .unwrap_or(0)
                         == 1;
+                    let default = a
+                        .get(4)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| m.eval(s)?.integer())
+                        .transpose()?;
                     let values = crate::program::split_native(&second, &first, strip_space, raw);
-                    for i in 0..16 {
-                        m.result_text(i, "");
-                    }
-                    if let Some(default) = a.get(4).filter(|s| !s.trim().is_empty()) {
-                        let default = m.eval(default)?.integer()?;
+                    m.clear_results();
+                    if let Some(default) = default {
                         for i in 0..16 {
                             m.result(
                                 i,
@@ -1852,6 +1856,223 @@ impl VmFactory for Factory {
         )?))
     }
 }
+const FMT_OUTPUT_LIMIT: usize = 1024 * 1024;
+
+/// Formats one `(format, value)` pair following native `\fmt` (`6D85FD`) and
+/// Delphi `SysUtils.WideFormatBuf` (`417170`): `%[index:][-][width][.prec]type`
+/// with UTF-16 code-unit string widths/precisions, uppercase hex (`x`/`X`),
+/// and integer zero-padding precision clamped at `<= 16`.
+///
+/// Returns `Ok(None)` when a conversion raises `EConvertError` in native
+/// Delphi (missing argument index or unsupported conversion letter), which
+/// native `\fmt` catches and skips. Returns `Err` only on budget overflow.
+fn format_native_fmt_pair(format: &str, value: &Value, max_bytes: usize) -> Result<Option<String>> {
+    fn parse_uint(
+        chars: &[char],
+        at: &mut usize,
+        next_arg: &mut usize,
+        value: &Value,
+        negative_as_unlimited: bool,
+    ) -> Result<usize> {
+        if chars.get(*at) == Some(&'*') {
+            *at += 1;
+            if *next_arg < 1 {
+                *next_arg += 1;
+                let n = value.integer()?;
+                if n < 0 {
+                    return Ok(if negative_as_unlimited { usize::MAX } else { 0 });
+                }
+                return Ok(n as usize);
+            }
+            return Ok(0);
+        }
+        let mut n = 0usize;
+        while let Some(&ch) = chars.get(*at) {
+            if !ch.is_ascii_digit() {
+                break;
+            }
+            n = n
+                .checked_mul(10)
+                .and_then(|v| v.checked_add((ch as u8 - b'0') as usize))
+                .context("QLIE format field overflow")?;
+            *at += 1;
+        }
+        Ok(n)
+    }
+
+    let chars = format.chars().collect::<Vec<_>>();
+    let mut out = String::new();
+    let mut at = 0usize;
+    let mut next_arg = 0usize;
+
+    while at < chars.len() {
+        let ch = chars[at];
+        if ch != '%' {
+            ensure!(
+                out.len()
+                    .checked_add(ch.len_utf8())
+                    .is_some_and(|n| n <= max_bytes),
+                "QLIE formatted output exceeds budget"
+            );
+            out.push(ch);
+            at += 1;
+            continue;
+        }
+        at += 1;
+        if at >= chars.len() {
+            break;
+        }
+        if chars[at] == '%' {
+            ensure!(
+                out.len().checked_add(1).is_some_and(|n| n <= max_bytes),
+                "QLIE formatted output exceeds budget"
+            );
+            out.push('%');
+            at += 1;
+            continue;
+        }
+
+        let mut left;
+        let width;
+        loop {
+            if at >= chars.len() {
+                return Ok(Some(out));
+            }
+            left = if chars[at] == '-' {
+                at += 1;
+                if at >= chars.len() {
+                    return Ok(Some(out));
+                }
+                true
+            } else {
+                false
+            };
+            let number = parse_uint(&chars, &mut at, &mut next_arg, value, false)?;
+            if at >= chars.len() {
+                return Ok(Some(out));
+            }
+            if chars[at] == ':' {
+                next_arg = number;
+                at += 1;
+                continue;
+            }
+            width = number;
+            break;
+        }
+
+        let precision = if chars[at] == '.' {
+            at += 1;
+            if at >= chars.len() {
+                return Ok(Some(out));
+            }
+            let prec = parse_uint(&chars, &mut at, &mut next_arg, value, true)?;
+            if at >= chars.len() {
+                return Ok(Some(out));
+            }
+            if prec == usize::MAX {
+                None
+            } else {
+                Some(prec)
+            }
+        } else {
+            None
+        };
+
+        let conversion = chars[at].to_ascii_uppercase();
+        at += 1;
+
+        if next_arg >= 1 {
+            return Ok(None);
+        }
+        next_arg += 1;
+
+        match conversion {
+            'S' => {
+                let text = value.text();
+                let (slice, utf16_len) = match precision {
+                    Some(limit) => {
+                        let mut units = 0usize;
+                        let mut byte_end = 0usize;
+                        for c in text.chars() {
+                            let len16 = c.len_utf16();
+                            if units.saturating_add(len16) > limit {
+                                break;
+                            }
+                            units += len16;
+                            byte_end += c.len_utf8();
+                        }
+                        (&text[..byte_end], units)
+                    }
+                    None => (text.as_str(), text.encode_utf16().count()),
+                };
+                let pad = width.saturating_sub(utf16_len);
+                ensure!(
+                    out.len()
+                        .checked_add(slice.len())
+                        .and_then(|n| n.checked_add(pad))
+                        .is_some_and(|n| n <= max_bytes),
+                    "QLIE formatted output exceeds budget"
+                );
+                if !left {
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                }
+                out.push_str(slice);
+                if left {
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                }
+            }
+            'D' | 'U' | 'X' => {
+                let n = value.integer()?;
+                let min_digits = precision.filter(|&p| p <= 16).unwrap_or(0);
+                let (negative, digits) = match conversion {
+                    'D' => (n < 0, n.unsigned_abs().to_string()),
+                    'U' => (false, (n as u32).to_string()),
+                    'X' => (false, format!("{:X}", n as u32)),
+                    _ => unreachable!(),
+                };
+                let zeroes = min_digits.saturating_sub(digits.len());
+                let body_len = usize::from(negative) + zeroes + digits.len();
+                let pad = width.saturating_sub(body_len);
+                ensure!(
+                    out.len()
+                        .checked_add(body_len)
+                        .and_then(|n| n.checked_add(pad))
+                        .is_some_and(|n| n <= max_bytes),
+                    "QLIE formatted output exceeds budget"
+                );
+                if !left {
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                }
+                if negative {
+                    out.push('-');
+                }
+                for _ in 0..zeroes {
+                    out.push('0');
+                }
+                out.push_str(&digits);
+                if left {
+                    for _ in 0..pad {
+                        out.push(' ');
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+    }
+
+    Ok(Some(out))
+}
+
+fn unwrap_brace_literal(raw: &str) -> Option<&str> {
+    raw.trim().strip_prefix('{')?.strip_suffix('}')
+}
+
 /// Whether the single per-millisecond dispatch slot may run this pass.
 ///
 /// The per-frame event is due again on every millisecond it has not just run
@@ -1860,10 +2081,6 @@ impl VmFactory for Factory {
 /// A pending click therefore opens the slot even when the frame event already
 /// ran within this millisecond (6A1xxx: the native dispatcher services the
 /// button before the frame callback).
-fn unwrap_brace_literal(raw: &str) -> Option<&str> {
-    raw.trim().strip_prefix('{')?.strip_suffix('}')
-}
-
 fn dispatch_slot_open(button_due: bool, frame_event_ran_this_ms: bool) -> bool {
     button_due || !frame_event_ran_this_ms
 }
@@ -1949,6 +2166,7 @@ mod dispatch_slot_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap()
@@ -2143,6 +2361,73 @@ mod dispatch_slot_tests {
     }
 
     #[test]
+    fn fexs_finds_standalone_movie_under_movie_directories() {
+        use crysirror_core::{
+            path::VfsPath,
+            service::{FileSystem, HostServices},
+            state::{ClientId, Command},
+            Result as CoreResult,
+        };
+        use std::{collections::BTreeMap, sync::Arc};
+
+        struct NoopHost;
+        impl FileSystem for NoopHost {
+            fn read(&mut self, _: ClientId, _: &VfsPath) -> CoreResult<Vec<u8>> {
+                unreachable!()
+            }
+            fn write_atomic(&mut self, _: ClientId, _: &VfsPath, _: &[u8]) -> CoreResult<()> {
+                unreachable!()
+            }
+        }
+        impl HostServices for NoopHost {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+            fn submit(&mut self, _: ClientId, _: &[Command]) -> CoreResult<()> {
+                Ok(())
+            }
+            fn submit_engine(&mut self, _: ClientId, _: u32, _: &[u8]) -> CoreResult<()> {
+                Ok(())
+            }
+        }
+
+        let prog = Arc::new(
+            crate::program::Program::parse(
+                "avg/movie.s",
+                b"@@top\n\t\\fexs,\"intro_op.ogv\"\n\t\\fexs,\"ending.ogv\"\n",
+            )
+            .unwrap(),
+        );
+        let mut machine = super::Machine::new(
+            BTreeMap::from([("avg/movie.s".into(), prog.clone())]),
+            "avg/movie.s",
+        )
+        .unwrap();
+        let mut vm = test_vm();
+        vm.config.assets.insert(
+            "gamedata/movie/intro_op.ogv".into(),
+            "GameData/movie/intro_op.ogv".into(),
+        );
+        vm.config.assets.insert(
+            "movie/ending.ogv".into(),
+            "Movie/ending.ogv".into(),
+        );
+        let mut host = NoopHost;
+
+        assert!(vm.native(&mut host, &mut machine, &prog.code[0]).unwrap());
+        assert_eq!(
+            machine.value("resultint[0]").unwrap().integer().unwrap(),
+            1
+        );
+        machine.result(0, super::Value::Int(0));
+        assert!(vm.native(&mut host, &mut machine, &prog.code[1]).unwrap());
+        assert_eq!(
+            machine.value("resultint[0]").unwrap().integer().unwrap(),
+            1
+        );
+    }
+
+    #[test]
     fn skip_and_clk_accept_an_omitted_duration() {
         use crysirror_core::{
             path::VfsPath,
@@ -2185,5 +2470,236 @@ mod dispatch_slot_tests {
         let mut host = NoopHost;
         assert!(vm.native(&mut host, &mut machine, &program.code[0]).unwrap());
         assert!(vm.native(&mut host, &mut machine, &program.code[1]).unwrap());
+    }
+
+    #[test]
+    fn native_label_statements_and_object_methods_preserve_hyphenated_labels() {
+        use super::{Object, Wait};
+        use crate::expression::Value;
+        use crysirror_core::{
+            path::VfsPath,
+            service::{FileSystem, HostServices},
+            state::{ClientId, Command},
+            Result as CoreResult,
+        };
+        use std::{collections::BTreeMap, sync::Arc};
+
+        struct NoopHost;
+        impl FileSystem for NoopHost {
+            fn read(&mut self, _: ClientId, _: &VfsPath) -> CoreResult<Vec<u8>> {
+                unreachable!()
+            }
+            fn write_atomic(&mut self, _: ClientId, _: &VfsPath, _: &[u8]) -> CoreResult<()> {
+                unreachable!()
+            }
+        }
+        impl HostServices for NoopHost {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+            fn submit(&mut self, _: ClientId, _: &[Command]) -> CoreResult<()> {
+                Ok(())
+            }
+            fn submit_engine(&mut self, _: ClientId, _: u32, _: &[u8]) -> CoreResult<()> {
+                Ok(())
+            }
+        }
+
+        let src = b"@@top
+\t\\lexs,@@sec-01@
+\t\\lexs,@@sec-02
+\t\\stop,@@stop-01@
+\t\\time,500,@@time-01@
+\t\\sr,@@sr-01@
+\t\\eve,\"OnFrame\",@@frame-01@
+\t\\r,@@reset-01@,\"startup.s\"
+\t\\l,@@timer-01@,\"startup.s\"
+@@sec-01@
+@@sec-02
+";
+        let program = Arc::new(crate::program::Program::parse("startup.s", src).unwrap());
+        let mut machine = super::Machine::new(
+            BTreeMap::from([("startup.s".into(), program.clone())]),
+            "startup.s",
+        )
+        .unwrap();
+        let mut vm = test_vm();
+        vm.objects.insert(
+            "sys".into(),
+            Object {
+                kind: "sys".into(),
+                ..Default::default()
+            },
+        );
+        vm.objects.insert(
+            "tm".into(),
+            Object {
+                kind: "timer".into(),
+                ..Default::default()
+            },
+        );
+        let mut host = NoopHost;
+
+        assert!(vm.native(&mut host, &mut machine, &program.code[0]).unwrap());
+        assert_eq!(machine.value("resultint[0]").unwrap(), Value::Int(1));
+        assert!(vm.native(&mut host, &mut machine, &program.code[1]).unwrap());
+        assert_eq!(machine.value("resultint[0]").unwrap(), Value::Int(1));
+
+        assert!(vm.native(&mut host, &mut machine, &program.code[2]).unwrap());
+        match &vm.wait {
+            Some(Wait::Stop(stop)) => assert_eq!(stop.label, "@@stop-01@"),
+            _ => panic!("expected Stop wait"),
+        }
+        vm.wait = None;
+
+        assert!(vm.native(&mut host, &mut machine, &program.code[3]).unwrap());
+        match &vm.wait {
+            Some(Wait::Time { label, .. }) => assert_eq!(label, "@@time-01@"),
+            _ => panic!("expected Time wait"),
+        }
+        vm.wait = None;
+
+        machine.scope = "sys".into();
+        vm.selection = vec!["sys".into()];
+        assert!(vm.object_method(&mut host, &mut machine, &program.code[4]).unwrap());
+        assert_eq!(
+            vm.objects["sys"].properties.get("sr"),
+            Some(&vec![Value::Text("@@sr-01@".into())])
+        );
+        assert!(vm.object_method(&mut host, &mut machine, &program.code[5]).unwrap());
+        assert_eq!(
+            vm.objects["sys"]
+                .properties
+                .get("eve:onframe")
+                .and_then(|v| v.first()),
+            Some(&Value::Text("@@frame-01@".into()))
+        );
+        assert!(vm.object_method(&mut host, &mut machine, &program.code[6]).unwrap());
+        assert_eq!(
+            vm.system_request.as_ref().map(|r| r.label.as_str()),
+            Some("@@reset-01@")
+        );
+
+        machine.object_types.insert("tm".into(), "timer".into());
+        machine.scope = "tm".into();
+        vm.selection = vec!["tm".into()];
+        assert!(vm.object_method(&mut host, &mut machine, &program.code[7]).unwrap());
+        assert_eq!(
+            vm.objects["tm"].properties.get("timer/label"),
+            Some(&vec![Value::Text("@@timer-01@".into())])
+        );
+    }
+
+    #[test]
+    fn fmt_supports_unicode_string_fields_delphi_numbers_and_pair_semantics() {
+        use super::{format_native_fmt_pair, FMT_OUTPUT_LIMIT};
+        use crate::expression::Value;
+        use crysirror_core::{
+            path::VfsPath,
+            service::{FileSystem, HostServices},
+            state::{ClientId, Command},
+            Result as CoreResult,
+        };
+        use std::{collections::BTreeMap, sync::Arc};
+
+        struct NoopHost;
+        impl FileSystem for NoopHost {
+            fn read(&mut self, _: ClientId, _: &VfsPath) -> CoreResult<Vec<u8>> {
+                unreachable!()
+            }
+            fn write_atomic(&mut self, _: ClientId, _: &VfsPath, _: &[u8]) -> CoreResult<()> {
+                unreachable!()
+            }
+        }
+        impl HostServices for NoopHost {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+            fn submit(&mut self, _: ClientId, _: &[Command]) -> CoreResult<()> {
+                Ok(())
+            }
+            fn submit_engine(&mut self, _: ClientId, _: u32, _: &[u8]) -> CoreResult<()> {
+                Ok(())
+            }
+        }
+
+        let src = concat!(
+            "\u{feff}@@top\n",
+            "\t\\fmt,\"%d/\",2,\"%d\",5\n",
+            "\t\\fmt,\"%5s\",ResultStr[0]\n",
+            "\t\\fmt,\"%-5s\",\"あい\"\n",
+            "\t\\fmt,\"%5.2s\",\"あいうえ\"\n",
+            "\t\\fmt,\"%.0s\",\"abc\"\n",
+            "\t\\fmt,\"[c,$FF%.6x]\",6699\n",
+            "\t\\fmt,\"%3d%%\",5\n",
+            "\t\\fmt,\"%.2d\",-5,\"|%.0d\",0,\"|%u\",-1\n",
+            "\t\\fmt,\"plain.b\",\"unused\"\n",
+            "\t\\fmt,\"lone_arg\"\n",
+            "\t\\fmt,\"%0:s-%0:S\",\"ab\"\n",
+            "\t\\fmt,\"%d/%d\",1,\"ok=%d\",7\n",
+        );
+        let program = Arc::new(crate::program::Program::parse("startup.s", src.as_bytes()).unwrap());
+        let mut machine = super::Machine::new(
+            BTreeMap::from([("startup.s".into(), program.clone())]),
+            "startup.s",
+        )
+        .unwrap();
+        let mut vm = test_vm();
+        let mut host = NoopHost;
+
+        let run_fmt = |vm: &mut super::QlieVm,
+                       host: &mut NoopHost,
+                       machine: &mut super::Machine,
+                       idx: usize|
+         -> String {
+            assert!(vm.native(host, machine, &program.code[idx]).unwrap());
+            machine.value("ResultStr[0]").unwrap().text()
+        };
+
+        // Prior ResultInt[0] must be cleared by `\fmt` after args are evaluated.
+        machine.result(0, Value::Int(99));
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 0), "2/5");
+        assert_eq!(machine.value("ResultInt[0]").unwrap(), Value::Int(0));
+
+        // Reads previous ResultStr[0] ("2/5") before clearing results.
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 1), "  2/5");
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 2), "あい   ");
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 3), "   あい");
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 4), "");
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 5), "[c,$FF001A2B]");
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 6), "  5%");
+        assert_eq!(
+            run_fmt(&mut vm, &mut host, &mut machine, 7),
+            "-05|0|4294967295"
+        );
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 8), "plain.b");
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 9), "");
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 10), "ab-ab");
+        // First pair ("%d/%d", 1) fails conversion (missing 2nd arg) and is skipped; second pair succeeds.
+        assert_eq!(run_fmt(&mut vm, &mut host, &mut machine, 11), "ok=7");
+
+        // Direct unit checks for edge cases: negative zero-padding, i32::MIN,
+        // UTF-16 surrogate pair boundary, and budget enforcement.
+        assert_eq!(
+            format_native_fmt_pair("%.2d", &Value::Int(-5), FMT_OUTPUT_LIMIT).unwrap(),
+            Some("-05".into())
+        );
+        assert_eq!(
+            format_native_fmt_pair("%.0d", &Value::Int(0), FMT_OUTPUT_LIMIT).unwrap(),
+            Some("0".into())
+        );
+        assert_eq!(
+            format_native_fmt_pair("%d", &Value::Int(i32::MIN), FMT_OUTPUT_LIMIT).unwrap(),
+            Some("-2147483648".into())
+        );
+        assert_eq!(
+            format_native_fmt_pair("%-5.2s", &Value::Text("😀a".into()), FMT_OUTPUT_LIMIT).unwrap(),
+            Some("😀   ".into())
+        );
+        assert_eq!(
+            format_native_fmt_pair("%5.1s", &Value::Text("😀a".into()), FMT_OUTPUT_LIMIT).unwrap(),
+            Some("     ".into())
+        );
+        assert!(format_native_fmt_pair("%2000000s", &Value::Text("a".into()), FMT_OUTPUT_LIMIT).is_err());
     }
 }

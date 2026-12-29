@@ -588,9 +588,17 @@ fn original_compact3_primary_voice_query_not_shot_or_wallclock() -> Result<()> {
 #[test]
 #[ignore = "UNITY_LEGACY_WIN64_CURSOR_BOOT: authored historical Win64 PCM fixture"]
 fn original_win64_audio_cursor_uses_live_channel_and_cached_preset() -> Result<()> {
-    let root = PathBuf::from(
-        env::var_os("UNITY_LEGACY_WIN64_CURSOR_BOOT").context("UNITY_LEGACY_WIN64_CURSOR_BOOT")?,
-    );
+    verify_cursor_profile("UNITY_LEGACY_WIN64_CURSOR_BOOT", true)
+}
+
+#[test]
+#[ignore = "set UNITY_32_33_BOOT to a 3.2 or 3.3 Win32 fixture with --audio-cursors"]
+fn original_32_or_33_audio_cursor_controls_real_pcm() -> Result<()> {
+    verify_cursor_profile("UNITY_32_33_BOOT", false)
+}
+
+fn verify_cursor_profile(key: &'static str, win64: bool) -> Result<()> {
+    let root = PathBuf::from(env::var_os(key).context(key)?);
     let storage = Fixture::storage(&root);
     let config = Config {
         data_dir: "Fixture_Data".into(),
@@ -598,21 +606,21 @@ fn original_win64_audio_cursor_uses_live_channel_and_cached_preset() -> Result<(
         backend: Backend::Mono,
     };
     let mut live = Live::start(prepare(config, storage.clone(), Cancellation::default())?, 0)?;
-    let s = live.session.as_mut().context("Win64 audio session")?;
+    let s = live.session.as_mut().context("historical audio session")?;
     let mut vm = live.domain.lock()?;
     let version = s.engine.unity_version.clone();
     let dsp_transport = matches!(version.as_str(), UNITY_42 | UNITY_43 | UNITY_45 | UNITY_46 | UNITY_47);
-    assert!(win64_release(&version));
+    assert!(if win64 { win64_release(&version) } else { matches!(version.as_str(), UNITY_32 | UNITY_33) });
     let module = crate::player::legacy3::original_main_data_engine(&vm, &version)
-        .context("original Win64 player module")?;
+        .context("original historical player module")?;
     let source = {
         let w = s.engine.world()?;
         let &[id] = w.component_ids(audio::CLASS_AUDIO_SOURCE) else {
-            anyhow::bail!("one Win64 AudioSource");
+            anyhow::bail!("one historical AudioSource");
         };
         if dsp_transport {
             let crate::native::world::Kind::Component(c) = &w.obj(id)?.kind else {
-                anyhow::bail!("Win64 AudioSource component");
+                anyhow::bail!("historical AudioSource component");
             };
             assert_eq!(c.fields.bool("BypassListenerEffects"), Some(true));
             assert_eq!(c.fields.bool("BypassReverbZones"), Some(false));
@@ -680,11 +688,12 @@ fn original_win64_audio_cursor_uses_live_channel_and_cached_preset() -> Result<(
     assert!(host.info(2)?.paused);
     assert_eq!(call("get_isPlaying", &[])?, Some(Value::I32(0)));
     call("set_time", &[Value::F32(0.137)])?;
-    assert!(wait(s, &mut host, 2, 6576)?.paused);
-    assert_eq!(call("get_time", &[])?, Some(Value::F32(0.137)));
+    let (frames, seconds) = if win64 { (6576, 0.137) } else { (6528, 0.136) };
+    assert!(wait(s, &mut host, 2, frames)?.paused);
+    assert_eq!(call("get_time", &[])?, Some(Value::F32(seconds)));
     call("set_timeSamples", &[Value::I32(13021)])?;
     assert!(wait(s, &mut host, 2, 13021)?.paused);
-    assert_eq!(host.seeks, [(2, 6576), (2, 13021)]);
+    assert_eq!(host.seeks, [(2, frames), (2, 13021)]);
     assert_eq!(host.plays.len(), 1);
 
     call("Play", &[])?;
@@ -707,6 +716,6 @@ fn original_win64_audio_cursor_uses_live_channel_and_cached_preset() -> Result<(
     call("Play", &[])?;
     assert!(wait(s, &mut host, 3, preset as u64)?.source_playing);
     assert_eq!(s.engine.clock()?.realtime, 0.);
-    eprintln!("{version}: original public audio methods, in-place Win64 seeks, and cached PCM preset {preset}");
+    eprintln!("{version}: original public audio methods, in-place seeks, and cached PCM preset {preset}");
     Ok(())
 }

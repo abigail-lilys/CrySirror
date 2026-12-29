@@ -1,6 +1,6 @@
 # 0033: Localization catalogs and shaped text surfaces
 
-Date: 2026-10-25. Status: implemented first slice, CPU/engine validation below.
+Status: accepted.
 
 Localization uses the CPU text APIs from ADR 0031 and shared dynamic RGBA
 surfaces. Catalog selection and plural rules are independent of native asset
@@ -75,28 +75,3 @@ Event queues are bounded to 4,096 entries. Overflow or publication failure
 restores the affected block's prior reveal clock and pending queue, instead
 of losing reveal events. Surface memory/revision checks happen before mutation;
 surface removal addresses `(client,slot)`.
-
-## Boundaries and remaining work
-
-The renderer consumes ordinary RGBA surfaces here. ADR 0031's SDF atlas is CPU
-data with glyph placements/UVs; this change does not add an SDF GPU shader or
-claim 3D SDF rendering. Locale-aware number/date formatting, ICU MessageFormat,
-automatic UI retranslation, catalog-file watchers, and automatic engine snapshot
-integration for localization/text-session configuration remain future work.
-Explicit `profile/applyProfile` and `state/restore` allow an application to
-persist these configurations without serializing derived fonts/surfaces.
-
-## Compilation and behavior validation
-
-See `../codex-services-results.json` for final aggregate results. Dedicated tests:
-
-- `engine/tests/localization.rs`: English visible fraction digits, Arabic plural
-  categories, Japanese `other`, locale fallback, font-alias deduplication,
-  literal substitution, client isolation and invalid-profile rollback.
-- `engine/tests/rich_text_api.rs`: ignored by default because it requires an
-  explicitly supplied licensed system font. It reads that font at runtime,
-  exercises real rich rasterization, dynamic surfaces, localization alias
-  selection, reveal/pause/finish/events, state restore, icon path rejection,
-  client isolation, surface release and event-overflow rollback. No font is
-  copied into the source tree. Explicit execution is reported separately from
-  default ignored-test counts.

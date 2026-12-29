@@ -11,12 +11,18 @@ pub const SIZE: &str = "crysirror.format8AudioSize";
 pub const OFFSET: &str = "crysirror.format8AudioOffset";
 pub const FRAMES: &str = "crysirror.format8AudioFrames";
 
+// Win32 3.2/3.3 already use m_Stream ahead of the samples and four-float
+// curve keys. Their format-8 envelope still uses the earlier MonoScript layout.
+pub(crate) fn stream_before_payload(release: &str) -> bool {
+    matches!(release, super::UNITY_32 | super::UNITY_33) || super::win64_release(release)
+}
+
 fn integer(value: i32) -> Value {
     Value::Int(i64::from(value))
 }
 
 fn curve(r: &mut Reader<'_>, compact_keys: bool) -> Result<Value> {
-    // The Win64 mainData profiles pack four floats per key.
+    // The newer mainData profiles pack four floats per key.
     let n = rows(r, if compact_keys { 16 } else { 20 }, "AudioSource keyframes")?;
     let keys = (0..n)
         .map(|_| {
@@ -89,7 +95,7 @@ pub(super) fn source(r: &mut Reader<'_>, release: &str) -> Result<Vec<(&'static 
         "panLevelCustomCurve",
         "spreadCustomCurve",
     ] {
-        fields.push((name, curve(r, super::win64_release(release))?));
+        fields.push((name, curve(r, stream_before_payload(release))?));
     }
     Ok(fields)
 }

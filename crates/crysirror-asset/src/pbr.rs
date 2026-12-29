@@ -167,6 +167,9 @@ pub struct PbrModel {
     pub dropped: Vec<String>,
     /// Spring-bone chains (`crysirror_springs` document extras).
     pub springs: Vec<crate::spring::SpringChain>,
+    /// Joint rig composing its joints instead of the glTF hierarchy
+    /// (`crysirror_joint_rig` document extras).
+    pub joint_rig: Option<std::sync::Arc<crate::rig::JointRig>>,
 }
 
 impl PbrModel {
@@ -243,24 +246,40 @@ impl PbrModel {
     }
 }
 
+/// Exact sRGB half-code boundaries. A 1/4096 interval is narrower than
+/// the smallest gap (1/(255*12.92)), so one comparison suffices for any
+/// mean in the interval, including values exactly on a threshold.
+struct MipTransfer {
+    linear: [f32; 256],
+    thresholds: [f32; 256],
+    buckets: [u8; 4097],
+}
+
+impl MipTransfer {
+    fn new() -> Self {
+        let decode = |s: f32| {
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        let linear = std::array::from_fn(|i| decode(i as f32 / 255.));
+        let mut thresholds = std::array::from_fn(|i| decode((i as f32 + 0.5) / 255.));
+        thresholds[255] = f32::INFINITY;
+        let buckets = std::array::from_fn(|i| {
+            thresholds.partition_point(|&t| t <= i as f32 / 4096.) as u8
+        });
+        Self { linear, thresholds, buckets }
+    }
+
+    #[inline]
+    fn encode(&self, mean: f32) -> u8 {
+        let low = self.buckets[(mean * 4096.) as usize];
+        low + u8::from(mean >= self.thresholds[low as usize])
+    }
+}
+
 /// Box-filtered mip chain. Color images are averaged in linear space.
 pub fn mip_chain(width: u32, height: u32, rgba: Vec<u8>, srgb: bool) -> Vec<Vec<u8>> {
-    fn to_lin(c: u8) -> f32 {
-        let c = c as f32 / 255.;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    fn decode(s: f32) -> f32 {
-        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
-    }
-    // Linear values at which the rounded sRGB code steps from k to k + 1:
-    // the code of `c` is the number of thresholds at or below it.
-    let steps: Vec<f32> = (0..255).map(|k| decode((k as f32 + 0.5) / 255.)).collect();
-    let to_srgb = |c: f32| steps.partition_point(|&t| t <= c) as u8;
-    let lut: Vec<f32> = (0..=255u8).map(to_lin).collect();
+    static TABLE: std::sync::LazyLock<MipTransfer> = std::sync::LazyLock::new(MipTransfer::new);
+    let transfer = &*TABLE;
     let mut levels = vec![rgba];
     let (mut w, mut h) = (width, height);
     while w > 1 || h > 1 {
@@ -276,14 +295,14 @@ pub fn mip_chain(width: u32, height: u32, rgba: Vec<u8>, srgb: bool) -> Vec<Vec<
                         let sy = (y * 2 + dy).min(h - 1);
                         let v = src[((sy * w + sx) * 4 + c) as usize];
                         acc += if srgb && c < 3 {
-                            lut[v as usize]
+                            transfer.linear[v as usize]
                         } else {
                             v as f32 / 255.
                         };
                     }
                     acc /= 4.;
                     dst[((y * nw + x) * 4 + c) as usize] = if srgb && c < 3 {
-                        to_srgb(acc)
+                        transfer.encode(acc)
                     } else {
                         (acc * 255. + 0.5) as u8
                     };
@@ -321,17 +340,37 @@ type ImageKey = ((u64, u64), usize, bool, bool);
 /// models embedding byte-identical images share one decoded mip chain.
 fn shared_image(key: ImageKey, decode: impl FnOnce() -> Result<MipImage>) -> Result<Arc<MipImage>> {
     use std::sync::{Mutex, OnceLock, Weak};
-    static CACHE: OnceLock<Mutex<std::collections::HashMap<ImageKey, Weak<MipImage>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(image) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key).and_then(Weak::upgrade) {
+    type Slot = Arc<Mutex<Weak<MipImage>>>;
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<ImageKey, Slot>>> = OnceLock::new();
+    // A supplied decoder can recursively import another model. A nested
+    // import must never wait for a decoder already running on this thread.
+    thread_local! { static DECODING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    struct DecodeScope;
+    impl Drop for DecodeScope {
+        fn drop(&mut self) { DECODING.set(false); }
+    }
+    if DECODING.get() {
+        return decode().map(Arc::new);
+    }
+    let slot = {
+        let mut map = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= 64 && map.len().is_power_of_two() && !map.contains_key(&key) {
+            map.retain(|_, s| {
+                Arc::strong_count(s) > 1 || s.try_lock().map_or(true, |w| w.strong_count() > 0)
+            });
+        }
+        map.entry(key).or_default().clone()
+    };
+    // Only identical payloads wait for one another. Unrelated decodes
+    // proceed concurrently and failures leave the slot available for retry.
+    let mut weak = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(image) = weak.upgrade() {
         return Ok(image);
     }
+    DECODING.set(true);
+    let _scope = DecodeScope;
     let image = Arc::new(decode()?);
-    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if map.len() >= 64 && map.len().is_power_of_two() {
-        map.retain(|_, w| w.strong_count() > 0);
-    }
-    map.insert(key, Arc::downgrade(&image));
+    *weak = Arc::downgrade(&image);
     Ok(image)
 }
 
@@ -534,9 +573,29 @@ pub fn load_geometry(
 ) -> Result<PbrModel> {
     load_pbr_with(bytes, external, false, None)
 }
-fn load_pbr_with(
+/// Decode directly from a storage cache allocation. Image URIs and GLB
+/// views need only a borrowed slice for hashing and image conversion.
+pub fn load_pbr_with_shared_decoder(
     bytes: &[u8],
-    mut external: impl FnMut(&str) -> Result<Vec<u8>>,
+    external: impl FnMut(&str) -> Result<Arc<[u8]>>,
+    mut decoder: impl FnMut(&str, &[u8]) -> Result<crysirror_image::ImageSurface>,
+) -> Result<PbrModel> {
+    load_pbr_with(bytes, external, true, Some(&mut decoder))
+}
+
+trait ExternalBytes: AsRef<[u8]> {
+    fn into_buffer(self) -> Vec<u8>;
+}
+impl ExternalBytes for Vec<u8> {
+    fn into_buffer(self) -> Vec<u8> { self }
+}
+impl ExternalBytes for Arc<[u8]> {
+    fn into_buffer(self) -> Vec<u8> { self.to_vec() }
+}
+
+fn load_pbr_with<B: ExternalBytes>(
+    bytes: &[u8],
+    mut external: impl FnMut(&str) -> Result<B>,
     decode_images: bool,
     mut decoder:Option<&mut dyn FnMut(&str,&[u8])->Result<crysirror_image::ImageSurface>>,
 ) -> Result<PbrModel> {
@@ -544,16 +603,17 @@ fn load_pbr_with(
         bytes.len() <= crate::MAX_IMPORT_BYTES,
         "glTF document exceeds 64 MiB"
     );
-    let converted = crate::interchange::to_gltf(bytes, &mut external)?;
+    let converted = crate::interchange::to_gltf(bytes, &mut |uri| external(uri).map(B::into_buffer))?;
     let doc = gltf::Gltf::from_slice(&converted).context("parse glTF")?;
-    let mut buffers = Vec::new();
+    use std::borrow::Cow;
+    let mut buffers: Vec<Cow<'_, [u8]>> = Vec::new();
     for b in doc.buffers() {
         buffers.push(match b.source() {
-            gltf::buffer::Source::Bin => doc.blob.clone().context("GLB BIN chunk missing")?,
+            gltf::buffer::Source::Bin => Cow::Borrowed(doc.blob.as_deref().context("GLB BIN chunk missing")?),
             gltf::buffer::Source::Uri(u) if u.starts_with("data:") => {
                 bail!("data-URI buffers unsupported")
             }
-            gltf::buffer::Source::Uri(u) => external(u)?,
+            gltf::buffer::Source::Uri(u) => Cow::Owned(external(u)?.into_buffer()),
         });
     }
     let mut model = PbrModel::default();
@@ -564,6 +624,11 @@ fn load_pbr_with(
             for c in &model.springs {
                 c.validate(doc.nodes().len())?;
             }
+        }
+        if let Some(rig) = value.get(crate::interchange::JOINT_RIG_EXTRA) {
+            let rig: crate::rig::JointRig = serde_json::from_value(rig.clone()).context("joint rig")?;
+            rig.validate(doc.nodes().len())?;
+            model.joint_rig = Some(std::sync::Arc::new(rig));
         }
     }
     // Which images are color (sRGB) is decided by material usage.
@@ -606,26 +671,29 @@ fn load_pbr_with(
             break;
         }
         let name=match img.source(){gltf::image::Source::Uri{uri,..}=>uri,_=>"embedded.png"};
-        let data = match img.source() {
+        let source;
+        let data: &[u8] = match img.source() {
             gltf::image::Source::View { view, .. } => {
                 let buf = &buffers[view.buffer().index()];
                 buf.get(view.offset()..view.offset() + view.length())
                     .context("image view out of range")?
-                    .to_vec()
             }
             gltf::image::Source::Uri { uri, .. } if uri.starts_with("data:") => {
                 bail!("data-URI images unsupported")
             }
-            gltf::image::Source::Uri { uri, .. } => external(uri)?,
+            gltf::image::Source::Uri { uri, .. } => {
+                source = external(uri)?;
+                source.as_ref()
+            }
         };
-        let key = (content_hash(&data), data.len(), srgb[i], decoder.is_some());
+        let key = (content_hash(data), data.len(), srgb[i], decoder.is_some());
         let image = shared_image(key, || {
             Ok(if let Some(ref mut decoder) = decoder {
-                let surface = decoder(name, &data)?;
+                let surface = decoder(name, data)?;
                 surface.validate()?;
                 MipImage { width: surface.width, height: surface.height, levels: mip_chain(surface.width, surface.height, surface.rgba, srgb[i]), srgb: srgb[i] }
             } else {
-                decode_image(&data, srgb[i])?
+                decode_image(data, srgb[i])?
             })
         })?;
         model.images.push(image);
@@ -701,7 +769,7 @@ fn load_pbr_with(
                 ));
                 continue;
             }
-            let r = prim.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+            let r = prim.reader(|b| buffers.get(b.index()).map(AsRef::as_ref));
             let pos: Vec<[f32; 3]> = r.read_positions().context("POSITION")?.collect();
             let indices: Vec<u32> = match r.read_indices() {
                 Some(i) => i.into_u32().collect(),
@@ -783,7 +851,7 @@ fn load_pbr_with(
             let aux = match prim.attributes().find(|(s, _)| matches!(s, gltf::Semantic::Extras(n) if n == "AUX")) {
                 None => None,
                 Some((_, a)) => {
-                    let values: Vec<[f32; 4]> = gltf::accessor::Iter::<[f32; 4]>::new(a, |b| buffers.get(b.index()).map(Vec::as_slice))
+                    let values: Vec<[f32; 4]> = gltf::accessor::Iter::<[f32; 4]>::new(a, |b| buffers.get(b.index()).map(AsRef::as_ref))
                         .context("_AUX accessor")?
                         .collect();
                     ensure!(values.len() == pos.len() && values.iter().flatten().all(|v| v.is_finite()), "_AUX attribute count");
@@ -792,7 +860,7 @@ fn load_pbr_with(
             };
             let baked_sun = match prim.attributes().find(|(s, _)| matches!(s, gltf::Semantic::Extras(n) if n == "BAKED_SUN")) {
                 Some((_, a)) => {
-                    let v: Vec<f32> = gltf::accessor::Iter::<f32>::new(a, |b| buffers.get(b.index()).map(Vec::as_slice))
+                    let v: Vec<f32> = gltf::accessor::Iter::<f32>::new(a, |b| buffers.get(b.index()).map(AsRef::as_ref))
                         .context("_BAKED_SUN accessor")?.collect();
                     ensure!(aux.is_some() && v.len() == pos.len() && v.iter().all(|x| x.is_finite()), "_BAKED_SUN attribute count");
                     Some(v)
@@ -832,7 +900,7 @@ fn load_pbr_with(
         .map(|s| s.nodes().map(|n| n.index()).collect())
         .unwrap_or_default();
     for skin in doc.skins() {
-        let r = skin.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+        let r = skin.reader(|b| buffers.get(b.index()).map(AsRef::as_ref));
         let joints: Vec<usize> = skin.joints().map(|j| j.index()).collect();
         let inverse_bind = match r.read_inverse_bind_matrices() {
             Some(m) => m.map(|m| glam::Mat4::from_cols_array_2d(&m)).collect(),
@@ -853,7 +921,7 @@ fn load_pbr_with(
         let mut channels = Vec::new();
         let mut duration = 0f32;
         for c in a.channels() {
-            let r = c.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+            let r = c.reader(|b| buffers.get(b.index()).map(AsRef::as_ref));
             let times: Vec<f32> = r.read_inputs().context("animation input")?.collect();
             use gltf::animation::util::ReadOutputs as O;
             let (path, values): (ChannelPath, Vec<[f32; 4]>) =
@@ -935,6 +1003,83 @@ pub fn load_hdr(bytes: &[u8]) -> Result<HdrImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn importer_reads_cached_images_without_copying_the_source() {
+        let bytes = br#"{"asset":{"version":"2.0"},"images":[{"uri":"cached.png"}]}"#;
+        let pixels = Arc::<[u8]>::from([1, 42, 87, 235, 11, 16, 39, 255]);
+        let mut decoded = false;
+        let model = load_pbr_with_shared_decoder(
+            bytes,
+            |path| {
+                assert_eq!(path, "cached.png");
+                Ok(pixels.clone())
+            },
+            |_, data| {
+                assert!(std::ptr::eq(data, &*pixels));
+                decoded = true;
+                Ok(crysirror_image::ImageSurface { width: 2, height: 1, rgba: data.to_vec() })
+            },
+        ).unwrap();
+        assert!(decoded);
+        assert_eq!(model.images[0].levels[0].as_slice(), &*pixels);
+        assert_eq!(model.images[0].levels.len(), 2);
+        assert_eq!(Arc::strong_count(&pixels), 1);
+    }
+
+    #[test]
+    fn concurrent_texture_imports_share_work_and_release_pixels() {
+        use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+        let key = ((91, 3107), 4, true, false);
+        let image = || MipImage { width: 1, height: 1, levels: vec![vec![7; 4]], srgb: true };
+        assert!(shared_image(key, || anyhow::bail!("failed decode")).is_err());
+        let decodes = AtomicUsize::new(0);
+        let start = Barrier::new(4);
+        let images = std::thread::scope(|scope| {
+            let jobs: Vec<_> = (0..4).map(|_| scope.spawn(|| {
+                start.wait();
+                shared_image(key, || {
+                    decodes.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    Ok(image())
+                }).unwrap()
+            })).collect();
+            jobs.into_iter().map(|job| job.join().unwrap()).collect::<Vec<_>>()
+        });
+        assert_eq!(decodes.load(Ordering::SeqCst), 1);
+        assert!(images.iter().all(|i| Arc::ptr_eq(i, &images[0])));
+        let weak = Arc::downgrade(&images[0]);
+        drop(images);
+        assert!(weak.upgrade().is_none());
+        let nested = shared_image(key, || {
+            let _inner = shared_image(key, || Ok(image()))?;
+            Ok(image())
+        }).unwrap();
+        assert_eq!(nested.levels[0], [7; 4]);
+    }
+
+    #[test]
+    fn mip_transfer_preserves_every_rounding_boundary() {
+        let transfer = MipTransfer::new();
+        let reference: Vec<_> = (0..255).map(|k| {
+            let s = (k as f32 + 0.5) / 255.;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        }).collect();
+        let check = |c: f32| assert_eq!(transfer.encode(c), reference.partition_point(|&t| t <= c) as u8);
+        for &t in &reference {
+            check(f32::from_bits(t.to_bits() - 1));
+            check(t);
+            check(f32::from_bits(t.to_bits() + 1));
+        }
+        for i in 0..=4096 {
+            check(i as f32 / 4096.);
+        }
+        for a in transfer.linear {
+            for b in transfer.linear {
+                check((a + b) * 0.5);
+            }
+        }
+    }
+
     #[test]
     fn mip_chain_reaches_one_pixel_and_averages_in_linear_space() {
         let rgba = [0u8, 0, 0, 255, 255, 255, 255, 255].repeat(2);

@@ -155,7 +155,7 @@ impl Runtime {
                 "get_TypeId" if self.ca_match(e, args, true, &[], &object, 0) => {
                     let ty = self.value_type(&args[0])?;
                     return Ok(Some(Value::Object(
-                        self.reflection_object(RuntimeToken::Type(ty))?,
+                        self.reflection_object(RuntimeToken::Type(ty.into()))?,
                     )));
                 }
                 "IsDefaultAttribute" if self.ca_match(e, args, true, &[], &boolean, 0) => {
@@ -199,7 +199,7 @@ impl Runtime {
                         }
                     }
                     let type_object =
-                        Value::Object(self.reflection_object(RuntimeToken::Type(ty))?);
+                        Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?);
                     let ty = self.builtin_type("System.Type");
                     return Ok(Some(Value::I32(self.modern_hash(&type_object, &ty)?)));
                 }

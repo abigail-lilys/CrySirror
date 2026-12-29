@@ -6,6 +6,8 @@ mod composite;
 mod texture_cache;
 mod clip_sampling;
 mod frame_history;
+mod embedded;
+pub use embedded::EmbeddedTarget;
 pub mod geometry;
 mod glyph_run;
 mod hardware_rt;
@@ -16,6 +18,10 @@ pub mod probes;
 mod nd_title_glow;
 mod nd_title_transfer;
 mod program;
+// The synchronous program service requires Send + Sync. Browser WebGPU
+// handles stay on their owning JS thread and the web host uses CPU Canvas.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod program_device;
 mod profile;
 mod projected_mesh;
 mod stored_blend;
@@ -23,6 +29,7 @@ mod coverage;
 mod pipeline;
 pub use pipeline::PreparationPending;
 mod puppet;
+mod quad;
 mod puppet_backdrop;
 mod ray_geometry;
 mod raytrace;
@@ -150,11 +157,14 @@ impl Gpu {
                 .context("no suitable GPU adapter")?
         };
         let rt = path == RenderingPath::HardwareRaytrace;
-        let limits = if rt {
+        let mut limits = if rt {
             rt_capabilities::negotiate_limits(&adapter.limits())?
         } else {
             wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits())
         };
+        // Direct3D programs may declare constant buffers of 64 KiB.
+        let uniform = adapter.limits().max_uniform_buffer_binding_size.min(64 << 10);
+        limits.max_uniform_buffer_binding_size = limits.max_uniform_buffer_binding_size.max(uniform);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("CrySirror"),
@@ -337,17 +347,17 @@ fn filter_sampling(record:&mut FilterGpu,sampling:crysirror_scene::layer::ImageS
     }
     record.c[3]=flags as f32;
 }
-/// Immutable pipeline handles and compatible layouts for one device and output
+/// Shared pipeline caches and compatible layouts for one device and output
 /// format. Isolated subtree renderers share these objects with their parent.
 /// Render targets, uniforms, texture caches and temporal state stay per renderer.
 struct DrawPipelines {
+    composite: composite::CompositePipeline,
+    puppet: Arc<puppet::PuppetPipelines>,
+    transition: Arc<transition::TransitionPipelines>,
     camera_layout: wgpu::BindGroupLayout,
-    quad_shader: wgpu::ShaderModule,
-    quad_pipelines: Vec<wgpu::RenderPipeline>,
-    filtered_pipelines: Vec<wgpu::RenderPipeline>,
-    rgba_add_pipeline: wgpu::RenderPipeline,
-    rgba_subtract_pipeline: wgpu::RenderPipeline,
-    stored_pipeline: wgpu::RenderPipeline,
+    quads: quad::Quads,
+    // Keep startup samples even when a runtime attaches its frame profiler later.
+    timings: crysirror_tasks::profile::Profiler,
     mesh_pipeline: wgpu::RenderPipeline,
     ray_composite_pipeline: wgpu::RenderPipeline,
     coverage_layout: wgpu::BindGroupLayout,
@@ -396,6 +406,7 @@ pub struct Renderer {
     /// 七人 boot, 2026-12-09).
     texture_budget: u64,
     textures: BTreeMap<String, Texture>,
+    recent_snapshots: texture_cache::RecentSnapshots,
     /// Explicit capture-only generations are bounded even in a headless host
     /// that prepares images without submitting a normal display frame.
     snapshot_readbacks: std::collections::VecDeque<String>,
@@ -557,6 +568,8 @@ fn premultiplied_blend(blend: Blend) -> bool {
 
 impl DrawPipelines {
     fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
+        let timings = crysirror_tasks::profile::Profiler::default();
+        let _setup = timings.span(0, "draw_pipelines.setup");
         let d = &gpu.device;
         let texture_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("image layout"),
@@ -602,6 +615,7 @@ impl DrawPipelines {
             bind_group_layouts: &[Some(&camera_layout)],
             immediate_size: 0,
         });
+        let shaders = timings.span(0, "draw_pipelines.shader_modules");
         let quad_shader = d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quad shader"),
             source: wgpu::ShaderSource::Wgsl(crysirror_shaders::wgsl::QUAD_V2.into()),
@@ -610,6 +624,7 @@ impl DrawPipelines {
             label: Some("mesh shader"),
             source: wgpu::ShaderSource::Wgsl(crysirror_shaders::wgsl::MESH.into()),
         });
+        drop(shaders);
         const QUAD_ATTR: [wgpu::VertexAttribute; 4] =
             wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x2,2=>Float32x4,3=>Float32];
         const LAYER_ATTR: [wgpu::VertexAttribute; 6] =
@@ -673,94 +688,6 @@ impl DrawPipelines {
         });
         const MESH_ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4];
-        let blends = [
-            Blend::Normal,
-            Blend::Add,
-            Blend::Subtract,
-            Blend::Multiply,
-            Blend::Screen,
-            Blend::Atop,
-            Blend::AtopMultiply,
-            Blend::AtopScreen,
-            Blend::AtopCopy,
-            Blend::SourceOver,
-            Blend::Modulate,
-            Blend::InverseDestination,
-            Blend::ModulateAdd,
-            Blend::DestinationIn,
-            Blend::DestinationOut,
-            Blend::Opaque,
-        ];
-        // Fixed-function factor pairs apply to colour and alpha alike.
-        let fixed = |src_factor, dst_factor| wgpu::BlendComponent { src_factor, dst_factor, operation: wgpu::BlendOperation::Add };
-        let quad_pipeline = |blend: Blend, filtered: bool, rgba_contribution: bool| {
-            let (color, alpha) = layer_blend(blend);
-            let (color,alpha)=if rgba_contribution {
-                (wgpu::BlendComponent {src_factor:wgpu::BlendFactor::One,dst_factor:wgpu::BlendFactor::One,
-                    operation:if blend==Blend::Subtract {wgpu::BlendOperation::ReverseSubtract}else{wgpu::BlendOperation::Add}},
-                    fixed(wgpu::BlendFactor::One,wgpu::BlendFactor::One))
-            } else {(color,alpha)};
-            d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                cache: None,
-                label: Some("layer compositing"),
-                layout: Some(if filtered {
-                    &filtered_layout
-                } else {
-                    &quad_layout
-                }),
-                vertex: wgpu::VertexState {
-                    module: &quad_shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<clip_sampling::LayerVertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &LAYER_ATTR,
-                    })],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &quad_shader,
-                    entry_point: Some(if matches!(blend,Blend::StoredByte{..}) {
-                        "fs_stored"
-                    } else {
-                        match (
-                            filtered,
-                            matches!(
-                                blend,
-                                Blend::Multiply
-                                    | Blend::Screen
-                                    | Blend::Atop
-                                    | Blend::AtopMultiply
-                                    | Blend::AtopScreen
-                            ),
-                        ) {
-                            (false, true) => "fs_premultiply",
-                            (false, false) => "fs_main",
-                            (true, true) => "fs_filtered_premultiply",
-                            (true, false) => "fs_filtered",
-                        }
-                    }),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(wgpu::BlendState { color, alpha }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-            })
-        };
-        let quad_pipelines: Vec<_> = blends.iter().map(|b| quad_pipeline(*b, false, false)).collect();
-        let filtered_pipelines: Vec<_> = blends.iter().map(|b| quad_pipeline(*b, true, false)).collect();
-        let rgba_add_pipeline=quad_pipeline(Blend::Add,true,true);
-        let rgba_subtract_pipeline=quad_pipeline(Blend::Subtract,true,true);
-        let stored_pipeline = quad_pipeline(Blend::StoredByte {
-            mode: crysirror_image::rgb_lut::ConstantByteBlend::Normal,
-            force_source_opaque:false,force_output_opaque:false,
-        },true,false);
         let mesh_pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             cache: None,
             label: Some("3D opaque"),
@@ -825,10 +752,21 @@ impl DrawPipelines {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
         });
+        let puppet = Arc::new(puppet::PuppetPipelines::new(
+            d,
+            &texture_layout,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            puppet::premultiplied_format(&gpu.adapter),
+            timings.clone(),
+        ));
         Self {
+            composite: composite::CompositePipeline::new(d, format),
+            puppet,
+            transition: Arc::new(transition::TransitionPipelines::new(d, &gpu.queue, format)),
             camera_layout, texture_layout, filter_layout, coverage_layout,
-            quad_shader: quad_shader.clone(), quad_pipelines, filtered_pipelines, rgba_add_pipeline, rgba_subtract_pipeline,
-            mesh_pipeline, ray_composite_pipeline, stored_pipeline, coverage_white,
+            quads: quad::Quads::new(d, format, quad_shader, quad_layout, filtered_layout, timings.clone()),
+            timings,
+            mesh_pipeline, ray_composite_pipeline, coverage_white,
             _coverage_white_texture: coverage_white_texture,
         }
     }
@@ -870,8 +808,8 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let puppets =
-            puppet::PuppetRenderer::new(d, &draw_pipelines.texture_layout, wgpu::TextureFormat::Rgba8UnormSrgb, puppet::premultiplied_format(&gpu.adapter));
+        let puppets = puppet::PuppetRenderer::new(draw_pipelines.puppet.clone());
+        let transitions = transition::Transitions::new(draw_pipelines.transition.clone(), encode);
         Self {
             movie_capture: false,
             movie_warmed: false,
@@ -898,6 +836,7 @@ impl Renderer {
             backdrop_mips: None,
             texture_budget: DEFAULT_TEXTURE_BUDGET,
             textures: BTreeMap::new(),
+            recent_snapshots: Default::default(),
             snapshot_readbacks: Default::default(),
             scene_texture_keys: Default::default(),
             capture_texture_keys: Default::default(),
@@ -919,7 +858,7 @@ impl Renderer {
             ray_lite: None,
             hardware_rt: None,
             pbr: None,
-            transitions: transition::Transitions::new(&gpu.device, &gpu.queue, format, encode),
+            transitions,
             transition: None,
             gpu,
         }
@@ -1046,7 +985,7 @@ impl Renderer {
         puppets["referenced_sources"] = atlases.len().into();
         puppets["output_textures"] = self.textures.keys().filter(|key| key.starts_with("puppet:")).count().into();
         Ok(
-            serde_json::json!({"timings":self.profiler.snapshot(),"cpu_trace":self.profiler.chrome_trace(),"gpu_timestamps_enabled":self.gpu_timings.enabled(),"gpu_samples_pending":self.gpu_timings.pending(),"gpu_samples_dropped":self.gpu_timings.dropped,"gpu_samples_failed":self.gpu_timings.failures,"snapshot_rasterizations":self.snapshot_rasterizations,"frame_history":self.histories.stats(),"puppets":puppets}),
+            serde_json::json!({"draw_pipelines":self.draw_pipelines.timings.snapshot(),"timings":self.profiler.snapshot(),"cpu_trace":self.profiler.chrome_trace(),"gpu_timestamps_enabled":self.gpu_timings.enabled(),"gpu_samples_pending":self.gpu_timings.pending(),"gpu_samples_dropped":self.gpu_timings.dropped,"gpu_samples_failed":self.gpu_timings.failures,"snapshot_rasterizations":self.snapshot_rasterizations,"frame_history":self.histories.stats(),"puppets":puppets}),
         )
     }
     /// Explicit capture/shutdown completion; interactive frames use profile_report.
@@ -1113,6 +1052,12 @@ impl Renderer {
         };
         self.scene3d = scene.cloned();
         Ok(())
+    }
+    /// Install before VM boot: client-scoped GPU program devices (script
+    /// GLSL Canvas programs) on this renderer's device.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn program_device_provider(&self) -> Arc<dyn crysirror_core::service::ProgramDeviceProvider> {
+        program_device::ProgramDevices::new(self.gpu.clone())
     }
     /// Install before VM boot; capabilities contain logical layer IDs only.
     pub fn mesh_frame_history_provider(&self) -> Arc<dyn MeshFrameHistoryProvider> {
@@ -1323,7 +1268,7 @@ impl Renderer {
         );
         let bytes = u64::from(width) * u64::from(height) * 4;
         ensure!(bytes == rgba.len() as u64, "invalid RGBA length");
-        let held: u64 = self.textures.values().map(|t| t.bytes).sum();
+        let held = self.trim_recent_snapshots_for(bytes);
         ensure!(
             held + bytes <= self.texture_budget,
             "GPU texture cache exceeds the budget: `{key}` adds {bytes} bytes ({}x{}) over {held} held of {} and {} textures",
@@ -1403,7 +1348,7 @@ impl Renderer {
     /// An empty sRGB texture the GPU renders into (puppet layers).
     fn render_texture(&mut self, key: String, size: [u32; 2]) -> Result<()> {
         let bytes = u64::from(size[0]) * u64::from(size[1]) * 4;
-        let held: u64 = self.textures.values().map(|t| t.bytes).sum();
+        let held = self.trim_recent_snapshots_for(bytes);
         ensure!(
             held + bytes <= 256 * 1024 * 1024,
             "GPU texture cache exceeds 256 MiB: render target `{key}` adds {bytes} bytes ({}x{}) over {held} held and {} textures",
@@ -1739,7 +1684,7 @@ impl Renderer {
             used.insert(c.clone());
         }
         self.preserve_capture_textures(&mut used);
-        self.textures.retain(|key, _| used.contains(key.as_str()));
+        self.retain_frame_textures(&used);
         self.glyph_cells.retain(|key, _| used.contains(key));
         if filter_keys.iter().any(Option::is_some) {
             if !self.textures.contains_key("solid:white") {
@@ -2537,7 +2482,6 @@ impl Renderer {
                     continue;
                 }
                 pass.set_scissor_rect(x, y, right - x, bottom - y);
-                let blend_index = blend_slot(draw.blend);
                 if let Some(index) = draw.program {
                     let (pipeline, image, params, varyings) = self.programs.pipeline(index).context("layer program draw")?;
                     pass.set_pipeline(pipeline);
@@ -2557,25 +2501,15 @@ impl Renderer {
                     }
                     continue;
                 }
-                if draw.rgba_contribution {
-                    pass.set_pipeline(if draw.blend==Blend::Subtract {&self.draw_pipelines.rgba_subtract_pipeline}else{&self.draw_pipelines.rgba_add_pipeline});
-                    pass.set_bind_group(1,self.filter_binds.get(draw.filter.as_ref().context("component matte filter record")?).context("component matte filter binding")?,&[]);
-                } else if matches!(draw.blend,Blend::StoredByte{..}) {
-                    pass.set_pipeline(&self.draw_pipelines.stored_pipeline);
-                    pass.set_bind_group(1,self.filter_binds.get(draw.filter.as_ref()
-                        .context("stored blend filter record missing")?)
-                        .context("stored blend destination binding missing")?,&[]);
-                } else { match &draw.filter {
-                    Some(k) => {
-                        pass.set_pipeline(&self.draw_pipelines.filtered_pipelines[blend_index]);
-                        pass.set_bind_group(
-                            1,
-                            self.filter_binds.get(k).context("filter bind group")?,
-                            &[],
-                        );
-                    }
-                    None => pass.set_pipeline(&self.draw_pipelines.quad_pipelines[blend_index]),
-                } }
+                let filtered = draw.filter.is_some() || draw.rgba_contribution
+                    || matches!(draw.blend, Blend::StoredByte { .. });
+                pass.set_pipeline(self.draw_pipelines.quads.get(
+                    draw.blend, filtered, draw.rgba_contribution,
+                ));
+                if filtered {
+                    let key = draw.filter.as_ref().context("missing layer filter record")?;
+                    pass.set_bind_group(1, self.filter_binds.get(key).context("filter bind group")?, &[]);
+                }
                 pass.set_bind_group(
                     0,
                     &self
@@ -2585,7 +2519,7 @@ impl Renderer {
                         .bind,
                     &[],
                 );
-                if draw.filter.is_some() || matches!(draw.blend,Blend::StoredByte{..}) {
+                if filtered {
                     let coverage=if !writing&&active.contains(&draw.owner){&self.coverage_planes[&draw.owner].bind}else{&self.draw_pipelines.coverage_white};
                     pass.set_bind_group(2,coverage,&[]);
                 }

@@ -33,12 +33,16 @@ adapter, not that every release, feature or platform has been tested.
 
 | Engine | Adapter ID |
 | --- | --- |
-| [Naughty Dog / Uncharted 2](engines/naughty-dog.md) | `naughty-dog` |
+| [Naughty Dog / Uncharted](engines/naughty-dog.md) | `naughty-dog` |
 | [Unity](engines/unity.md) | `unity` |
 | [Custom Maid 3D 2](engines/cm3d2.md) | `cm3d2` |
 | [Custom Order Maid 3D 2](engines/com3d2.md) | `com3d2` |
 | [AmanatsuLocation](engines/amanatsu.md) | `amanatsu` |
 | [Cocos2d](engines/cocos2d.md) | `cocos2d` |
+| [ILLUSION (AI2)](engines/illusion.md) | `illusion` |
+
+The ILLUSION adapter supports the title screen, character editor and 3D
+scenes in *Jinkou Shoujo 2*. Other legacy ILLUSION games are detected only.
 
 ### Visual novels and adventure engines
 
@@ -52,9 +56,14 @@ adapter, not that every release, feature or platform has been tested.
 | [CatSystem2](engines/catsystem2.md) | `catsystem2` |
 | [Circus](engines/circus.md) | `circus` |
 | [CMVS / CVNS](engines/cmvs.md) | `cmvs` |
+| [EntisGLS](engines/entisgls.md) | `entisgls`, `entisgds` |
 | [ExHibit](engines/exhibit.md) | `exhibit` |
+| [KID](engines/kid.md) | `kid` |
 | [KiriKiri / TJS / KAG](engines/krkr.md) | `krkr` |
+| [Leaf](engines/leaf.md) | `leaf` |
 | [LiveMaker](engines/livemaker.md) | `livemaker` |
+| [LUCA System](engines/luca.md) | [Harmonia](https://vndb.org/v16510) (Full HD Edition, title, story and epilogue) and [Little Busters!](https://vndb.org/v5) (English Edition, direct story playback) |
+| [MAGES.](engines/mages.md) | `mages` |
 | [Majiro](engines/majiro.md) | `majiro` |
 | [Malie](engines/malie.md) | `malie` |
 | [minori](engines/minori.md) | `minori` |
@@ -67,14 +76,19 @@ adapter, not that every release, feature or platform has been tested.
 | [Ren'Py](engines/renpy.md) | `renpy` |
 | [RFVP / FAVORITE View Point](engines/rfvp.md) | `rfvp` |
 | [RScript](engines/rscript.md) | `rscript` |
+| [Silky MES](engines/silky.md) | `silky` |
 | [Siglus](engines/siglus.md) | `siglus` |
 | [SoftPAL](engines/softpal.md) | `softpal` |
 | [SugarPot](engines/sugarpot.md) | `sugarpot` |
 | [System-NNN](engines/system-nnn.md) | `system-nnn` |
+| [elf AI5, AI5WIN, AIWIN and AI6WIN](engines/ai5win.md) | `ai5win` |
+| [AliceSoft System 1 to 3.0](engines/system3.md) | `system3` |
+| [AliceSoft System 3.5 to 3.9](engines/system35.md) | `system35` |
 | [AliceSoft System 4](engines/system4.md) | `system4` |
 | [TyranoScript](engines/tyrano.md) | `tyrano` |
 | [Visual Novel Maker](engines/vnm.md) | `vnm` |
 | [WillPlus / AdvHD](engines/willplus.md) | `willplus` |
+| [YU-RIS / ERIS](engines/yuris.md) | `yuris` |
 
 ### Other project types
 
@@ -85,8 +99,7 @@ adapter, not that every release, feature or platform has been tested.
 
 ## Reading game status
 
-Click a game title for its VNDB entry. Click its status for the test record.
-Where a title has no reliable match, the name appears without a VNDB link.
+Click a game title for its VNDB entry. Where a title has no reliable match, the name appears without a VNDB link.
 Check the edition in the notes before applying a result to your copy.
 
 | Status | What the record establishes |
@@ -111,8 +124,9 @@ several engines. Releases without a usable engine label, games outside VNDB
 and unmapped private engines need independent evidence. See the
 [unspecified RPG Maker releases](games/rpg-maker.md) separately.
 
-Titles use English names where available. Other titles use romanization or a
-translated display name. The catalog does not describe the language of the tested installation.
+Use the English title from VNDB across the wiki, adapter guides and native references.
+When the entry has no English title, use its romanized title. Keep edition and
+language details outside the link. Preserve filenames and on-screen labels. The catalog does not describe the language of the tested installation.
 CrySirror results come from the linked project records. VNDB supplies the
 title and release associations, available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 and [DbCL 1.0](https://opendatacommons.org/licenses/dbcl/1-0/).
@@ -134,6 +148,5 @@ The generator removes those IDs from that page's unverified list.
 
 Start at the engine page, then follow its implementation or native reference.
 Keep calling conventions and format details with the code. For a behavioral
-claim, cite a matching validation run and state its build, profile, platform
-and tested path. Use the [desktop registry](../../crates/crysirror-launch/src/core.rs)
+claim, state its build, profile, platform and tested path on the engine page. Use the [desktop registry](../../crates/crysirror-launch/src/core.rs)
 to check page coverage; do not infer game coverage from registration or API counts.

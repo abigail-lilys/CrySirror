@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 
-fn make(e: &Engine, h: Handler) -> R<Option<Value>> {
+fn has_load_option(e: &Engine, vm: &Runtime) -> bool {
+    let Ok(ty) = e.managed_type(vm, "UnityEngine.Networking.DownloadHandlerAssetBundle") else {
+        return false;
+    };
+    let Ok(asm) = vm.assembly(ty.assembly) else { return false };
+    asm.type_def(ty.token).is_ok_and(|def| def.methods.iter()
+        .filter_map(|t| asm.method(*t).ok())
+        .any(|method| method.name == "set_autoLoadAssetBundle" && method.signature.has_this))
+}
+
+pub(super) fn make(e: &Engine, h: Handler) -> R<Option<Value>> {
     let mut s = state(e)?;
     let id = s.allocate()?;
     s.handlers.insert(id, h);
@@ -24,17 +34,42 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         |e, _, _| make(e, Handler::default()),
     );
     const BUNDLE: &str = "UnityEngine.Networking.DownloadHandlerAssetBundle";
-    on(vm, e, BUNDLE, &["Create"], 3, true, |e, _, a| {
+    // Older players lack the option and publish before request completion.
+    let eager = !has_load_option(e, vm);
+    on(vm, e, BUNDLE, &["Create"], 3, true, move |e, _, a| {
         make(
             e,
             Handler {
                 bundle_crc: Some(a[2].as_i32()? as u32),
+                auto_load: eager,
                 ..Default::default()
             },
         )
     });
+    for (name, transfer) in [("get_autoLoadAssetBundle", false), ("get_isDownloadComplete", true)] {
+        on(vm, e, BUNDLE, &[name], 0, false, move |e, vm, a| {
+            let id = ptr(vm, &a[0])?;
+            let s = state(e)?;
+            let h = s.handlers.get(&id).ok_or_else(|| host("disposed asset bundle handler"))?;
+            Ok(boolean(if transfer { h.downloaded_bundle } else { h.auto_load }))
+        });
+    }
+    on(vm, e, BUNDLE, &["set_autoLoadAssetBundle"], 1, false, |e, vm, a| {
+        let id = ptr(vm, &a[0])?;
+        let auto = crate::native::math::bool_arg(&a[1])?;
+        state(e)?.handlers.get_mut(&id)
+            .ok_or_else(|| host("disposed asset bundle handler"))?.auto_load = auto;
+        Ok(None)
+    });
     on(vm, e, BUNDLE, &["get_assetBundle"], 0, false, |e, vm, a| {
         let id = ptr(vm, &a[0])?;
+        let deferred = state(e)?.handlers.get_mut(&id)
+            .ok_or_else(|| host("disposed asset bundle handler"))?.deferred.take();
+        if let Some(prepared) = deferred {
+            let wrapper = publish(e, vm, *prepared)?;
+            state(e)?.handlers.get_mut(&id)
+                .ok_or_else(|| host("disposed asset bundle handler"))?.bundle = wrapper;
+        }
         let s = state(e)?;
         let h = s
             .handlers
@@ -76,14 +111,55 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             },
         )
     });
-    for ty in [UPLOAD, DOWNLOAD] {
-        on(vm, e, ty, &["Release"], 0, false, |e, vm, a| {
-            let id = ptr(vm, &a[0])?;
-            let mut s = state(e)?;
-            if let Some(h) = s.handlers.get_mut(&id) {
-                h.released = true
+    on(vm, e, RAW, &["Create"], 3, true, |e, vm, a| {
+        let len = usize::try_from(a[2].as_i32()?).map_err(|_| host("negative upload length"))?;
+        let payload = buffers::upload(e,vm,a[1].as_native_int()? as usize,len)?;
+        make(e, Handler { bytes: payload.into(), upload: true, ..Default::default() })
+    });
+    // The bytes stay in native storage until the handler is released.
+    on(vm, e, DOWNLOAD, &["InternalGetByteArray"], 2, true, |e, vm, a| {
+        let id = if a[0].is_null() { 0 } else { ptr(vm, &a[0])? };
+        let (data, old) = match state(e)?.handlers.get_mut(&id) {
+            Some(h) => (h.bytes.clone(), h.image.take()),
+            None => Default::default(),
+        };
+        crate::native::math::put(vm, &a[1], Value::I32(i32::try_from(data.len()).map_err(|_| host("download size"))?))?;
+        if data.is_empty() {
+            if let Some((_, buf))=old { buf.release(e,vm)?; }
+            return Ok(Some(Value::NativeInt(0)));
+        }
+        let image = match old {
+            Some((bytes,buf)) if Arc::ptr_eq(&bytes,&data) => buf,
+            other => {
+                if let Some((_,buf))=other {buf.release(e,vm)?;}
+                buffers::Buffer::copy(e,vm,&data)?
             }
-            s.prune_handlers();
+        };
+        let at = image.address();
+        if let Some(h) = state(e)?.handlers.get_mut(&id) {
+            h.image = Some((data,image));
+        } else {
+            image.release(e,vm)?;
+            return Err(host("disposed download handler"));
+        }
+        Ok(Some(Value::NativeInt(at as isize)))
+    });
+    on(vm, e, DOWNLOAD, &["GetErrorMsg"], 0, false, |e, vm, _| e.string(vm, ""));
+    for ty in [UPLOAD, DOWNLOAD] {
+        on(vm, e, ty, &["Release", "ReleaseFromScripting"], 0, false, |e, vm, a| {
+            let id = ptr(vm, &a[0])?;
+            let image = {
+                let mut s = state(e)?;
+                let image = s.handlers.get_mut(&id).and_then(|h| {
+                    h.released = true;
+                    h.image.take()
+                });
+                s.prune_handlers();
+                image
+            };
+            if let Some((_,buf)) = image {
+                buf.release(e,vm)?;
+            }
             Ok(None)
         });
     }
@@ -167,14 +243,18 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
 pub(super) fn finish(e: &Engine, vm: &mut Runtime, id: isize, ok: bool) -> R<()> {
     enum Work {
         File(String, bool, bool),
-        Script(crysirror_dotnet::clr::ObjectRef),
+        Script(crysirror_dotnet::clr::ObjectRef, Option<crysirror_dotnet::clr::ObjectRef>),
     }
     let (work, body) = {
         let s = state(e)?;
         let Some(h) = s.handlers.get(&id) else { return Ok(()) };
         let w = match &h.sink {
             Sink::File { path, append, remove_on_abort } => Work::File(path.clone(), *append, *remove_on_abort),
-            Sink::Script { object, .. } => Work::Script(object.object()),
+            Sink::StreamDownload { .. } => {
+                drop(s);
+                return streams::finish(e, vm, id);
+            }
+            Sink::Script { object, buffer } => Work::Script(object.object(), buffer.as_ref().map(|b| b.object())),
             _ => return Ok(()),
         };
         (w, h.bytes.clone())
@@ -197,7 +277,9 @@ pub(super) fn finish(e: &Engine, vm: &mut Runtime, id: isize, ok: bool) -> R<()>
             data.extend_from_slice(&body);
             e.storage.write_atomic(&p, &data).map_err(|err| host(err.to_string()))?;
         }
-        Work::Script(obj) => {
+        Work::Script(obj, buffer) => {
+            let _receiver = vm.root(obj)?;
+            let _buffer = buffer.map(|array| vm.root(array)).transpose()?;
             // ReceiveContentLengthHeader (2019.4) / ReceiveContentLength
             // (2017.4), ReceiveData(byte[], int), CompleteContent.
             let ty = vm.runtime_type(&Value::Object(obj))?;
@@ -209,8 +291,42 @@ pub(super) fn finish(e: &Engine, vm: &mut Runtime, id: isize, ok: bool) -> R<()>
             if ok && !body.is_empty()
                 && let Some(m) = e.message(vm, &ty, "ReceiveData")?
             {
-                let array = bytes(vm, &body)?;
-                vm.invoke(m, &[Value::Object(obj), array, Value::I32(body.len() as i32)])?;
+                // A preallocated array retains its identity for every callback.
+                // Only the prefix described by dataLength is valid on the last chunk.
+                let width = if let Some(array) = buffer {
+                    let ObjectData::Array { elements, .. } = vm.heap.get(array)? else {
+                        return Err(host("expected download buffer"));
+                    };
+                    if elements.is_empty() { return Err(host("empty download buffer")); }
+                    elements.len()
+                } else {
+                    body.len()
+                };
+                for chunk in body.chunks(width) {
+                    let data = if let Some(array) = buffer {
+                        let ObjectData::Array { elements, .. } = vm.heap.get_mut(array)? else {
+                            return Err(host("expected download buffer"));
+                        };
+                        if let Some(dest) = elements.bytes_mut() {
+                            dest[..chunk.len()].copy_from_slice(chunk);
+                        } else {
+                            for (i, byte) in chunk.iter().enumerate() {
+                                elements.set(i, Value::I32(i32::from(*byte)))?;
+                            }
+                        }
+                        Value::Object(array)
+                    } else {
+                        bytes(vm, chunk)?
+                    };
+                    let accepted = vm.invoke(m.clone(), &[Value::Object(obj), data, Value::I32(chunk.len() as i32)])?;
+                    if accepted == Some(Value::I32(0)) {
+                        let mut store = state(e)?;
+                        for r in store.requests.values_mut().filter(|r| r.download == Some(id)) {
+                            r.error = WRITE_ERROR;
+                        }
+                        return Ok(());
+                    }
+                }
             }
             if let Some(m) = e.message(vm, &ty, "CompleteContent")? {
                 vm.invoke(m, &[Value::Object(obj)])?;
@@ -310,7 +426,8 @@ pub(super) fn install_kinds(vm: &mut Runtime, e: &Shared) {
 
     // A cached AssetBundle download behaves as an uncached one (the hash
     // and name key the player's cache; the CRC is still checked).
-    on(vm, e, "UnityEngine.Networking.DownloadHandlerAssetBundle", &["CreateCached_Injected"], 5, true, |e, _, a| make(e, Handler { bundle_crc: Some(a[4].as_i32()? as u32), ..Default::default() }));
+    let eager = !has_load_option(e, vm);
+    on(vm, e, "UnityEngine.Networking.DownloadHandlerAssetBundle", &["CreateCached_Injected"], 5, true, move |e, _, a| make(e, Handler { auto_load: eager, bundle_crc: Some(a[4].as_i32()? as u32), ..Default::default() }));
 
     // MovieTexture (Ogg Theora) playback is unavailable.
     for (ty, name, arity, st) in [("UnityEngine.Networking.DownloadHandlerMovieTexture", "Create", 1, true), ("UnityEngine.Networking.DownloadHandlerMovieTexture", "get_movieTexture", 0, false), ("UnityEngine.Networking.WebRequestWWW", "InternalCreateMovieTextureUsingDH", 1, true)] {
@@ -319,7 +436,7 @@ pub(super) fn install_kinds(vm: &mut Runtime, e: &Shared) {
 
     const CERT: &str = "UnityEngine.Networking.CertificateHandler";
     on(vm, e, CERT, &["Create"], 1, true, |e, _, _| make(e, Handler { sink: Sink::Certificate, ..Default::default() }));
-    on(vm, e, CERT, &["Release"], 0, false, |e, vm, a| {
+    on(vm, e, CERT, &["Release", "ReleaseFromScripting"], 0, false, |e, vm, a| {
         let id = ptr(vm, &a[0])?;
         let mut s = state(e)?;
         if let Some(h) = s.handlers.get_mut(&id) {

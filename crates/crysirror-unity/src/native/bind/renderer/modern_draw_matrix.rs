@@ -30,8 +30,18 @@ fn matches_profile(e: &Engine, vm: &Runtime) -> bool {
 
 /// The range already used by the static presentation path. The native
 /// Renderer selects its batch transform only when subMeshCount is nonzero.
+/// Through 5.4 the renderer lists one combined submesh per material
+/// instead; the batcher numbers those consecutively.
 pub(crate) fn static_batch_range(f: &Fields) -> Option<(usize, usize)> {
-    let info = f.fields("m_StaticBatchInfo")?;
+    let Some(info) = f.fields("m_StaticBatchInfo") else {
+        let subsets = f.array("m_SubsetIndices")?;
+        let index = |v: &crate::managed::Value| match v {
+            crate::managed::Value::Int(v) => usize::try_from(*v).ok(),
+            _ => None,
+        };
+        let first = index(subsets.first()?)?;
+        return subsets.iter().enumerate().all(|(i, v)| index(v) == Some(first + i)).then_some((first, subsets.len()));
+    };
     let count = usize::try_from(info.int("subMeshCount")?).ok()?;
     (count > 0).then_some((usize::try_from(info.int("firstSubMesh")?).ok()?, count))
 }
@@ -53,9 +63,6 @@ pub(crate) fn draw_matrix(
     let Some(ptr) = fields.pptr("m_StaticBatchRoot").filter(|p| !p.is_null()) else {
         return Ok(Mat4::IDENTITY);
     };
-    if !matches_profile(e, vm) {
-        return Ok(Mat4::IDENTITY);
-    }
     if ptr.file_id == props::INSTANCE_FILE {
         // This is an incarnation-local guest ID, never a machine pointer.
         let id = i32::try_from(ptr.path_id).map_err(|_| host("invalid static batch Transform"))?;

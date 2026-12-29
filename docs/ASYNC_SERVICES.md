@@ -117,9 +117,13 @@ for loop/start/intro policy, cancellation and remaining synchronous paths.
 
 Live MIDI output is a shared channel capability. AudioRequest::PlayMidiStream
 opens a General MIDI synthesizer on a channel through the same worker
-preparation (it loads the client's GM SoundFont, mounted as
-`__midi/GeneralMidi.sf2`; desktop hosts select it with
-`CRYSIRROR_MIDI_SOUNDFONT`). AudioRequest::MidiMessages submits raw messages
+preparation as `.mid` and `.midi` assets. Each audio service caches the
+decoded bank by client until reset. An absent `__midi/GeneralMidi.sf2`
+selects a shared, build-generated bank with 128 synthesized instruments
+and the standard percussion keys 35–81. An unreadable or invalid override
+fails preparation. Desktop RGSS, RPG Maker 2000/2003 and Entis GDS 1 accept
+a local SF2 path in `CRYSIRROR_MIDI_SOUNDFONT`.
+AudioRequest::MidiMessages submits raw messages
 (channel voice messages with running status, GM/GS/XG reset and master-volume
 system exclusive); the channel's queue (at most 65,536 undelivered messages)
 is drained before each rendered block, so messages sent while the font loads
@@ -361,6 +365,14 @@ image publication. Scene JSON validation is a bounded worker dependency; the
 owner installs only a ready VM and validated scene plan. Cancellation and failure
 leave the running VM/scene/audio unchanged and release unpublished reservations.
 
+Text dependencies may use static host aliases or canonical aliases of
+fonts already published by the target client. Commit preflight pins each
+dynamic face while checking its live registration. A retired or foreign
+handle cannot supply a new lease. The installed scene keeps its pins
+until replacement or until the owner observes that the scene no longer
+references those aliases. Detached preparations cannot register fonts.
+Framework snapshots exclude live original-restore font leases.
+
 This is separate from framework snapshots and old synchronous native imports.
 Pure audio replacement recipes now prepare detached decoders/sources through
 Core AudioReplacementJob. A scoped one-shot resource enters the restore plan;
@@ -370,7 +382,7 @@ Sequential audio, client reverb history, World/Media producers, classic scene
 audio and remaining external motion producers stay explicit unsupported
 boundaries. No native load is acknowledged from a parsed file or ready helper
 alone. See [ADR 0099](adr/0099-staged-original-save-restore.md)
-and the [dated validation reports](validation/) for actual behavior.
+and the dated validation reports for actual behavior.
 
 
 ## Bounded native continuation quanta

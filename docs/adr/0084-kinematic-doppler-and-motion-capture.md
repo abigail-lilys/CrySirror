@@ -1,8 +1,6 @@
 # ADR 0084: shared direct Doppler and owner motion capture
 
-Date: 2026-10-27
-
-Status: implemented bounded direct model; actual validation is in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Context and inspected sources
 
@@ -15,7 +13,7 @@ revision. Its complete spatial/speed modules combine movement, seek/delay queues
 per-ear output and scene signals. This phase keeps CrySirror's existing source,
 HRTF, reflection, bus and worker ownership and implements the standard radial
 calculation in its shared mixer. No oddio scene implementation is imported or
-copied; no dependency is added. See [source audit](../doppler-source-audit.json).
+copied; no dependency is added. See [source audit](../../crates/crysirror-audio/audit/doppler-source-audit.json).
 
 The mathematical reference is OpenAL 1.1 section 3.5.2, with source and listener
 velocities projected on the same source-to-listener direction. Microsoft's
@@ -108,20 +106,3 @@ Existing offline synchronous execution remains available.
   App, a VM, output device or window. Public Rust Listener/Spatial literals need
   their added fields or ..Default::default(). Existing JSON fields default absent
   velocity/Doppler to None; no project/native save schema changes are made.
-
-## Validation and remaining work
-
-Analytic radial cases, actual source samples/clock progression, chunk equivalence,
-paused smoothing, validation/scope, parent/camera motion, discontinuity/gap/explicit
-capture, restore and worker backpressure have independent release tests. Real
-JS/TS Promise calls exercise parsing/publication and inspections. The authored
-Doppler pass-by demo exports a moving 440 Hz oscillator with independent crossing
-frequency assertions, synchronously and through final DSP workers. Exact commands
-and measured results are recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md); no game/font/HRIR bytes are added.
-
-Direct arrival delay/retarded-time propagation, per-path reflected Doppler,
-wind/moving media, diffraction, supersonic acoustics, predictive motion, independent
-device clock and band-limited resampling remain open. No native spatial opcode or
-HostServices spatial facade is mapped here. Existing VN opcode/save/resource
-semantics remain unchanged; this capability is not a new whole-game result or
-completion of the engine-wide async/3D/VN objective.

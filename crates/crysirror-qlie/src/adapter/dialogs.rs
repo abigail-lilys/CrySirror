@@ -166,6 +166,7 @@ mod tests {
             parameters: Vec::new(),
             executable: None,
             loose_overrides: Vec::new(),
+            pc_system_data_path: None,
         };
         let mut vm = QlieVm::new(ClientId(1), config).unwrap();
         let mut host = Host;
@@ -179,5 +180,65 @@ mod tests {
         assert!(!vm.dialog_method(&mut host, &mut machine, "t", &arguments).unwrap());
         assert!(vm.dialog.as_ref().is_some_and(|d| d.cancel.is_some()));
         vm.dialog = None;
+    }
+
+    #[test]
+    fn choice_dialog_does_not_focus_buttons() {
+        #[derive(Default)]
+        struct RecordingHost {
+            batches: Vec<serde_json::Value>,
+        }
+        impl FileSystem for RecordingHost {
+            fn read(&mut self, _: ClientId, _: &VfsPath) -> crysirror_core::Result<Vec<u8>> {
+                Err(Error::NotFound)
+            }
+            fn write_atomic(&mut self, _: ClientId, _: &VfsPath, _: &[u8]) -> crysirror_core::Result<()> {
+                Ok(())
+            }
+        }
+        impl HostServices for RecordingHost {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+            fn submit(&mut self, _: ClientId, _: &[Command]) -> crysirror_core::Result<()> {
+                Ok(())
+            }
+            fn submit_engine(&mut self, _: ClientId, _: u32, data: &[u8]) -> crysirror_core::Result<()> {
+                self.batches.push(serde_json::from_slice(data).unwrap());
+                Ok(())
+            }
+        }
+
+        let program = Arc::new(crate::program::Program::parse("startup.s", b"@@top\n").unwrap());
+        let mut machine = Machine::new(
+            BTreeMap::from([("startup.s".into(), program)]),
+            "startup.s",
+        )
+        .unwrap();
+        let config = Config {
+            script: "startup.s".into(),
+            canvas: [800, 600],
+            assets: BTreeMap::new(),
+            parameters: Vec::new(),
+            executable: None,
+            loose_overrides: Vec::new(),
+            pc_system_data_path: None,
+        };
+        let mut vm = QlieVm::new(ClientId(1), config).unwrap();
+        let mut host = RecordingHost::default();
+        let arguments = [
+            Value::Text("message".into()),
+            Value::Text(String::new()),
+            Value::Text("OK".into()),
+        ];
+        assert!(!vm.dialog_method(&mut host, &mut machine, "d1", &arguments).unwrap());
+        assert!(vm.choice.is_some());
+        let has_focus = host
+            .batches
+            .iter()
+            .flat_map(|batch| batch["ui"].as_array().into_iter().flatten())
+            .any(|command| command["op"] == "focus");
+        assert!(!has_focus, "choice dialog must not focus button widgets");
+        vm.choice = None;
     }
 }

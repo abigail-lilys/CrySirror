@@ -1,15 +1,15 @@
 # Rain Court technical debt
 
-## SATD-raincourt-residency
+## residency
 
 **Location** — `game.ts`, `prepare.py`, `groundcover.py` and the raster PBR asset path.
 The four authored understory cells load by camera distance. Their material batches include individual plants baked into meshes. The two tree representations share a visibility switch and both remain resident. Four 4K base/normal images have full RGBA mip chains. Whole-model CPU preparation and first GPU upload can cause stalls.
 
 **2026-11-23** — Added cell-managed understory, two-distance tree LOD, a batched horizon and a repeatable walking benchmark. Extended the same cells with 20,401 rooted groundcover clumps. Full-res image sources and normal rendering are validated on Metal. Per-mip GPU admission, block-compressed sampling, incremental upload, measured GPU residency and hardware instancing for the ground layer remain open. Close after a 200 m repeatable route exercises loading, eviction and re-entry, proves the active device texture formats, shows bounded upload/retirement under a configured GPU budget, and records P95 plus worst traversal frame.
 
-**2026-11-23, follow-up** — A bounded cell preparation band now overlaps worker decoding with movement. The measured fourth-cell wait fell below 0.01 ms on both routes. Verified camera-driven unload and re-entry. Whole-model GPU upload and cold-start limits remain. [Measurements](../../docs/validation/raincourt-streaming-lighting.md)
+**2026-11-23, follow-up** — A bounded cell preparation band now overlaps worker decoding with movement. The measured fourth-cell wait fell below 0.01 ms on both routes. Verified camera-driven unload and re-entry. Whole-model GPU upload and cold-start limits remain. Measurements
 
-## SATD-raincourt-light-transport
+## light transport
 
 **Location** — `sunshaft.wgsl`, `leaf.wgsl`, `wetstone.wgsl`, `court.py` and the environment in `game.ts`.
 
@@ -17,7 +17,7 @@ The four authored understory cells load by camera distance. Their material batch
 
 **2026-11-23, follow-up** — Added static sky visibility in `sky_visibility.py`, first-blocker shaft depth in `shaft_depth.py`, and optional live irradiance probes around the court. Isolated image controls passed for the default lighting and optional probe activation/convergence was verified separately. Moving canopy or character occlusion in the mist, off-screen reflections, submerged refraction and general dynamic light transport remain open.
 
-## SATD-raincourt-scale
+## scale
 
 **Location** — `game.ts`, `bench/src/main.rs`, `bench/tour.json`.
 

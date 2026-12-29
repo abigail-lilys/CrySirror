@@ -1,0 +1,107 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -406,5 +406,5 @@
+ version = "0.2.172"
+
+-[target.'cfg(target_family = "unix")'.dependencies.polling]
++[target.'cfg(all(target_family = "unix", not(any(target_os = "vita", target_os = "horizon"))))'.dependencies.polling]
+ version = "3.7.4"
+
+--- a/build.rs
++++ b/build.rs
+@@ -7,5 +7,5 @@
+     cfg_aliases! {
+         injected_yields: { any(feature = "test_helper", feature = "simulator") },
+-        host_shared_wal: { all(any(unix, target_os = "windows"), target_pointer_width = "64") },
++        host_shared_wal: { all(not(target_os = "horizon"), any(unix, target_os = "windows"), target_pointer_width = "64") },
+     }
+
+--- a/lib.rs
++++ b/lib.rs
+@@ -120,5 +120,5 @@
+ pub(crate) use connection::{AtomicTransactionState, TransactionState};
+ pub use error::{io_error, CompletionError, LimboError};
+-#[cfg(all(feature = "fs", target_family = "unix", not(miri)))]
++#[cfg(all(feature = "fs", target_family = "unix", not(miri), not(any(target_os = "vita", target_os = "horizon"))))]
+ pub use io::UnixIO;
+ #[cfg(all(feature = "fs", target_os = "linux", feature = "io_uring", not(miri)))]
+@@ -1916,5 +1916,5 @@
+         unix,
+         target_pointer_width = "64",
+-        not(any(target_os = "linux", target_os = "android"))
++        not(any(target_os = "linux", target_os = "android", target_os = "horizon"))
+     ))]
+     fn path_allows_shared_wal_coordination(path: &Path) -> Result<bool> {
+--- a/io/mod.rs
++++ b/io/mod.rs
+@@ -20,5 +20,5 @@
+     }
+
+-    #[cfg(all(target_family = "unix", not(miri)))] {
++    #[cfg(all(target_family = "unix", not(miri), not(any(target_os = "vita", target_os = "horizon"))))] {
+         mod unix;
+         #[cfg(feature = "fs")]
+@@ -42,5 +42,5 @@
+     }
+
+-    #[cfg(any(not(any(target_family = "unix", target_os = "windows")), miri))] {
++    #[cfg(any(not(any(target_family = "unix", target_os = "windows")), miri, any(target_os = "vita", target_os = "horizon")))] {
+         mod generic;
+         pub use generic::GenericIO as PlatformIO;
+--- a/storage/buffer_pool.rs
++++ b/storage/buffer_pool.rs
+@@ -440,5 +440,5 @@
+ }
+
+-#[cfg(all(unix, not(miri)))]
++#[cfg(all(unix, not(miri), not(any(target_os = "vita", target_os = "horizon"))))]
+ mod arena {
+     use libc::MAP_ANONYMOUS;
+@@ -473,5 +473,5 @@
+ }
+
+-#[cfg(any(not(unix), miri))]
++#[cfg(any(not(unix), miri, any(target_os = "vita", target_os = "horizon")))]
+ mod arena {
+     pub fn alloc(len: usize) -> *mut u8 {
+--- a/ext/dynamic.rs
++++ b/ext/dynamic.rs
+@@ -3,5 +3,5 @@
+     Connection, LimboError,
+ };
+-#[cfg(not(target_family = "wasm"))]
++#[cfg(not(any(target_family = "wasm", target_os = "vita", target_os = "horizon")))]
+ use libloading::{Library, Symbol};
+ use std::{
+@@ -11,9 +11,9 @@
+ use turso_ext::{ExtensionApi, ExtensionApiRef, ExtensionEntryPoint, ResultCode, VfsImpl};
+
+-#[cfg(not(target_family = "wasm"))]
++#[cfg(not(any(target_family = "wasm", target_os = "vita", target_os = "horizon")))]
+ type ExtensionStore = Vec<(Arc<Library>, ExtensionApiRef)>;
+-#[cfg(not(target_family = "wasm"))]
++#[cfg(not(any(target_family = "wasm", target_os = "vita", target_os = "horizon")))]
+ static EXTENSIONS: OnceLock<Arc<Mutex<ExtensionStore>>> = OnceLock::new();
+-#[cfg(not(target_family = "wasm"))]
++#[cfg(not(any(target_family = "wasm", target_os = "vita", target_os = "horizon")))]
+ pub fn get_extension_libraries() -> Arc<Mutex<ExtensionStore>> {
+     EXTENSIONS
+@@ -35,5 +35,17 @@
+
+ impl Connection {
+-    #[cfg(not(target_family = "wasm"))]
++    // Neither newlib console host offers a system loader for SQL extensions.
++    // Keep built-in VFS registration and report a normal SQL error instead.
++    #[cfg(any(target_os = "vita", target_os = "horizon"))]
++    pub fn load_extension<P: AsRef<std::ffi::OsStr>>(
++        self: &Arc<Connection>,
++        _path: P,
++    ) -> crate::Result<()> {
++        Err(LimboError::ExtensionError(
++            "dynamic SQL extensions are unavailable on this platform".to_string(),
++        ))
++    }
++
++    #[cfg(not(any(target_family = "wasm", target_os = "vita", target_os = "horizon")))]
+     pub fn load_extension<P: AsRef<std::ffi::OsStr>>(
+         self: &Arc<Connection>,

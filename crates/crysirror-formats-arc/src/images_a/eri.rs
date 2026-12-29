@@ -2,7 +2,7 @@ use super::{
     common::*,
     eri_entropy::{Entropy, Huff},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use crysirror_image::{ImageDecodeContext, ImageSurface};
 fn sections(bytes: &[u8]) -> Result<Vec<(String, &[u8])>> {
     let mut c = C::new(bytes);
@@ -70,21 +70,40 @@ pub fn decode(bytes: &[u8], ctx: &ImageDecodeContext<'_>) -> Result<ImageSurface
         degree,
     };
     let ss = self::sections(one(&sections, "Stream")?)?;
-    let frames: Vec<_> = ss.iter().filter(|(n, _)| n == "ImageFrm").collect();
+    let frames: Vec<_> = ss
+        .iter()
+        .filter(|(n, _)| matches!(n.as_str(), "ImageFrm" | "DiffeFrm"))
+        .collect();
     ensure!(!frames.is_empty(), "ERI no image frames");
     let mut out = image(
         h.w,
         h.h.checked_mul(u32::try_from(frames.len())?)
             .context("ERI frame canvas overflow")?,
     )?;
-    for (i, (_, data)) in frames.into_iter().enumerate() {
-        let raw = pixels(&h, data)?;
+    // Lossless difference frames store channel deltas relative to the
+    // preceding physical frame, independent of the playback sequence.
+    let mut previous: Option<Vec<u8>> = None;
+    for (i, (tag, data)) in frames.into_iter().enumerate() {
+        let mut raw = pixels(&h, data)?;
+        if tag == "DiffeFrm" {
+            let base = previous
+                .as_deref()
+                .context("ERI difference frame without a keyframe")?;
+            ensure!(
+                raw.len() == base.len(),
+                "ERI difference frame size mismatch"
+            );
+            for (dst, &src) in raw.iter_mut().zip(base) {
+                *dst = dst.wrapping_add(src);
+            }
+        }
         let ch = raw.len() / (h.w as usize * h.h as usize);
         let part = if ch == 1 {
             gray(h.w, h.h, &raw, h.flip)?
         } else {
             bgr(h.w, h.h, &raw, ch, h.flip)?
         };
+        previous = Some(raw);
         let at = i * part.rgba.len();
         out.rgba[at..at + part.rgba.len()].copy_from_slice(&part.rgba);
     }
@@ -198,11 +217,7 @@ fn pixels(h: &Header, data: &[u8]) -> Result<Vec<u8>> {
                 if encoding & 1 == 0 && h.architecture == -1 {
                     d.reset()?;
                 }
-                if h.format == 2 {
-                    0xc0
-                } else {
-                    0
-                }
+                if h.format == 2 { 0xc0 } else { 0 }
             } else if encoding & 1 != 0 {
                 codes[yb_i * xb + xb_i]
             } else {
@@ -316,4 +331,87 @@ fn pixels(h: &Header, data: &[u8]) -> Result<Vec<u8>> {
         cropped.extend_from_slice(&out[y * xb * bs * channels..][..h.w as usize * channels]);
     }
     Ok(cropped)
+}
+
+/// Read the signed image origin stored in an ERI description without decoding frames.
+pub fn hot_spot(source: &dyn crysirror_core::service::AssetReader) -> Result<[i32; 2]> {
+    Ok(metadata(source)?.origin)
+}
+
+/// ERI frame layout in the decoded vertical image strip.
+#[derive(Debug, Default)]
+pub struct Metadata {
+    pub origin: [i32; 2],
+    pub frames: u32,
+    pub duration_ms: u32,
+    pub sequence: Vec<u32>,
+}
+
+/// Read the bounded header without loading the compressed stream.
+pub fn metadata(source: &dyn crysirror_core::service::AssetReader) -> Result<Metadata> {
+    use crysirror_resource::io::read_exact_at;
+    let mut head = [0u8; 80];
+    read_exact_at(source, 0, &mut head)?;
+    ensure!(
+        head.starts_with(b"Entis\x1a") && &head[64..72] == b"Header  ",
+        "missing ERI header"
+    );
+    let len = u64::from_le_bytes(head[72..].try_into()?);
+    ensure!(
+        len <= 1024 * 1024 && len + 80 <= source.len()?,
+        "ERI metadata size"
+    );
+    let mut header = vec![0; len as usize];
+    read_exact_at(source, 80, &mut header)?;
+    let mut info = Metadata {
+        frames: 1,
+        ..Default::default()
+    };
+    for (tag, bytes) in sections(&header)? {
+        if tag == "FileHdr" {
+            let mut c = C::new(bytes);
+            c.skip(12)?;
+            info.frames = c.u32()?.max(1);
+            info.duration_ms = c.u32()?;
+            ensure!(info.frames <= 65536, "ERI frame count");
+        }
+        if tag == "Sequence" {
+            ensure!(
+                bytes.len() % 8 == 0 && bytes.len() / 8 <= 65536,
+                "ERI sequence length"
+            );
+            info.sequence = bytes
+                .chunks_exact(8)
+                .map(|b| u32::from_le_bytes(b[..4].try_into().unwrap()))
+                .collect();
+        }
+        if tag != "descript" {
+            continue;
+        }
+        let text = if let Some(b) = bytes.strip_prefix(b"\xff\xfe") {
+            String::from_utf16_lossy(
+                &b.chunks_exact(2)
+                    .map(|v| u16::from_le_bytes([v[0], v[1]]))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            String::from_utf8_lossy(bytes).into_owned()
+        };
+        let mut lines = text.lines();
+        while let Some(key) = lines.next() {
+            if key.trim().eq_ignore_ascii_case("#hot-spot") {
+                let (x, y) = lines
+                    .next()
+                    .and_then(|v| v.trim_end_matches('\0').split_once(','))
+                    .context("invalid ERI hot spot")?;
+                info.origin = [x.trim().parse()?, y.trim().parse()?];
+                break;
+            }
+        }
+    }
+    ensure!(
+        info.sequence.iter().all(|&f| f < info.frames),
+        "ERI sequence frame index"
+    );
+    Ok(info)
 }

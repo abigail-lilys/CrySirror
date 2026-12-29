@@ -436,7 +436,7 @@ impl WireValue {
                     !path.contains(table),
                     "pluto cannot persist table #{}: it contains itself (a cycle), and the \
                      native writer has no reference form; it would recurse until the stack \
-                     ends, so this save fails instead of overflowing (SATD-artemis-pluto)",
+                     ends, so this save fails instead of overflowing",
                     table.0
                 );
                 path.insert(*table);
@@ -446,17 +446,15 @@ impl WireValue {
             }
             Value::Function(_) => bail!(
                 "pluto cannot persist a function: the native `__persist`/bytecode encoding \
-                 (0x63fc10, `Attempt to persist a C function`) is not recovered \
-                 (SATD-artemis-pluto)"
+                 (0x63fc10, `Attempt to persist a C function`) is not recovered"
             ),
             Value::UserData(_) => bail!(
                 "pluto cannot persist a userdata: the native userdata encoding \
-                 (`Type not literally persistable by default`) is not recovered \
-                 (SATD-artemis-pluto)"
+                 (`Type not literally persistable by default`) is not recovered"
             ),
             Value::Thread(_) => bail!(
                 "pluto cannot persist a thread: `Can't persist currently running thread` \
-                 (0x80206c); thread serialization is not recovered (SATD-artemis-pluto)"
+                 (0x80206c); thread serialization is not recovered"
             ),
         })
     }

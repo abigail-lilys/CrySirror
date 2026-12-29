@@ -13,6 +13,7 @@ pub mod external;
 mod functions;
 pub(crate) mod global_save;
 pub mod heap;
+pub(crate) mod numbers;
 mod primitives;
 pub(crate) mod resume;
 mod shorthand;
@@ -53,6 +54,8 @@ pub struct Frame {
     pub structure_page: i32,
     pub call_pc: u32,
     return_to: Return,
+    /// Structures among the locals still wait for their constructors.
+    fresh: bool,
 }
 #[derive(Clone, Debug)]
 enum Action {
@@ -153,7 +156,7 @@ pub struct Machine {
 }
 impl Machine {
     pub fn new(program: Arc<Program>) -> Result<Self> {
-        ensure!(program.version == 5, "System4 VM supports AIN v5 only");
+        ensure!(program.version <= 10, "System4 VM supports AIN versions 0 to 10");
         let mut m = Self {
             heap: Heap::new(program.globals.len())?,
             program,
@@ -397,10 +400,38 @@ impl Machine {
             structure_page: structure,
             call_pc: self.pc,
             return_to,
+            // Later compilers create local structures with SH_LOCALCREATE.
+            fresh: self.program.version <= 1
+                && f.variables.iter().skip(argc).any(|v| v.kind == 13),
         });
+        if structure != -1 && self.program.keeps_receiver {
+            self.heap.reference(structure)?;
+        }
         self.pc = f.address;
         self.entered_main |= function == self.program.main as usize;
         Ok(slot)
+    }
+    fn create_local_structures(&mut self) -> Result<()> {
+        let frame = self.frames.last_mut().context("System4 no call frame")?;
+        frame.fresh = false;
+        let (function, page) = (frame.function, frame.local_page);
+        let program = self.program.clone();
+        let f = &program.functions[function];
+        let mut actions = Vec::new();
+        for (i, v) in f.variables.iter().enumerate().skip(f.arguments as usize) {
+            if v.kind == 13 {
+                let slot = self.alloc_structure(v.structure, 0)?;
+                self.heap.set(page, i as i32, slot)?;
+                actions.push(Action::InitStruct {
+                    index: v.structure,
+                    slot,
+                    member: 0,
+                    depth: 0,
+                });
+            }
+        }
+        self.schedule(actions, self.pc);
+        Ok(())
     }
     fn schedule(&mut self, mut ordered: Vec<Action>, next: u32) {
         ordered.push(Action::Resume(next));
@@ -584,6 +615,17 @@ impl Machine {
             }
             Action::Return => {
                 let f = self.frames.pop().context("System4 return without frame")?;
+                if f.structure_page != -1 && self.program.keeps_receiver {
+                    // The caller goes on once the object is released.
+                    self.actions.push(match f.return_to {
+                        Return::Address(pc) => Action::Resume(pc),
+                        Return::Actions => Action::Release(f.structure_page),
+                    });
+                    if matches!(f.return_to, Return::Address(_)) {
+                        self.actions.push(Action::Release(f.structure_page));
+                    }
+                    return Ok(());
+                }
                 match f.return_to {
                     Return::Address(pc) => {
                         self.pc = pc;
@@ -597,9 +639,13 @@ impl Machine {
                 call_pc,
             } => self.scenario_unwind(destination, call_pc)?,
             Action::ScenarioDropFrame => {
-                self.frames
+                let frame = self
+                    .frames
                     .pop()
                     .context("System4 scenario frame underflow")?;
+                if frame.structure_page != -1 && self.program.keeps_receiver {
+                    self.actions.push(Action::Release(frame.structure_page));
+                }
             }
             Action::ArrayFind(find) => self.array_find_step(find)?,
             Action::ArrayFindAfter(find) => self.array_find_after(find)?,
@@ -656,6 +702,10 @@ impl Machine {
             } else {
                 Step::Advanced
             });
+        }
+        if self.frames.last().is_some_and(|f| f.fresh) {
+            self.create_local_structures()?;
+            return Ok(Step::Advanced);
         }
         let instruction = self.program.instruction(self.pc)?;
         let pc = self.pc;
@@ -818,9 +868,13 @@ impl Machine {
                 self.push(si)?;
             }
             "S_PUSH" => {
-                let s = self
-                    .program
-                    .strings
+                // The first compiler kept constants among the messages.
+                let constants = if self.program.version == 0 {
+                    &self.program.messages
+                } else {
+                    &self.program.strings
+                };
+                let s = constants
                     .get(usize::try_from(a[0])?)
                     .context("System4 string constant")?
                     .clone();
@@ -836,9 +890,12 @@ impl Machine {
                 self.push(r)?;
             }
             "SR_ASSIGN" | "SH_SR_ASSIGN" => {
+                // The final type word is compiler metadata only, and the first
+                // two versions did not have it.
+                let typed = i.name != "SR_ASSIGN" || self.program.version > 1;
                 let (destination, source) = if i.name == "SR_ASSIGN" {
-                    // AINv5's final type word is compiler metadata only.
-                    (self.peek(2)?, self.peek(1)?)
+                    let at = usize::from(typed);
+                    (self.peek(at + 1)?, self.peek(at)?)
                 } else {
                     let (page, index) = self.reference(0)?;
                     (self.peek(2)?, self.heap.get(page, index)?)
@@ -861,7 +918,7 @@ impl Machine {
                         "System4 struct assignment type mismatch"
                     );
                 }
-                self.consume(3)?;
+                self.consume(if typed { 3 } else { 2 })?;
                 if destination == source {
                     if i.name == "SR_ASSIGN" {
                         self.push(source)?;
@@ -892,7 +949,7 @@ impl Machine {
                 }
             }
             "S_MOD" => {
-                use crysirror_text::format::{format_one_bytes, ByteFormatValue};
+                use crate::format::{format_one, Value};
                 let kind = self.peek(0)?;
                 let value = self.peek(1)?;
                 let fmt = self.peek(2)?;
@@ -903,13 +960,15 @@ impl Machine {
                     None
                 };
                 let argument = match kind {
-                    2 | 48 | 56 => ByteFormatValue::Integer(value),
-                    4 => ByteFormatValue::Bytes(string.as_ref().unwrap().as_slice()),
+                    2 | 48 | 56 => Value::Integer(value),
+                    3 => Value::Float(f32::from_bits(value as u32)),
+                    4 => Value::Bytes(string.as_ref().unwrap().as_slice()),
                     _ => bail!("System4 S_MOD format value type {kind} unsupported"),
                 };
-                let output = format_one_bytes(template.as_slice(), argument)?;
-                let release_string = kind == 4 && output.matched;
-                let slot = self.heap.alloc(Object::String(Arc::new(output.bytes)))?;
+                let output = format_one(template.as_slice(), argument)?;
+                let release_string = kind == 4 && output.is_some();
+                let bytes = output.unwrap_or_else(|| template.to_vec());
+                let slot = self.heap.alloc(Object::String(Arc::new(bytes)))?;
                 self.consume(3)?;
                 self.push(slot)?;
                 let mut release = vec![Action::Release(fmt)];
@@ -935,7 +994,7 @@ impl Machine {
                 self.schedule(vec![Action::Release(l), Action::Release(r)], next);
                 return Ok(None);
             }
-            "S_POP" | "SR_POP" | "DELETE" => {
+            "S_POP" | "SR_POP" | "DELETE" | "CHECKUDO" => {
                 let slot = self.peek(0)?;
                 self.heap.slot(slot).or_else(|e| {
                     if slot == -1 {
@@ -1032,10 +1091,8 @@ impl Machine {
                 let filename = self.heap.string(file)?;
                 let text = self.heap.string(expression)?;
                 if condition == 0 {
-                    let filename = encoding_rs::SHIFT_JIS
-                        .decode_without_bom_handling(&filename)
-                        .0;
-                    let text = encoding_rs::SHIFT_JIS.decode_without_bom_handling(&text).0;
+                    let page = self.program.code_page;
+                    let (filename, text) = (page.readable(&filename), page.readable(&text));
                     bail!("System4 assertion failed {filename}:{line}: {text}");
                 }
                 self.consume(4)?;

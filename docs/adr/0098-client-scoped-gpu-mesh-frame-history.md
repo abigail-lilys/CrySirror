@@ -1,7 +1,6 @@
 # ADR 0098: Client-scoped GPU mesh frame history
 
-Date: 2026-10-30
-Status: Implemented; validation evidence belongs in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md)
+Status: accepted.
 
 ## Problem
 

@@ -285,6 +285,10 @@ impl Machine {
         self.pc = i.next;
         Ok(true)
     }
+    /// Drops a text that a library replaced in an array.
+    pub(crate) fn release_text(&mut self, slot: i32) -> Result<()> {
+        if slot == -1 { Ok(()) } else { self.release_string_now(slot) }
+    }
     pub(crate) fn release_string_now(&mut self, slot: i32) -> Result<()> {
         self.heap.string(slot)?;
         let references = self.heap.slot(slot)?.references;

@@ -20,7 +20,7 @@
 //! per-character volume and mute), 124 (window size, not available here),
 //! 142 (full screen state), 250 (settings file reload), 254 (window
 //! transparency value). Test play, the text-sample layer, popups' timing
-//! and the voice-set sound selection are not reproduced (SATD-exhibit-rld).
+//! and the voice-set sound selection are not reproduced.
 use crate::{
     branch::Condition,
     native_numbers::integer2011,

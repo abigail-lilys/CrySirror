@@ -46,7 +46,7 @@ impl Runtime {
                 "get_Value" => Ok(Some(self.lp_get(object, ITEM)?)),
                 "get_ValueRef" => Ok(Some(Value::ByRef(ManagedByRef::Field {
                     object,
-                    field: field(actual, ITEM),
+                    field: field(actual, ITEM).into(),
                 }))),
                 "get_List" => Ok(Some(self.lp_get(object, OWNER)?)),
                 "get_Next" | "get_Previous" => {

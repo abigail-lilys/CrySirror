@@ -1,0 +1,29 @@
+[package]
+name = "crysirror-yuris"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Native CrySirror adapter for a bounded loose-source YU-RIS / ERIS profile"
+
+[dependencies]
+anyhow = "1"
+crysirror-core.workspace = true
+crysirror-runtime.workspace = true
+crysirror-resource.workspace = true
+crysirror-formats-arc.workspace = true
+crysirror-image.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+crysirror-puppet.workspace = true
+crysirror-puppet-eluna.workspace = true
+encoding_rs = "0.8"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(not(any(target_os = "vita", target_os = "horizon", target_arch = "wasm32")))'.dependencies]
+crysirror-flash.workspace = true
+
+[dev-dependencies]
+tempfile = "3.12"

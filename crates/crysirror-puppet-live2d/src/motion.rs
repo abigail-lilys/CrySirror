@@ -70,6 +70,19 @@ pub struct Expression {
     pub parameters: Vec<(String, ExpressionBlend, f64)>,
 }
 
+impl Expression {
+    /// Apply expression parameters once, without starting or fading a track.
+    pub fn apply(&self, model: &mut FrameworkModel, weight: f64) {
+        for (id, blend, value) in &self.parameters {
+            match blend {
+                ExpressionBlend::Add => model.add_id(id, *value, weight),
+                ExpressionBlend::Multiply => model.multiply_id(id, *value, weight),
+                ExpressionBlend::Overwrite => model.set_id(id, *value, weight),
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Kind {
     Curves(Motion3),
@@ -284,7 +297,7 @@ impl Entry {
     }
 
     /// `ACubismMotion.updateParameters`.
-    fn update(&mut self, model: &mut FrameworkModel, now: f64, events: &mut Vec<String>) {
+    fn update(&mut self, model: &mut FrameworkModel, now: f64, events: &mut Vec<String>, additive:bool) {
         if self.finished {
             return;
         }
@@ -303,16 +316,8 @@ impl Entry {
         let weight = motion.weight * fade_in * fade_out;
         self.fade_weight = weight;
         match &motion.kind {
-            Kind::Curves(m) => self.update_curves(&motion, m, model, now, weight),
-            Kind::Expression(e) => {
-                for (id, blend, value) in &e.parameters {
-                    match blend {
-                        ExpressionBlend::Add => model.add_id(id, *value, weight),
-                        ExpressionBlend::Multiply => model.multiply_id(id, *value, weight),
-                        ExpressionBlend::Overwrite => model.set_id(id, *value, weight),
-                    }
-                }
-            }
+            Kind::Curves(m) => self.update_curves(&motion, m, model, now, weight, additive),
+            Kind::Expression(e) => e.apply(model, weight),
         }
         if self.end > 0. && self.end < now {
             self.finished = true;
@@ -325,7 +330,7 @@ impl Entry {
     }
 
     /// `CubismMotion.doUpdateParameters`.
-    fn update_curves(&mut self, motion: &Motion, m: &Motion3, model: &mut FrameworkModel, now: f64, fade_weight: f64) {
+    fn update_curves(&mut self, motion: &Motion, m: &Motion3, model: &mut FrameworkModel, now: f64, fade_weight: f64, additive:bool) {
         let mut offset = now - self.start;
         if offset < 0. {
             offset = 0.;
@@ -368,6 +373,7 @@ impl Entry {
                     lip_flags |= 1 << i;
                 }
             }
+            if additive { value += source; }
             let v = if curve.fade_in < 0. && curve.fade_out < 0. {
                 source + (value - source) * fade_weight
             } else {
@@ -469,12 +475,15 @@ impl MotionManager {
     }
     /// `updateMotion`: advance the clock and apply every entry in order.
     pub fn update(&mut self, model: &mut FrameworkModel, dt: f64) -> bool {
+        self.update_layer(model,dt,false)
+    }
+    pub(crate) fn update_layer(&mut self, model:&mut FrameworkModel, dt:f64, additive:bool)->bool{
         self.time += dt;
         let now = self.time;
         let mut updated = false;
         let mut events = std::mem::take(&mut self.events);
         self.entries.retain_mut(|e| {
-            e.update(model, now, &mut events);
+            e.update(model, now, &mut events, additive);
             updated = true;
             !e.finished
         });

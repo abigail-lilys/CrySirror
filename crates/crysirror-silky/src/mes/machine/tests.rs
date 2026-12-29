@@ -2,17 +2,6 @@ use super::*;
 
 #[test]
 fn nested_calls_resume_the_inner_wait_then_restore_both_callers() -> Result<()> {
-    fn register(lib: &mut Vec<u8>, id: i32, body: impl FnOnce(&mut Vec<u8>)) {
-        integer(lib, 1);
-        integer(lib, id);
-        let skip = lib.len();
-        lib.extend([0x16, 0, 0, 0, 0]);
-        body(lib);
-        lib.extend([0x01, 0, 0, 0, 0]);
-        let end = lib.len() as u32;
-        lib[skip + 1..skip + 5].copy_from_slice(&end.to_be_bytes());
-    }
-
     let mut code = vec![];
     register(&mut code, 7, |b| {
         op(b, &[42, 8], 0x17);
@@ -44,6 +33,35 @@ fn nested_calls_resume_the_inner_wait_then_restore_both_callers() -> Result<()> 
     assert_eq!(vm.arguments(), [Value::Int(99)]);
     assert_eq!((vm.vars.byte(4), vm.vars.byte(5)), (17, 42));
     Ok(())
+}
+
+#[test]
+fn random_bound_is_a_single_stack_operand_without_an_immediate() {
+    let mut body = vec![];
+    op(&mut body, &[42, 9], 0x39);
+    body.push(0);
+    let script = module(body);
+    assert_eq!(script.fetch(10).unwrap().1, 11);
+    assert_eq!(script.fetch(11).unwrap().0.op, 0);
+    let mut vm = Machine::new(0);
+    vm.random_seed = Some(5489);
+    assert_eq!(vm.run(&script, &empty_lib(), &mut 4).unwrap(), Event::End);
+    assert_eq!(vm.pc, 11);
+    assert_eq!(vm.arguments(), &[Value::Int(42), Value::Int(2)]);
+    for (args, reason) in [
+        (vec![], "operand stack underflow"),
+        (vec![0], "zero MES random bound"),
+    ] {
+        let mut code = vec![];
+        op(&mut code, &args, 0x39);
+        code.push(0);
+        let mut vm = Machine::new(0);
+        vm.random_seed = Some(5489);
+        let script = module(code);
+        let lib = empty_lib();
+        let error = vm.run(&script, &lib, &mut 4).unwrap_err();
+        assert!(format!("{error:#}").contains(reason));
+    }
 }
 
 #[test]
@@ -115,6 +133,120 @@ fn op(code: &mut Vec<u8>, values: &[i32], opcode: u8) {
 }
 fn empty_lib() -> Library {
     Library::load(module(vec![0])).unwrap()
+}
+
+fn register(lib: &mut Vec<u8>, id: i32, body: impl FnOnce(&mut Vec<u8>)) {
+    integer(lib, 1);
+    integer(lib, id);
+    let skip = lib.len();
+    lib.extend([0x16, 0, 0, 0, 0]);
+    body(lib);
+    lib.extend([0x01, 0, 0, 0, 0]);
+    let end = lib.len() as u32;
+    lib[skip + 1..skip + 5].copy_from_slice(&end.to_be_bytes());
+}
+
+#[test]
+fn random_requires_an_explicit_seed_and_uses_unsigned_bounds() -> Result<()> {
+    let lib = empty_lib();
+    let mut code = Vec::new();
+    op(&mut code, &[-1], 0x39);
+    code.push(0);
+    let script = module(code);
+    let mut vm = Machine::new(0);
+    let err = vm.run(&script, &lib, &mut 3).unwrap_err();
+    assert!(format!("{err:#}").contains("missing MES session seed"));
+    assert_eq!(vm.pc, 5);
+
+    // The native divisor is the unsigned bit pattern, so -1 exposes the first word.
+    for (seed, first) in [
+        (0, 2_357_136_044u32),
+        (1, 1_791_095_845),
+        (5489, 3_499_211_612),
+    ] {
+        let mut vm = Machine::new(0);
+        vm.random_seed = Some(seed);
+        assert_eq!(vm.run(&script, &lib, &mut 3)?, Event::End);
+        assert_eq!(vm.arguments(), [Value::Int(first as i32)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn random_reseeds_at_each_draw_including_after_a_saved_wait() -> Result<()> {
+    let mut bytes = vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x19, 0, 0, 0, 0];
+    for slot in 0..2 {
+        op(&mut bytes, &[9], 0x39);
+        op(&mut bytes, &[slot], 0x0c);
+    }
+    op(&mut bytes, &[3, 22], 0x18);
+    op(&mut bytes, &[9], 0x39);
+    bytes.push(0);
+    let script = Module::parse("draw", bytes)?;
+    let lib = empty_lib();
+    let mut vm = Machine::new(0);
+    vm.random_seed = Some(5489);
+    assert_eq!(vm.run(&script, &lib, &mut 16)?, Event::System(22));
+    assert_eq!((vm.vars.byte(0), vm.vars.byte(1)), (2, 2));
+    let mut saved: Machine = serde_json::from_slice(&serde_json::to_vec(&vm)?)?;
+    assert_eq!(saved.random_seed, Some(5489));
+    assert_eq!(saved.validate_wait(&script, &lib)?, 22);
+    for state in [&mut vm, &mut saved] {
+        state.complete(1, None)?;
+        assert_eq!(state.run(&script, &lib, &mut 3)?, Event::End);
+        assert_eq!(state.arguments(), [Value::Int(2)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn only_extended_byte_stores_accept_the_larger_slot_range() -> Result<()> {
+    let lib = empty_lib();
+    for index in [-1, 0, 16_383, 16_384, 24_963, 65_535, 65_536] {
+        for opcode in (0x02..=0x05).chain(0x0c..=0x0f).chain([0x11]) {
+            let mut code = Vec::new();
+            if opcode >= 0x0c {
+                integer(&mut code, 0x123);
+            }
+            op(&mut code, &[index], opcode);
+            code.push(0);
+            let script = module(code);
+            let mut vm = Machine::new(0);
+            let result = vm.run(&script, &lib, &mut 4);
+            let limit = if opcode == 0x11 { 65_536 } else { 16_384 };
+            if (0..limit).contains(&index) {
+                assert_eq!(result?, Event::End);
+                if opcode == 0x11 {
+                    assert_eq!(vm.vars.extended_bytes[&(index as usize)], 0x23);
+                    assert_eq!(vm.vars.byte(index as usize), 0);
+                }
+            } else {
+                assert!(result.is_err(), "opcode {opcode:#x}, slot {index}");
+                assert!(vm.vars.extended_bytes.is_empty());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn locals_still_stop_at_the_registered_argument_count() -> Result<()> {
+    for opcode in [0x06, 0x10] {
+        let mut code = Vec::new();
+        let mut main = Vec::new();
+        // A one-argument function cannot access local 1, even with space on the stack.
+        register(&mut code, 7, |body| op(body, &[99, 1], opcode));
+        code.push(0);
+        op(&mut main, &[33, 42, 7], 0x17);
+        main.push(0);
+        let lib = Library::load(module(code))?;
+        let mut vm = Machine::new(0);
+        let script = module(main);
+        let error = vm.run(&script, &lib, &mut 16).unwrap_err();
+        assert!(format!("{error:#}").contains("outside call arguments"));
+        assert_eq!(vm.frames[0].locals, [Value::Int(42)]);
+    }
+    Ok(())
 }
 
 #[test]

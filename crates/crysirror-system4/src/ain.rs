@@ -2,6 +2,7 @@
 // Format definitions researched against libsys4, Copyright (C) 2019 Nunuhara
 // Cabbage. See SOURCE.json and LICENSE.
 //! Bounded AIN v5 program reader. Byte strings retain original encoding.
+use crate::code_page::CodePage;
 use anyhow::{bail, ensure, Context, Result};
 use std::{collections::BTreeSet, io::Read};
 pub const MAX_AIN_BYTES: usize = 64 * 1024 * 1024;
@@ -89,12 +90,17 @@ pub struct Program {
     pub global_groups: Vec<Vec<u8>>,
     pub function_type_size_metadata: Option<u32>,
     pub delegate_size_metadata: Option<u32>,
+    /// A method holds a reference to its object while it runs: version 6.1 on.
+    pub keeps_receiver: bool,
+    /// The encoding of its texts.
+    pub code_page: CodePage,
 }
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
     records: usize,
     strings: usize,
+    version: u32,
 }
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
@@ -141,13 +147,46 @@ impl<'a> Reader<'a> {
         (0..n).map(|_| self.string()).collect()
     }
     fn variable(&mut self, global: bool) -> Result<Variable> {
-        Ok(Variable {
+        let variable = Variable {
             name: self.string()?,
             kind: self.int()?,
             structure: self.int()?,
             rank: self.int()?,
-            group: if global { Some(self.int()?) } else { None },
-        })
+            // Groups of globals came with version 5.
+            group: if global && self.version >= 5 { Some(self.int()?) } else { None },
+        };
+        // Version 8 stores default values of parameters, which the compiler has
+        // already put into the calling code.
+        if !global && self.version >= 8 && self.int()? != 0 {
+            match variable.kind {
+                12 => drop(self.string()?),
+                13 | 63 | 75 | 79 => {}
+                _ => drop(self.int()?),
+            }
+        }
+        Ok(variable)
+    }
+    /// Messages of version 6.1 and later, stored with their length and a
+    /// position-dependent offset on every byte.
+    fn long_strings(&mut self) -> Result<Vec<Vec<u8>>> {
+        let n = self.count()?;
+        self.word()?;
+        (0..n)
+            .map(|_| {
+                let len = self.word()? as usize;
+                self.strings = self
+                    .strings
+                    .checked_add(len)
+                    .context("AIN string overflow")?;
+                ensure!(self.strings <= MAX_AIN_BYTES, "AIN string budget");
+                let raw = self.take(len)?;
+                let text = raw
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| b.wrapping_sub(i as u8).wrapping_sub(0x60));
+                Ok(text.take_while(|b| *b != 0).collect())
+            })
+            .collect()
     }
     fn variables(&mut self, global: bool) -> Result<Vec<Variable>> {
         let n = self.count()?;
@@ -226,6 +265,7 @@ impl Program {
             at: 0,
             records: 0,
             strings: 0,
+            version: 0,
         };
         let mut p = Self::default();
         let mut seen = BTreeSet::new();
@@ -239,7 +279,14 @@ impl Program {
             match &tag {
                 b"VERS" => {
                     p.version = r.word()?;
-                    ensure!(p.version == 5, "unsupported AIN version {}", p.version);
+                    // Version 11 brought generic arrays, interfaces and new
+                    // instructions; no published player runs those programs.
+                    ensure!(
+                        p.version <= 10,
+                        "AIN version {} is of the later System 4 games, whose programs this player does not run",
+                        p.version
+                    );
+                    r.version = p.version;
                 }
                 b"KEYC" => p.keycode = r.word()?,
                 b"CODE" => {
@@ -251,13 +298,13 @@ impl Program {
                     for _ in 0..n {
                         let address = r.word()?;
                         let name = r.string()?;
-                        let label = r.int()?;
+                        let label = if (2..7).contains(&p.version) { r.int()? } else { 0 };
                         ensure!(label == 0 || label == 1, "AIN function label flag");
                         let return_kind = r.int()?;
                         let return_structure = r.int()?;
                         let arguments = r.word()?;
                         let vars = r.count()?;
-                        let crc = r.word()?;
+                        let crc = if p.version > 1 { r.word()? } else { 0 };
                         let variables = (0..vars)
                             .map(|_| r.variable(false))
                             .collect::<Result<Vec<_>>>()?;
@@ -306,6 +353,10 @@ impl Program {
                     }
                 }
                 b"MSG0" => p.messages = r.strings()?,
+                b"MSG1" => {
+                    p.messages = r.long_strings()?;
+                    p.keeps_receiver = true;
+                }
                 b"STR0" => p.strings = r.strings()?,
                 b"FNAM" => p.filenames = r.strings()?,
                 b"OBJG" => p.global_groups = r.strings()?,
@@ -383,6 +434,9 @@ impl Program {
             !p.code.is_empty() && (p.main as usize) < p.functions.len(),
             "AIN main function"
         );
+        p.keeps_receiver |= p.version >= 7;
+        let texts = p.messages.iter().chain(&p.strings).map(Vec::as_slice);
+        p.code_page = CodePage::guess(texts).unwrap_or_default();
         for f in &p.functions {
             ensure!(
                 (f.address as usize) < p.code.len(),

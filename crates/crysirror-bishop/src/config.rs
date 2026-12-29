@@ -107,14 +107,12 @@ impl Settings {
         ] {
             ensure!(
                 (GAIN_MIN..=GAIN_MAX).contains(&value),
-                "Bishop settings `{name}` is {value}, outside {GAIN_MIN}..={GAIN_MAX} \
-                 (SATD-bishop-title-scene)"
+                "Bishop settings `{name}` is {value}, outside {GAIN_MIN}..={GAIN_MAX}"
             );
         }
         ensure!(
             (TEXT_SPEED_MIN..=TEXT_SPEED_MAX).contains(&self.text_speed),
-            "Bishop settings `text_speed` is {}, outside {TEXT_SPEED_MIN}..={TEXT_SPEED_MAX} \
-             (SATD-bishop-title-scene)",
+            "Bishop settings `text_speed` is {}, outside {TEXT_SPEED_MIN}..={TEXT_SPEED_MAX}",
             self.text_speed
         );
         Ok(())
@@ -139,8 +137,7 @@ impl Settings {
             ROW_VOICE => self.voice_gain = value.min(GAIN_MAX),
             ROW_TEXT_SPEED => self.text_speed = value.min(TEXT_SPEED_MAX),
             _ => anyhow::bail!(
-                "Bishop settings row {row} is outside the {ROWS} declared rows \
-                 (SATD-bishop-title-scene)"
+                "Bishop settings row {row} is outside the {ROWS} declared rows"
             ),
         }
         Ok(())
@@ -176,7 +173,7 @@ pub fn load(host: &mut dyn HostServices, client: ClientId) -> Result<Settings> {
         Ok(bytes) => {
             ensure!(
                 bytes.len() <= 64 << 10,
-                "Bishop settings file is {} B, over the 64 KiB limit (SATD-bishop-title-scene)",
+                "Bishop settings file is {} B, over the 64 KiB limit",
                 bytes.len()
             );
             let settings: Settings = serde_json::from_slice(&bytes)

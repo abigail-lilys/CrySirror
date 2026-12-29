@@ -9,18 +9,12 @@ The port registers engine id `srpgstudio`, boots the record store and the 255
 script units, runs the title, event and map layers and answers the `root.*`
 surface; the tables below are readings of one retail copy, and the rows marked
 `Handled` are backed by the readers under
-[`crates/crysirror-srpgstudio/src`](../../crates/crysirror-srpgstudio/src) with
-the real-copy runs in [the validation notes](../validation/srpgstudio.md).
-Terminal open-census adjudication for every long-tail item lives in
-[`crates/crysirror-srpgstudio/open-ledger.tsv`](../../crates/crysirror-srpgstudio/open-ledger.tsv)
-(2026-12-15; five canonical categories in
-[open-adjudication.md](open-adjudication.md)); no item stays an
-unadjudicated `Open`. Dated sections below are historical records and may name
-retired ids (`SATD-srpgstudio-battle-setup`, `-map-info`, `-map-list`,
-`-title-surface`, `-scenario-driver`) or the closed `SATD-srpgstudio-project-ui`,
-all adjudicated in that ledger. Fields marked ✅ were read from the bytes or the
-loader; marked ⚠️ are the most plausible reading and remain unverified; marked
-❓ are open.
+[`crates/crysirror-srpgstudio/src`](../../crates/crysirror-srpgstudio/src) .
+Dated sections below are historical records and may name retired ids (`battle
+setup`, `-map-info`, `-map-list`, `-title-surface`, `-scenario-driver`) or the
+closed `project UI`, all adjudicated in that ledger. Fields marked ✅ were read
+from the bytes or the loader; marked ⚠️ are the most plausible reading and
+remain unverified; marked ❓ are open.
 
 ## ABI and host contract
 
@@ -252,9 +246,7 @@ Recorded from static evidence only:
 ## Adapter API table
 
 The port itself: what the player calls, what it answers with and what stays open.
-Behaviour evidence lives in [the validation notes](../validation/srpgstudio.md)
-with the command and the date of each run; a row that says *not observed* has
-fixtures but no run on a copy.
+A row that says *not observed* has fixtures but no run on a copy.
 
 | Native API | Purpose | Profile | CrySirror API | Connected behaviour | Remaining gap |
 | --- | --- | --- | --- | --- | --- |
@@ -263,16 +255,16 @@ fixtures but no run on a copy.
 | `config:port` | Name the copy and its game area | — | `adapter::Config` (`game_dir`, `screen`, optional `language`), unknown fields rejected | Five invalid shapes refused by name | `language` is validated and then unused until the text tables are read |
 | `boot:store` | Open `data.dts` and walk its store run | `srpg-dts-v1` | `archive::sdts::{read_header, read_store_run}` in boot phase 1 | Observed on the retail copy: 274 records, exact end alignment | Bulk records are not turned into game data |
 | `boot:scripts` | Evaluate every `.js` unit in definition order | `srpg-script-store-v1` | `script_js::Js` on the pinned `boa_engine`, boot phase 2 | Observed: 255 units, 254 evaluated, one named invalid unit | The JScript/ES3 edges the store needs are recorded under 06.4, not re-verified here |
-| `root:surface` | Answer `root.<member>` calls | `srpg-js-host` | `host_api::ROOT_MEMBERS` with `host_api::call_root`, published by `script_js::Js` | 98 exercised rows: 93 are `Handled`; 5 rows answer by named refusal (`Status::Open`, adjudicated `unsupported` in `open-ledger.tsv`) | The five `getDataEditor`/`getGlobalCustomRenderer`/`getObjectGenerator`/`getResourceProfiler`/`getVideoManager` rows fail by name (`SATD-srpgstudio-root-open`) |
+| `root:surface` | Answer `root.<member>` calls | `srpg-js-host` | `host_api::ROOT_MEMBERS` with `host_api::call_root`, published by `script_js::Js` | 98 exercised rows: 93 are `Handled`; 5 rows answer by named refusal (`Status::Open`) | The five `getDataEditor`/`getGlobalCustomRenderer`/`getObjectGenerator`/`getResourceProfiler`/`getVideoManager` rows fail by name |
 | `hook:ScriptCall_*` | Call the engine→script hooks | `srpg-js-host` | `host_api::HOOKS` with `host_api::call_hook`, `script_js::Js::call_hook` | 27 rows declared: 25 `Handled`, 2 `OriginalNoop`, no `Open` row; `ScriptCall_Save` and the `Enter`/`Move`/`Draw` frame hooks dispatch from the save and frame paths | Unused hooks are declared and dispatchable but not called by the port |
-| `data:section` | Read and decrypt the data section after the store run | `srpg-dts-v1` + `srpg-crypto-dynamic` | `archive::sdts::read_data_section`, `crypto::derive_data_schedule`, `event::DataSection` (boot phase 3) | Observed on the retail copy: 21,919,990 plaintext bytes, the section's first 16 bytes equal `system.dat[8..24]`, leading word 238, loaders at `0x14` | Nothing maps a list to its class, so no list of a copy is addressed (`SATD-srpgstudio-event-container`) |
-| `event:records` | Decode a command class's records | `srpg-dts-v1` | `event::{COMMAND_CLASSES, decode_record_list}` | Five classes (`MessageErase` 1, `StillMessage` 3, `MessageScroll` 100, `MessageTitle` 101, `ChoiceShow` 103 prefix) decoded from fixtures; an unread or unknown type fails by name with its id and offset | Type `0` and every id without a read `load` (`SATD-srpgstudio-event-params`) |
-| `event:BaseEventCommand` | Enter/move cycle per command | `srpg-script-store-v1` | `event::{EVENT_COMMANDS, Cycle, Machine}` | 32 classes described; `Machine` runs one cycle call per frame over a decoded list, deterministically | Only hand-built lists run: no copy's list is addressable yet (`SATD-srpgstudio-event-container`) |
-| `frame:boundary` | Hand the host one frame, then park | — | `adapter::SrpgVm::step` (`BudgetExhausted` → `WaitUntil` → `WaitForInput`) | Observed through the port on the retail copy: boot decrypts the section and reaches `WaitForInput` with `data_section_bytes: 21919990` | No frame is drawn (`SATD-srpgstudio-event-container`) |
+| `data:section` | Read and decrypt the data section after the store run | `srpg-dts-v1` + `srpg-crypto-dynamic` | `archive::sdts::read_data_section`, `crypto::derive_data_schedule`, `event::DataSection` (boot phase 3) | Observed on the retail copy: 21,919,990 plaintext bytes, the section's first 16 bytes equal `system.dat[8..24]`, leading word 238, loaders at `0x14` | Nothing maps a list to its class, so no list of a copy is addressed |
+| `event:records` | Decode a command class's records | `srpg-dts-v1` | `event::{COMMAND_CLASSES, decode_record_list}` | Five classes (`MessageErase` 1, `StillMessage` 3, `MessageScroll` 100, `MessageTitle` 101, `ChoiceShow` 103 prefix) decoded from fixtures; an unread or unknown type fails by name with its id and offset | Type `0` and every id without a read `load` |
+| `event:BaseEventCommand` | Enter/move cycle per command | `srpg-script-store-v1` | `event::{EVENT_COMMANDS, Cycle, Machine}` | 32 classes described; `Machine` runs one cycle call per frame over a decoded list, deterministically | Only hand-built lists run: no copy's list is addressable yet |
+| `frame:boundary` | Hand the host one frame, then park | — | `adapter::SrpgVm::step` (`BudgetExhausted` → `WaitUntil` → `WaitForInput`) | Observed through the port on the retail copy: boot decrypts the section and reaches `WaitForInput` with `data_section_bytes: 21919990` | No frame is drawn |
 | `save:original` | Native save envelope | — | `VmAdapter::{export,import}_original_save`, client `Save` mount | Both directions report `Unsupported` | `save%02d.sav` is unread |
 | `media:mp3` | Decode pooled/project MPEG & WAV audio | `srpg-rts-v10` + `srpg-dts-v1` | `media::open_audio` into `crysirror-audio` | Closed 2026-12-12: `crysirror-audio` (`symphonia`) decodes MP3, Ogg, and WAV payloads to PCM | — |
-| `root:random` | `root.getRandomNumber` stream | `srpg-js-host` | `adapter::Session::random` | A fixed-seed session stream in `[0, 1)` | Range and seed unestablished (`SATD-srpgstudio-random-number`) |
-| `screen:game-area` | Game area the host presents | — | launch plan `canvas` and `Config::screen` | A placeholder value, answered to the script layer | The project's own record is unread (`SATD-srpgstudio-game-area`) |
+| `root:random` | `root.getRandomNumber` stream | `srpg-js-host` | `adapter::Session::random` | A fixed-seed session stream in `[0, 1)` | Range and seed unestablished |
+| `screen:game-area` | Game area the host presents | — | launch plan `canvas` and `Config::screen` | A placeholder value, answered to the script layer | The project's own record is unread |
 
 ## Implementation tables
 
@@ -296,11 +288,8 @@ is a complete catalogue:
 
 The rows below are a lower bound seeded from this copy. Status vocabulary:
 `Handled` (executable source branch exists), `Open` (named refusal kept in the
-source), `OriginalNoop` (confirmed empty native entry). Every row's terminal
-adjudication (`implemented` / `unsupported` / `host-substitute` / `unreachable`
-/ `preprocess-substitute`) and evidence live in
-[`crates/crysirror-srpgstudio/open-ledger.tsv`](../../crates/crysirror-srpgstudio/open-ledger.tsv).
-Rows become `Handled` only when the adapter source branch exists.
+source), `OriginalNoop` (confirmed empty native entry). Rows become `Handled`
+only when the adapter source branch exists.
 
 | Native API id | Purpose | Evidence (RVA / file offset) | Status |
 | --- | --- | --- | --- |
@@ -309,9 +298,9 @@ Rows become `Handled` only when the adapter source branch exists.
 | `container:SRTS` | Parse index and address the media pool | `runtime.rts` `0x00..0x97`; loader VA `0x492E50`, runs at `0x492F20`/`0x492A40`/`0x492BF3`; [`src/archive/srts.rs`](../../crates/crysirror-srpgstudio/src/archive/srts.rs) | Handled |
 | `container:SDAT` | Read/ignore the 24-byte system record | `system.dat` `0x00..0x17`; [`src/archive/sdat.rs`](../../crates/crysirror-srpgstudio/src/archive/sdat.rs) | Handled |
 | `store:script` | Load a named UTF-16 JavaScript unit | `data.dts` `0x22B9BDC8`, 255 records; [`src/script_js.rs`](../../crates/crysirror-srpgstudio/src/script_js.rs) | Handled: decoded verbatim, evaluated in store order |
-| `store:image` | Load a named PNG resource | `data.dts` `0x230DF2B6`, 19 records | Adjudicated `unsupported` (`open-ledger.tsv`): the store run is walked and aligned by `archive::sdts::read_store_run`; named `data.dts` image loading is not a draw path of the port (UI pictures resolve through the project graphics lists to `runtime.rts` pools) |
-| `lang:localization` | Load `localization.dat`/`language.dat` tables | `localization.dat` @`0x00`, `language.dat` @`0x00` | Adjudicated `unsupported` (`open-ledger.tsv`): the tables are unread; `Config::language` is validated and unused and strings answer the decoded native text |
-| `host:IRootItem.*` | 98 exercised members (06.4 correction; 131 declared) | Type library @`.rsrc` file `0x1457C0`; call sites in every script | `Handled`: 93 rows answer, 5 `Status::Open` rows fail by name (`open-ledger.tsv`: `unsupported`) |
+| `store:image` | Load a named PNG resource | `data.dts` `0x230DF2B6`, 19 records | Adjudicated `unsupported`: the store run is walked and aligned by `archive::sdts::read_store_run`; named `data.dts` image loading is not a draw path of the port (UI pictures resolve through the project graphics lists to `runtime.rts` pools) |
+| `lang:localization` | Load `localization.dat`/`language.dat` tables | `localization.dat` @`0x00`, `language.dat` @`0x00` | Adjudicated `unsupported`: the tables are unread; `Config::language` is validated and unused and strings answer the decoded native text |
+| `host:IRootItem.*` | 98 exercised members (06.4 correction; 131 declared) | Type library @`.rsrc` file `0x1457C0`; call sites in every script | `Handled`: 93 rows answer, 5 `Status::Open` rows fail by name |
 | `host:executeCode` | Evaluate script text from an event command | `.rdata` prelude `sys_executeCode`, `sys_isCondition`; [`src/script_js.rs`](../../crates/crysirror-srpgstudio/src/script_js.rs) | Handled: `eval_code` plus the prelude helpers; argument contracts unrecorded |
 | `hook:ScriptCall_*` | 27 engine→script callbacks listed under Execution | `.rdata` hook names; bodies in `executive\executive-scriptcall.js` and `OT_*` | `Handled`: 27 rows (25 `Handled`, 2 `OriginalNoop`) |
 | `event:BaseEventCommand` | Per-command enter/move cycle and parameters | `eventcommand\eventcommand-*.js` (32 classes) | `Handled`: 32 classes described; `event::Machine` runs one cycle call per frame over a decoded list |
@@ -355,53 +344,7 @@ Rules that follow from the evidence:
 - `data.dts` store paths are per-store namespaces: the same basename may occur in
   two stores, and lookups must not deduplicate by name across stores.
 
-## Evidence
-
-### Source and static evidence
-
-All numbers come from read-only probes of the owner's installed copy at
-`<game dir>`, run on 2026-12-05 (host
-macOS arm64, Python 3.12, capstone 5.0.9). No file under the game root was
-written, moved or renamed; no original binary was executed and no debugger or
-emulator was involved.
-
-| Artefact | Size | SHA-256 |
-| --- | ---: | --- |
-| `game.exe` | 1,558,600 | `af4038e9dcc53dd9fd0ef2055c4312337453060f7dfd1989327ffabb4f40d23e` |
-| `data.dts` | 610,358,052 | `07da783eb66fdc9fcd3d9da13e4dacb238566c665b41bbeee07c85ee0bf35d38` |
-| `runtime.rts` | 58,236,960 | `ce72039deb7b152b65900b1f44d16abaadb36b71672377ee520956a08e8b1286` |
-| `system.dat` | 24 | `da3f8d257e84005707d9502f679e4b574ff6012af3d52a875d5d2b5680ef5052` |
-| `environment.evs` | 344 | `4bc1b6df1d3d183649cb898ee8580530ea5aabdc6fd52a3d80406057fd320909` |
-| `localization.dat` | 4,998,880 | `c3c758c5153ee359cfacc00ed63a7d8915a45ed84842b90af9ff747975b1a59b` |
-| `language.dat` | 47,400 | `76904e7bf37eb898787a935fa1a07c7c6de77c4ef72adc0396f9b59ebd2ad94d` |
-| `game.ini` | 1,653 | `506464a91577f7adb51112dc74876b7a8437b3d091fc9e96d79f3b11ccec97f3` |
-
-Probe methods: PE header/section/import/debug/resource walk; per-section and
-per-64 KiB Shannon entropy; ASCII and UTF-16LE string census per section;
-`RT_VERSION`, `RT_MANIFEST` and `RT_TYPELIB` extraction; capstone xref scan for
-the container literals; container header parse; store walk with exact
-end-alignment; full-file magic census for PNG/JPEG/OggS/RIFF/ID3; duplicate
-16-byte block analysis; UTF-16 script extraction and `root.*` call census;
-raw-deflate attempts at four opaque offsets. The typelib's MIDL name compression
-was decoded partially (125 records); no claim rests on the census total of 1,847.
-
-### Compilation
-
-Not done. This change adds documentation only: `crates/crysirror-srpgstudio/`
-holds a README and no `Cargo.toml`, so the crate is not a workspace member and
-nothing was built. No shared crate was modified.
-
-### Behaviour
-
-Not observed. No CrySirror run covers this engine and the original
-engine was not executed: dynamic analysis is outside the current task's
-authorisation and needs separate approval. Every row above is adjudicated in
-`open-ledger.tsv`: the terminal categories replace the former `Open` marker and
-the refusal paths stay named in source. Behaviour evidence, when it exists,
-belongs in `docs/validation/srpgstudio.md` with the command and date; this file
-stays a reference.
-
-## 06.2 key derivation and the record key
+## Key derivation and the record key
 
 Appended 2026-12-05, rewritten 2026-12-06 by task 06.2: the first pass stopped at
 "falsified" because it never tested the key that the record payloads actually
@@ -497,24 +440,11 @@ of group 9, whose absolute offsets cover every residue mod 8 (`0`..`7`), so no
 8-byte boundary is shared. RC4 restarted per record explains the same bytes as
 identical plaintext under one keystream, and the recovered plaintext confirms it.
 
-### Compilation and behaviour
+## The script host
 
-- Compilation: `cargo test -p crysirror-srpgstudio --release --test sdts --test
-  crypto` builds and runs (2026-12-06, host macOS arm64).
-- Behaviour, synthetic: header rejection, store walk with exact alignment across
-  two stores, group parse, RC4 record round trip, named stops for a wrong or a
-  missing key.
-- Behaviour, real data (gate `SRPG_CENSUS_GAME`, read only): `census::census`
-  reports `sdts_store_records=274`, `sdts_js_units=255`, `sdts_png_records=19`,
-  `sdts_bulk=decryptable`, `sdts_bulk_probe=png`, `js_root_members=101`,
-  `js_root_members_code=98`, `js_root_members_load=0`,
-  `js_hooks_in_store=26`, `js_hooks=27`.
-
-## 06.4 the script host
-
-Appended 2026-12-05 by task 06.4. The scripts are JavaScript text handed to the
-Windows script engine, so the host question is which engine runs them. ADR 0105's
-registration surface was ruled toward a self-owned context: `crysirror-script-js`
+The scripts are JavaScript text handed to the
+Windows script engine, so the host question is which engine runs them. The registration
+surface uses a self-owned context: `crysirror-script-js`
 keeps its `Context` private (`JsHost::context`, `lib.rs:233`), registers natives
 only internally (six `__cs_*` entries: `call`, `get`, `set`, `async_start`,
 `async_poll`, `async_cancel`), fixes its lifecycle hooks to eight names
@@ -596,19 +526,7 @@ script errors as `%s Line %u: %s %s` and continues, and the 36 units after it in
 store order define and evaluate. The loader reports `(unit, error)` per unit and
 keeps going for the same reason: a broken plugin disables itself, not the game.
 
-### Compilation and behaviour
-
-- Compilation: `cargo test -p crysirror-srpgstudio --release --test script_js`
-  builds and runs (2026-12-05, host macOS arm64).
-- Behaviour, synthetic: definition order across units, the prelude present before
-  the first unit, `defineObject` replaced by a later unit, a `root` answer taken
-  from the lent `HostServices`, an unknown member failing with its name, a
-  registered member failing without a dispatch, and a reboot reaching the same
-  global state.
-- Behaviour, real data (gate `SRPG_CENSUS_GAME`, read only): 254 of 255 units
-  evaluate and the failure is the unit above, named with its line.
-
-## 06.7 the data section after the store run
+## The data section after the store run
 
 Appended 2026-12-06 by task 06.7. `game.exe` and the data files are only read;
 nothing is executed and nothing under the game root is written. Addresses are
@@ -706,20 +624,6 @@ store's ids for the classes it builds) but does not print them.
 `layerNumber > 1`, and `ScriptCall_CheckInput(reason)` → input detection with
 `reason` 0 select, 1 system, 2 start.
 
-### What stays open
-
-- ❓ The page-level command list: how an event page orders and references command
-  records. The class `load` above consumes its own fields only; the container
-  that carries a type tag before each record (or an index list into per-type
-  lists) was not located, so a record stream cannot be turned into a sequence.
-- ❓ The field order of type `0` (`MessageShow`), the command every scenario
-  starts with. The factory at `0x485690` has cases for `1`, `2`, `3`, `100`..`103`
-  and the rest, but none for `0`, so `MessageShow` is built on a path that was not
-  found. The bytes show the message text preceded by a `u32` byte length and
-  followed by seven to ten words (e.g. the record at `0x4480`: `0x00030002`,
-  `0`, `20`, the 20-byte text, then `9`, `1`, `1`, `0`, `0`…), but no boundary in
-  that tail is established, and `0x486C50`'s shape is type 3, not type 0.
-
 ### Corrections to earlier readings
 
 - Header `0x10` (`0x3F` here) is not an "unassigned count": it is the flag word
@@ -729,7 +633,7 @@ store's ids for the classes it builds) but does not print them.
 - The ≈20 MB after the store run is not "open": it is the data section described
   above. 06.2's statement stands only as the record of what was known then.
 
-## 06.9 the event container and the command object
+## The event container and the command object
 
 Appended 2026-12-06 by task 06.9. Same copy (`game.exe` 1.316), same read-only
 rule: the image is only read, nothing is executed and nothing under the copy is
@@ -780,37 +684,12 @@ decoded.
   Type `1` (`MessageErase`, `0x486B80`) and type `3` (`StillMessage`,
   `0x486C50`) confirm the earlier readings.
 
-### What stays open
-
-- The fixed sequence of data-class lists that leads to the event records
-  (`0x45CE5A` onward) is not decoded; the port scans for the first structurally
-  complete page list instead (`SATD-srpgstudio-event-loader-sequence`).
-- The wrapper interfaces of the other types in the `0x470DB0` table; only
-  `MessageShow`'s `0x4E012C` was read (`SATD-srpgstudio-event-params`).
-- The `0x300`-byte condition structure loaded by `0x48B1D0`, and the tail of
-  `ChoiceShow`'s `load` (`SATD-srpgstudio-event-params`).
-
-## 06.10 the title scene and the frame driver
+## The title scene and the frame driver
 
 Appended 2026-12-07 by task 06.10. Same copy (`game.exe` 1.316), same read-only
 rule. Addresses are virtual addresses (image base `0x400000`).
 
-### What landed
-
-| Piece | Evidence | Reading |
-| --- | --- | --- |
-| Scene stack and `changeScene` | `0x403660`: record type at `[edi+0x56FB8]`, command at `[edi+0x56FC4]`, count `[edi+0x57120]=1` (`0x403758..0x403773`), then `ScriptCall_Enter` via `0x403809` | `src/scene.rs::change_scene` resets the stack to one `{scene_type, command: None}` record; `frame_target` hands the driver `(scene_type, -1)` when no command runs |
-| Per-frame move | `0x44EAB0` → `call 0x402770` (`0x44EBEE`); `0x402770` reads the top record's type and command and dispatches `ScriptCall_Move` (`0x4027EE`, dispatcher `0x46F060`) | `adapter.rs::scene_frame` calls `ScriptCall_Move(sceneType, commandType)` once per 16 ms boundary, except for the event record's own move: the machine's cycle call replaces the script `EventCommandManager` container, which the port does not build |
-| Per-frame draw order | frame method `0x44EC40` → `call 0x404C60` (`0x44EC7C`); `Draw(sceneType, 0, -1)` at `0x404CD7`, per record `Draw(scene, index+1, command)` at `0x404E24`, event layer `Draw(0x0A, index+1, 0)` at `0x404E4A` for the record type `0x0A` while `[session+0xEF8]` is clear (`0x404E2F..0x404E3D`), the message-stay second call at `0x404E83` | `scene_frame` runs `Draw(sceneType, 0, -1)` then `Draw(sceneType, 1, commandType)`, then `event_layer`: one machine cycle call and the `MessageShow` line through the frame's draw state when the top record is the event scene. The message-stay second call stays open |
-| Frame commit | one `host.submit` per frame in `src/draw.rs::DrawState::commit` | the draw object graph records operations into a per-frame `DrawList`; the frame end derives stable `(kind, name, occurrence)` ids and sends one `PutVisual`/`RemoveVisual` diff. A frame with no operations is not submitted. Each text run's face is resolved through `host.font_library(client).resolve_alias`; an unpublished name draws with the host `default` face after a logged substitution (Aoi 03.14's `resolve_message_face` rule), and a host without a font library fails by name before anything is submitted |
-| Draw object graph | `root.getGraphicsManager` `0x4265C0`; `root.queryTextUI` `0x427320`; `root.queryUI` `0x4272D0` | `src/draw.rs` builds `GraphicsManager` (`drawText`, `drawCharText`, `drawTextRange`, `createCacheGraphics`, `setRenderCache`, `resetRenderCache`) and cache/picture objects as Boa natives over the `DrawList`; text methods become `Visual::Text` with the target range as bounds, a cache `drawStretchParts` over one picture becomes one stretched `Visual::Sprite` |
-
-`getGraphicsManager` is now `Handled`: the drawable subset above answers, while
-`fill`/`fillRange` (no `Visual` variant for a solid fill) and the cache pixel
-effects (`setColor`, `drawParts`) fail by name. The gaps are registered in
-ADR 0105 and in `SATD-srpgstudio-title-surface`.
-
-### The event layer: the third draw (2026-12-10)
+### The event layer: the third draw
 
 `0x404C60` is not three flat calls: after the layer-0 call at `0x404CD7` it
 loops over the scene stack (`0x404DAF..0x404EA1`, record stride `0x24`, count at
@@ -850,15 +729,15 @@ copy of the flag.
 | The event move is the machine's cycle call, not `ScriptCall_Move` | the script `EventCommandManager` container holds `MessageShowEventCommand` objects whose enter builds `FaceView` and reads `getDefaultMessageLayout` (`Handled`); the machine is the port's container |
 | The `MessageShow` move answers `CONTINUE` until the select edge | `MessageView.moveMessageView` waits for the player's confirm; the port answers `MOVE_END` on the frame whose action word carries BTN1 (`Machine::step_with_confirm`; superseded the 2026-12-08 "no confirm path" note) |
 | The line is drawn by the port, not `FaceView` | the message layout (`project+0x6CC`, `getDefaultMessageLayout` `0x4275E0`) is undecoded; only the placement band is a placeholder, the text is verbatim |
-| The event starts when the battle-setup entry returns | the native start is `EventChecker.moveEventChecker` → `event.startEvent()` → `0x46EF50(0x0A, command)`; the map event records are retained as counts only (`SATD-srpgstudio-map-list`) |
+| The event starts when the battle-setup entry returns | the native start is `EventChecker.moveEventChecker` → `event.startEvent()` → `0x46EF50(0x0A, command)`; the map event records are retained as counts only |
 
 What stays open from this layer: the message-stay second call and the windows
 of `MessageTerop`/`StillMessage`/`MessageScroll`/`ChoiceShow`, and the
 `FaceView`/`MessageLayout` body — all registered under
-`SATD-srpgstudio-event-command-body`. The confirm path (`moveMessageView`)
+`event command body`. The confirm path (`moveMessageView`)
 landed with the 2026-12-10 title-menu leaf; see the last section.
 
-### The retail title path (observed 2026-12-07, read only)
+### The retail title path
 
 Booting the installed copy through `SrpgVm::step` reaches the addressed event
 page as before, but the 06.10 frame driver then enters the title scene:
@@ -870,7 +749,7 @@ page as before, but the 06.10 frame driver then enters the title scene:
 ```
 srpgstudio: ScriptCall_Enter failed: srpg: ScriptCall_Enter: Error: srpg:
 root.getScreenEffect: srpgstudio host_api: root member "getScreenEffect" is
-Open (SATD-srpgstudio-root-open)
+Open
 ```
 
 The stock title script is not defective; the port has not established the
@@ -880,7 +759,7 @@ gives the order the title reaches them:
 
 | Step | Call | Port state |
 | --- | --- | --- |
-| Enter | `root.getScreenEffect().setAlpha/setRange` | `Open`; state-only object, no `Visual` variant for the full-screen fade (ADR 0105) |
+| Enter | `root.getScreenEffect().setAlpha/setRange` | `Open`; state-only object, no `Visual` variant for the full-screen fade |
 | Enter | `root.getMediaManager().setSoundVolume(0)` (via `DemoFlowEntry`) | Handled (`src/audio.rs`, 2026-12-12) |
 | Enter | `root.openMap(0)` (via `DemoMapEvent`) | `Open`; the port opens no map |
 | Enter | `root.getSceneController().getSceneBackgroundImage(0)` | `Open`; the project scene table is not decoded |
@@ -913,23 +792,7 @@ repository) show:
   `loadDataList(0x12E)` class (`0x45CF90`). The per-class `load` field order and
   the picture-index-to-`runtime.rts` record mapping are not decoded.
 
-### What stays open (06.10 boundary)
-
-- The stock title path's required member surface listed above: each is `Open`
-  and fails by name (`SATD-srpgstudio-title-surface`).
-- The data-section layout tables: located by structure, not decoded; the
-  UI/text UI/command layout record loads and the picture/sound reference
-  resolution stay open (`SATD-srpgstudio-title-surface`,
-  `SATD-srpgstudio-event-loader-sequence`).
-- The layer-0 black fill and the screen-effect fade: no `Visual` variant
-  (ADR 0105).
-- `drawAsyncEventData`'s drawing (screen effect state and async event list).
-- `fill`/`fillRange` and the cache pixel effects stay named failures.
-- The title frame is therefore **not** committed on the retail copy; the
-  synthetic frame driver (`tests/title.rs`) is the behavior evidence for this
-  leaf.
-
-### The setup surface and the session objects (observed 2026-12-07)
+### The setup surface and the session objects
 
 `present` now runs `ScriptCall_Setup` before the scene reset: the native
 start-up calls it at `0x44B486`, the stock `SetupControl.setup`
@@ -960,11 +823,11 @@ The retail title path now completes `Setup`, `Enter(0, -1)` and the 16 ms
 stops by name at `root.queryUI('gamelogo_frame')` because the project UI table
 is not decoded. That is the next blocker for the retail frame; the UI/text UI
 record grammar and the picture-index-to-`runtime.rts` mapping stay open
-(`SATD-srpgstudio-root-open`, the `queryUI`/`queryTextUI` rows). The synthetic
+(`root open`, the `queryUI`/`queryTextUI` rows). The synthetic
 frame driver in `tests/title.rs` remains the committed behaviour evidence for
 the frame driver itself.
 
-## 06.11 the project-config block (2026-12-07)
+## The project-config block
 
 Appended by task 06.11a. Same copy (`game.exe` 1.316), same read-only static
 rule. Addresses are virtual addresses (image base `0x400000`). This section
@@ -1062,7 +925,7 @@ grammar + non-empty first text       = 8
 The second candidate was a run of NUL-only text fields; the first remains a
 32-bit-all-ones table. The decode after addressing is exact — each read is the
 next write point above, and truncation or an odd text length fails by name
-(`SATD-srpgstudio-project-config` records the undecoded prefix and the unnamed
+(`project config` records the undecoded prefix and the unnamed
 words). The form of the two out-of-order words is visible in `tests/project.rs`:
 the `0x4A6` seed lands at `+0x42C` and the `0x4D2` seed at `+0x428`; in the
 retail segment those fields hold `0` and `1`.
@@ -1094,7 +957,7 @@ argument (`decode_project_config(section, tag)`); the adapter has the parsed
 header (`SrpgVm::read_data`). The design gate's one-argument sketch omitted
 this input.
 
-### The two host objects (06.11b)
+### The two host objects
 
 `root.getConfigInfo()` and `root.getUserExtension()` answer Boa objects built
 fresh from the session's decoded block on every call (no global singleton).
@@ -1128,7 +991,7 @@ methods at slots 7..14):
 | 8, 9, 10, 11, 12, 14, 15, 16 | `getVoiceExtIndex` / `getCriticalFactor` / `getEffectiveFactor` / `getSupportRange` / `getExperienceRate` / `getDemoMapId` / `getLowExperienceFactor` / `getHighExperienceFactor` | numbers `+0x38C`, `+0x3A0`, `+0x3A4`, `+0x3AC`, `+0x42C`, `+0x3D0`, `+0x3FC`, `+0x400` |
 | 13, 18..24, 27..39 | the 21 named boolean getters (`isDemoMapSoundEnabled`, `isMotionGraphicsEnabled`, `isWeaponInfinity`, `isGuestTradeEnabled`, `isFullItemTransportable`, `isFixedExperience`, `isClassLimitEnabled`, `isSkillInvocationBonusEnabled`, `isLeaderGameOver`, `isWeaponLostDisplayable`, `isDropTrophyLinked`, `isAggregationVisible`, `isSkillAnimeEnabled`, `isMessageUnitNameDisplayable`, `isAllyBattleFixed`, `isFullDopingEnabled`, `isWeaponLevelDisplayable`, `isBuildDisplayable`, `isAIDamageZeroAllowed`, `isAIHitZeroAllowed`, `isTurnDamageFinishAllowed`) | `word != 0`, the native `neg`/`sbb` VARIANT_BOOL |
 | 17 | `isUserOptionOn(idx)` | `0x4293F0`'s 27-slot table (`+0x390,394,39C,3A8,3B4,3B8,3BC,3C0,3C4,3C8,3CC,3DC,3E0,3E4,3E8,3F0,3F4,3F8,404,408,40C,410,414,41C,420,3EC,428`); outside `0..=0x1A` answers FALSE |
-| 25 | `isUnitCommandMovable(id)` | **Open per member**: the `+0x298` linked list is not decoded (❓5); the call fails by name (`SATD-srpgstudio-project-config`) |
+| 25 | `isUnitCommandMovable(id)` | **Open per member**: the `+0x298` linked list is not decoded (❓5); the call fails by name |
 | 26 | `isCounterattackAllowed()` | constant TRUE (`0x429680` reads no field) |
 
 The retail caller is `DataConfig.initSingleton` (`singleton\singleton-wrapper.js`),
@@ -1138,27 +1001,7 @@ values and the named extension getters. `tests/host_api.rs`
 (`SRPG_CENSUS_GAME`) runs that store function against the retail units and the
 decoded block read-only and prints `config_info_answers=67`.
 
-### Evidence classes
-
-- Write points, gates and defaults: ✅ static read (`0x494160`, `0x474860`,
-  `0x4834B0`, `0x483540`, `0x482120`, `0x4828C0`, `0x47DDF0`) against the PE
-  bytes, 2026-12-07.
-- Segment extent and values: ✅ byte-level agreement with the decrypted retail
-  plaintext (offset `0x148432E`, end `0x14844E2`; the following `0x4949A0`
-  sizes read `144,144`).
-- Member tables: ✅ static read of the two handler bodies (`0x426700`/`0x426720`),
-  the constructors (`0x40A03D`/`0x40A091`) and the method bodies
-  (`0x428EA0..0x4298A0`), 2026-12-07.
-- Port behaviour: ✅ `tests/project.rs` (synthetic 0x524 and 0x300 sections,
-  truncation, gated retail run); ✅ `tests/host_api.rs` (both objects, the
-  bounded indexes, the undeclared-member refusal, the gated Setup path).
-- Unresolved: ❓ the class lists before the block, the unnamed extension words
-  (design ❓7) and the `+0x36C`/`0x195`/`0x1FE` structure meanings stay open
-  (`SATD-srpgstudio-project-config`); ❓ `isUnitCommandMovable`'s `+0x298` node
-  key (design ❓5); ❓ the unbounded `isGameOptionOn` read is answered as a
-  documented divergence (design ❓4).
-
-## The project UI and text-UI tables (2026-12-07)
+## The project UI and text-UI tables
 
 Appended by the title-draw leaf. Same copy (`game.exe` 1.316), same read-only
 static rule. Addresses are virtual addresses (image base `0x400000`).
@@ -1199,39 +1042,12 @@ title's null branch draws no logo.
 `0x427320` answers the interface at text-UI record `+0x2C` (type library
 `IScriptInteropTextUI`: `getFont`, `getColor`, `getUIImage`).
 
-### Port state and evidence classes
-
-- UI/text-UI record decode: ✅ [`src/project.rs`](../../crates/crysirror-srpgstudio/src/project.rs)
-  `decode_project_ui` (synthetic fixture in `tests/project.rs`; the retail
-  tables decode at the offsets above).
-- `queryUI`: ✅ `Handled`; unknown keys and graphics selector 2 answer null,
-  selector 0/1 fails by name until the graphics lists are decoded.
-- `queryTextUI`: ✅ `Handled`; `getColor` answers the loader-swapped record
-  colour; ❓ `getFont` answers a fixed default face/size (`srpg-default`,
-  16 px) and `getUIImage` answers null because the font list, the image
-  reference and the graphics lists are unread (`SATD-srpgstudio-project-ui`).
-  The draw commit resolves that fabricated name, like every drawn face,
-  against the host font library; hosts that publish only their own aliases
-  (the Android host has just the system CJK face `default`) draw the text with
-  `default` after an appended substitution log. Only the face changes: the
-  bounds, size and shared layout profile (and so the advances) stay the
-  caller's. A host with no font library fails by name instead of inventing a
-  face. Anchors: `tests/title.rs`
-  `srpg_title_published_face_draws_verbatim`,
-  `srpg_title_unpublished_face_falls_back_to_host_default` and
-  `srpg_title_text_without_font_catalogue_fails_by_name`.
-- `drawAsyncEventData`: ✅ `Handled` with no output — the screen effect has no
-  `Visual` variant (ADR 0105) and no async event list is registered.
-- Retail behaviour: ✅ `tests/title.rs` `srpg_title_real_copy_commits_title_frame`
-  commits the title frame (`title_scene=0`, `title_draws=4`) from the title's
-  scrollbar text run.
-
-## The project graphics lists (2026-12-07)
+## The project graphics lists
 
 Appended by the graphics-list leaf. Same copy (`game.exe` 1.316), same
 read-only static rule. Addresses are virtual addresses (image base
 `0x400000`). This section closes the class-`0x12E` half of the project-drawing
-residual that `SATD-srpgstudio-project-ui` recorded.
+residual that `project UI` recorded.
 
 ### The class and its records
 
@@ -1304,26 +1120,7 @@ key menu_selectCursor}`: selector 1, index 0, group 10, picture selector 0.
 scans no node, and answers null; `0x423CB0` is not reached. The stop the port
 reported was its own refusal, not a native picture.
 
-### Port state and evidence classes
-
-- List decode: ✅ [`src/project.rs`](../../crates/crysirror-srpgstudio/src/project.rs)
-  `decode_project_graphics` (synthetic fifteen-list run in `tests/project.rs`;
-  absence answers the constructor's fifteen empty lists per selector).
-- `queryUI`: ✅ `Handled`; an unknown key and graphics selector 2 answer null
-  (unchanged); selector 0/1 answers null when the searched list has no record
-  — `menu_selectCursor`'s native answer — and a resolved record builds a
-  picture object whose `getName` answers the record name, while
-  `getWidth`/`getHeight`/`draw`/`drawStretch` fail by name until the pool
-  division is measured (`SATD-srpgstudio-project-graphics`).
-- Retail behaviour: ✅ `tests/title.rs` `srpg_title_real_copy_commits_title_frame`
-  commits the title frame (`title_scene=0`, `title_draws=4`) with the
-  `queryUI` calls answered; the previous `menu_selectCursor` stop is gone.
-- Unresolved: ❓ the `runtime.rts` set-A division's measure/decode and the
-  host asset path for a resolved record; ❓ whether any Mod path fills the
-  selector-1 array (no writer exists in `game.exe`; the `0x45D05A` mod check
-  loads no graphics here).
-
-## The input action family (2026-12-08)
+## The input action family
 
 Appended 2026-12-08 by the input-action leaf. Same copy (`game.exe` 1.316),
 same read-only rule: the image is only read, nothing is executed and nothing
@@ -1360,8 +1157,7 @@ bar controls test `MOV`, `LEFT` and the two wheel entries, and
   transition itself, so a key held across a boundary answers once), the
   frame's `buttons_pressed` and the wheel edges queued since the previous
   frame; ids `0..=5` map onto LEFT/UP/RIGHT/DOWN/ENTER/ESCAPE and
-  `BTN3`..`BTN8` read false (the device's id table above index 5 is unread;
-  `SATD-srpgstudio-input-buttons`).
+  `BTN3`..`BTN8` read false (the device's id table above index 5 is unread).
 - `isInputState` reads `Session.buttons`, the admitted frame's
   `buttons_down`; a key the host never holds answers false, which is the
   query's own meaning.
@@ -1372,32 +1168,7 @@ bar controls test `MOV`, `LEFT` and the two wheel entries, and
   first movement/wheel event. The port has no device re-activation path
   (`0x458440` is never reached), so the latches hold for the session.
 
-### Behaviour evidence
-
-- Synthetic: `tests/title.rs` `srpg_title_input_actions_answer_the_pressed_frame`
-  — the pressed frame answers `ACT-ENTER`/`ACT-MOUSE`/`ACT-MOVED` with
-  `STATE-MOVED` latched; a wheel press answers `ACT-WHEEL-DOWN` and latches
-  `STATE-WHEEL-DOWN`; after the release only the two state latches remain; a
-  `SPACE` press never draws the `BTN3` line.
-- Retail: `tests/title.rs` `srpg_title_real_copy_commits_title_frame` — the
-  title frame commits (`title_scene=0`, `title_draws=4`) and settles; the
-  earlier `root.isInputAction is Open` stop on the `ScriptCall_Move` chain is
-  gone. A held `Enter` after the black-in selects the first command (observed
-  2026-12-08 through a temporary step probe, not a kept test) and the frame
-  advances until the draw layer stops by name:
-  `GraphicsManager.fillRange has no Visual variant in the shared scene model`
-  (ADR 0105) — the next gap on the path is the draw layer, not an input
-  member.
-
-### What stays open
-
-- ❓ The device's id-to-input table above index 5 (BTN3..BTN8) and where the
-  binding data lives; the six binding members have no call site in this copy.
-  Recorded as `SATD-srpgstudio-input-buttons`.
-- ❓ Whether the game ever re-activates the input device mid-session; if it
-  does, the port's movement and wheel latches would have to clear there.
-
-## The solid fill and the interactive title (2026-12-08)
+## The solid fill and the interactive title
 
 Appended 2026-12-08 by the fill/draw-chain leaf. Same copy (`game.exe` 1.316),
 same read-only rule: the image is only read, nothing is executed and nothing
@@ -1409,10 +1180,10 @@ under the copy is written.
   sprite path below. The 06.10 table row "Draw layer 0 … `Open`; … no `Visual`
   variant" and the two "no `Visual` variant" bullets at the end of 06.10 are
   superseded.
-- `SATD-srpgstudio-title-surface`, named at the end of 06.10, was never opened
+- `title surface`, named at the end of 06.10, was never opened
   as an entry. The remaining draw-side gaps are the cache pixel effects under
-  `SATD-srpgstudio-project-ui`, and the base-data lists under the new
-  `SATD-srpgstudio-base-data-lists`.
+  `project UI`, and the base-data lists under the new
+  `base data lists`.
 
 ### The call surface (read from this copy's units)
 
@@ -1457,7 +1228,7 @@ sprite path:
 ```
 title_enter_frames=91
 title_fill_alphas=[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 250]
-title_stop=I/O: srpgstudio: ScriptCall_Move failed: srpg: ScriptCall_Move: Error: P2A-sm-move: Error: P2A-ts-move: Error: P2A-sf-enter: TypeError: srpgstudio: BaseData.getDifficultyList is Open (SATD-srpgstudio-base-data-lists); the difficulty data class is not decoded entries=2 ...
+title_stop=I/O: srpgstudio: ScriptCall_Move failed: srpg: ScriptCall_Move: Error: P2A-sm-move: Error: P2A-ts-move: Error: P2A-sf-enter: TypeError: srpgstudio: BaseData.getDifficultyList is Open; the difficulty data class is not decoded entries=2 ...
 ```
 
 The step after the fade is `DifficultyFlowEntry._createDifficultyArray`, which
@@ -1465,16 +1236,15 @@ reads `root.getBaseData().getDifficultyList()`. (The quoted stop text predates
 the class-201 location below; the current build still refuses by name, now
 naming the located class and its open field mapping.) The difficulty data
 class is located (below) but its `IScriptDifficulty` field mapping is not
-decoded, so the member fails by name (`SATD-srpgstudio-base-data-lists`)
+decoded, so the member fails by name
 instead of answering an empty list — an empty list would tell the stock flow
 there is no difficulty, a value the undecoded table does not establish. The
-next layer is that field mapping and `SceneController.initializeMetaSession`
-(`SATD-srpgstudio-scene-table`).
+next layer is that field mapping and `SceneController.initializeMetaSession`.
 Erratum (2026-12-08): the record grammar and the wrapper contract are now
 decoded and the member answers the empty container; see "The class-201 list
 answers empty and the next new-game stop" at the end of this file.
 
-### The difficulty data class (evidence, 2026-12-08)
+### The difficulty data class
 
 Read statically from the same copy; nothing executed. Addresses are virtual.
 
@@ -1492,31 +1262,7 @@ option/switch members map onto the record and its sub-list, nor the section
 address of the class-201 list, so `getDifficultyList` keeps failing by name
 rather than answering an empty or guessed list.
 
-### Behaviour evidence
-
-- Synthetic: `tests/title.rs` `srpg_title_fill_range_draws_tinted_sprites` —
-  `fill(0x0)` becomes a 640×480 opaque black sprite and
-  `fillRange(10, 20, 100, 24, 0x102030, 128)` a 100×24 sprite tinted
-  `[0x10, 0x20, 0x30, 0x80]`; both share the one upload, which decodes through the shared
-  route as a 1×1 opaque white pixel; the alpha-stepping frame re-submits.
-- Synthetic negative: `srpg_title_fill_without_image_upload_fails_by_name`
-  (a host without the upload stops the frame by name, nothing is submitted)
-  and `srpg_title_fill_range_zero_extent_fails_by_name` (a zero extent has no
-  `Visual` shape).
-- Retail: the run above, plus `srpg_title_real_copy_commits_title_frame`
-  unchanged (`title_scene=0`, `title_draws=4`).
-
-### What stays open
-
-- The difficulty list: data class 201 is located and its record prefix read,
-  but the `IScriptDifficulty` field mapping is not established; the dictionary
-  lists behind `getBaseData` are not located (`SATD-srpgstudio-base-data-lists`).
-- The cache pixel effects `setColor`/`drawParts` — `TitleRenderer`'s title
-  parts and `CacheControl` atlas slicing (`SATD-srpgstudio-project-ui`).
-- The new-game session behind `initializeMetaSession` and the scene table
-  (`SATD-srpgstudio-scene-table`), and `drawAsyncEventData`'s drawing.
-
-## The difficulty wrapper contract (2026-12-08)
+## The difficulty wrapper contract
 
 Appended by the difficulty-wrapper leaf. Same copy (`game.exe` 1.316), same
 read-only static rule. Addresses are virtual addresses (image base `0x400000`).
@@ -1567,30 +1313,7 @@ stock `DifficultyFlowEntry` tolerates that (`_isDifficultyEnabled` is false,
 `_startSession(0)` passes null to `initializeMetaSession`), but the copy's list
 length is not established by this evidence, so the port does not answer 0.
 
-### Behaviour evidence
-
-- Synthetic: `tests/host_api.rs` `srpg_base_data_difficulty_list_refuses_by_member`
-  — `getDifficultyList()` answers an object whose `getCount` and `getData` fail
-  by name through `SATD-srpgstudio-base-data-lists`. (Erratum 2026-12-08: the
-  test is now `srpg_base_data_difficulty_list_answers_empty`; see the
-  end-of-file section.)
-- Retail: the title run now stops one member deeper inside the list:
-  `title_stop=... TypeError: srpgstudio: BaseData.getDifficultyList().getCount
-  is Open (SATD-srpgstudio-base-data-lists); the class-201 list's section
-  address is not decoded ...`; the other 11 title cases are unchanged.
-
-### What stays open
-
-- The class-201 list's section address (and whether this copy's list is empty);
-  the boot pass that materializes the wrapper's source object (the `0xCA`
-  runtime record at the difficulty cell's neighbour is a 0x78-byte object with
-  the wrapper cached at `+0x34`, so the wrapped source is not the 0x18-byte
-  class-201 record).
-- The localization dictionary `[0x503364]` that supplies names when the
-  inline pointer branch is off, and the `initializeMetaSession` tables behind
-  the next stop (`SATD-srpgstudio-scene-table`).
-
-## The class-201 list answers empty and the next new-game stop (2026-12-08)
+## The class-201 list answers empty and the next new-game stop
 
 Appended by the scene-table leaf (the batch after the difficulty-wrapper leaf).
 Same copy (`game.exe` 1.316), same read-only static rule. Addresses are virtual
@@ -1640,11 +1363,11 @@ the cell.
 1. `getDifficultyList().getCount()` — **answered** this batch (empty container).
 2. `list.getData(0)` — answered null this batch; the array holds the null.
 3. `root.getSceneController().initializeMetaSession(null)` — **new stop**: the
-   row fails by name, `SATD-srpgstudio-scene-table` (the session tables behind
+   row fails by name (the session tables behind
    it are unread).
 
 Evidence classes: 1 and 2 are proven (loader decode plus the synthetic test
-below); 3 is unproven and named in SATD.
+below); 3 is unproven.
 
 ### The tables `0x494460` loads before the project block
 
@@ -1675,29 +1398,9 @@ reaches `0x4FD` — a gated sub-structure through `0x483F60`; its tail is not
 read. Whether `getSceneBackgroundImage` reads the six `0xD4` lists is not
 established (the controller member's own implementation address is unread), so
 they are recorded as candidates, not as the scene table; the port keeps the
-stock null answer there (`SATD-srpgstudio-scene-table`).
+stock null answer there.
 
-### Behaviour evidence
-
-- Synthetic: `tests/host_api.rs` `srpg_base_data_difficulty_list_answers_empty`
-  — `getCount` 0, `getData(0)`/`getDataFromId(0)` null, the three unread
-  members fail by name through `SATD-srpgstudio-base-data-lists`.
-- Retail: the title transition test's stop moves from
-  `BaseData.getDifficultyList().getCount is Open` to
-  `SceneController.initializeMetaSession is Open (SATD-srpgstudio-scene-table)`;
-  the run prints `P2A-DIFF count=0` and keeps `title_enter_frames=91` and the
-  same 26-step fill alpha ramp.
-
-### What stays open
-
-- The class-201 list's byte address and a copy whose list carries records (the
-  empty answer above would read them as empty); the `0xCA` runtime object's
-  boot pass and the wrapper source linkage.
-- The localization dictionary `[0x503364]` and the `0x494460` remainder.
-- The scene table: the reader of the six `0xD4` lists, and the
-  `initializeMetaSession` session tables (`SATD-srpgstudio-scene-table`).
-
-## The title's `initializeMetaSession` and the meta-session difficulty chain (2026-12-09)
+## The title's `initializeMetaSession` and the meta-session difficulty chain
 
 Appended by the meta-session leaf (the batch after the scene-table leaf). Same
 copy (`game.exe` 1.316), same read-only static rule. Addresses are virtual
@@ -1714,7 +1417,7 @@ ending with `getSceneBackgroundImage`. The member-0/1 handlers are read below;
 the remaining handlers read the scene record (`+0x56FB8` top, `+0x56FB4`
 index), the session cells `+0x56FA4`/`+0x56FA8`/`+0x56FAC`, the battle ids
 `+0x4F158..+0x4F164` and the event-test cell `+0x5713C`, and their bodies stay
-under `SATD-srpgstudio-scene-table`.
+under `scene table`.
 
 | Member | Handler | Reading |
 | --- | --- | --- |
@@ -1738,7 +1441,7 @@ under `SATD-srpgstudio-scene-table`.
    `0x41E1D0(..., 2)`), calls `0x416B70` with `[0x503270]+0x36C` on entry,
    clears the vector at `[0x502FB4]+0x571EC` (`0x496A80`), empties the list at
    `[0x502FB4]+0x57140` and zeroes `[0x503178]`. What these cells carry
-   script-side is not decoded (`SATD-srpgstudio-meta-session-tables`).
+   script-side is not decoded.
 
 `MetaSession.getDifficulty` (`0x425080`) walks the runtime difficulty records
 at `[0x503270]+0x230`; a record whose `+8` equals the stored id is answered as
@@ -1754,38 +1457,9 @@ The stock flow resumes in `ClearPointFlowEntry.enterFlowEntry`
 (`scene\scene-title.js:802`): `_isScreenDisplayable` asks
 `root.getBaseData().getPointShop()` and `getShopItemArray()` before the
 `root.getMetaSession().getDifficulty()` comment at line 963. The point-shop
-record table is not decoded, so `BaseData.getPointShop` is the next named stop
-(`SATD-srpgstudio-base-data-lists`).
+record table is not decoded, so `BaseData.getPointShop` is the next named stop.
 
-### Behaviour evidence
-
-- Synthetic: `tests/host_api.rs`
-  `srpg_scene_controller_initialize_meta_session_takes_the_title_gate` — the
-  title gate stores the chosen difficulty (the meta session answers the same
-  object; null stores null), and a base scene of 6 leaves the selection
-  untouched (the handler's early return).
-- Synthetic: `srpg_base_data_point_shop_refuses_by_member` — the new stop
-  refuses by name through `SATD-srpgstudio-base-data-lists`.
-- Retail: the title transition run keeps `title_enter_frames=91` and the same
-  26-step fill alpha ramp; its first stop line moves from
-  `SceneController.initializeMetaSession is Open` to
-  `BaseData.getPointShop is Open (SATD-srpgstudio-base-data-lists); the
-  point-shop record table is not decoded`.
-
-### What stays open
-
-- The `0x416B70` routine, the `+0x384` → `+0x1FC` records' fields and the
-  `0x571EC`/`0x57140`/`[0x503178]` resets
-  (`SATD-srpgstudio-meta-session-tables`).
-- The runtime difficulty records at `[0x503270]+0x230` (their boot pass and
-  the `+0x34` wrapper linkage) and a copy whose class-201 list carries
-  records.
-- `newGame` (`0x438F80` → `0x416530`): reads `[0x503270]+0x374` into
-  `+0x56FA4`, sets `+0x56FA8` = 2 when `[0x503270]+0x37C` is non-zero, pushes
-  scene 6 or 3 on the scene stack and calls `0x46EF50`; its scene tables stay
-  unread (`SATD-srpgstudio-scene-table`).
-
-## The title's point shop and `newGame`'s start-map branch (2026-12-09)
+## The title's point shop and `newGame`'s start-map branch
 
 Appended by the point-shop leaf (the batch after the meta-session leaf). Same
 copy (`game.exe` 1.316), same read-only static rule. Addresses are virtual
@@ -1864,39 +1538,7 @@ shop; only `_isScreenDisplayable` is on this path.
    pushed: the native order prepares the map first, so pushing scene 3 without
    it would present a scene this copy's engine never enters.
 
-### Behaviour evidence
-
-- Synthetic: `tests/host_api.rs`
-  `srpg_base_data_point_shop_answers_the_empty_shop` — both arrays are real
-  empty JS arrays, `getShopLayout`/`isShopDisplayable` fail by name through
-  `SATD-srpgstudio-base-data-lists`.
-- Synthetic: `tests/host_api.rs`
-  `srpg_scene_controller_new_game_names_the_branch_the_project_selects` — the
-  zero-`+0x37C` branch names `start map 1` and scene 3, the non-zero branch
-  names the rest scene and `+0x56FA8`.
-- Synthetic: `tests/project.rs` pins `tail_words` (`[1, 2, 3, 4, 9]` at tag
-  `0x524`, `[1, 2, 3, 4, 0]` below `0x43D`).
-- Retail: `srpg_title_real_copy_enter_draws_the_transition_fill` keeps
-  `title_enter_frames=91` and the same 26-step fill alpha ramp
-  (`[0, 10, …, 250]`); the run prints `P2A-SHOP items=0 inventory=0`, and its
-  first stop line moves from `BaseData.getPointShop is Open` to
-  `SceneController.newGame is Open (SATD-srpgstudio-scene-table); this copy's
-  project +0x37C is 0, so 0x416530 prepares start map 1 … before it enters
-  scene 3 (BATTLESETUP); the map record table is not decoded`.
-
-### What stays open
-
-- The map record table (`getMapList`, project `+0xA0`) and the preparation
-  chain `0x480260`/`0x480370`/`0x47F270`/`0x418E00`
-  (`SATD-srpgstudio-scene-table`). **Corrected:** the record table walks 169 of
-  169 records and `newGame` installs start map `1` (§"The 169-record walk and the
-  start-map install"); the preparation chain's caches stay open.
-- The rest-scene branch (`+0x56FA8` = 2) and the rest-area tables RestScene
-  reads.
-- The point-shop blobs' element conversion, the layout wrapper and
-  `isShopDisplayable` (`SATD-srpgstudio-base-data-lists`).
-
-## The project map list: `getMapList`, class `0x190` (2026-12-09)
+## The project map list: `getMapList`, class `0x190`
 
 Appended by the map-list leaf. One retail copy (`game.exe` 1.316, data.dts tag
 `0x524`), read-only static evidence; addresses are virtual addresses (image
@@ -1963,7 +1605,7 @@ entry with the record, and copies the object's `+0x228`/`+0x230` into
 resets with top **3** (`0x449B60`, count 1) and `0x46EF50(3, -1)` enters
 `SceneType.BATTLESETUP`.
 
-### The block starts at the section start (corrected 2026-12-10)
+### The block starts at the section start
 
 The framing walk is the container hand-off, and the port already implements it.
 `0x45C6F0` copies the container's `0xA8`-byte header to `reader+0x4C`
@@ -1984,7 +1626,7 @@ map list's count is at `DataSection::cursor()` (`0x14`, leading word `238`).
 The six texts at `0x148432E` are *inside* the same block, which is why the
 grammar scan reached them while the list at the block's start was unread.
 
-### The map list, measured (2026-12-10)
+### The map list, measured
 
 | Fact | Value |
 | --- | --- |
@@ -2011,39 +1653,7 @@ its own `0x9C6`/`0x1F4`/`0x194`/`0x27010`/`0xD3`/`0x9CC` lists, and `getMapList`
 answers the records the walk finished; `newGame` looks start map `1` up in that
 same set and names the lookup when the id is not in it.
 
-### Behaviour evidence
-
-- Synthetic: `src/map_list.rs` `the_map_list_starts_at_the_handoff_cursor` (the
-  count sits at `0x14`), `a_list_without_placement_records_walks_complete` (the
-  `0x196`/`0xCE` grammars and the tail walk, with the record counted),
-  `a_placement_record_walks_through_its_prefix` (the `u16` at `+0xE8` keeps the
-  stream off the four-byte grid), `an_event_and_its_command_walk` (the `0x1F4`
-  type-4 body, the `0x1F5` page and the `0x579` command), and the named stops:
-  `an_unpriced_event_type_stops_by_name`,
-  `an_unpriced_command_type_stops_by_name`,
-  `an_unpriced_record_class_stops_by_name`, `a_short_section_fails_by_name`,
-  `an_oversized_region_count_fails_by_name`, `an_editor_tag_is_refused_by_name`,
-  `an_odd_text_length_fails_by_name`, `the_lookup_answers_only_walked_records`.
-- Synthetic: `tests/host_api.rs` `srpg_map_list_answers_walked_records` — the
-  member answers the list and `getDataFromId` answers a walked record's name and
-  width, while an id the walk did not reach fails by name; the
-  `..._refuses_without_a_section` case keeps the undecoded path named.
-- Retail (`SRPG_CENSUS_GAME`): `tests/project.rs`
-  `srpg_map_list_real_copy_walks_record_one` prints `map_list_at`,
-  `map_list_count`, `map_list_walked`, each record's end and `map_list_stop`,
-  and requires count `169`, record 1 (`149`, `20x15`, `map_new`) to end at
-  `0x136C`.
-- Retail: the title transition test keeps `title_enter_frames=91` and its fill
-  ramp; its first stop line keeps `SceneController.newGame is Open`.
-
-### What stays open
-
-- The class-`0` record's own sub-grammars (`0x9C6` item/skill lists, `0x1F4`,
-  `0x194`, `0x2710`, `0xD3`, `0x9CC`) beyond the cells the map walk keeps.
-- The rest-scene branch (`+0x56FA8` = 2) and `getSceneBackgroundImage`'s scene
-  table; the map/list/map-info cells are decoded (2026-12-12).
-
-## The map record's tail: `0x47FEDC` and the record classes it calls (2026-12-08)
+## The map record's tail: `0x47FEDC` and the record classes it calls
 
 Appended by the map-list tail leaf. Same copy (`game.exe` 1.316, `data.dts` tag
 `0x524`), read-only static evidence; addresses are virtual addresses (image base
@@ -2170,19 +1780,7 @@ bytes.
 | `0xB34` | `0x191` = 1: one `0` list at `0xB3C` = 1, so one class-`0` record at `0xB40` |
 | `0xB54` | the class-`0` record's `0x50`-byte block is the `-1` run `0xB70`..`0xBA4`, its `0x28`-byte block sits at `0xBA4` |
 
-### What stays open
-
-The class-`0` record at `0xB40` is record 1's last construct, and its prefix is
-not exactly priced yet: the tag-gated word lands at `0xBEA`, two bytes off the
-four-byte grid every other read uses, and walking the record to its `+0x134`
-text reaches `0xCF2` on a `6,881,390`-byte length. One advance in step 3..6 above
-is therefore still mispriced, and **record 1 has no measured end**; until it does
-the `169`-record walk cannot start and `getMapList` answers no records.
-`0x1F4` type `0`'s counted blob and the `0x4D2`/`0x3F7` blocks are read from the
-code but not yet exercised by measured data, and `0x1FE`/`0x1F7`/`0x1FC`/`0x1F9`
-(`0x48A800`'s bit arms) are unread.
-
-## The class-`0` prefix, re-derived instruction by instruction (2026-12-08)
+## The class-`0` prefix, re-derived instruction by instruction
 
 Appended by the class-`0` prefix leaf. Same copy (`game.exe` 1.316, `data.dts` tag
 `0x524`), read-only static evidence. Three advances in the earlier tables above
@@ -2280,21 +1878,7 @@ The two texts at `0xC0A`/`0xC1C` and the script at `0xCC6` are the check: they
 decode as a name, a description and an object script, which a mispriced prefix
 cannot produce.
 
-### What stays open
-
-The walk now passes `0xCC6` and reaches the record's `0x1F4` list at `0x1054`
-(`2` records). Its first record is type `3`; the type-`3` text it reads is six
-bytes at `0x106C`, which leaves the cursor at `0x1076` (`2 mod 4`), the `0x1F5`
-list then counts at `0x1082`, and the walk stops on a non-zero `0x48A800` flags
-word (`0x100`) at `0x108E`. Whether that six-byte text is genuine or the `0x1F5`
-head before it is one advance too long is **not settled**, so record 1 still has
-no measured end and the `169`-record walk does not complete. `0x48A800`'s bit
-arms (`0x1F7`/`0x1F9`/`0x1FC`/`0x1FE` and the rest) remain unread, so the
-name-on-first-non-zero-flag refusal stands. `src/map_list.rs` still refuses at
-the class-`0` list by name; this section is the derivation that port must
-follow, not a description of it.
-
-## The `0x48A800` bit arms and record 1's measured end (2026-12-08)
+## The `0x48A800` bit arms and record 1's measured end
 
 Appended by the bit-arms leaf. Same copy (`game.exe` 1.316, `data.dts` tag
 `0x524`), read-only static evidence; addresses are virtual addresses. The
@@ -2391,21 +1975,7 @@ which is the check that `0x136C` is a boundary and not a lucky stop.
 long: the `0x1F5` count at `0x1082` and its condition word at `0x108A` fall on
 the words the earlier section measured.
 
-### What stays open
-
-The command objects behind `0x1F6` are keyed by type (`0x4857E0`); each type's
-`load` is its own routine and the walk needs every one it meets. Read so far:
-`0`/`0x64` (four words and a text), `1` (three words), `2` (two words, tag
-`>= 0x40F` two words, a text), `3` (two words, tag `>= 0x40F` one word, a text),
-`0x65` (two words and a text), `0x12C` (three words), `0x12D`/`0x12F` (two
-words), `0x12E` (four words), `0x130` (two words, tag `>= 0x45E` one word),
-`0x1F7` (three `0x1F7` lists), `0x3E8`/`0x3E9` (seven words), `0x579` (three
-words), `0x644` (one word, `0xC` bytes, two words). Record 2 stops at
-`0x42D6` on type `0x3EA` (`0x488A70`: five words, an `n*4` blob, seven words
-with two tag gates, and two nested class loads) — the next leaf's first item,
-not a boundary error. `169` records still need the remaining command classes.
-
-## The record-class table, and record 1's end reproduced in the port (2026-12-10)
+## The record-class table, and record 1's end reproduced in the port
 
 Appended by the map-list port leaf. Same copy (`game.exe` 1.316, data.dts tag
 `0x524`), read-only. The port now carries the whole documented grammar, and its
@@ -2473,16 +2043,7 @@ body (`0x4E1578`, seven words); then one word that, when set, selects a nested
 | `0x42CA` | the `0x3EA` command the previous leaf stopped on; its body starts `0x42D6` |
 | `0x43AA` | the walk's current stop: the `0x1FA` record's `0x9C6` list count does not decode there |
 
-### What stays open
-
-Record 2's placement records and its event commands are read from `0x2696` on,
-but the walk still stops inside the map tail's event list (`0x4202`, six events;
-the event at `0x4206` carries a twenty-four command page). The `0x1FA` record at
-`0x4312` and the `0x1F9`/`0x1FC` list classes remain unread, and the port refuses
-at them by number (`SATD-srpgstudio-map-list`) instead of answering a record it
-did not finish.
-
-## The `0x1F7` list element, and record 2 walked clear of the command page (2026-12-10)
+## The `0x1F7` list element, and record 2 walked clear of the command page
 
 Appended by the map-list continuation leaf. Same copy (`game.exe` 1.316,
 `data.dts` tag `0x524`), read-only. Addresses are virtual addresses, read from a
@@ -2547,18 +2108,6 @@ reads a flags word out of the text body (`0x77AC306F` at `0x4598`).
 | `0x4EE0` | the fourth map-tail event's page: a `0x1F6` list of `116` commands |
 | `0x4FF6` | the walk's stop: that list's record 5 (index `135`) carries type `0x44C` |
 
-### What stays open
-
-Record 2's first map-tail event runs its twenty-four-command page to the last
-command, and the fourth event's `116`-command page reads four commands before
-type `0x44C` (span `0x44C`..`0x44F`). The unread list classes `0x1F9`/`0x1FC`
-and the remaining command spans (`0x44C`..`0x44F`, `0x4B0`..`0x4B3`,
-`0x5DC`..`0x5E0`, `0x640`..`0x648`, `0x6A5`, `0x708`) are what the rest of the
-169 records still need, and behind them the map preparation chain
-`0x480260`/`0x480370`/`0x47F270`/`0x418E00` (`SATD-srpgstudio-map-list`).
-**Corrected:** those spans are priced and the walk completes 169 of 169
-(§"The 169-record walk and the start-map install").
-
 ## The 169-record walk and the start-map install
 
 Appended by the map-list completion leaf. Same copy (`game.exe` 1.316), same
@@ -2589,7 +2138,7 @@ anywhere in the 169 records changes the digest.
 The walk *retains* each record's header, its two `+0x28C`/`+0x290` texts, the
 `+0x10`/`+0x14` words, name, description and the six sub-list counts. The
 bodies it walks — placement records, events, pages, commands — are priced and
-discarded, so `SATD-srpgstudio-map-list` now covers that retention gap only,
+discarded, so `map list` now covers that retention gap only,
 not the walk.
 
 ### `newGame` runs the start-map branch
@@ -2642,43 +2191,6 @@ The tables that stop the BATTLESETUP first frame, named:
 Behind them the map preparation chain `0x480260`/`0x480370` (the record's
 lazy `+0x30C`/`+0x308` caches `0x45A730` builds) stays unread.
 
-### Behaviour evidence
-
-- Retail: `srpg_map_list_real_copy_walks_all_records` — `map_list_count=169`,
-  `map_list_walked=169`, `map_list_stop=-`, last record `0xB91FEE`, digest
-  `0x271571013E62242E`.
-- Retail: `srpg_title_real_copy_enter_draws_the_transition_fill` keeps
-  `title_enter_frames=91` and the 26-step fill ramp (`[0, 10, …, 250]`); its
-  first stop line moves from the `newGame` refusal to:
-
-  ```
-  I/O: srpgstudio: ScriptCall_Enter failed: ... srpgstudio: IScriptMapInfo.custom
-  is Open (SATD-srpgstudio-map-info); the installed start map is record index 1
-  (25x18, name "OP", sortie positions 0, ...) ...
-  ```
-
-  and the test asserts the `ScriptCall_Enter` stage and that member name.
-- Retail: `srpg_title_real_copy_enter_installs_the_start_map_and_enters_battle_setup`
-  prints the same stop line, `battle_setup_scene=3` and
-  `battle_setup_installed_map={"index":1,"width":25,"height":18,"name":"OP"}`.
-- Synthetic: `tests/host_api.rs` `srpg_scene_controller_new_game_names_the_branch_the_project_selects`
-  (the map branch answers `undefined` and requests the install; the missing-id
-  branch names `169 of 169` and the map-list debt; the rest branch keeps its
-  named refusal), `srpg_session_map_info_answers_the_record_cells_the_battlesetup_frame_reads`
-  (`getCurrentMapInfo` is null before the install, then every answered member
-  returns its record cell — `20x15`, `map_new`, the two `+0x30` pairs and the
-  `-1` outside `0..+0x28` — and an undecoded member names
-  `SATD-srpgstudio-map-info`) and
-  `srpg_session_draw_members_take_the_native_argument_shapes` (the three draw
-  entries take `(0, 0)` / `(0, 64)` / `(true, true, true, i, i2)` and record no
-  operation with or without a map).
-
-### What stays open
-
-The map object's custom object and its other unread members
-(`SATD-srpgstudio-map-info`), the session's unit/player tables, the map chip
-graphics, the map-preparation caches and the rest-scene branch.
-
 ## The battle-setup entry: the driver chain, the first frame, and the text surface
 
 Appended by the scene-3 leaf. Same copy (`game.exe` 1.316), same read-only
@@ -2717,7 +2229,7 @@ not decoded, so the retail run stops with
 
 ```
 srpgstudio: ScriptCall_Enter failed: ... srpgstudio: IScriptMapInfo.custom
-is Open (SATD-srpgstudio-map-info); the installed start map is record index 1
+is Open; the installed start map is record index 1
 (25x18, name "OP", sortie positions 0, sub-lists [4, 4, 1, 1, 0, 0], end 0x4587ac) ...
 ```
 
@@ -2757,7 +2269,7 @@ layer 1 per frame. For scene 3 the first frame's whole drawing is:
 | --- | --- | --- | --- |
 | 0 | `MapLayer.drawMapLayer` → `session.drawMapSet(0, 0)` (+ `drawMapGrid(0, 64)` when the system setting is on) | the visible map chips through the layer's scroll/cursor state; the grid body `0x43DDD0` draws one line per visible cell row/column with the call's colour/alpha | `drawMapSet` consumes the native argument shape and answers `undefined` while map state 0 is clear (`0x403FCE`); with the state set it draws the chip sheets decoded from `runtime.rts` set-A slot 0 through the shared draw state (32x32 cells, the cell word's column in `bits 0..8` and row in `bits 8..16`). `drawMapGrid` refuses for any installed record (its line positions need the project chip size and the scroll origin), and the cell word itself is decoded (`MapCell`: chip id `bits 16..27`, selector `bits 28..31`) |
 | 1 | `SceneManager.drawSceneManagerCycle` → `BattleSetupScene.drawSceneCycle` (mode `BEFORESETUP`) → `MapLayer.drawUnitLayer` → `session.drawUnitSet(true, true, true, i, i2)` | the units, marking panel, range panel and chip light; the unit renderer body `0x43DF90` → `0x404190` places each unit's chip at `cell * chip-size - scroll + unit+0x29C/+0x2A0` and looks it up in the unit chip set the class pair's selector names | `drawUnitSet` walks the record's enemy/ally/guest lists through the shared draw state: the decoded class list resolves each unit, the class pair's low half selects the original char-chip record decoded from `data.dts` bulk group 0, the unit-type colour index selects the division and the 3x5 grid selects the 64-pixel cell centred on the map cell. An empty unit list is the native empty state; an unresolved class, graphics set 1 (`[0x503270]+0x4D0`, which no loader fills in this image) or an unsliceable grid fails by name |
-| 1 | `root.drawAsyncEventData` (`0x426810`) | the screen effect and the async event list | `Handled` with no output (ADR 0105: the fade has no `Visual` variant) |
+| 1 | `root.drawAsyncEventData` (`0x426810`) | the screen effect and the async event list | `Handled` with no output |
 
 `BattleSetupScene.setSceneData` calls `SceneManager.setEffectAllRange(true)`
 before any of this, which is `root.getScreenEffect().setAlpha(255)` +
@@ -2817,35 +2329,7 @@ only drawn once the entry above completes. `SetupCommand` mixes
 `CommandLayoutType.BATTLESETUP` through `CommandMixer.mixCommand`, so that
 layout list is the next text source behind the command labels.
 
-### Behaviour evidence
-
-- Retail: `tests/title.rs`
-  `srpg_title_real_copy_enter_installs_the_start_map_and_enters_battle_setup` —
-  two Enter presses, stop at `ScriptCall_Enter` /
-  `IScriptMapInfo.custom`, `battle_setup_scene=3`,
-  `battle_setup_installed_map={"index":1,"width":25,"height":18,"name":"OP"}`.
-- Retail: `srpg_title_real_copy_enter_draws_the_transition_fill` keeps
-  `title_enter_frames=91` and the 26-step fill ramp.
-- Retail: `srpg_project_text_surface_real_copy_lists_keys` —
-  `textui_records=42`, `ui_records=30`, `project_text_chars=41`,
-  `textui_chars=356`, `setupcommand_title` and `sortie_panel` resolve.
-- Synthetic: `tests/host_api.rs`
-  `srpg_session_map_info_answers_the_record_cells_the_battlesetup_frame_reads` —
-  every answered member returns its recorded cell (including the `-1` outside
-  `0..+0x28`) and an undecoded member names `SATD-srpgstudio-map-info`; plus
-  `srpg_session_draw_members_take_the_native_argument_shapes` for the three draw
-  entries' argument shapes.
-
-### What stays open
-
-The map object's custom object and its other unread members
-(`SATD-srpgstudio-map-info`), the map chip draw path, the session's unit/player
-tables and the screen effect's drawing
-(`SATD-srpgstudio-battle-setup`). The rest-scene branch, the map-preparation
-caches `0x480260`/`0x480370` and the `getSceneBackgroundImage` reader stay as
-recorded.
-
-## The session interface's members, and the stop at the enemy list (2026-12-10)
+## The session interface's members, and the stop at the enemy list
 
 Appended by the cell-array batch. Same copy (`game.exe` 1.316), same read-only
 static rule. Addresses are virtual addresses (image base `0x400000`). This
@@ -2992,31 +2476,7 @@ does not carry, so those panels stay unbuilt.
   prefix and the `P2A-MAP`/`P2A-SHOP`/`P2A-DIFF` prints of the earlier runs no
   longer appear on stderr.
 
-### Behaviour evidence
-
-- Retail: `tests/title.rs`
-  `srpg_title_real_copy_enter_installs_the_start_map_and_enters_battle_setup` —
-  two Enter presses, `battle_setup_stop` names `getEnemyList`,
-  `battle_setup_scene=3`,
-  `battle_setup_installed_map={"end":4556716,"height":18,"index":1,"name":"OP","width":25}`.
-- Retail: `tests/title.rs` `srpg_title_real_copy_enter_draws_the_transition_fill`
-  keeps `title_enter_frames=91` and the 26-step fill ramp.
-- Synthetic: `tests/host_api.rs`
-  `srpg_session_stores_the_two_words_the_battlesetup_entry_sets` — the
-  constructor's `7`/`0`, the setters, the negative clamp, the re-seed, and the
-  null a list member answers without a map; `srpg_meta_session_total_player_list_is_the_empty_data_list`
-  — the answered list has `getCount() == 0`, is not an array, and is rebuilt per
-  read.
-
-### What stays open
-
-**Superseded** (2026-12-11): the map object's construction, the three unit
-lists and the six event-list members are measured in the next section, and the
-stop is now the list's first element. What is left is `joinGuestUnit`, the chip
-blitter and chip graphics set, and the async event object — all under
-`SATD-srpgstudio-battle-setup`.
-
-## The map object's cell layout, and the ten list members (2026-12-11)
+## The map object's cell layout, and the ten list members
 
 Same copy (`game.exe` 1.316), same read-only static rule. Addresses are virtual
 addresses (image base `0x400000`). This section resolves the question the
@@ -3191,8 +2651,7 @@ carries no class-`0x12C` chip block at all**: the header `+0x10` bit-0 arm
 section between the map list's end (`0xB91FEE`) and the base-data block finds
 no sixteen-list run with named records, and the store run carries scripts and
 UI PNGs only. The lookup therefore answers null for every unit on this copy —
-the native empty state — and no sprite sheet exists for the port to upload
-(`SATD-srpgstudio-map-scene`). The port implements the walk, the placement and
+the native empty state — and no sprite sheet exists for the port to upload. The port implements the walk, the placement and
 the lookup inputs, and names that missing block; the unit cells the renderer
 also reads (`+0x29C`/`+0x2A0` slide offsets, `+0x1A4`/`+0x1C0`/`+0x27C` draw
 guards) are not retained by the map walk yet.
@@ -3231,51 +2690,7 @@ carries item ids `[16, -1 x19]` and parameter words
 `tests/project.rs` pins both arrays; `tests/host_api.rs` pins the members over a
 synthetic element.
 
-### Behaviour evidence
-
-- Retail: `tests/project.rs` `srpg_map_list_real_copy_walks_all_records` — the
-  start map's `sub_lists` `[4, 4, 1, 1, 0, 0]`, its `tail_events`
-  `[0, 3, 0, 1, 0, 0]`, 450 cell words and the `0x2002_0001`/`0x3002_0001` pair,
-  the enemy's item-id block and eleven parameter words.
-- Retail: `tests/title.rs`
-  `srpg_title_real_copy_enter_installs_the_start_map_and_enters_battle_setup` —
-  `battle_setup_stop` is now
-
-  ```
-  srpgstudio: IScriptUnit.getClass resolves the element's +0x54 class id in the
-  session class list at [0x503270]+0x1FC and answers the class object at
-  [node+0x144]; the class record's parameter table is not decoded
-  (SATD-srpgstudio-battle-setup)
-  ```
-
-  with `battle_setup_scene=3` and the same installed map.
-- Synthetic: `tests/host_api.rs`
-  `srpg_session_lists_answer_the_class_0_units_the_unit_getters_read` — the
-  eleven `getParamValue` answers, the null `getItem` slots, the `saveMhp`
-  no-op and the named `getClass` refusal; `srpg_session_stores_the_two_words_the_battlesetup_entry_sets`
-  also pins the null answer every list member gives without an installed map.
-- Synthetic: `tests/host_api.rs`
-  `srpg_session_draw_members_take_the_native_argument_shapes` — the three draw
-  entries answer `undefined` without a record; with one installed `drawMapGrid`
-  refuses and `drawMapSet` stays `undefined` until `setMapState(0, -1)` sets the
-  gate, after which a direct call outside a frame names the lent frame state it
-  lacks; `isMapState` answers `-1`/`0` and ignores index `9`.
-
-### What stays open
-
-The item-id resolution the player-mode loader does not perform,
-`getMapCommonEventList`'s `session+0x56F88` object, `joinGuestUnit`, the
-in-memory class-`0x12C` chip node graph behind the sixteen lists at
-`[0x503270]+0x490` (the cell word, the selector route, the map-state gate, the
-runtime map-chip sheets and the original char-chip block are decoded; which
-loader places the unit chip nodes, the project's chip-size override and the
-per-unit direction/animation cells stay Open, and the `+0x4D0` block has no
-loader in this image), and the async event object `session+0x56F68` behind
-`0x426810` — all under `SATD-srpgstudio-battle-setup`. The `IScriptClass`
-wrapper itself is now located: the binder `0x4778D0` creates it at `+0x144`
-(see the class record section below).
-
-## The class record behind `IScriptUnit.getClass` (2026-12-09)
+## The class record behind `IScriptUnit.getClass`
 
 Appended by the narrow forensic probe for the battle-setup stop. Same copy
 (`game.exe` 1.316), same read-only static rule. Addresses are virtual addresses
@@ -3460,36 +2875,7 @@ table is therefore not the wrapper's full member set — see "The class wrapper'
   `0x430432` form it as `[0x502FB4]+0x304` and pair it with
   `[session+0x270]`; the class-1 record is only `0x168` bytes.
 
-### What stays open
-
-The exact member-name-to-offset binding for the sixteen `IScriptClass` members,
-the consumer of the `+0x98` growth table, and which text is the class display
-name. The `+0x144` writer is no longer open: the post-load pass
-`0x4596A5..0x4596C1` walks the class-1 list and calls the binder `0x4778D0` on
-every record, which creates the wrapper and the record's parameter and
-reference-list objects (see "The class wrapper's `getSkillReferenceList`"
-below).
-
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x42C4C0 24 --bytes
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x401090 20
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x494160 40
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48C98C 30
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x477240 110
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x483B50 60
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x474860 30
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x45D860 110
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x45DAB0 50
-```
-
-The script accepts an address with or without the `0x400000` image base and
-prints `address  mnemonic  operands`; `--bytes` adds the raw encoding. The
-class-1 vtable is at `0x4E1D0C` (slot 2 = `0x477240`), and the `IScriptUnit`
-vtable at `0x4DFB04` (slot 18 = `0x42C4C0`).
-
-## The skill reference list behind `IScriptUnit.getSkillReferenceList` (2026-12-09)
+## The skill reference list behind `IScriptUnit.getSkillReferenceList`
 
 Appended by the narrow probe for the battle-setup stop that followed
 `getParameterBonus`. Same copy (`game.exe` 1.316), same read-only static rule.
@@ -3623,16 +3009,6 @@ the three reference lists above, not anime/motion lists; the three `0x9D0`
 lists at `+0xC4`/`+0xC8`/`+0xCC` are built as arrays by `0x476AA0` and are not
 these reference-list objects.
 
-### What stays open
-
-The class-4 (skill) record and its `+0x1A8` script object, so `getTypeData`
-keeps a named `Open` failure (`SATD-srpgstudio-skill-reference-list`); the
-`getHiddenCount` resolution shares that data. On the class wrapper the
-member-name binding of slots 11 and 17 (which of `+0x150`/`+0x158` is the
-weapon-type list and which the race list) and the wrapper's remaining
-interface groups after the `IScriptClass` vtable are unproven
-(`SATD-srpgstudio-class-list`).
-
 ### Erratum: the measured member slots
 
 Reading the `0x4DFB04` table directly (slot 18 = `0x42C4C0` `getClass`, 33 =
@@ -3644,29 +3020,7 @@ earlier slot numbers off by a few entries: `saveMhp` is slot **39**
 (`0x42C3B0`) — the bodies are the ones the earlier sections name, only the
 counts were off. `getSkillReferenceList` is slot 45 (`0x42D2F0`).
 
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x42D2F0 20 --bytes
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x4767C0 80
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x428060 45
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x428220 20
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x428280 40
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x4778D0 140
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x42DBB0 16 --bytes
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x42DAE0 16
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x42DB80 16
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x4596A0 24 --bytes
-```
-
-The wrapper identity is the RTTI chain `[vtable-4]` → complete object locator,
-`COL+0xC` → type descriptor, name at descriptor `+8`.
-
-The typelib tables are read with a small name-table walker: each record is
-`<tag u32><offset u32><length u8><kind u8><hash u16><name><descriptor>`, with
-`kind 0x38` for an interface and a `0x57` descriptor run after each member.
-
-## The turn-state list behind `IScriptUnit.getTurnStateList` (2026-12-09)
+## The turn-state list behind `IScriptUnit.getTurnStateList`
 
 Appended by the narrow probe for the battle-setup stop that followed the
 class object's `getSkillReferenceList`. Same copy (`game.exe` 1.316), same
@@ -3818,28 +3172,9 @@ run confirms it by continuing to the `ObjectType.TERRAIN` arm. The port
 answers `getTurnStateList` with a `CScriptDataList`-shaped object whose
 `getCount` is 0 and whose `getData(i)` is the native miss arm's null; the
 retained `PlaceUnit` has no turn-state entries to build
-(`SATD-srpgstudio-battle-setup` covers the unit-body debt).
+(`battle setup` covers the unit-body debt).
 
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x42D320 30 --bytes
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x474D8C 12
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x475E58 20
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48C6A0 40
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48E24C 20
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48C1B0 40
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x438920 40
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x438EC0 16
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x43B5F0 30
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x45D7C0 30
-python3 ~/.pc2android/analysis/residue/srpg_typelib.py 0x14E044 0x14F400
-```
-
-The typelib walker prints the `IScriptUnit` member order that fixes slot 85
-(`getTurnStateList`) and the `IScriptDataList` order at `0x155040`.
-
-## The session terrain member, and the stop at its undecoded tables (2026-12-09)
+## The session terrain member, and the stop at its undecoded tables
 
 Same copy (`game.exe` 1.316), same read-only static rule. Addresses are virtual
 addresses (image base `0x400000`). This section decodes the member the
@@ -3947,7 +3282,7 @@ coordinate and a coordinate outside the record's `+0x20`/`+0x24` size. An
 in-bounds cell needs the sixteen class-`0x12C` chip lists (`+0x490`; no loader
 fills `+0x4D0`), the two terrain tables (`+0x210`/`+0x214`) and the terrain
 records behind them, none of which this port decodes, so that state names them
-under `SATD-srpgstudio-map-scene` instead of inventing a terrain.
+under `map scene` instead of inventing a terrain.
 
 ### Measured on this copy
 
@@ -3989,21 +3324,7 @@ indices. The script members are therefore `drawMapGrid` = slot 31 and
 script member reaches). The port's `drawMapGrid`/`drawUnitSet` follow the
 bodies, not the earlier numbering.
 
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/residue/srpg_typelib.py 14C778 14CEB0
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x43D8E0 40 --bytes
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x403990 90 --bytes
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48ED80 70 --bytes
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48EE90 130 --bytes
-```
-
-The typelib walker's record order fixes the member's slot 24
-(`getPlayerList` is record 0 / slot 7, `getTerrainFromPos` record 18 /
-slot 24, `getMapBoundaryValue` record 13 / slot 19).
-
-## The fusion-attack member behind `IScriptUnitStyle.getFusionAttackData` (2026-12-09)
+## The fusion-attack member behind `IScriptUnitStyle.getFusionAttackData`
 
 Appended by the probe for the battle-setup stop that followed the terrain
 tables. Same copy (`game.exe` 1.316), same read-only static rule; addresses
@@ -4081,16 +3402,7 @@ parameter read's path: `getFusionData()` answers null, then
 `MetamorphozeControl.getLastValue` then asks `getMetamorphozeData` (vtable slot
 18, cell `+0x280 = -2` from `0x48C8BA`).
 
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/residue/srpg_typelib.py 153E24 154050
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x434CB0 40
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48C880 30
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x434C70 20
-```
-
-## The metamorphoze member behind `IScriptUnitStyle.getMetamorphozeData` (2026-12-09)
+## The metamorphoze member behind `IScriptUnitStyle.getMetamorphozeData`
 
 Appended by the probe for the battle-setup stop that followed
 `getFusionAttackData`. Same copy (`game.exe` 1.316), same read-only static rule;
@@ -4144,19 +3456,7 @@ unchanged. `ParamGroup.getLastValue` calls it right after
 no metamorphoze data is set, so the sentinel arm answers and the parameter read
 finishes.
 
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x434D20 40
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x434D90 20
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x434DC0 20
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x48C8B0 12
-```
-
-The vtable dump that fixes the slot is the same `0x4DE2A0` walk the previous
-section records; slot 18 reads `0x434D20`.
-
-## The unit's `custom` property behind `IScriptUnit.custom` (2026-12-09)
+## The unit's `custom` property behind `IScriptUnit.custom`
 
 Appended by the probe for the battle-setup stop that followed
 `getMetamorphozeData`. Same copy (`game.exe` 1.316), same read-only static
@@ -4194,8 +3494,7 @@ Measured on this copy's map list: the `OP` start map's enemy (`unit_name_probe`,
 25x18, record `+8` index 1) carries a **zero-length** `+0x134`, while 2645 of
 the list's 3347 place units carry text — `{stateGuardNo:11\r\n}` on map 99,
 `{ OT_EP : { Value:4}\r\n}` on maps 106..112, and other extension blocks. The
-port therefore answers the empty object for an empty text and refuses by name
-(`SATD-srpgstudio-unit-custom`) for a text it does not evaluate; the native
+port therefore answers the empty object for an empty text and refuses by name for a text it does not evaluate; the native
 would run the text in the engine that built the record, the same rule the map's
 `+0x290` custom text follows.
 
@@ -4207,19 +3506,7 @@ would run the text in the engine that built the record, the same rule the map's
 battle-setup entry's `_checkUnitParameter` override (`:916`) runs the EP pass
 right after the parameter read, and its writes go through the property.
 
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x42D0B0 20
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x476940 25
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x46F8C0 40
-```
-
-The place-unit census comes from the crate's own reader
-(`PlaceUnit::custom_script`), pinned by
-`tests/project.rs::srpg_map_list_real_copy_walks_all_records`.
-
-## The save manager and its temporary interruption data (2026-12-09)
+## The save manager and its temporary interruption data
 
 Appended by the probe for the BATTLESETUP stop that followed
 `unit.getClass().custom`. Same copy (`game.exe` 1.316), same read-only static
@@ -4375,7 +3662,7 @@ and the same `0x4171C0` reader that `loadFile`/`loadInterruptionFile` and the
 script-error restart use. Answering it therefore needs the save format, not a
 bounded scene flag.
 
-### The port's answer (2026-12-12)
+### The port's answer
 
 `crate::save` answers all fourteen members over the client's Save mount. The
 stream keeps the native 0x28 header (`SAVS`, the project's 16-byte fingerprint,
@@ -4405,19 +3692,7 @@ table at session `+0x18`, the cells `[0x503178]`/`[0x503118]`/`[0x502FEC]`/
 port's `PSV1` record fails by name instead of being decoded as a guess
 (`srpg_save_native_body_is_refused_by_name`).
 
-### Reproducing the excerpts
-
-```
-python3 ~/.pc2android/analysis/srpgstudio-host/rootitem.py extract \
-  "<game>/game.exe" /tmp/srpg_myScriptLib.tlb
-~/.pc2android/analysis/srpgstudio-host/harness/target/release/examples/dump /tmp/srpg_myScriptLib.tlb
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x446A30 80
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x416EC0 90
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x4171C0 120
-python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x446820 30
-```
-
-## The map-record event element and the battle-setup event checker (2026-12-10)
+## The map-record event element and the battle-setup event checker
 
 Same copy (`game.exe` 1.316, SHA-256 `af4038e9…f40d23e`), same read-only
 static rule; addresses are virtual (image base `0x400000`). The trigger is the
@@ -4502,7 +3777,7 @@ python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x416200 60
 python3 ~/.pc2android/analysis/srpg-getclass/disasm.py 0x418D80 40
 ```
 
-## The title menu's command list and the boot-to-game flow (2026-12-10)
+## The title menu's command list and the boot-to-game flow
 
 Appended by the title-menu/story leaf. Same copy (`game.exe` 1.316), same
 read-only rule. Two questions drove it: what starts `newGame` after the title

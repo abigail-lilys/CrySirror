@@ -262,7 +262,7 @@ impl Runtime {
             if self.global_type(provider,NUMBER_INFO)?{return Ok(provider.clone());}
             if self.global_type(provider,CULTURE)?{return Ok(self.global_culture_number_format(provider)?);}
             let scope=self.comparer_scope_enter()?;
-            let called:VmResult<Value>=(||{let ty=self.builtin_type(NUMBER_INFO);let reflection=Value::Object(self.reflection_object(RuntimeToken::Type(ty))?);self.transient_roots.push(reflection.clone());
+            let called:VmResult<Value>=(||{let ty=self.builtin_type(NUMBER_INFO);let reflection=Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?);self.transient_roots.push(reflection.clone());
                 let interface=self.builtin_type("System.IFormatProvider");let type_type=self.builtin_type("System.Type");
                 self.async_interface_call(provider.clone(),interface,"GetFormat",&[type_type],TypeHandle::builtin(28),&[reflection])?.ok_or_else(||invalid("number provider returned void").into())})();
             self.comparer_scope_exit(scope);

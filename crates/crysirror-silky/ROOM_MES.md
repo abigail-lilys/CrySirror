@@ -99,9 +99,49 @@ The same three-process route passed on the clean `3da970cd` build, executable SH
 
 The earlier desktop build stopped at `01.MES:0x1fabc` on label 345. Service 29 extension 1007 registers a named `.VO` member from the data mount. The original loader at `0x465fc0` reads little-endian records. Type 3 describes a standing plane, expression banks, face, arm, blush, action and idle. Each record specifies whether it starts enabled, its linked record index and an absolute time from the start of the message. The original update at `0x466680` tests the clock, and the message-exit handler at `0x466550` follows pending links and publishes the terminal state. The record writer at `0x468960` updates the same per-plane variable records subsequently read by the scenario library.
 
-The installed first Talk track changes bank at 4,771 ms and returns to the first bank at 6,246 ms. The real-script regression compares natural playback and an early acknowledgement with the flags in original slot 037. It also checks that a restored mid-line clock resumes from its saved position. The save contains the member name, digest, elapsed time and applied-event flags. The loader reopens the original asset through the scoped data mount. The reviewed background event and its SK02 fade state are documented in the R24 VO validation note. Unreviewed event forms report their record index and type.
+The installed first Talk track changes bank at 4,771 ms and returns to the first bank at 6,246 ms. The real-script regression compares natural playback and an early acknowledgement with the flags in original slot 037. It also checks that a restored mid-line clock resumes from its saved position. The save contains the member name, digest, elapsed time and applied-event flags. The loader reopens the original asset through the scoped data mount. Unreviewed event forms report their record index and type.
 
 The desktop build from `bfb21365`, SHA-256 `cb0551868015b79dbf43948a90fa599a8cdc5b86ec1f3dabfe5d72f7be3dbaa6`, used ordinary title Load on that New Game-derived slot. First Talk returned to label 144 at `0xa3c8` with the same action mask and seven flags as original slot 037. Three talks completed. During the fourth talk, the player reported group 40/100 at `01.MES:0x2884d`, label 405. The standing transition at native `0x43c810` schedules visibility, alpha and interpolated player colour for two objects over the script's 16 steps.
+
+### Standing exit and message-window handoff
+
+At `01.MES` label 272 the third inspection reaches SYS 29/1007/0 at
+`0x17f7c` and then waits at `0x18031`. The type-3 loader at `0x46612c`
+consumes nine payload words even when the bank count is -1. In that case
+there are no name fields. The next header follows the transition word.
+The reviewed form leaves five expression and motion fields unchanged and
+links to a disabled type-4 pair on the same speech clock. The current
+plane, retained curve, recorded banks and linked pair must agree.
+
+Loading the VO does not retire the resident standing layer. A matching
+plane remains visible while the curve and destination banks are prepared.
+The new action starts on the speech clock and does not consume worker time.
+The exit task at `0x4683b9` uses twelve updates. The existing player moves
+outwards on side planes and fades from 255 to zero. Only its own LIB keys
+are cleared. Transition code 4 carries speech state across separate players
+(`0x4686e7` and `0x43eac0`). The adapter stages both destination banks and
+uses the same page samples and playing voice throughout the transition.
+For this cue, the exit is due at 1,253 ms and the message face is due at
+1,520 ms. Both the completed exit and the absolute time gate are required.
+The new face fades in over sixteen updates. Acknowledgement finishes both
+links once before the script hides the face and reaches label 273. A tap
+on the first message-portrait update waits for publication. An input that
+only reveals unfinished text cannot also acknowledge that page.
+
+On live hosts the two fades use separate 60 Hz effect origins on the
+speech timeline. A fast presentation loop must not finish a fade in the
+first few display refreshes. The message clock keeps running between
+effect updates. Repeated timestamps are inert and a stall still advances
+each active record at most once per visit. Fixed-step hosts already supply
+their own logical ticks. A restored fade samples its saved step first.
+
+SK02 stores the exit step separately from the authored position. Restore
+checks the source digest, phase, model ownership and mounted curve before
+publishing the replacement. `room::voice::tests` covers synthetic early
+exit, corruption and resume, with an opt-in installed script test through
+label 274. Independent chains mixed with a handoff and shorter portrait
+payloads remain unsupported. In particular a same-stem audio or CSV
+reference does not establish a VO load.
 
 ### Scenario transfer
 

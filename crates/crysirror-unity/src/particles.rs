@@ -83,6 +83,71 @@ pub struct ParticleImport {
     pub time_dependent: bool,
 }
 
+/// The modules of a system a script adds: emission and a cone shape are on,
+/// every other module is off.
+pub(crate) fn added_system() -> Fields {
+    let constant = |v: f64| {
+        Value::Struct(Fields(vec![("minMaxState".into(), Value::Int(0)), ("scalar".into(), Value::Float(v)), ("minScalar".into(), Value::Float(v))]))
+    };
+    let spread = |v: f64| {
+        Value::Struct(Fields(vec![("value".into(), Value::Float(v)), ("mode".into(), Value::Int(0)), ("spread".into(), Value::Float(0.)), ("speed".into(), constant(1.))]))
+    };
+    let white = Value::Struct(Fields(vec![
+        ("minMaxState".into(), Value::Int(0)),
+        ("minColor".into(), Value::Floats(vec![1.; 4])),
+        ("maxColor".into(), Value::Floats(vec![1.; 4])),
+    ]));
+    let module = |rows: Vec<(&str, Value)>| {
+        let mut fields = vec![("enabled".to_owned(), Value::Bool(true))];
+        fields.extend(rows.into_iter().map(|(k, v)| (k.to_owned(), v)));
+        Value::Struct(Fields(fields))
+    };
+    Fields(vec![
+        ("lengthInSec".into(), Value::Float(5.)),
+        ("simulationSpeed".into(), Value::Float(1.)),
+        ("looping".into(), Value::Bool(true)),
+        ("prewarm".into(), Value::Bool(false)),
+        ("playOnAwake".into(), Value::Bool(true)),
+        ("useUnscaledTime".into(), Value::Bool(false)),
+        ("startDelay".into(), constant(0.)),
+        ("moveWithTransform".into(), Value::Int(0)),
+        ("scalingMode".into(), Value::Int(1)),
+        ("InitialModule".into(), module(vec![
+            ("startLifetime", constant(5.)),
+            ("startSpeed", constant(5.)),
+            ("startColor", white),
+            ("startSize", constant(1.)),
+            ("startSizeY", constant(1.)),
+            ("startSizeZ", constant(1.)),
+            ("startRotationX", constant(0.)),
+            ("startRotationY", constant(0.)),
+            ("startRotation", constant(0.)),
+            ("randomizeRotationDirection", Value::Float(0.)),
+            ("maxNumParticles", Value::Int(1000)),
+            ("size3D", Value::Bool(false)),
+            ("rotation3D", Value::Bool(false)),
+            ("gravityModifier", constant(0.)),
+        ])),
+        ("ShapeModule".into(), module(vec![
+            ("type", Value::Int(4)),
+            ("angle", Value::Float(25.)),
+            ("length", Value::Float(5.)),
+            ("radiusThickness", Value::Float(1.)),
+            ("m_Position", Value::Floats(vec![0.; 3])),
+            ("m_Rotation", Value::Floats(vec![0.; 3])),
+            ("m_Scale", Value::Floats(vec![1.; 3])),
+            ("radius", spread(1.)),
+            ("arc", spread(360.)),
+        ])),
+        ("EmissionModule".into(), module(vec![
+            ("rateOverTime", constant(10.)),
+            ("rateOverDistance", constant(0.)),
+            ("m_BurstCount", Value::Int(0)),
+            ("m_Bursts", Value::Array(Vec::new())),
+        ])),
+    ])
+}
+
 fn f(v: &Fields, k: &str) -> f32 {
     v.float(k).unwrap_or(0.) as f32
 }
@@ -141,14 +206,14 @@ pub fn curve(c: &Fields, t: f32) -> Option<f32> {
 /// A `MinMaxCurve`: `minMaxState` 0 constant, 1 curve, 2 between two
 /// curves, 3 between two constants.
 #[derive(Clone, Copy)]
-struct MinMax<'a>(&'a Fields);
+pub(crate) struct MinMax<'a>(pub(crate) &'a Fields);
 
 impl MinMax<'_> {
     fn state(&self) -> i64 {
         self.0.int("minMaxState").unwrap_or(0)
     }
     /// The value range at normalized time `t`.
-    fn range(&self, t: f32) -> [f32; 2] {
+    pub(crate) fn range(&self, t: f32) -> [f32; 2] {
         let s = f(self.0, "scalar");
         match self.state() {
             1 => {
@@ -203,7 +268,7 @@ fn gradient(g: &Fields, t: f32) -> [f32; 4] {
 
 /// A `MinMaxGradient` (state 0 colour, 1 gradient, 2 two colours, 3 two
 /// gradients, 4 random colour) as its mean at `t`.
-fn minmax_gradient(g: &Fields, t: f32) -> [f32; 4] {
+pub(crate) fn minmax_gradient(g: &Fields, t: f32) -> [f32; 4] {
     let max = || g.fields("maxGradient").map_or([1.; 4], |x| gradient(x, t));
     let min = || g.fields("minGradient").map_or([1.; 4], |x| gradient(x, t));
     let mix = |a: [f32; 4], b: [f32; 4]| [0, 1, 2, 3].map(|i| (a[i] + b[i]) * 0.5);
@@ -369,7 +434,7 @@ fn convert_system(ps:&Fields, renderer:Option<&Fields>, world:Mat4, material:Opt
     let shape_spec = match shape.map(|s| (s.int("type").unwrap_or(4), s)) {
         None => SpawnShape::Point,
         Some((t, s)) => {
-            let radius = s.fields("radius").map_or(1., |r| f(r, "value"));
+            let radius = s.fields("radius").map_or_else(|| s.float("radius").unwrap_or(1.) as f32, |r| f(r, "value"));
             let thickness = s.float("radiusThickness").unwrap_or(1.) as f32;
             let k = scale * shape_scale;
             match t {
@@ -471,7 +536,14 @@ fn convert_system(ps:&Fields, renderer:Option<&Fields>, world:Mat4, material:Opt
         } else { None };
         update.push(Module::ScaleBirthSizeOverLife { x: x.into(), y });
     }
-    for (k, what) in [("CollisionModule", "collision"), ("TrailModule", "trails"), ("LightsModule", "particle lights"), ("SizeBySpeedModule", "size by speed"), ("ColorBySpeedModule", "colour by speed"), ("RotationBySpeedModule", "rotation by speed"), ("ExternalForcesModule", "external forces"), ("LifetimeByEmitterSpeedModule", "lifetime by emitter speed")] {
+    if let Some(c) = module("CollisionModule") {
+        if c.int("type") == Some(1) && c.int("collisionMode") == Some(1) {
+            notes.push("2D particle collisions not converted".into());
+        } else if c.float("colliderForce").unwrap_or(0.) != 0. {
+            notes.push("particle reaction forces on rigidbodies not converted".into());
+        }
+    }
+    for (k, what) in [("TrailModule", "trails"), ("LightsModule", "particle lights"), ("SizeBySpeedModule", "size by speed"), ("ColorBySpeedModule", "colour by speed"), ("RotationBySpeedModule", "rotation by speed"), ("ExternalForcesModule", "external forces"), ("LifetimeByEmitterSpeedModule", "lifetime by emitter speed")] {
         if module(k).is_some() {
             notes.push(format!("{what} not converted"));
         }

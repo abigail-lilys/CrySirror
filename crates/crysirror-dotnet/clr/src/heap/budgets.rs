@@ -3,7 +3,8 @@ use crate::resource_limits::{
     check_limit, checked_add, checked_mul, HeapResourceLimits, HeapResourceUsage,
 };
 use crate::value::{
-    FieldHandle, ManagedByRef, MethodHandle, RuntimeToken, StructValue, TypeHandle,
+    FieldHandle, ManagedByRef, MemoryView, MethodHandle, Reinterpreted, RuntimeToken, StructValue,
+    TypeHandle,
 };
 use std::mem::size_of;
 
@@ -126,21 +127,12 @@ fn owned_values(mut total: usize, mut pending: Vec<Part<'_>>) -> Result<usize> {
                 push(&mut pending, Part::Field(field))?;
                 push(&mut pending, Part::ByRef(parent))?;
             }
-            Part::ByRef(ManagedByRef::MemoryView {
-                source_element,
-                target_element,
-                ..
-            }) => {
+            Part::ByRef(ManagedByRef::MemoryView(view)) => { let MemoryView { source_element, target_element, .. } = &**view; add(&mut total, 1, size_of::<MemoryView>())?;
                 push(&mut pending, Part::Type(source_element))?;
                 push(&mut pending, Part::Type(target_element))?;
             }
-            Part::ByRef(ManagedByRef::Reinterpreted {
-                base,
-                source_element,
-                target_element,
-                ..
-            }) => {
-                add(&mut total, 1, size_of::<ManagedByRef>())?;
+            Part::ByRef(ManagedByRef::Reinterpreted(view)) => { let Reinterpreted { base, source_element, target_element, .. } = &**view;
+                add(&mut total, 1, size_of::<Reinterpreted>())?;
                 push(&mut pending, Part::ByRef(base))?;
                 push(&mut pending, Part::Type(source_element))?;
                 push(&mut pending, Part::Type(target_element))?;

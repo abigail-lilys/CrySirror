@@ -182,6 +182,84 @@ impl NativeText {
         sprites.install_prepared(number, sprite);
         self.forget_deleted(number, host)
     }
+    /// Adds a finished picture to the text of a sprite, for libraries that draw
+    /// whole lines themselves. It is kept, copied, moved and cleared like the
+    /// characters of `SP_TextDraw`.
+    pub(crate) fn append_picture(
+        &mut self,
+        number: i32,
+        position: [i32; 2],
+        picture: Arc<dyn ImageResource>,
+        bridge: &mut Bridge,
+        host: &mut dyn HostServices,
+    ) -> Result<()> {
+        let mut records = self.records.get(&number).map(|r| r.as_ref().clone()).unwrap_or_default();
+        ensure!(records.len() < MAX_RECORDS, "native SACT retained text count budget");
+        let sprite = self.sprite(number, bridge)?;
+        let record = self.publish(position, [0, 0], &[(picture, [255; 3])], host)?;
+        let mut operations = vec![sprite.layer(number)?.context("library text parent")?];
+        operations.extend(record.puts(number, records.len(), sprite.brightness, sprite.z));
+        submit(self.owner, operations, host)?;
+        records.push(record);
+        self.records.insert(number, Arc::new(records));
+        self.drain_retired(host)
+    }
+    /// Removes the text of a sprite; its picture stays.
+    pub(crate) fn erase(&mut self, number: i32, host: &mut dyn HostServices) -> Result<()> {
+        if let Some(records) = self.records.get(&number) {
+            let planes = records.iter().flat_map(|r| r.planes.iter());
+            let operations = planes.map(|p| json!({"op":"remove","id":p.id})).collect();
+            submit(self.owner, operations, host)?;
+        }
+        self.forget_deleted(number, host)
+    }
+    /// Gives a sprite the text of another.
+    pub(crate) fn duplicate(
+        &mut self,
+        to: i32,
+        from: i32,
+        bridge: &mut Bridge,
+        host: &mut dyn HostServices,
+    ) -> Result<()> {
+        let source = self.records.get(&from).cloned().unwrap_or_default();
+        let sprite = self.sprite(to, bridge)?;
+        self.erase(to, host)?;
+        let mut records = Vec::with_capacity(source.len());
+        let mut operations = vec![sprite.layer(to)?.context("library text parent")?];
+        for record in source.iter() {
+            let planes = record.planes.iter().map(|p| (p.resource.clone(), p.color)).collect::<Vec<_>>();
+            let copy = self.publish(record.position, record.padding, &planes, host)?;
+            operations.extend(copy.puts(to, records.len(), sprite.brightness, sprite.z));
+            records.push(copy);
+        }
+        submit(self.owner, operations, host)?;
+        self.records.insert(to, Arc::new(records));
+        Ok(())
+    }
+    fn sprite(&self, number: i32, bridge: &Bridge) -> Result<Sprite> {
+        ensure!(self.pending.is_none(), "library text while other text is drawn");
+        let sprites = bridge.sact.as_ref().and_then(|s| s.sprites.as_ref()).context("text before the sprites")?;
+        sprites.require_owner(self.owner)?;
+        sprites.get(number).cloned().context("text on a sprite that does not exist")
+    }
+    fn publish(
+        &mut self,
+        position: [i32; 2],
+        padding: [i32; 2],
+        planes: &[(Arc<dyn ImageResource>, [u8; 3])],
+        host: &mut dyn HostServices,
+    ) -> Result<Record> {
+        let size = planes.first().context("text without a picture")?.0.size();
+        let mut record = Record { position, padding, size, planes: vec![] };
+        for (resource, color) in planes {
+            ensure!(self.next < 0x0100_0000, "native SACT glyph identity budget");
+            let id = 0x5400_0000 + self.next;
+            self.next += 1;
+            let path = host.publish_image_resource(self.owner, id, resource.clone())?.path.relative().to_owned();
+            record.planes.push(Plane { id, path, resource: resource.clone(), color: *color });
+        }
+        Ok(record)
+    }
     fn drain_retired(&mut self, host: &mut dyn HostServices) -> Result<()> {
         release_planes(self.owner, &mut self.retired, host)
     }
@@ -287,6 +365,7 @@ impl NativeText {
                     let images = host.image_metadata(owner)?;
                     let (draw, cursor, line) = prepare_draw(
                         bytes,
+                        m.program.code_page,
                         style,
                         &sprite,
                         &aliases,
@@ -768,6 +847,7 @@ impl Style {
 }
 fn prepare_draw(
     bytes: &[u8],
+    page: crate::code_page::CodePage,
     style: Style,
     sprite: &Sprite,
     aliases: &[String; 2],
@@ -862,15 +942,11 @@ fn prepare_draw(
     while at < raw.len() {
         ensure!(cells.len() < 1024, "native SACT glyph call budget");
         let lead = raw[at];
-        let count = if (0x81..=0x9f).contains(&lead) || (0xe0..=0xfc).contains(&lead) {
-            2
-        } else {
-            1
-        };
+        let count = if page.is_lead(lead) { 2 } else { 1 };
         let unit = raw
             .get(at..at + count)
-            .context("native SACT truncated CP932 character")?;
-        let text = crysirror_resource::text_stream::decode_shift_jis(unit, 8)?;
+            .context("native SACT truncated character")?;
+        let text = page.text(unit, 8)?;
         let mut chars = text.chars();
         let character = chars.next().context("native SACT empty character")?;
         ensure!(

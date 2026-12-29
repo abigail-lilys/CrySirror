@@ -25,6 +25,12 @@ const POSITION: u32 = 0xfb30_0011;
 const CURRENT: u32 = 0xfb30_0012;
 const VALID: u32 = 0xfb30_0013;
 const EMPTY_READONLY: u32 = 0xfb30_0020;
+impl Runtime {
+    /// The backing-array and logical-size slots of an intrinsic `List<T>`.
+    pub(super) fn list_fields(list: &TypeHandle) -> (FieldHandle, FieldHandle) {
+        (field(list, DATA), field(list, COUNT))
+    }
+}
 fn field(ty: &TypeHandle, token: u32) -> FieldHandle {
     FieldHandle::new(usize::MAX, token, ty.clone())
 }

@@ -1,0 +1,35 @@
+Plugins.link("squirrel.dll");
+class BridgeNode {
+    var value=0;
+    function BridgeNode(n) { value=n; }
+    function readValue() { return value; }
+}
+var direct=Scripts.execStorageSQ("nested.nut");
+var pack=Scripts.execSQ("return {items=[node,{again=node}], inc=function(n){return n+1;}};");
+if(pack.items[0]!==direct || pack.items[1].again!==direct) throw "lost identity";
+pack.items[0].value=41;
+if(direct.readValue()!=41 || pack.items[1].again.extra(1)!=42 || pack.inc(41)!=42) throw "method";
+if(!Scripts.execSQ("return vargv[0].items[1].again==node;",pack)) throw "reverse transfer";
+if(direct.links[0]!==direct) throw "guest slot";
+Scripts.registerSQ("echoNode",function(v) {
+    if(v.items[0]!==direct) throw "callback identity";
+    v.items[0].value=42;
+    return v;
+});
+if(Scripts.execSQ("return echoNode({items=[node]}).items[0]==node;")!=1 || direct.value!=42) throw "callback";
+var job=Scripts.forkSQ("return [{x=node}];");
+Scripts.driveSQ(0);
+if(job.getExitCode()[0].x!==direct) throw "thread result";
+var plain=Scripts.execSQ("return vargv[0];",[%["$function"=>0],%["$receiver"=>1]]);
+if(plain[0]["$function"]!==0 || plain[1]["$receiver"]!==1) throw "reserved table key";
+var snapshot=[%[item:direct]];
+var literal=Scripts.toSQString(snapshot);
+Scripts.saveSQ("savedata/node_snapshot.nut",snapshot,true);
+direct.value=43;
+if(Scripts.execSQ("return "+literal+";")[0].item.value!=42) throw "text snapshot";
+if(Scripts.execStorageSQ("savedata/node_snapshot.nut")[0].item.value!=42) throw "saved snapshot";
+invalidate direct;
+var rejected=false;
+try { Scripts.execSQ("return [node];"); } catch(e) { rejected=true; }
+if(!rejected) throw "stale receiver";
+Debug.message("SQ-nested-ok");

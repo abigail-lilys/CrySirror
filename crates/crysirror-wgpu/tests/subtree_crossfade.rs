@@ -23,6 +23,35 @@ fn put(
 }
 #[test]
 #[ignore = "requires a real wgpu adapter; execute explicitly"]
+fn zoom_fade_samples_centered_inputs_before_blending() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let project = root.path().join("project.json");
+    std::fs::write(&project, serde_json::to_vec(&json!({
+        "schema":2,"name":"zoom fade","content_revision":"1","canvas":[16,16],"assets":"assets",
+        "clients":[{"name":"app","adapter":"crysirror-script-v1","game":"fixture"}]
+    })).unwrap()).unwrap();
+    let mut rt = Runtime::load(&project, &root.path().join("state")).unwrap();
+    let gpu = Arc::new(pollster::block_on(Gpu::request(&wgpu::Instance::default(), None)).unwrap());
+    let mut renderer = Renderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    submit(&mut rt, json!([
+        put(1, None, 0, [0,0,12,12], [255,0,0,255], true),
+        put(2, None, 1, [0,0,12,12], [0,0,255,255], false),
+        put(3, Some(2), 2, [4,0,4,12], [0,255,0,255], true),
+        {"op":"begin_crossfade_effect","id":1,"source":2,"duration_ms":1000,
+         "effect":{"kind":"zoom_fade","outgoing_percent":200,"incoming_percent":200}}
+    ]));
+    rt.tick(500, Default::default()).unwrap();
+    renderer.set_engine_frame(rt.host.engine.frame([16,16]).unwrap()).unwrap();
+    let frame = renderer.capture(&rt.host.scene, &mut rt.assets, [16,16], [0;4]).unwrap();
+    let scaled = frame.get_pixel(4, 6).0;
+    let outside = frame.get_pixel(2, 6).0;
+    assert!(scaled[0].abs_diff(128) <= 2 && scaled[1].abs_diff(126) <= 2 && scaled[2] <= 2);
+    assert!(outside[0].abs_diff(128) <= 2 && outside[1] <= 2 && outside[2].abs_diff(126) <= 2);
+}
+
+#[test]
+#[ignore = "requires a real wgpu adapter; execute explicitly"]
 fn isolated_subtree_crossfade_preserves_overlap_alpha_endpoints_and_recovers() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("assets")).unwrap();

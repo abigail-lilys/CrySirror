@@ -65,6 +65,7 @@ impl Config {
     }
 }
 struct Completed {
+    sprite_libraries: Option<crate::library::SpriteLibraries>,
     machine: Machine,
     instructions_used: u32,
     stop: std::result::Result<Step, String>,
@@ -106,6 +107,7 @@ pub struct NativeAdapter {
     native_input_string: crate::native_input_string::NativeInputString,
     native_file: crate::native_file::NativeFile,
     native_msgskip: crate::native_msgskip::NativeMsgSkip,
+    libraries: crate::library::Libraries,
     close_requested: bool,
     deferred_error: Option<String>,
     input_events: crate::buffered_input::Events,
@@ -154,6 +156,7 @@ impl NativeAdapter {
             native_movie: crate::native_movie::NativeMovie::new(client, native_files.io_pool()),
             native_logo,
             native_confirm,
+            libraries: crate::library::Libraries::new(client, native_files.io_pool()),
             native_text:crate::native_sact_text::NativeText::new(client,native_files.io_pool()),
             native_present:crate::native_scene_present::NativePresent::new(client),
             native_effect:crate::native_effect::NativeEffect::new(client),
@@ -319,8 +322,9 @@ impl NativeAdapter {
                     crate::ain::MAX_AIN_BYTES as u64,
                 )?;
                 cancel.check()?;
-                let p = Program::parse(&bytes)?;
+                let mut p = Program::parse(&bytes)?;
                 p.validate_code_layout()?;
+                let sprite_libraries = crate::library::unify(&mut p);
                 let profile = if let Some(dll) = dll {
                     let reader = storage.open_asset(&VfsPath::new(Mount::Asset, &dll)?)?;
                     let bytes = crysirror_resource::read_all(reader.as_ref(), 64 * 1024)?;
@@ -332,6 +336,7 @@ impl NativeAdapter {
                 let machine = Machine::new(Arc::new(p))?;
                 Ok(Completed {
                     machine,
+                    sprite_libraries: Some(sprite_libraries),
                     instructions_used: 0,
                     stop: Ok(Step::Advanced),
                     debug_log: profile,
@@ -353,11 +358,17 @@ impl NativeAdapter {
             self.completed_instructions = self.completed_instructions.saturating_add(done.instructions_used as u64);
             self.last_location = done.machine.location();
             self.machine = Some(done.machine);
+            if let Some(indices) = done.sprite_libraries {
+                self.bridge.sprite_libraries = indices;
+            }
             if let Some(assets) = done.assets {
                 self.bridge.assets = Some(assets);
             }
             if let Some(bootstrap) = done.bootstrap {
                 self.native_files.configure(&bootstrap)?;
+                if let Some(machine) = &self.machine {
+                    self.native_files.set_code_page(machine.program.code_page);
+                }
                 self.native_system.configure(&bootstrap)?;
                 let (volume, metadata) = done
                     .audio_config
@@ -427,6 +438,7 @@ impl NativeAdapter {
             self.native_csv.cancel();
             self.native_system.close(h)?;
             self.native_logs.cancel();
+            self.libraries.cancel();
             self.native_audio.close(h)?;
             self.native_scene.cancel_pending_for_shutdown();
             self.native_draw.cancel_pending_for_shutdown();
@@ -468,6 +480,7 @@ impl NativeAdapter {
                 self.native_csv.cancel();
                 self.native_system.close(h)?;
                 self.native_logs.cancel();
+            self.libraries.cancel();
                 self.native_audio.close(h)?;
                 return match self.native_msgskip.flush(self.client, h)? {
                     Dispatch::WaitUntil(time) => Ok(VmYield::WaitUntil(time)),
@@ -478,7 +491,7 @@ impl NativeAdapter {
                 };
             }
             Some(Step::External(call)) => {
-                if matches!(call.target, crate::vm::ExternalTarget::System(5)) {
+                if self.machine.as_ref().is_some_and(|m| m.asks_for_reset(&call)) {
                     return self.advance_reset(&call, h);
                 }
                 if crate::native_csv::NativeCsv::handles(self.machine.as_ref().context("native CSV VM absent")?,&call){
@@ -597,6 +610,18 @@ impl NativeAdapter {
                 let dispatch = if explicit_peek {
                     machine.complete_system(&call, 0, None)?;
                     Dispatch::Completed
+                } else if let Some(dispatch) = self.libraries.dispatch(
+                    self.client,
+                    machine,
+                    &call,
+                    &mut self.bridge,
+                    &mut self.native_cg,
+                    &self.native_files,
+                    &mut self.native_text,
+                    &mut self.native_audio,
+                    h,
+                )? {
+                    dispatch
                 } else if let Some(dispatch) = crate::native_sact_intrinsics::dispatch(
                     self.client, machine, &call, &self.bridge, h)? {
                     dispatch
@@ -680,7 +705,7 @@ impl NativeAdapter {
                     machine,
                     &call,
                     &self.bridge,
-                    &self.native_cg,
+                    &mut self.native_cg,
                     h,
                 )? {
                     dispatch
@@ -777,6 +802,7 @@ impl NativeAdapter {
                 Ok(Completed {
                     instructions_used: m.instructions.saturating_sub(before).min(u32::MAX as u64) as u32,
                     machine: m,
+                    sprite_libraries: None,
                     stop,
                     debug_log: None,
                     assets: None,
@@ -807,6 +833,7 @@ impl NativeAdapter {
         self.native_csv.cancel();
         self.native_system.close(host)?;
         self.native_logs.cancel();
+            self.libraries.cancel();
         let error = self
             .deferred_error
             .clone()
@@ -845,6 +872,7 @@ impl VmAdapter for NativeAdapter {
             && !self.native_logs.has_pending()
             && !self.native_input_string.has_state()
             && !self.native_file.needs_close()
+            && !self.libraries.has_pending()
             && self.global_save.is_none()
             && self.restart.is_none()
         {

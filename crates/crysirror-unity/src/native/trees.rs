@@ -40,6 +40,11 @@ fn external_path(name: &str) -> String {
     }
 }
 
+/// Transform, Mesh, AnimationClip, TrailRenderer, RenderSettings, Light,
+/// LineRenderer and ParticleSystem contain every value type scripts share
+/// with engine classes: vectors, bounds, curves, gradients.
+pub(crate) const LAYOUTS_WITH_VALUE_TYPES: [i32; 8] = [4, 43, 74, 96, 104, 108, 120, 198];
+
 struct Wanted {
     script: [u8; 16],
     file: String,
@@ -53,6 +58,24 @@ pub(crate) fn build(
     data_dir: &str,
     cancel: &dyn Fn() -> Result<()>,
     log: &mut Vec<String>,
+) -> Result<TreeRegistry> {
+    discover(storage, data_dir, cancel, log, None)
+}
+
+pub(crate) struct ScriptSample {
+    pub script: [u8; 16],
+    pub class: String,
+    pub assembly: String,
+    pub file: String,
+    pub path_id: i64,
+}
+
+pub(crate) fn discover(
+    storage: &dyn ClientStorage,
+    data_dir: &str,
+    cancel: &dyn Fn() -> Result<()>,
+    log: &mut Vec<String>,
+    mut deferred: Option<&mut Vec<ScriptSample>>,
 ) -> Result<TreeRegistry> {
     let mut registry = TreeRegistry::default();
     let mut classes = HashSet::new();
@@ -169,9 +192,16 @@ pub(crate) fn build(
             }
         }
     }
+    if let Ok(file) = open(BUILTIN_RESOURCES) {
+        for info in &file.objects {
+            if info.class_id != class_id::MONO_BEHAVIOUR && file.tree(info).is_none() && registry.lookup(info.class_id, None).is_none() {
+                samples.entry(info.class_id).or_insert_with(|| (BUILTIN_RESOURCES.to_owned(), info.path_id));
+            }
+        }
+    }
     let mut admitted = Vec::new();
     let mut rejected = Vec::new();
-    for (class, tree) in crate::layouts::for_version(&version) {
+    for (class, tree) in crate::layouts::for_classes(&version, |id| samples.contains_key(&id)) {
         let Some((file, path_id)) = samples.get(&class) else { continue };
         let fits = open(file).ok().and_then(|f| {
             let info = f.object(*path_id)?;
@@ -238,11 +268,26 @@ pub(crate) fn build(
         let Some(info) = target.object(w.script_path_id).copied() else { continue };
         let Ok(f) = target.decode_using(&info, &registry) else { continue };
         let (ns, class) = (f.string("m_Namespace").unwrap_or(""), f.string("m_ClassName").unwrap_or(""));
-        names.push((w.script, if ns.is_empty() { class.to_owned() } else { format!("{ns}.{class}") }));
+        let class = if ns.is_empty() { class.to_owned() } else { format!("{ns}.{class}") };
+        if let Some(out) = deferred.as_deref_mut() {
+            out.push(ScriptSample {
+                script: w.script, class,
+                assembly: f.string("m_AssemblyName").unwrap_or_default().to_owned(),
+                file: w.file.clone(), path_id: w.sample,
+            });
+        } else {
+            names.push((w.script, class));
+        }
+    }
+    if deferred.is_some() {
+        return Ok(registry);
     }
     let mut asms = Vec::new();
     let mut framework = Vec::new();
-    for dll in storage.list(Mount::Asset, &format!("{data_dir}/Managed"))? {
+    for dll in storage
+        .list(Mount::Asset, &format!("{data_dir}/Managed"))
+        .unwrap_or_default()
+    {
         if !dll.to_ascii_lowercase().ends_with(".dll") {
             continue;
         }
@@ -254,10 +299,18 @@ pub(crate) fn build(
             framework.push(is_class_library(&dll));
         }
     }
-    let generated: Vec<_> = {
-        let g = Generator::new(asms, &registry)?.unity_rules(framework, serializes_generic_instances(&version));
-        names.iter().map(|(id, class)| (*id, class.clone(), g.mono_behaviour(class))).collect()
+    let (generated, references): (Vec<_>, _) = {
+        let g = Generator::new(asms, &registry)?
+            .unity_rules(framework, since(&version, 2020, 1))
+            .stable_references(since(&version, 2021, 2))
+            .engine_layouts(crate::layouts::for_classes(&version, |id| LAYOUTS_WITH_VALUE_TYPES.contains(&id)).into_iter().map(|(_, tree)| tree));
+        let trees = names.iter().map(|(id, class)| (*id, class.clone(), g.mono_behaviour(class))).collect();
+        (trees, g.reference_types()?)
     };
+    if !references.is_empty() {
+        log.push(format!("{} reference type trees derived", references.len()));
+        registry.set_reference_types(references);
+    }
     let mut failed = 0;
     for (id, class, tree) in generated {
         match tree {
@@ -282,9 +335,10 @@ fn is_class_library(dll: &str) -> bool {
         || stem.starts_with("mono.") || stem.starts_with("microsoft.")
 }
 
-/// Generic instance fields serialize from Unity 2020.1.
-fn serializes_generic_instances(version: &str) -> bool {
+/// Generic instance fields serialize from Unity 2020.1; stable reference
+/// ids start with 2021.2.
+pub(crate) fn since(version: &str, year: u32, release: u32) -> bool {
     let mut parts = version.split(['.', 'a', 'b', 'f', 'p']).map(|p| p.parse::<u32>().unwrap_or(0));
     let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    major > 2020 || (major == 2020 && minor >= 1)
+    (major, minor) >= (year, release)
 }

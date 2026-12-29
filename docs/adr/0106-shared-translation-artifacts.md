@@ -1,6 +1,6 @@
 # ADR 0106 — Shared translation artifacts and client-scoped text overrides
 
-Accepted on 2026-12-12.
+Status: accepted.
 
 ## Context
 

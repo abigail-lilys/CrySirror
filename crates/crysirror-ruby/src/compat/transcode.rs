@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! String transcoding between the encodings Japanese-era Ruby programs use.
 
 use alloc::{format, string::String, vec::Vec};

@@ -65,13 +65,57 @@ pub fn run(args: Vec<String>) -> Result<()> {
             modules_in.push((hash, source, BTreeSet::from([("vertex".to_string(), "vs_main".to_string()), ("fragment".to_string(), "fs_main".to_string())])));
         }
     }
+    // Most short captures never reach these passes. Keep their actual WGSL
+    // hashes in the index even for games that build pipelines on demand.
+    let mut canonical = BTreeMap::new();
+    for unit in crysirror_shaders::modules() {
+        let name = unit.name.as_str();
+        if !super::psv_effects::effect(name) && !matches!(name, "nd_spatial_bloom" | "present" | "puppet" | "composite") {
+            continue;
+        }
+        let hash = blake3::hash(unit.source.as_bytes()).to_hex()[..32].to_string();
+        let module = naga::front::wgsl::parse_str(&unit.source)?;
+        let wanted = module
+            .entry_points
+            .iter()
+            .filter(|ep| name != "vfx_render" || super::psv::is_shared(name, &ep.name))
+            .map(|ep| (format!("{:?}", ep.stage).to_lowercase(), ep.name.clone()))
+            .collect::<BTreeSet<_>>();
+        canonical.insert(hash.clone(), unit.name);
+        if let Some(m) = modules_in.iter_mut().find(|m| m.0 == hash) {
+            m.2.extend(wanted);
+        } else {
+            modules_in.push((hash, unit.source, wanted));
+        }
+    }
+    let pbr = canonical.iter().find(|(_, name)| *name == "pbr").context("PBR module")?.0;
     for (hash, source, wanted) in modules_in {
+        let canonical_name = canonical.get(&hash).map(String::as_str).unwrap_or("");
+        if canonical_name == "nd_spatial_bloom" {
+            let mut entries = Vec::new();
+            for (stage, entry) in wanted {
+                let lowering = match entry.as_str() {
+                    "cs_nd_bloom_horizontal" => "nd_horizontal",
+                    "cs_nd_bloom_vertical" => "nd_vertical",
+                    _ => bail!("unknown spatial bloom entry {entry}"),
+                };
+                ensure!(stage == "compute", "spatial bloom stage");
+                entries.push(json!({"entry":entry,"stage":stage,"uniforms":[[0,0,0]],
+                    "storage":[[0,1,1],[0,2,2]],"gxm":{"lowering":lowering,"variants":[]}}));
+                cooked += 1;
+            }
+            modules.insert(hash, Value::Array(entries));
+            continue;
+        }
         if source == crysirror_shaders::wgsl::RAY_LITE {
             modules.insert(hash, ray_lite_entries(catalog)?);
             cooked += 2;
             continue;
         }
-        let module = naga::front::wgsl::parse_str(&super::lower_depth_reads(&source))
+        let reflected = if super::psv_effects::effect(canonical_name) {
+            super::psv_effects::source(canonical_name, &source)?
+        } else { super::lower_depth_reads(&source) };
+        let module = naga::front::wgsl::parse_str(&reflected)
             .map_err(|e| anyhow::anyhow!("{hash}: {}", e.emit_to_string(&source)))?;
         // Without the new mask flags, the two quad revisions execute the
         // same code. Link the legacy GXP for those draws and retain each
@@ -91,11 +135,21 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 .find(|e| e.stage == st && (entry == "-" || &e.name == entry))
                 .with_context(|| format!("{hash}: {stage} entry {entry}"))?;
             let box_filter = st == naga::ShaderStage::Compute && is_box_filter(&source);
+            // sun_shadow_mask appends two entry points to exactly the PBR
+            // source. Its inherited entry points share the same GXP/ABI.
+            let native_hash = if canonical_name == "sun_shadow_mask" && !matches!(ep.name.as_str(), "vs_shadow_mask" | "fs_shadow_mask") {
+                pbr
+            } else {
+                &hash
+            };
             let programs: Vec<&Value> = catalog
                 .iter()
                 .filter(|c| {
                     c["status"] == "gxp_compiled"
                         && c["entry"] == ep.name.as_str()
+                        // Canvas also pins the shared composite under its own
+                        // name. Select the canonical record once per entry.
+                        && (canonical_name != "composite" || c["module"]=="composite")
                         && if box_filter {
                             // The fragment lowering drops the storage output
                             // declaration, the only line the formats differ
@@ -103,7 +157,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                             c["module"] == "composite_filter_rgba16float" && c["compute_lowering"].is_string()
                         } else {
                             c["wgsl_blake3"].as_str().is_some_and(|w| {
-                                w.starts_with(&hash) || legacy_quad.as_ref().is_some_and(|legacy| w == legacy.as_str())
+                                w.starts_with(native_hash) || legacy_quad.as_ref().is_some_and(|legacy| w == legacy.as_str())
                             }) && c["stage"] == stage.as_str()
                         }
                 })
@@ -120,7 +174,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 entries.push(json!({"entry": ep.name, "stage": stage, "unavailable": true}));
                 continue;
             }
-            let mut entry = entry_json(&module, ep, stage, &programs)?;
+            let mut entry =
+                entry_json(&module, ep, stage, &programs).with_context(|| format!("reflecting {canonical_name}/{}", ep.name))?;
             if box_filter {
                 // Storage output (group 0, binding 2) becomes the render
                 // target of the driver's fragment passes.
@@ -133,7 +188,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         modules.insert(hash, Value::Array(entries));
     }
     std::fs::write(out.join("index.json"), serde_json::to_vec_pretty(&json!({ "modules": modules }))?)?;
-    println!("{cooked} entries joined with GXP, {} without a native program", unavailable.len());
+    println!("{cooked} entries with native routes, {} without a native route", unavailable.len());
     for u in &unavailable {
         println!("unavailable: {u}");
     }
@@ -185,6 +240,14 @@ fn entry_json(module: &naga::Module, ep: &naga::EntryPoint, stage: &str, program
     let mut single = module.clone();
     single.entry_points.retain(|e| e.name == ep.name && e.stage == ep.stage);
     naga::compact::compact(&mut single, naga::compact::KeepUnused::No);
+    // Match the default specialization used to produce the native Cg.
+    if !single.overrides.is_empty() {
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&single)?;
+        single = naga::back::pipeline_constants::process_overrides(&single, &info, Some((ep.stage, &ep.name)), &Default::default())?
+            .0
+            .into_owned();
+        naga::compact::compact(&mut single, naga::compact::KeepUnused::No);
+    }
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&single)?;
     let mut map = glsl::BindingMap::default();
     let mut slot = 0u8;
@@ -235,6 +298,10 @@ fn entry_json(module: &naga::Module, ep: &naga::EntryPoint, stage: &str, program
                 .context("members")?
                 .iter()
                 .map(|m| {
+                    if let Some(shape) = m.get("shape") {
+                        return json!({"name": m["name"], "offset": m["byte_offset"],
+                            "components": shape["lanes"], "vectors": shape["vectors"], "float": shape["float"]});
+                    }
                     let ty = m["type"].as_str().unwrap_or("");
                     let components = if ty.contains("Quad") { 4 } else if ty.contains("Tri") { 3 } else if ty.contains("Bi") { 2 } else { 1 };
                     let kind = if ty.contains("Uint") { "u32" } else if ty.contains("Sint") { "i32" } else { "f32" };
@@ -243,7 +310,7 @@ fn entry_json(module: &naga::Module, ep: &naga::EntryPoint, stage: &str, program
                 .collect();
             // A lowered storage array (quad filters) is still bound as storage
             // by the renderer; the driver selects one record per draw.
-            let is_storage = single.global_variables.iter().any(|(_, gv)| {
+            let is_storage = matches!(u["name"].as_str(), Some("palettes" | "lights" | "particle")) || single.global_variables.iter().any(|(_, gv)| {
                 gv.binding.is_some_and(|b| b.group == key.0 && b.binding == key.1) && matches!(gv.space, naga::AddressSpace::Storage { .. })
             });
             blocks.push(json!({"slot": block_keys.len() - 1, "storage": is_storage, "name": u["name"], "members": members}));
@@ -264,6 +331,11 @@ fn entry_json(module: &naga::Module, ep: &naga::EntryPoint, stage: &str, program
         } else {
             uniforms.push(json!([g, n, slot]));
         }
+    }
+    // The CPU resolves the original alive-index stream before binding a
+    // particle record. It does not appear in the lowered shader.
+    if blocks.iter().any(|b| b["name"] == "particle") {
+        storage.push(json!([0, 2, blocks.len()]));
     }
     let mut variants = Vec::new();
     for p in programs {

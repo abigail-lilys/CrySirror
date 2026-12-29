@@ -13,7 +13,6 @@ mod integral_math;
 mod reflection_intrinsics;
 mod scalar_intrinsics;
 mod string_intrinsics;
-use std::cmp::Ordering;
 
 const DATA: u32 = 0xff00_0001;
 const VERSION: u32 = 0xff00_0002;
@@ -152,6 +151,11 @@ fn signature(has_this: bool, params: Vec<TypeSig>, return_type: TypeSig) -> Meth
     }
 }
 
+/// The hash of an object's identity, stable for its lifetime.
+fn identity_hash(object: ObjectRef) -> i32 {
+    (object.slot.wrapping_mul(0x9e37_79b9) ^ object.generation) as i32
+}
+
 impl Runtime {
     /// Construct the managed InvalidCastException(String) for translated code.
     pub fn invalid_cast_error(&mut self, message: &str) -> Error {
@@ -186,12 +190,12 @@ impl Runtime {
         args: &[Value],
     ) -> VmResult<Option<Value>> {
         let mark = self.transient_roots.len();
-        self.transient_roots.push(Value::MethodPtr(MethodHandle {
+        self.transient_roots.push(Value::MethodPtr((MethodHandle {
             assembly: e.assembly,
             token: e.method_token.unwrap_or(0),
             type_args: (vec![e.owner.clone()]).into(),
             method_args: (e.method_args.clone()).into(),
-        }));
+        }).into()));
         let result = dispatch_intrinsics::call(self, e, args);
         self.transient_roots.truncate(mark);
         result
@@ -211,27 +215,6 @@ impl Runtime {
             (Value::Null, Value::Null) => Ok(true),
             (Value::Null, _) | (_, Value::Null) => Ok(false),
             _ => Ok(self.string_value(a)? == self.string_value(b)?),
-        }
-    }
-    fn ordinal_compare(&self, a: &Value, b: &Value) -> Result<i32> {
-        match (a, b) {
-            (Value::Null, Value::Null) => Ok(0),
-            (Value::Null, _) => Ok(-1),
-            (_, Value::Null) => Ok(1),
-            _ => {
-                let a = self.string_value(a)?;
-                let b = self.string_value(b)?;
-                for (x, y) in a.iter().zip(&b) {
-                    if x != y {
-                        return Ok(i32::from(*x) - i32::from(*y));
-                    }
-                }
-                Ok(match a.len().cmp(&b.len()) {
-                    Ordering::Less => -1,
-                    Ordering::Equal => 0,
-                    Ordering::Greater => 1,
-                })
-            }
         }
     }
 
@@ -298,7 +281,7 @@ impl Runtime {
             ("Equals", true, 1) => Ok(boolean(self.intrinsic_equal(&args[0], &args[1])?)),
             ("GetType", true, 0) => {
                 let ty = self.exact_value_type(&args[0])?;
-                let object = self.reflection_object(RuntimeToken::Type(ty))?;
+                let object = self.reflection_object(RuntimeToken::Type(ty.into()))?;
                 Ok(Some(Value::Object(object)))
             }
             ("ToString", true, 0) => {
@@ -339,9 +322,7 @@ impl Runtime {
                 if let ObjectData::Boxed { ty, value } = self.heap.get(object)?.clone() {
                     return Ok(Some(Value::I32(self.modern_hash(&value,&ty)?)));
                 }
-                Ok(Some(Value::I32(
-                    (object.slot.wrapping_mul(0x9e37_79b9) ^ object.generation) as i32,
-                )))
+                Ok(Some(Value::I32(identity_hash(object))))
             }
             ("MemberwiseClone", true, 0) => {
                 let data = self.heap.get(args[0].as_object()?)?.clone();
@@ -439,6 +420,13 @@ impl Runtime {
                             }
                         }
                     } else {
+                        // A struct's own ToString, on the box's contents.
+                        if dispatch && matches!(value, Value::Struct(_)) && !ty.is_builtin() {
+                            let this = Value::ByRef(ManagedByRef::Boxed(*object));
+                            if let Some(text) = self.managed_text(&ty, &Value::Object(*object), this)? {
+                                return Ok(text);
+                            }
+                        }
                         return self.intrinsic_text(&value, dispatch);
                     }
                 }
@@ -456,28 +444,10 @@ impl Runtime {
                 }
                 data => {
                     let ty = self.object_type_data(&data);
-                    if dispatch && !ty.is_builtin() {
-                        let owner = self.builtin_type("System.Object");
-                        let ext = ExternalMethod {
-                            owner,
-                            name: "ToString".into(),
-                            signature: signature(true, vec![], TypeSig::String),
-                            assembly: ty.assembly,
-                            method_args: vec![],
-                            method_token: None,
-                        };
-                        if let CallTarget::Managed(m) =
-                            self.virtual_target(CallTarget::External(std::sync::Arc::new(ext)), &value)?
-                        {
-                            let result = self
-                                .invoke_managed(m, vec![value.clone()])?
-                                .unwrap_or(Value::Null);
-                            return if matches!(result, Value::Null) {
-                                Ok(vec![])
-                            } else {
-                                Ok(self.string_value(&result)?)
-                            };
-                        }
+                    if dispatch && !ty.is_builtin()
+                        && let Some(text) = self.managed_text(&ty, &value, value.clone())?
+                    {
+                        return Ok(text);
                     }
                     self.type_name(&ty)?
                 }
@@ -486,6 +456,25 @@ impl Runtime {
             _ => return Err(invalid("value cannot be formatted as a managed object").into()),
         };
         Ok(text.encode_utf16().collect())
+    }
+
+    /// The result of an overridden `ToString`, if `value` has one.
+    fn managed_text(&mut self, ty: &TypeHandle, value: &Value, this: Value) -> VmResult<Option<Vec<u16>>> {
+        let ext = ExternalMethod {
+            owner: self.builtin_type("System.Object"),
+            name: "ToString".into(),
+            signature: signature(true, vec![], TypeSig::String),
+            assembly: ty.assembly,
+            method_args: vec![],
+            method_token: None,
+        };
+        let CallTarget::Managed(m) = self.virtual_target(CallTarget::External(std::sync::Arc::new(ext)), value)? else {
+            return Ok(None);
+        };
+        Ok(Some(match self.invoke_managed(m, vec![this])? {
+            None | Some(Value::Null) => vec![],
+            Some(text) => self.string_value(&text)?,
+        }))
     }
 
     fn scalar_call(
@@ -497,7 +486,7 @@ impl Runtime {
         scalar_intrinsics::call(self, e, args, key)
     }
 
-    fn math_call(
+    pub(crate) fn math_call(
         &mut self,
         e: &ExternalMethod,
         args: &[Value],
@@ -1234,7 +1223,7 @@ impl Runtime {
                 *self.heap.get_mut(args[0].as_object()?)? = ObjectData::Delegate {
                     ty: e.owner.clone(),
                     invocations: vec![DelegateTarget {
-                        method,
+                        method: std::sync::Arc::unwrap_or_clone(method),
                         target: args[1].clone(),
                     }],
                 };
@@ -1307,7 +1296,7 @@ impl Runtime {
                     Ok(Some(last.target.clone()))
                 } else {
                     Ok(Some(Value::Object(self.reflection_object(
-                        RuntimeToken::Method(last.method.clone()),
+                        RuntimeToken::Method(last.method.clone().into()),
                     )?)))
                 }
             }
@@ -2024,7 +2013,7 @@ impl Runtime {
                                     &actual.generic_args,
                                     &[],
                                 )?;
-                                if parameter == actual {
+                                if parameter == actual && self.assignable(right, &actual)? {
                                     return Ok(self
                                         .invoke_managed(
                                             MethodHandle {
@@ -2235,6 +2224,7 @@ impl Runtime {
                 {
                     Ok(Some(self.native_field(object, 0xff00_0025).unwrap_or(Value::Null)))
                 }
+                ("get_Data", 1) => self.exception_data(object).map(Some).map_err(Into::into),
                 ("get_InnerException", 1) => {
                     Ok(Some(inner.map(Value::Object).unwrap_or(Value::Null)))
                 }
@@ -2463,7 +2453,7 @@ impl Runtime {
         // A core-library definition of a natively implemented type (bound by
         // name, e.g. Assembly.GetType) is the same System.Type as the intrinsic.
         let target = match target {
-            RuntimeToken::Type(ty) if self.corlib_il.is_some() => RuntimeToken::Type(self.canonical_corlib_type(&ty)?),
+            RuntimeToken::Type(ty) if self.corlib_il.is_some() => RuntimeToken::Type(self.canonical_corlib_type(&ty)?.into()),
             other => other,
         };
         let mut intrinsic_cache = None;
@@ -2510,7 +2500,7 @@ impl Runtime {
         });
         let object = self.heap.allocate(ObjectData::Reflection { ty, target })?;
         if let Some(reflected) = reflected_type {
-            self.reflection_types.insert(reflected, object);
+            self.reflection_types.insert(std::sync::Arc::unwrap_or_clone(reflected), object);
         }
         if let Some(key) = intrinsic_cache { self.statics.insert(key, Value::Object(object)); }
         Ok(object)
@@ -2523,7 +2513,7 @@ impl Runtime {
     }
     pub(crate) fn reflected_type(&self, value: &Value) -> Result<TypeHandle> {
         match self.reflected_token(value)? {
-            RuntimeToken::Type(ty) => Ok(ty),
+            RuntimeToken::Type(ty) => Ok(std::sync::Arc::unwrap_or_clone(ty)),
             _ => Err(argument("expected Type")),
         }
     }
@@ -2815,10 +2805,23 @@ impl Runtime {
                     current = self.reflection_base_type(&owner)?;
                     continue;
                 }
-                if !matches!(
-                    self.base_type_name(&owner)?.as_str(),
-                    "System.Object" | "System.ValueType" | "System.Enum" | "System.Attribute"
-                ) {
+                let name = self.base_type_name(&owner)?;
+                if !matches!(name.as_str(), "System.Object" | "System.ValueType" | "System.Enum" | "System.Attribute") {
+                    // The player's own core library declares the fields. Only
+                    // those with a mapped store can be read.
+                    if let Some(corlib) = self.corlib_il
+                        && let Ok(mut declared) = self.find_type(corlib, &name)
+                    {
+                        declared.generic_args = owner.generic_args.clone();
+                        for token in self.assembly(corlib)?.type_def(declared.token)?.fields.clone() {
+                            if flags.includes(self.assembly(corlib)?.field(token)?.flags, &owner != ty) {
+                                result.push(FieldHandle::new(corlib, token, declared.clone()));
+                            }
+                        }
+                        if flags.declared_only() { break; }
+                        current = self.reflection_base_type(&owner)?;
+                        continue;
+                    }
                     return Err(Error::Unsupported(format!(
                         "field reflection for intrinsic {}",
                         self.type_name(&owner)?
@@ -2868,6 +2871,12 @@ impl Runtime {
             }
             _ => return Err(argument("instance field target must be an object").into()),
         };
+        let mapped = self.overlaid_list_field(target, field)?;
+        // Collections create their `SyncRoot` on demand.
+        if mapped.is_none() && self.corlib_il == Some(field.assembly) && definition.name == "_syncRoot" {
+            return Ok(Value::Null);
+        }
+        let field = mapped.as_ref().unwrap_or(field);
         match self.heap.get(object)? {
             ObjectData::Instance { fields, .. } => fields.get(field).cloned().ok_or_else(|| {
                 Trap::from(managed(
@@ -3240,8 +3249,17 @@ impl Runtime {
                 if !self.assignable(operand, &e.method_args[0])? { return Err(unsupported(e)); }
             }
         }
+        let pointer;
         let reference = match &args[0] {
             Value::ByRef(reference) => reference,
+            // `ref *pointer`: the location is unmanaged memory.
+            Value::NativeInt(address) if *address != 0 && !generic && !matches!(element.as_ref(), TypeSig::Object) => {
+                let ty = self.resolve_sig(0, element, &[], &[])?;
+                self.memory_view_layout(&ty)?;
+                pointer = ManagedByRef::Native { address: *address as usize, element: ty.into(), read_only: false };
+                &pointer
+            }
+            Value::NativeInt(0) | Value::Null => return Err(managed("System.NullReferenceException", "Interlocked location is null").into()),
             _ => return Err(invalid("Interlocked location must be a managed byref").into()),
         };
         // Runtime mutation is exclusive. This is an atomic operation within the

@@ -182,6 +182,12 @@ impl Portrait {
     pub fn active(&self) -> Option<&str> {
         self.shown.as_deref()
     }
+    // The next action has not started while its speech resources load.
+    // Keep the resident pose and do not charge the wait to the new action.
+    pub(super) fn hold_for_voice(&mut self, now: u64) {
+        self.last_ms = now;
+        self.layer_changed = false;
+    }
     pub(crate) fn set_player_gain(&mut self, gain: u8) {
         self.player_gain = (gain != 128).then_some(gain);
     }
@@ -234,7 +240,16 @@ impl Portrait {
         let cg_generation = scene.and_then(|scene| scene.cg_load_pc);
         let replacing_cg = self.cg_generation.is_some() && self.cg_generation != cg_generation;
         let rebind = self.shown.as_deref() != wanted || replacing_cg;
-        if self.layer_present && (rebind || self.sample_only) {
+        // An in-place VO bank switch can overtake its asynchronous prefetch.
+        // Retain the previous layer and its textures until we can replace it
+        // in the same update. Explicit hides and CG changes remain immediate.
+        let switching = rebind
+            && !replacing_cg
+            && !self.sample_only
+            && self.layer_present
+            && wanted.is_some()
+            && wanted == prefetch;
+        if self.layer_present && !switching && (rebind || self.sample_only) {
             host.submit_engine(
                 client,
                 1,
@@ -243,7 +258,9 @@ impl Portrait {
             self.layer_changed = true;
             self.layer_present = false;
         }
-        if rebind { self.shown = None; }
+        if rebind && !switching {
+            self.shown = None;
+        }
         if replacing_cg {
             self.pending.take();
             for model in std::mem::take(&mut self.cache).into_values() {
@@ -272,6 +289,19 @@ impl Portrait {
         if let Some(path) = next
             && self.pending.is_none()
         {
+            // A cold VO crossfade has four message banks on a three-job pool.
+            // Defer prefetch before eviction, storage access or decoding. The
+            // owner keeps the wait live and polls again on the next update.
+            let permit = match pool.reserve() {
+                Ok(permit) => permit,
+                Err(e)
+                    if (switching || (wanted.is_none() && self.fixed_origin.is_some()))
+                        && e.is::<crysirror_tasks::CapacityExceeded>() =>
+                {
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            };
             if self.cache.len() >= 2 {
                 let victim = self
                     .cache
@@ -285,7 +315,7 @@ impl Portrait {
             }
             let storage = host.storage(client)?;
             let source = path.to_owned();
-            let job = pool.spawn(move |cancel| {
+            let job = permit.spawn(move |cancel| {
                 cancel.check()?;
                 let bytes = super::profile::read(storage.as_ref(), &source, 32 << 20)?;
                 let puppet = ElunaPuppet::from_psb(&[&bytes], emote_key_from_header(&bytes))
@@ -309,7 +339,7 @@ impl Portrait {
             return Ok(());
         };
         let scene = scene.context("portrait scene missing")?;
-        let changed = self.shown.is_none();
+        let changed = rebind || self.shown.is_none();
         let create_layer = !self.sample_only && !self.layer_present;
         let (now, elapsed) = playback_sample(
             self.last_ms,
@@ -492,6 +522,22 @@ mod tests {
     }
 
     #[test]
+    fn a_voice_load_does_not_age_the_next_action_or_remove_the_visible_player() {
+        let mut portrait = super::Portrait {
+            shown: Some("silky/data/LEFT.PSB".into()),
+            layer_present: true,
+            layer_changed: true,
+            last_ms: 600,
+            ..Default::default()
+        };
+        portrait.hold_for_voice(1144);
+        assert_eq!(portrait.active(), Some("silky/data/LEFT.PSB"));
+        assert!(portrait.layer_present && !portrait.layer_changed);
+        assert_eq!(playback_sample(portrait.last_ms, 1144, true), (1144, 0));
+        assert_eq!(playback_sample(portrait.last_ms, 1160, true), (1160, 16));
+    }
+
+    #[test]
     fn a_continuing_model_drains_a_large_interval_without_losing_time() {
         let target = 66_001;
         let mut cursor = 1_000;
@@ -563,6 +609,38 @@ mod texture_publication_tests {
             self.retired.push(path.to_owned());
             Ok(())
         }
+    }
+
+    #[test]
+    fn voice_bank_miss_keeps_the_visible_layer_until_the_replacement_is_ready() -> anyhow::Result<()>
+    {
+        let pool = crysirror_tasks::TaskPool::new("voice-bank", 1, 1)?;
+        let _held = pool.reserve()?;
+        let mut host = TextureHost::default();
+        let mut plane = Portrait {
+            shown: Some("silky/data/A.PSB".into()),
+            layer_present: true,
+            ..Default::default()
+        };
+        let scene = crate::story::Scene {
+            portrait: Some("silky/data/B.PSB".into()),
+            ..Default::default()
+        };
+        plane.sync(
+            &mut host,
+            ClientId(1),
+            &pool,
+            Some(&scene),
+            None,
+            None,
+            true,
+            Some("silky/data/B.PSB"),
+            true,
+        )?;
+        assert_eq!(plane.active(), Some("silky/data/A.PSB"));
+        assert!(plane.layer_present && !plane.layer_changed);
+        assert!(plane.pending.is_none());
+        Ok(())
     }
 
     #[test]

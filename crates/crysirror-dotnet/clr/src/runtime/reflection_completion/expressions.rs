@@ -119,7 +119,7 @@ impl Runtime {
             ));
         }
         match self.expr_get(node, K_TYPE)? {
-            Value::Token(RuntimeToken::Type(ty)) => Ok(ty),
+            Value::Token(RuntimeToken::Type(ty)) => Ok(std::sync::Arc::unwrap_or_clone(ty)),
             _ => Err(invalid("expression static type is absent").into()),
         }
     }
@@ -204,7 +204,7 @@ impl Runtime {
         self.transient_roots.push(children.clone());
         fields.extend([
             (K_KIND, Value::I32(kind)),
-            (K_TYPE, Value::Token(RuntimeToken::Type(ty))),
+            (K_TYPE, Value::Token(RuntimeToken::Type(ty.into()))),
             (K_CHILDREN, children),
         ]);
         self.expr_allocate(name, generic, fields)

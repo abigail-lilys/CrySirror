@@ -28,7 +28,7 @@
 //! Presentation: the native programs run here on sampled particles; their
 //! results become the shared emitter's birth ranges and colour-over-life
 //! curve, and the shared CPU simulation moves and draws the particles.
-//! Not reproduced (SATD-nd-retail-runtime): per-particle random sizes (the
+//! Not reproduced: per-particle random sizes (the
 //! sample mean is used), the random atlas frame (frame 0), the volume
 //! shape's per-particle outward/around-axis directions (approximated by
 //! their dominant direction), and force nodes of kinds 4, 6 and 7. The

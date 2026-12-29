@@ -169,7 +169,7 @@ impl Title {
         if let Some(Some(m)) = t.menu_objects.get(6) {
             level.set_active(*m, memories);
         }
-        // SATD-amanatsu-port: the first-run language dialog
+        // TODO: the first-run language dialog
         // (`LanguageDLG`, `Localize.Translate`) stays hidden.
         if let Some(n) = level.find("Title/Canvas/Information/languageDLG") {
             level.set_active(n, false);
@@ -207,7 +207,7 @@ impl Title {
     pub fn step(&mut self, level: &mut Level, input: &Input) -> Request {
         if !self.started {
             // After the opening fade (`StartFadeAsync(Out)`): PressAny blinks.
-            // SATD-amanatsu-port: title call voice and the TOS check.
+            // TODO: title call voice and the TOS check.
             if input.fading {
                 return Request::None;
             }
@@ -284,7 +284,7 @@ impl Title {
                 level.sounds.push(Call::SystemSe(self.ids.ok_s));
                 level.log.push(format!("TitleScene.{} (not ported)", call.method));
             }
-            // SATD-amanatsu-port: TOS viewer,
+            // TODO: TOS viewer,
             // uploader/downloader; OnManual opens an external URL.
             m => level.log.push(format!("TitleScene.{m} (not ported)")),
         }

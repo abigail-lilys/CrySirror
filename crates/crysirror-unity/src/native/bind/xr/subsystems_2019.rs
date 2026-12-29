@@ -43,7 +43,7 @@ fn no_native(kind: &str, ptr: isize) -> crysirror_dotnet::clr::Error {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2019, 1) {
         return;
     }
     // 277D10 builds the managed class map before publishing descriptors.

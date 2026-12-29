@@ -36,8 +36,8 @@ Minato Soft, NekoPack, Nitroplus, NScripter, N-System, Purple Software, QLIE,
 RealLive, Ren'Py, RPG Maker, Shiina Rio, Silky's, Tactics, Triangle, Unity,
 Will, YU-RIS and Yuzusoft.
 
-The per-variant status is in [arc-resource-support.json](arc-resource-support.json)
-and [arc-image-support.json](arc-image-support.json). The API is described in
+The per-variant status is in [arc-resource-support.json](../tools/data/arc-resource-support.json)
+and [arc-image-support.json](../tools/data/arc-image-support.json). The API is described in
 [Resource formats](RESOURCES.md).
 
 ## KiriKiri automatic decryption
@@ -61,9 +61,7 @@ The same component decodes TJS `ns0`/`4s0` data packs (PBD). There are no
 per-title key tables or key-space searches, and no emulator is used. The
 design is in [ADR 0096](adr/0096-cxdec-xp3-content-filter-and-special-index.md)
 and [ADR 0091](adr/0091-authenticated-hxv4-resources-and-bootstrap.md).
-[ADR 0097](adr/0097-krkr-protection-interpreted-and-lifted-filters.md) plans a
-no-JIT interpreter and lifter for other filter callbacks. That work is not
-implemented yet.
+Other filter callbacks are not implemented.
 
 ## Engines
 

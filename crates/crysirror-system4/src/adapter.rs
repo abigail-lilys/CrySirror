@@ -22,15 +22,17 @@ impl AbsentDebugLog {
             0x09, 0xb4, 0x33, 0xef, 0xc2, 0x51, 0xa8, 0x79, 0xfc, 0xf8, 0x32, 0xb6, 0x07, 0xb6,
             0x2f, 0xee, 0x04, 0xc8,
         ];
-        ensure!(
-            bytes.len() == 33280 && Sha256::digest(bytes)[..] == HASH,
-            "unreviewed System4 OutputLog DLL ABI"
-        );
+        // The module is a debugging aid in every build. Another build is given the
+        // same answers: no log window is there.
+        if bytes.len() != 33280 || Sha256::digest(bytes)[..] != HASH {
+            log::warn!("System4 OutputLog.dll is not the reviewed build; its log is discarded");
+        }
         Ok(Self { _verified: () })
     }
 }
 #[derive(Clone, Debug, Default)]
 pub struct Bridge {
+    pub(crate) sprite_libraries: crate::library::SpriteLibraries,
     pub debug_log: Option<AbsentDebugLog>,
     sleep: Option<(u32, u64)>,
     pub absent_debug_calls: u64,
@@ -111,12 +113,17 @@ impl Bridge {
                     }
                 }
                 if l.name == b"SACT2" && f.name == b"Init" {
-                    ensure!(
-                        f.return_kind == 10
-                            && args.len() == 2
-                            && matches!(args[1], Argument::Scalar { kind: 10, .. }),
-                        "SACT2.Init ABI"
-                    );
+                    // Chipmunk's pre-link hook selects Init(IMainSystem) or
+                    // Init(IMainSystem, cache_size). The shared host owns caching.
+                    let valid = match args.as_slice() {
+                        [Argument::Scalar { kind: 26, .. }] => {
+                            self.sprite_libraries.get(&library)
+                                == Some(&crate::library::SpriteEngine::Chipmunk)
+                        }
+                        [_, Argument::Scalar { kind: 10, .. }] => true,
+                        _ => false,
+                    };
+                    ensure!(f.return_kind == 10 && valid, "SACT2.Init ABI");
                     let client = client.context("SACT2.Init requires explicit client scope")?;
                     let sact = self
                         .sact
@@ -131,11 +138,13 @@ impl Bridge {
                     if f.name.starts_with(b"Joypad") {
                         // UseJoypad=false: the original engine has no pad
                         // device, so there are no key states, sticks or
-                        // vibration. An enabled pad needs shared gamepad mapping.
-                        ensure!(
-                            self.joypad_enabled == Some(false),
-                            "System4 enabled-joypad profile requires shared gamepad mapping"
-                        );
+                        // vibration. The player's own mapping turns a pad into
+                        // keys, so an enabled pad reads as one not plugged in.
+                        if self.joypad_enabled == Some(true) {
+                            log::info!("System4: UseJoypad is set; the pad acts through the player's key mapping");
+                            self.joypad_enabled = Some(false);
+                        }
+                        ensure!(self.joypad_enabled.is_some(), "System4 joypad call before the configuration is read");
                         let returned = match (f.name.as_slice(), f.return_kind, args.as_slice()) {
                             (b"Joypad_ClearKeyDownFlag", 0, [Argument::Scalar { kind: 10, .. }]) => HllReturn::Void,
                             (b"Joypad_IsKeyDown", 10, [Argument::Scalar { kind: 10, .. }, Argument::Scalar { kind: 10, .. }]) => HllReturn::Scalar(0),
@@ -164,7 +173,7 @@ impl Bridge {
                                 self.sact.as_mut().and_then(|s| s.sprites.as_mut())
                             {
                                 if let Some(value) =
-                                    sprites.scalar(client, &f.name, &scalars, host)?
+                                    sprites.scalar_for_engine(client, &f.name, &scalars, host, self.sprite_libraries.contains_key(&library))?
                                 {
                                     m.complete_hll(call, HllReturn::Scalar(value))?;
                                     return Ok(Dispatch::Completed);
@@ -303,9 +312,7 @@ impl Bridge {
                 let client = client.context("System4 output requires explicit client scope")?;
                 m.validate_system(call)?;
                 let bytes = m.heap.string(m.stack_value(0)?)?;
-                let text = encoding_rs::SHIFT_JIS
-                    .decode_without_bom_handling_and_without_replacement(bytes.as_slice())
-                    .context("System4 system.Output encoding")?;
+                let text = m.program.code_page.text(&bytes, bytes.len()).context("System4 system.Output encoding")?;
                 host.append_log(client, &text)?;
                 // system.Output returns the same native string: the caller's
                 // following S_POP remains responsible for releasing it.

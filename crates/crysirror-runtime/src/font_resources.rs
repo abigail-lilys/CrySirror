@@ -3,7 +3,7 @@ use anyhow::{ensure, Context, Result};
 use crysirror_core::{service::*, state::ClientId};
 use crysirror_tasks::{Task, TaskPermit, TaskPool};
 use crysirror_text::{
-    dynamic::{PreparedFontFace, MAX_FONT_BYTES},
+    dynamic::{outline_source_limit, PreparedFontFace, MAX_FONT_BYTES},
     TextSystem,
 };
 use std::{
@@ -19,22 +19,30 @@ struct Charge {
     used: Arc<AtomicUsize>,
     bytes: usize,
 }
+impl Charge {
+    fn finish_read(&mut self, len: usize) {
+        self.used.fetch_sub(self.bytes - len, Ordering::AcqRel);
+        self.bytes = len;
+    }
+}
 impl Drop for Charge {
     fn drop(&mut self) {
         self.used.fetch_sub(self.bytes, Ordering::AcqRel);
     }
 }
-fn charge(used: &Arc<AtomicUsize>, len: usize) -> Result<Arc<Charge>> {
-    ensure!(len > 0 && len <= MAX_FONT_BYTES, "font source size limit");
-    let bytes = len.checked_mul(3).context("font charge overflow")?;
+fn charge(used: &Arc<AtomicUsize>, len: usize, reading: bool, source_limit: usize) -> Result<Charge> {
+    ensure!(len > 0 && len <= source_limit, "font source size limit");
+    // Moving an I/O buffer into Arc<[u8]> temporarily holds two copies.
+    // An immutable buffer supplied by the caller is already shareable.
+    let bytes = if reading { len * 2 } else { len };
     used.try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
         old.checked_add(bytes).filter(|n| *n <= MAX_RESIDENT)
     })
     .map_err(|_| anyhow::anyhow!("font resident byte budget"))?;
-    Ok(Arc::new(Charge {
+    Ok(Charge {
         used: used.clone(),
         bytes,
-    }))
+    })
 }
 fn charge_precomputed(used: &Arc<AtomicUsize>, bytes: usize) -> Result<Arc<Charge>> {
     ensure!(bytes <= MAX_RESIDENT, "precomputed font reservation limit");
@@ -47,13 +55,54 @@ fn charge_precomputed(used: &Arc<AtomicUsize>, bytes: usize) -> Result<Arc<Charg
         bytes,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(all(target_pointer_width = "64", any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    fn large_collections_keep_the_full_io_reservation() {
+        let used = Arc::new(AtomicUsize::new(0));
+        let len = MAX_FONT_BYTES + 1;
+        assert!(charge(&used, len, true, outline_source_limit(b"OTTO")).is_err());
+        let limit = outline_source_limit(b"ttcf");
+        let mut lease = charge(&used, len, true, limit).unwrap();
+        assert_eq!(used.load(Ordering::Acquire), len * 2);
+        lease.finish_read(len);
+        assert_eq!(used.load(Ordering::Acquire), len);
+        assert!(charge(&used, limit + 1, true, limit).is_err());
+        drop(lease);
+        assert_eq!(used.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn reading_reserves_overlap_and_publication_only_retains_shared_font_bytes() {
+        let used = Arc::new(AtomicUsize::new(0));
+        let half = MAX_FONT_BYTES / 2;
+        let resources: Vec<_> = (0..15)
+            .map(|_| {
+                let mut charge = charge(&used, half, true, MAX_FONT_BYTES).unwrap();
+                charge.finish_read(half);
+                charge
+            })
+            .collect();
+        assert_eq!(used.load(Ordering::Acquire), 15 * half);
+        assert!(charge(&used, half, true, MAX_FONT_BYTES).is_err());
+        let supplied = charge(&used, half, false, MAX_FONT_BYTES).unwrap();
+        assert_eq!(used.load(Ordering::Acquire), MAX_RESIDENT);
+        drop(supplied);
+        drop(resources);
+        assert_eq!(used.load(Ordering::Acquire), 0);
+    }
+}
 enum EncodedSource {
     Storage(crysirror_core::path::VfsPath),
     Bytes(Arc<[u8]>),
 }
 struct Loaded {
     bytes: Arc<[u8]>,
-    charge: Arc<Charge>,
+    charge: Charge,
     pixel_size: Option<u16>,
 }
 enum Stage {
@@ -121,6 +170,17 @@ impl FontResources {
             text: text.for_client(owner),
         })
     }
+    // Hold the publication lock from active-handle validation through
+    // acquiring an immutable rendering lease. A retired render alias alone
+    // never authorizes a new scene to capture that face.
+    pub(crate) fn pin_for_restore(&self, client: ClientId, alias: &str) -> Result<TextSystem> {
+        let state = self.0.state.lock().map_err(|_| anyhow::anyhow!("font queue poisoned"))?;
+        ensure!(
+            state.fonts.values().any(|face| face.handle.owner == client && face.alias == alias),
+            "native restore needs an installed static font or an active client font"
+        );
+        self.0.text.for_client(client).frozen_font(alias)
+    }
     /// Whether a snapshot would need explicit dynamic-font reconstruction.
     pub fn has_resources(&self) -> bool {
         self.0
@@ -158,7 +218,7 @@ impl FontResources {
                                     face
                                 } else {
                                     let mut face=PreparedFontFace::prepare(input.bytes,index)?;
-                                    face.retain_storage(input.charge);
+                                    face.retain_storage(Arc::new(input.charge));
                                     face
                                 };
                                 cancel.check()?;
@@ -237,6 +297,9 @@ struct ClientFonts {
     text: TextSystem,
 }
 impl FontLibrary for ClientFonts {
+    fn visit_outlines(&self, visit: &mut dyn FnMut(&str, &[u8], u32) -> bool) -> crysirror_core::Result<()> {
+        self.text.visit_outlines(visit).map_err(err)
+    }
     fn line_height_for_em(&self, alias:&str,em:f32)->crysirror_core::Result<f32> {
         self.text.line_height_for_em(alias,em).map_err(err)
     }
@@ -284,7 +347,10 @@ impl FontLibrary for ClientFonts {
         }
         // Charge supplied bytes before queueing: queued jobs also retain memory.
         let supplied_charge = match &source {
-            EncodedSource::Bytes(bytes) => Some(charge(&used, bytes.len()).map_err(err)?),
+            EncodedSource::Bytes(bytes) => {
+                let limit = if pixel_size.is_none() { outline_source_limit(bytes) } else { MAX_FONT_BYTES };
+                Some(charge(&used, bytes.len(), false, limit).map_err(err)?)
+            }
             EncodedSource::Storage(_) => None,
         };
         let read = self
@@ -305,7 +371,11 @@ impl FontLibrary for ClientFonts {
                     EncodedSource::Storage(path) => {
                         let reader = storage.open_read(&path)?;
                         let len = usize::try_from(reader.len()?)?;
-                        let charge = charge(&used, len)?;
+                        let mut prefix = [0; 4];
+                        if len > MAX_FONT_BYTES && pixel_size.is_none() {
+                            crysirror_resource::read_exact_at(reader.as_ref(), 0, &mut prefix)?;
+                        }
+                        let mut charge = charge(&used, len, true, outline_source_limit(&prefix))?;
                         let mut bytes = vec![0; len];
                         let mut offset = 0;
                         while offset < len {
@@ -314,11 +384,10 @@ impl FontLibrary for ClientFonts {
                             ensure!(n > 0 && n <= len - offset, "short/invalid font stream");
                             offset += n;
                         }
-                        Ok(Loaded {
-                            bytes: bytes.into(),
-                            charge,
-                            pixel_size,
-                        })
+                        drop(reader);
+                        let bytes = bytes.into();
+                        charge.finish_read(len);
+                        Ok(Loaded { bytes, charge, pixel_size })
                     }
                 }
             })
@@ -378,6 +447,20 @@ impl FontLibrary for ClientFonts {
         if let Some(info)=self.resolve(name)? {return Ok(Some(info.alias));}
         Ok(self.text.static_font_alias(name))
     }
+    fn glyph_cell(&self, alias: &str, size: f32, glyph_id: u32) -> crysirror_core::Result<crysirror_core::service::GlyphCell> {
+        self.text.rasterize_glyph_cell(alias, crysirror_text::glyph::GlyphRaster {
+            glyph_id, size, baseline: [0.; 2],
+        }).map_err(err)
+    }
+    fn decorated_glyph_cell(&self, alias:&str, size:f32, glyph_id:u32, underline:bool, strikeout:bool) -> crysirror_core::Result<crysirror_core::service::GlyphCell> {
+        let cell=self.glyph_cell(alias,size,glyph_id)?;
+        if !underline && !strikeout { return Ok(cell); }
+        let request=crysirror_text::glyph::GlyphRaster { glyph_id, size, baseline:[0.;2] };
+        self.text.decorate_glyph_cell(alias,request,1.,cell,underline,strikeout).map_err(err)
+    }
+    fn glyph_advances(&self, alias: &str, size: f32, id: u32) -> crysirror_core::Result<[f32; 2]> {
+        self.text.glyph_advances(alias, size, id).map_err(err)
+    }
     fn glyph_id(&self,alias:&str,character:char)->crysirror_core::Result<u32> {self.text.glyph_id(alias,character).map_err(err)}
     fn face_style(&self,alias:&str)->crysirror_core::Result<Option<crysirror_core::service::FontFaceStyle>> {self.text.font_style(alias).map_err(err)}
     fn metrics(&self,alias:&str,size:f32,character:char)->crysirror_core::Result<FontMetrics> {
@@ -386,8 +469,14 @@ impl FontLibrary for ClientFonts {
     fn kerning(&self, alias: &str, size: f32, left: char, right: char) -> crysirror_core::Result<f32> {
         self.text.kerning(alias, size, left, right).map_err(err)
     }
+    fn outline_text(&self, request: &crysirror_core::service::ShapeRequest) -> crysirror_core::Result<crysirror_core::service::OutlineText> {
+        self.text.outline_text(request).map_err(err)
+    }
     fn shape(&self, request: &crysirror_core::service::ShapeRequest) -> crysirror_core::Result<Vec<crysirror_core::service::ShapedGlyph>> {
         self.text.shape(request).map_err(err)
+    }
+    fn glyph_outline(&self, alias: &str, size: f32, glyph_id: u32, variations: &[([u8; 4], f32)]) -> crysirror_core::Result<Vec<crysirror_core::vector_scene::PathCommand>> {
+        self.text.glyph_outline(alias, size, glyph_id, variations).map_err(err)
     }
     fn variations(&self, alias: &str) -> crysirror_core::Result<crysirror_core::service::FontVariations> {
         self.text.variations(alias).map_err(err)

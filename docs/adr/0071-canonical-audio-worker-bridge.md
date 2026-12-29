@@ -1,14 +1,6 @@
 # ADR 0071: Canonical SceneState audio worker bridge
 
-Date: 2026-10-27. Status: implemented profile; validation is in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-## Follow-up implementation (updated 2026-11-03)
-
-Worker-owned final DSP and device output extend this canonical bridge. Its original remaining-synchronous paragraph describes that checkpoint, not the current entire audio path.
-
-Follow-ups: [ADR 0072](0072-worker-prepared-media-pcm.md), [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Shared ownership
 
@@ -79,20 +71,3 @@ including onInit. Callers use preloadSfxAsync/playSfxAsync/playMusicAsync as
 already specified in ADR 0069. Canonical play remains a logical declaration;
 channelStatus distinguishes it from completed loading. Offline render/trace
 hosts retain their explicit blocking policy unless they override audio.
-
-## Validation and initial checkpoint boundaries (follow-ups above)
-
-Independent authored PCM tests exercise full-pool pressure, cancellation,
-replay/restore epochs, routing/gain, pause, natural EOF, failed replacement,
-streaming failure and delayed admission beyond the per-client job limit.
-Engine tests execute data VM Play/Wait/Stop and public Audio APIs, including
-per-client roots and save reconstruction. Native bytecode fixtures verify that
-audio workers remain active with native Assets mode still blocking.
-
-Final mixing, owner scratch/allocation/disposal, output/device queues and final
-pool destruction remain synchronous boundaries. Encoded media AudioRequest
-submission still opens its decoder on the owner. Native directory discovery,
-boot/scenario and unmigrated image/video operations remain open. No complete
-engine/audio async migration, commercial-game compatibility, device/GPU or
-other-platform behavior is claimed by the offline tests. Reflection/reverb,
-diffraction and near-field propagation remain separate acoustic work.

@@ -1,12 +1,14 @@
 # Silky MES
 
-Mode: `adopt`. The single supported profile is `kimaten-patch-title`.
-Select the supported local installation with `crysirror play PATH/kimaten_patch.exe`.
+Mode: `adopt`. Reviewed profiles are `kimaten-patch-title` and [`fuyukuru-101`](FUYUKURU.md).
+Use `crysirror play PATH/kimaten_patch.exe` for Kimagure Temptation.
+For Fuyukuru, pass the selected Japanese executable
+as described in the [1.01 installation guide](FUYUKURU.md).
 The executable is read as data. Detection checks the digest and startup marker,
 respects explicit executable selection and mounts each required ARC separately.
 Unsupported revisions fail visibly. No installed game is included.
 
-## Implemented profile
+## Kimaten profile
 
 Title, opening, settings, slots, portrait viewer, CG gallery and authored scene recall.
 After the opening, the bounded MES interpreter runs the first investigation,
@@ -43,7 +45,7 @@ Before running with `-- --include-ignored --test-threads=1`, supply the
 per-test local chapter checkpoints for both routes, particle references
 and movie inputs named in the ignored tests. Use fresh copies of saves
 and an isolated `--data-dir` for player runs.
-See [scope and limitations](SATD.md).
+See [scope and limitations].
 
 The [MES contract](ROOM_MES.md) documents operands, waits and chapter transfers.
 
@@ -58,3 +60,22 @@ the two other destinations. A transition from Music ends preview playback
 and restores the menu track. Exit returns to Bonus. Collection navigation
 does not grant progress. Six ending markers survive a return to MAIN and
 a subsequent restart. Synthetic cases exercise input, locking and lifecycle.
+
+## Known gaps
+
+This is a revision-specific adapter. Other Silky editions, unrestricted
+save interchange, every optional route and exact frame timing on all
+devices remain unverified. Unsupported program layouts and unknown services
+must remain explicit. Private reference drivers, captures, progress data and
+local checkpoint injection are outside the package.
+
+Windows checks cover one installed revision. The six ending checks use
+separate late-game saves. Voice completion, transition cadence, unmeasured
+animation phases and platform-specific shader behavior still require
+case-by-case evidence. Console hardware needs independent validation.
+Room history uses the existing backlog layout and starts afresh on a slot load.
+
+`SK02` resumes a matching suspended MES call in CrySirror. Native room
+slot import and export, including the companion flags, selections and
+thumbnails, remain outside this profile.
+

@@ -76,6 +76,7 @@ pub(super) fn reparent(
         };
         (active, changed, subtree)
     };
+    super::super::physics2d::low_level::watchers::reparented(e, vm, tr)?;
     if active != was_active {
         super::super::camera::sorting_2017::refresh_objects(e, &subtree)?;
         lifecycle::refresh(e, vm, &lifecycle::scripts_of(e, &subtree)?)?;

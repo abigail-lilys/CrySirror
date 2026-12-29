@@ -3,6 +3,7 @@
 use super::*;
 use crysirror_core::service::{AssetReader, ClientStorage};
 pub(super) struct Prepared {
+    pub translation: crysirror_translation::qlie::Patch,
     pub programs: BTreeMap<String, Arc<Program>>,
     pub text: BTreeMap<String, String>,
     pub pack_slots: BTreeSet<u32>,
@@ -12,6 +13,8 @@ pub(super) fn prepare(
     assets: &BTreeMap<String, String>,
     cancel: &crysirror_tasks::Cancellation,
 ) -> Result<Prepared> {
+    cancel.check()?;
+    let translation = crysirror_translation::qlie::Patch::load(storage.as_ref())?;
     let mut programs = BTreeMap::new();
     let mut text = BTreeMap::new();
     let mut parsed_programs: BTreeMap<String, Arc<Program>> = BTreeMap::new();
@@ -58,7 +61,8 @@ pub(super) fn prepare(
         );
         if logical.ends_with(".s") {
             let parsed = Arc::new(
-                Program::parse(logical, &bytes)
+                crate::program::decode_with_patch(&bytes, translation)
+                    .and_then(|text| Program::parse_text(logical, &text))
                     .with_context(|| format!("QLIE source {logical}"))?,
             );
             parsed_programs.insert(path.clone(), Arc::clone(&parsed));
@@ -101,6 +105,7 @@ pub(super) fn prepare(
         }
     }
     Ok(Prepared {
+        translation,
         programs,
         text,
         pack_slots,
@@ -371,5 +376,59 @@ impl Bundle {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod translation_tests {
+    use super::*;
+    use crysirror_core::{Error, Result as StorageResult};
+
+    struct Installation(Option<Vec<u8>>);
+
+    impl ClientStorage for Installation {
+        fn read(&self, path: &VfsPath) -> StorageResult<Vec<u8>> {
+            assert_eq!(path.mount(), Mount::Asset);
+            match path.relative() {
+                "crysirror-qlie-translation.json" => self.0.clone().ok_or(Error::NotFound),
+                "startup.s" => {
+                    let mut bytes = b"@@Top\r\n\x81\x79".to_vec();
+                    bytes.extend_from_slice(&encoding_rs::GB18030.encode("主角").0);
+                    bytes.extend_from_slice(b"\x81\x7a\r\n");
+                    bytes.extend_from_slice(&encoding_rs::GB18030.encode("「没有日文资源行的纯中文脚本。」\r\n").0);
+                    Ok(bytes)
+                }
+                _ => Err(Error::NotFound),
+            }
+        }
+        fn write_atomic(&self, _: &VfsPath, _: &[u8]) -> StorageResult<()> { unreachable!() }
+        fn remove(&self, _: &VfsPath) -> StorageResult<()> { unreachable!() }
+        fn list(&self, _: Mount, _: &str) -> StorageResult<Vec<String>> { unreachable!() }
+    }
+
+    fn load(profile: Option<&str>) -> Result<Prepared> {
+        prepare(
+            Arc::new(Installation(profile.map(|s| s.as_bytes().to_vec()))),
+            &BTreeMap::from([("startup.s".into(), "startup.s".into())]),
+            &crysirror_tasks::Cancellation::default(),
+        )
+    }
+
+    #[test]
+    fn translation_options_are_independent_and_scoped_to_the_installation() {
+        let short = ["rb".to_string()];
+        let localized = load(Some(r#"{"gbk_wrappers":true}"#)).unwrap();
+        assert_eq!(localized.programs["startup.s"].code[0].args[0], "【主角】");
+        assert!(localized.translation.ruby(&short).is_err());
+        let ruby = load(Some(r#"{"relaxed_ruby":true}"#)).unwrap();
+        assert_eq!(ruby.translation.ruby(&short).unwrap(), None);
+        let native = load(None).unwrap();
+        assert!(native.translation.ruby(&short).is_err());
+        let original = &native.programs["startup.s"].code[0].args[0];
+        assert_eq!(original, &ruby.programs["startup.s"].code[0].args[0]);
+        assert_ne!(original, "【主角】");
+        for invalid in ["{", r#"{"gbk_wrappers":1}"#, r#"{"unknown":true}"#, &" ".repeat(4097)] {
+            assert!(load(Some(invalid)).is_err());
+        }
     }
 }

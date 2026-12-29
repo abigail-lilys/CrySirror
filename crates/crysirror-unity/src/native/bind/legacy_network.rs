@@ -20,6 +20,7 @@ mod view_id_registry;
 
 const VIEW_ID: &str = "UnityEngine.NetworkViewID";
 const NETWORK: &str = "UnityEngine.Network";
+#[cfg(test)]
 const VERSION: &str = "2017.4.24f1";
 
 struct Configuration {
@@ -74,7 +75,9 @@ pub(crate) fn frame(e: &crate::native::Engine, vm: &mut Runtime) -> R<()> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != VERSION {
+    // The module kept one RakNet peer and one public surface from 2.0 until
+    // its removal in 2018.2; only 2017.4 was compared with a retail player.
+    if !(2..=2018).contains(&super::generated_wrappers::release(&e.unity_version)) {
         return;
     }
 

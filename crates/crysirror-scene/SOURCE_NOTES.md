@@ -41,5 +41,5 @@ and arithmetic, using the complete SystemNNN CShakin routines as behavioral
 evidence at78a05053c78b3b80065a9a209c6685a7c60a2e83. No original C++ code or
 licence grant is imported. The authenticated old-module zero-lookahead policy
 and later public-source prediction policy are explicit constructor parameters;
-see docs/nnn-native-adaptive-clock-source-audit.json for complete static evidence
+see audit/nnn-native-adaptive-clock-source-audit.json for complete static evidence
 and independent test receipts. Native triggering/preferences remain adapter policy.

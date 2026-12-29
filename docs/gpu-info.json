@@ -1,1 +1,0 @@
-{"adapter":"AdapterInfo { name: \"Apple M5\", vendor: 0, device: 0, device_type: IntegratedGpu, driver: \"\", driver_info: \"\", backend: Metal }","adapter_advertises":{"acceleration_structures":false,"ray_query":false},"implemented":{"compute_raytrace":true,"hardware_raytrace":false,"raster":true}}

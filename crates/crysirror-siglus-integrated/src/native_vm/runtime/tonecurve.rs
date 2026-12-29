@@ -105,7 +105,7 @@ fn find_tonecurve_path(project_dir: &Path) -> Option<PathBuf> {
 }
 
 fn load_gameexe_config(project_dir: &Path) -> Option<GameexeConfig> {
-    let path = find_gameexe_path(project_dir)?;
+    let path = crate::native_vm::resource::find_initial_gameexe_path(project_dir).ok()?;
     let raw = crate::native_vm::resource::read_file_bytes(&path).ok()?;
     if path
         .extension()
@@ -120,35 +120,6 @@ fn load_gameexe_config(project_dir: &Path) -> Option<GameexeConfig> {
     Some(GameexeConfig::from_text(&text))
 }
 
-fn find_gameexe_path(project_dir: &Path) -> Option<PathBuf> {
-    const CANDIDATES: &[&str] = &[
-        "Gameexe.dat",
-        "Gameexe.ini",
-        "gameexe.dat",
-        "gameexe.ini",
-        "GameexeEN.dat",
-        "GameexeEN.ini",
-        "GameexeZH.dat",
-        "GameexeZH.ini",
-        "GameexeZHTW.dat",
-        "GameexeZHTW.ini",
-        "GameexeDE.dat",
-        "GameexeDE.ini",
-        "GameexeES.dat",
-        "GameexeES.ini",
-        "GameexeFR.dat",
-        "GameexeFR.ini",
-        "GameexeID.dat",
-        "GameexeID.ini",
-    ];
-    for name in CANDIDATES {
-        let p = project_dir.join(name);
-        if let Some(path) = crate::native_vm::resource::resolve_game_file(&p).ok().flatten() {
-            return Some(path);
-        }
-    }
-    None
-}
 
 fn read_i32_le(data: &[u8], off: usize) -> Option<i32> {
     let bytes: [u8; 4] = data.get(off..off + 4)?.try_into().ok()?;

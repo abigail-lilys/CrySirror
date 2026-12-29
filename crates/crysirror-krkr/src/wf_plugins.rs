@@ -43,8 +43,8 @@
 //!   while connected ramp.
 //!
 //! Filters apply when the WaveSoundBuffer opens (`crate::sound`), as the
-//! native chain is rebuilt then. Changes made while the buffer is open take
-//! effect at its next open.
+//! native chain is rebuilt then. Changes prepare a replacement resource at
+//! play or on the next owner step. Connected DSP parameters interpolate from the observed source cursor.
 use crate::natives::{Rt, methods, this_of, unsupported};
 use crysirror_core::service::{IirFamily, IirKind, IirStructure, Oscillator, WaveFilter, iir_default_params, iir_params};
 use crysirror_tjs2::{
@@ -648,13 +648,32 @@ fn stage(rt: &Rt, f: ObjectHandle, depth: u32) -> Result<Option<WaveFilter>> {
 
 /// The shared chain of a WaveSoundBuffer's `filters` array.
 pub(crate) fn chain(rt: &Rt, buffer: ObjectHandle) -> Result<Vec<WaveFilter>> {
+    prepare_chain(rt, buffer, &[], 0)
+}
+
+/// Keep the stable chain as the script-visible configuration. Only the
+/// replacement job receives the transient ramp.
+pub(crate) fn prepare_chain(rt: &Rt, buffer: ObjectHandle, old: &[WaveFilter], start: u64) -> Result<Vec<WaveFilter>> {
     let Some(list) = rt.object_member(buffer, "filters").object_handle() else {
         return Ok(vec![]);
     };
     let mut out = vec![];
     for f in rt.array_elements(list).unwrap_or(&[]).to_vec() {
         let Some(f) = crate::natives::object_arg(&f) else { continue };
-        if let Some(s) = stage(rt, f, 0)? {
+        if let Some(mut s) = stage(rt, f, 0)? {
+            if let (Some(WaveFilter::Iir { kind: k, family: fam, structure: st, params: from }),
+                    WaveFilter::Iir { kind, family, structure, params }) = (old.get(out.len()), &s)
+                && (k, fam, st) == (kind, family, structure) && from != params
+            {
+                let frames = int_of(rt, f, "__wf_transition").max(0);
+                if frames > 65536 { return Err(err("WaveDSPFilter transition budget")); }
+                if frames > 0 {
+                    s = WaveFilter::IirRamp {
+                        kind: *kind, family: *family, structure: *structure,
+                        from: *from, params: *params, start, frames: frames as u32,
+                    };
+                }
+            }
             out.push(s);
         }
     }

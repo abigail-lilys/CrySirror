@@ -955,7 +955,7 @@ impl State {
                     depth_bias_slope: 0.,
                 },
                 queue: 3000,
-                skin: None,
+                shared: Vec::new(), skin: None,
             };
             if let Some(id) = row.entity {
                 world.push(json!({"op":"set_program","id":id,"program":spec}));

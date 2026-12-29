@@ -147,7 +147,7 @@ impl Runtime {
     }
     fn linq_type(&self, object: ObjectRef, token: u32) -> Result<TypeHandle> {
         match self.linq_get(object, token)? {
-            Value::Token(RuntimeToken::Type(ty)) => Ok(ty),
+            Value::Token(RuntimeToken::Type(ty)) => Ok(std::sync::Arc::unwrap_or_clone(ty)),
             _ => Err(invalid("LINQ element type is missing")),
         }
     }
@@ -173,7 +173,7 @@ impl Runtime {
         mut values: Vec<(u32, Value)>,
     ) -> Result<Value> {
         values.push((OP, Value::I32(op)));
-        values.push((INPUT_TYPE, Value::Token(RuntimeToken::Type(input))));
+        values.push((INPUT_TYPE, Value::Token(RuntimeToken::Type(input.into()))));
         values.push((INDEXED, Value::I32(0)));
         Ok(Value::Object(self.linq_object(
             "UnityClr.LinqEnumerable`1",
@@ -614,7 +614,7 @@ impl Runtime {
                     vec![
                         (SOURCE, args[0].clone()),
                         (FUNCTION, args[1].clone()),
-                        (INNER_TYPE, Value::Token(RuntimeToken::Type(inner))),
+                        (INNER_TYPE, Value::Token(RuntimeToken::Type(inner.into()))),
                         (RESULT_FUNCTION, args.get(2).cloned().unwrap_or(Value::Null)),
                     ],
                 )?;

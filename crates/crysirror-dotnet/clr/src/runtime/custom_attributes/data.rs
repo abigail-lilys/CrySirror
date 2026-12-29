@@ -145,7 +145,7 @@ impl Runtime {
                 let ty = self
                     .ca_resolve_serialized(assembly, name)
                     .map_err(decode_error)?;
-                Value::Object(self.reflection_object(RuntimeToken::Type(ty))?)
+                Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?)
             }
             AttributeValueData::Boxed(value) => {
                 let result = self.ca_argument_value(assembly, value)?;
@@ -222,7 +222,7 @@ impl Runtime {
             fields: crate::value::FieldMap::from_iter([
                 (
                     field(&record_type, ARG_TYPE),
-                    Value::Token(RuntimeToken::Type(ty)),
+                    Value::Token(RuntimeToken::Type(ty.into())),
                 ),
                 (field(&record_type, ARG_VALUE), value),
             ]),
@@ -243,7 +243,7 @@ impl Runtime {
                 (META_TOKEN, Value::I32(token as i32)),
                 (
                     DECLARING_TYPE,
-                    Value::Token(RuntimeToken::Type(ctor.owner.clone())),
+                    Value::Token(RuntimeToken::Type(ctor.owner.clone().into())),
                 ),
             ],
         )
@@ -252,7 +252,7 @@ impl Runtime {
     pub(super) fn ca_named_object(&mut self, member: &NamedMember) -> Result<Value> {
         match member {
             NamedMember::Field(field, _) => Ok(Value::Object(
-                self.reflection_object(RuntimeToken::Field(field.clone()))?,
+                self.reflection_object(RuntimeToken::Field(field.clone().into()))?,
             )),
             NamedMember::Property(owner, token, _) => {
                 self.ca_member_object("System.Reflection.PropertyInfo", owner, *token)
@@ -268,10 +268,10 @@ impl Runtime {
                     &[
                         (
                             DECLARING_TYPE,
-                            Value::Token(RuntimeToken::Type(owner.clone())),
+                            Value::Token(RuntimeToken::Type(owner.clone().into())),
                         ),
                         (META_TOKEN, Value::I32(0)),
-                        (ARG_TYPE, Value::Token(RuntimeToken::Type(ty.clone()))),
+                        (ARG_TYPE, Value::Token(RuntimeToken::Type(ty.clone().into()))),
                         (ARG_VALUE, name),
                     ],
                 )
@@ -338,7 +338,7 @@ impl Runtime {
                 CAD,
                 &[
                     (CAD_CTOR, constructor),
-                    (CAD_TYPE, Value::Token(RuntimeToken::Type(ctor.owner))),
+                    (CAD_TYPE, Value::Token(RuntimeToken::Type(ctor.owner.into()))),
                     (CAD_FIXED, fixed),
                     (CAD_NAMED, named),
                 ],
@@ -438,7 +438,7 @@ impl Runtime {
                     } else {
                         value
                     };
-                    self.ca_put(&args[0], ARG_TYPE, Value::Token(RuntimeToken::Type(ty)))?;
+                    self.ca_put(&args[0], ARG_TYPE, Value::Token(RuntimeToken::Type(ty.into())))?;
                     self.ca_put(&args[0], ARG_VALUE, canonical)?;
                     return Ok(None);
                 }
@@ -494,7 +494,7 @@ impl Runtime {
                             fields: crate::value::FieldMap::from_iter([
                                 (
                                     field(&typed, ARG_TYPE),
-                                    Value::Token(RuntimeToken::Type(ty)),
+                                    Value::Token(RuntimeToken::Type(ty.into())),
                                 ),
                                 (field(&typed, ARG_VALUE), value),
                             ]),

@@ -48,7 +48,11 @@ fn unity_mono_canvas_renderer_reaches_public_runtime() -> Result<()> {
         .join("\n");
     let markers = log
         .lines()
-        .filter_map(|l| l.strip_prefix("CRYS-CANVASRENDERER:"))
+        .filter_map(|l| {
+            l.strip_prefix("Debug.Log: ")
+                .unwrap_or(l)
+                .strip_prefix("CRYS-CANVASRENDERER:")
+        })
         .collect::<Vec<_>>();
     ensure!(
         markers

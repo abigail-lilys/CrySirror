@@ -194,6 +194,30 @@ impl<R: Read + Seek> TheoraVideoStream<R> {
         &mut self,
         f: impl FnOnce(&YCbCrRef<'_>) -> T,
     ) -> Result<Option<T>> {
+        self.next_picture(false, |planes, _| f(planes))
+    }
+
+    /// Consume exactly one presentation tick, including empty packets that
+    /// hold the preceding picture. The callback can reuse its converted
+    /// surface when the second argument is true. EOF returns None.
+    pub fn read_video_tick_with<T>(
+        &mut self,
+        f: impl FnOnce(&YCbCrRef<'_>, bool) -> T,
+    ) -> Result<Option<T>> {
+        self.next_picture(true, f)
+    }
+
+    /// Packed picture for one presentation tick, including held pictures.
+    pub fn read_video_tick(&mut self) -> Result<Option<Vec<u8>>> {
+        self.read_video_tick_with(|planes, _| pack_theorafile_frame(planes))?
+            .transpose()
+    }
+
+    fn next_picture<T>(
+        &mut self,
+        include_holds: bool,
+        f: impl FnOnce(&YCbCrRef<'_>, bool) -> T,
+    ) -> Result<Option<T>> {
         while let Some(pkt) = self.reader.read_packet().context("ogg packet read")? {
             if pkt.stream_serial() != self.video_serial {
                 continue;
@@ -210,14 +234,14 @@ impl<R: Read + Seek> TheoraVideoStream<R> {
                 packetno: self.packet_no,
             };
             self.packet_no = self.packet_no.saturating_add(1);
-            // Empty Ogg packets advance granule state but do not produce a new
-            // decoded frame. Reset this edge-triggered flag before each packet
-            // so the previous frame is never emitted twice.
+            // The decoder retains the reference planes for empty packets.
+            // Picture-based callers only receive new pixels.
             self.decoder.frame_available = false;
             theora_rs::th_decode_packetin(&mut self.decoder, &op)?;
-            if self.decoder.has_decoded_frame() {
+            let held = !self.decoder.has_decoded_frame();
+            if include_holds || !held {
                 let ycbcr = theora_rs::th_decode_ycbcr_ref(&self.decoder)?;
-                return Ok(Some(f(&ycbcr)));
+                return Ok(Some(f(&ycbcr, held)));
             }
         }
         Ok(None)
@@ -239,7 +263,8 @@ impl<R: Read + Seek> TheoraVideoStream<R> {
     /// particular, the seek page itself is allowed to have `top_packet_no=-1`.
     /// Packets completed before `key_page_file_offset` must be drained without
     /// advancing that counter. The retained decoder context decodes the key frame through
-    /// `target_packet_no`.
+    /// `target_packet_no`. A hold at the target returns the picture
+    /// reconstructed from this key frame, even after a backward seek.
     pub fn seek_to_indexed_frame(
         &mut self,
         file_offset: u64,
@@ -334,11 +359,9 @@ impl<R: Read + Seek> TheoraVideoStream<R> {
             self.packet_no = packetno.saturating_add(1);
 
             if data_packet_no == target_packet_no {
-                if self.decoder.has_decoded_frame() {
-                    let ycbcr = theora_rs::th_decode_ycbcr_ref(&self.decoder)?;
-                    return Ok(Some(pack_theorafile_frame(&ycbcr)?));
-                }
-                return Ok(None);
+                // A validated key frame has already populated the decoder.
+                let ycbcr = theora_rs::th_decode_ycbcr_ref(&self.decoder)?;
+                return Ok(Some(pack_theorafile_frame(&ycbcr)?));
             }
             data_packet_no = data_packet_no.saturating_add(1);
         }
@@ -449,7 +472,7 @@ impl TheoraFile {
             );
         }
         let stream = self.video_stream.as_mut().expect("stream reopened above");
-        match stream.read_video_frame_with(|planes| copy_decoded_planes_into(out, planes))? {
+        match stream.read_video_tick_with(|planes, _| copy_decoded_planes_into(out, planes))? {
             Some(result) => result.map(|()| true),
             None => Ok(false),
         }

@@ -53,6 +53,12 @@ fn vec3(f: &Fields, n: &str) -> R<Vec3> {
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     const DATA: &str = "UnityEngine.AI.NavMeshData";
+    on(vm, e, DATA, &["get_buildSettings_Injected"], 1, false, |e, vm, a| {
+        let settings = fields(e, &a[0], |f| f.fields("m_NavMeshBuildSettings").cloned().ok_or_else(|| host("NavMeshData.m_NavMeshBuildSettings")))?;
+        let value = super::build_value(e, vm, Some(&settings))?;
+        put(vm, &a[1], value)?;
+        Ok(None)
+    });
     on(vm, e, DATA, &["Internal_Create"], 2, true, |e, vm, a| {
         material::new_asset(
             e,

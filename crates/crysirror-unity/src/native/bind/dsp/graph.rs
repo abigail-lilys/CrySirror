@@ -80,12 +80,13 @@ pub(super) enum Action {
 }
 
 pub(super) enum Event {
-    Released { reflection: isize, job: usize },
+    Released { node: H, reflection: isize, job: usize },
     Node { node: H, hash: i64, bytes: Vec<u8> },
     Request { request: H, update: usize, error: bool },
 }
 
 pub(super) struct Request {
+    pub fence: isize,
     pub node: H,
     pub callback: Option<RootedObject>,
     pub update: usize,
@@ -93,6 +94,7 @@ pub(super) struct Request {
 }
 
 pub(super) struct Graph {
+    pub legacy: bool,
     pub handle: H,
     pub format: i32,
     pub channels: u32,
@@ -142,6 +144,7 @@ impl Graph {
             out_buffers: vec![Vec::new()],
         };
         Self {
+            legacy: false,
             handle,
             format,
             channels,
@@ -208,7 +211,7 @@ impl Graph {
                 actions.push(Action::DestroyProvider(slot.id));
             }
         }
-        self.events.push_back(Event::Released { reflection: node.reflection, job: node.job });
+        self.events.push_back(Event::Released { node: node.handle, reflection: node.reflection, job: node.job });
         handles.flush(vm, node.handle)
     }
 
@@ -239,7 +242,10 @@ impl Graph {
                         outputs: Vec::new(),
                         out_buffers: Vec::new(),
                     });
-                    actions.push(Action::Init { reflection, job });
+                    // 2019.1 registers Execute alone. It has no producer method index.
+                    if !self.legacy {
+                        actions.push(Action::Init { reflection, job });
+                    }
                 }
                 Cmd::SetFloat { node, reflection, index, value, length } => {
                     let Some(i) = self.kernel_node(vm, node, reflection, "updating DSPNode parameter keys", log) else { continue };
@@ -400,7 +406,13 @@ impl Graph {
                         }
                         list.insert(at, Some(slot));
                     } else if at < list.len() {
-                        if let Some(old) = list[at].replace(slot) {
+                        let old = if id == 0 {
+                            actions.push(Action::FreeProviderPtr(ptr));
+                            list[at].take()
+                        } else {
+                            list[at].replace(slot)
+                        };
+                        if let Some(old) = old {
                             actions.push(Action::FreeProviderPtr(old.ptr));
                             if old.destroy {
                                 actions.push(Action::DestroyProvider(old.id));
@@ -530,7 +542,9 @@ impl Graph {
     /// kernel wrapper wrote back and retire keys at or before the block
     /// start (142190).
     pub fn finish_node(&mut self, i: usize, outputs: Vec<Vec<f32>>, values: Vec<f32>) {
-        let clock = self.clock;
+        // 2019.1 consumes native per-sample envelopes. Newer kernels receive
+        // key records and update the scalar themselves.
+        let clock = self.clock + if self.legacy { self.read_length.saturating_sub(1) as u64 } else { 0 };
         let Some(n) = self.nodes[i].as_mut() else { return };
         n.out_buffers = outputs;
         for (p, v) in n.params.iter_mut().zip(values) {

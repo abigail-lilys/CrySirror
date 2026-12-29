@@ -6,23 +6,18 @@ The format plugins have no CLI, renderer, window, audio device or native VM.
 Archive entries become normal client asset VFS paths. This work does not replace
 or re-register the existing BGI VM adapter (ADR 0039).
 
-For adding a format, use the
-[archive-onboarding skill](../.agents/skills/crysirror-archive-onboarding/SKILL.md).
-For existing specifications or parser implementations, start with
-[engine research](../.agents/skills/crysirror-engine-research/SKILL.md). Matching
-official material is preferred; without it, original-program reverse evidence
-governs rather than an unverified third-party unpacker's behavior.
+Prefer matching official specifications. For undocumented behavior, check
+the original program against the [native references](native-api/README.md).
 
-For remote archives, use the [network storage contract](NETWORK_STORAGE.md)
-and its skill. Parsers consume the same scoped `AssetReader` across local,
-NFS and SMB providers; a local filesystem path or extracted copy is not required.
+Local, [NFS and SMB](NETWORK_STORAGE.md) providers expose the same scoped
+`AssetReader`. Parsers can read archives without extracting them.
 
 The optional plugin implements all **289 named upstream decoder IDs**: 152
 archives, 96 images, 16 audio decoders and 25 encoded-file converters. The
 reviewed inventory records **258 ported and 31 partial** implementations;
 registration is not a claim that every version, encrypted title or game works.
-[arc-resource-support.json](arc-resource-support.json) records archive/audio/file
-variants and evidence; [arc-image-support.json](arc-image-support.json) retains
+[arc-resource-support.json](../tools/data/arc-resource-support.json) records archive/audio/file
+variants and evidence; [arc-image-support.json](../tools/data/arc-image-support.json) retains
 image-specific boundaries. Unsupported variants and missing native profiles
 fail explicitly. There is no pending ID hidden behind a registered stub.
 
@@ -42,7 +37,36 @@ formats; pending formats are never registered as working decoders.
 This ledger describes this migration only. Existing CrySirror image, audio and
 native BGI decoding capabilities remain available through their existing APIs.
 
-The independently implemented `sony/psarc` reader mounts the plain PSARC 1.3 zlib profile with 64 KiB blocks. Uncharted 2 uses it for levels, actors, localization and audio. [Installed-data results and supported boundaries](validation/uncharted2.md)
+The independently implemented `sony/psarc` reader mounts the plain PSARC 1.3 zlib profile with 64 KiB blocks. Uncharted 2 uses it for levels, actors, localization and audio. Installed-data results and supported boundaries
+
+HXV4 verifies each protected stream before exposing it. A mounted catalog can
+reuse verified, uncompressed single-segment streams when the source promises
+immutable bytes and the caller has no extra transform pipeline. The catalog
+retains up to 128 lightweight stream handles, with no cached payload buffers.
+Fresh mounts start with an empty cache. Local Windows XP3 readers try a handle
+that allows file replacement while excluding in-place writes. A source without
+that guarantee, including ordinary remote readers, still verifies on open.
+
+Legacy XP3 `hnfn` and `eliF` tables can associate multiple names with the
+same content Adler value. When the original `info` name matches the logical
+filename's token, that token selects the entry and remains usable for explicit
+reads. A token-verified entry takes precedence over an unverified entry with
+the same logical path. Shared mounts still reject ambiguous paths.
+
+KiriKiri installations with a locally supplied Nana profile can place
+`crysirror-nana.local.json` beside the XP3 archives. The file uses
+[xp3-brute's Nana profile schema](https://github.com/xmoezzz/xp3-brute/blob/7b5fdeec318de4977787359399370927946e9795/README.md#use-a-recovered-nana-profile-for-a-dls-archive).
+Both the profile and its relative content-table path are resolved within the
+game's asset scope. The XP3 reader validates the decoded `dls:` table against
+the stored names and checksums. It exposes the native literal `$` bootstrap as
+`startup.tjs` when that entry is present. Indexed content is read and verified on
+demand. The caller supplies the initialized state and content table locally.
+When the selected executable also has its native `.key` companion, the
+startup script receives the existing `Storages.setupArchiveData` callback.
+The archive reader verifies the key's first line against the entire Nana
+control table, all six name-state words and both content filter parameters
+before publishing the callback's bootstrap profile. The original script
+still reads that file through `Array.load` and passes its first line.
 
 Rust, JS/TS and inspection tools use the same `Resources` class:
 
@@ -71,17 +95,17 @@ include QNT/PMS/AJP/DCF, TLG5/6, G00/PDT, CBG, RCT/RC8, PGD, NVSG, PB3,
 ERI, GIM/GTF/XTX and the remaining native IDs recorded in the ledger. Standard
 PNG/JPEG/BMP/DDS/TGA/WebP codecs reuse shared implementations where appropriate.
 ExHibit stored GYU images use the built-in image registry. See the
-[GYU profile and pixel tests](validation/exhibit-gyu.md).
+GYU profile and pixel tests.
 CMVS MSK0 (`purple-software/msk0`) and PB2A (`purple-software/pb2`) use
 native layout evidence outside the pinned arc_unpacker inventory. MSK0 reads
 its grayscale plane from the offset in the header. The PB2A registry entry
 decodes the native unnamed memory-image profile, including frame zero of type
-5. The named and animated entry points are tracked in
-[the format SATD record](../crates/crysirror-formats-arc/SATD.md#satd-formats-arc-pb2-selection).
+5. The named and animated entry points are listed under the known archive
+   format gaps below.
 The PB3 registry entry also reads interleaved LZSS pixels in type 7 and a
 scoped `.pb3` base plus tile replacements in type 8. Set the decode parameter
 `purple-software/pb3-native-base` to `true` to apply the native base requirement
-to type 6. See [PB3 selection SATD](../crates/crysirror-formats-arc/SATD.md#satd-formats-arc-pb3-selection).
+to type 6.
 CMVS save previews use the separate `cmvs_image` memory profile. It applies
 the original BMP row origin, indexed PNG expansion and BGR upload rules,
 alongside the unnamed PB2A and PB3B image profiles.
@@ -273,3 +297,9 @@ the original C++ expression has undefined out-of-range conversion behavior.
 YLZ is rejected, as it is unimplemented in the pinned source. Other partial
 families, including Unity serialized-file versions and palette variants, remain
 listed individually in the ledgers.
+
+## Known archive format gaps
+
+- **Arc pb2 selection.** Expose named type 6 entries through scoped resource selection. Type 6 reads a name at payload offset 36, decodes base planes and applies a matching entry's tile overlay when the requested name differs from the base.
+- **Arc pb3 selection.** Implement scoped type 4 named base and overlay selection. Complete the original layout audit for types 1 through 3 and type 5 and verify the images under the original adapter's resource search and upload rules.
+- **Arc krkr madocrypt nana installed.** Determine which initializer layout the retail Nana game uses and demonstrate automatic recovery from that layout. The published PR #3 accepts a supplied profile.

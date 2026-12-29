@@ -31,6 +31,7 @@ pub(crate) type R<T> = Result<T, Error>;
 /// mscorlib types executed from the player's IL to retain its BCL profile.
 pub(crate) const CORLIB_IL_TYPES: &[&str] = &[
     "System.Collections.ObjectModel.ReadOnlyDictionary`2",
+    "System.Collections.ObjectModel.KeyedCollection`2",
     "System.Buffer",
     "System.ThrowHelper",
     "System.ExceptionArgument",
@@ -53,6 +54,10 @@ mod clock;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Clock {
     pub frame: i32,
+    pub rendered_frames: i32,
+    pub smooth_delta: f32,
+    pub smooth_weight: f32,
+    pub reset_smoothing: bool,
     pub time: f64,
     pub delta: f32,
     pub unscaled_time: f64,
@@ -62,6 +67,7 @@ pub(crate) struct Clock {
     pub fixed_delta: f32,
     pub realtime: f64,
     pub maximum_delta: f32,
+    pub maximum_particle_delta: Option<f32>,
     pub capture_rate: i32,
     /// `Time.captureDeltaTime`; a fixed step that need not be 1/n seconds.
     pub capture_delta: f32,
@@ -80,10 +86,18 @@ pub(crate) struct Engine {
     pub nav_settings: Mutex<bind::nav_settings::Settings>,
     pub captures: Mutex<bind::capture::Captures>,
     pub probes: Mutex<bind::probes::Probes>,
+    pub culling: Mutex<bind::culling::Groups>,
+    pub yoga: Mutex<bind::yoga::State>,
+    pub(crate) late_settings: bind::late_misc::State,
+    /// Zeroed native blocks behind the profiler marker handles.
+    pub(crate) marker_blocks: Mutex<Vec<usize>>,
     pub font_engine: Mutex<bind::font_engine::FontEngineState>,
+    pub text_faces: Mutex<bind::font_engine::asset::Faces>,
     pub services: Mutex<bind::runtime_services::Services>,
     pub device_settings: Mutex<bind::device_settings::DeviceSettings>,
     pub uir: Mutex<bind::uir::Uir>,
+    /// Scripts whose `destroyCancellationToken` exists.
+    pub cancellation: Mutex<std::collections::HashSet<i32>>,
     pub dsp: Mutex<bind::dsp::Dsp>,
     pub legacy_peer: Mutex<Option<bind::legacy_network::peer::State>>,
     pub devices: Mutex<bind::devices::Devices>,
@@ -121,8 +135,16 @@ pub(crate) struct Engine {
     pub fonts: Mutex<bind::text::Fonts>,
     pub player_loop: Mutex<bind::playerloop::Loop>,
     pub auto: Mutex<bind::auto::Statics>,
+    pub wrappers: Mutex<bind::generated_wrappers::Plans>,
+    pub compute_buffers: Mutex<std::collections::BTreeMap<isize, bind::compute::Buffer>>,
+    pub readbacks: Mutex<bind::readback::Requests>,
+    pub(crate) tasks: Mutex<bind::tasks::Tasks>,
     pub command_buffers: Mutex<bind::commandbuffer::Buffers>,
     pub animators: Mutex<bind::animation::Animators>,
+    pub animated: Mutex<bind::animation::BoundRoots>,
+    pub bound_properties: Mutex<bind::animation::BoundProperties>,
+    /// Serialized paths and defaults of the bound properties by class.
+    pub property_defaults: Mutex<std::collections::BTreeMap<&'static str, Vec<(&'static str, bind::props::P)>>>,
     pub particles: Mutex<bind::particles::Particles>,
     pub attachments: Mutex<bind::instrument::Attachments>,
     pub temp: Mutex<(usize, Vec<crysirror_dotnet::clr::heap::RootedObject>)>,
@@ -130,12 +152,24 @@ pub(crate) struct Engine {
     pub layers: Vec<String>,
     /// Sorting layers in order: (name, unique id).
     pub sorting_layers: Vec<(String, u32)>,
+    /// Rendering layer names by bit (Unity 6).
+    pub rendering_layers: Vec<String>,
+    /// Global settings registered per render pipeline type.
+    pub pipeline_settings: Mutex<HashMap<String, i32>>,
     pub build_scenes: Vec<String>,
     pub data_dir: String,
     pub unity_version: String,
     pub build_target: Option<i32>,
     pub physics_2d: Mutex<Option<bind::physics2d::Sim>>,
+    pub graphics_state_collections: Mutex<bind::graphics_state_collection::Collections>,
+    pub mipmap_limit_groups: Mutex<std::collections::BTreeMap<String, (i32, i32)>>,
+    pub audio_containers: Mutex<bind::audio::random_container::Containers>,
+    pub low_level_physics2d: Mutex<bind::physics2d::low_level::Worlds>,
 }
+
+const BUILTIN_TAGS: [(u32, &str); 7] = [
+    (0, "Untagged"), (1, "Respawn"), (2, "Finish"), (3, "EditorOnly"), (5, "MainCamera"), (6, "Player"), (7, "GameController"),
+];
 
 impl Engine {
     pub fn world(&self) -> R<MutexGuard<'_, World>> {
@@ -159,6 +193,16 @@ impl Engine {
             t.0 += 1;
         }
         TempScope(self)
+    }
+    /// The number the tag manager gives a tag: fixed ones, then the
+    /// project's own from 20000.
+    pub(crate) fn tag_index(&self, name: &str) -> Option<u32> {
+        BUILTIN_TAGS.iter().find(|t| t.1 == name).map(|t| t.0)
+            .or_else(|| self.tags.iter().position(|t| t == name).map(|i| 20000 + i as u32))
+    }
+    pub(crate) fn tag_by_index(&self, index: u32) -> Option<String> {
+        BUILTIN_TAGS.iter().find(|t| t.0 == index).map(|t| t.1.to_owned())
+            .or_else(|| self.tags.get(index.checked_sub(20000)? as usize).cloned())
     }
     pub fn files(&self) -> R<MutexGuard<'_, assets::Files>> {
         lock(&self.files, "files")
@@ -186,12 +230,19 @@ impl Engine {
     }
 
     pub(crate) fn managed_type_if_loaded(&self, vm: &Runtime, name: &str) -> R<Option<TypeHandle>> {
+        // Metadata names nested types with a plus sign.
+        let plus = name.contains('/').then(|| name.replace('/', "+"));
+        let name = plus.as_deref().unwrap_or(name);
         if let Some(t) = self.types.lock().map_err(|_| host("type lock"))?.get(name) {
             return Ok(Some(t.clone()));
         }
         let Some(ty) = crate::player_resources::managed_type(vm, name, None)
             .ok()
             .or_else(|| vm.assemblies().find_map(|(id, _)| vm.find_type(id, name).ok()))
+            .or_else(|| {
+                let old = bind::native_forms::historical_type(name)?;
+                crate::player_resources::managed_type(vm, &old, None).ok()
+            })
         else {
             return Ok(None);
         };
@@ -204,6 +255,12 @@ impl Engine {
 
     /// A parameterless instance message (Awake, Start, …) on the most
     /// derived declaring type.
+    /// Whether this player's release is `major.minor` or later.
+    pub(crate) fn since(&self, major: u32, minor: u32) -> bool {
+        let mut parts = self.unity_version.split('.').map_while(|p| p.parse::<u32>().ok());
+        (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (major, minor)
+    }
+
     pub fn message(&self, vm: &mut Runtime, ty: &TypeHandle, name: &str) -> R<Option<MethodHandle>> {
         let key = (ty.clone(), name.to_owned());
         if let Some(m) = self.messages.lock().map_err(|_| host("message lock"))?.get(&key) {

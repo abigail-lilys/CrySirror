@@ -22,56 +22,57 @@ pub(super) fn materials(
             out.push(None);
             continue;
         };
-        let mut m = std::sync::Arc::unwrap_or_clone(material::material(e, vm, mid)?);
-        let gfx = e.gfx()?;
-        // The per-material block takes precedence over the renderer-wide block.
-        if let Some(b) = gfx
-            .property_blocks
-            .get(&(id, slot as i32))
-            .or_else(|| gfx.property_blocks.get(&(id, -1)))
-        {
-            m.colors.extend(b.colors.clone());
-            m.textures.extend(b.textures.clone());
-            m.floats.extend(b.floats.clone());
-        }
-        drop(gfx);
-        let name = e.world()?.obj(mid)?.name.clone();
-        out.push(Some(UnityMaterial {
-            name,
-            shader: m
-                .shader
-                .map(|s| material::shader_name(e, s))
-                .transpose()?
-                .unwrap_or_default(),
-            floats: m.floats,
-            colors: m
-                .colors
-                .into_iter()
-                .map(|(n, c)| (n, c.to_array()))
-                .collect(),
-            textures: m
-                .textures
-                .into_iter()
-                .filter_map(|(n, t)| {
-                    Some((
-                        n,
-                        TexEnv {
-                            texture: PPtr {
-                                file_id: 0,
-                                path_id: i64::from(t.texture?),
-                            },
-                            scale: t.scale.to_array(),
-                            offset: t.offset.to_array(),
-                        },
-                    ))
-                })
-                .collect(),
-            keywords: m.keywords,
-            render_queue: m.render_queue,
-            ..Default::default()
-        }));
+        let block = {
+            let gfx = e.gfx()?;
+            gfx.property_blocks.get(&(id, slot as i32)).or_else(|| gfx.property_blocks.get(&(id, -1))).cloned()
+        };
+        out.push(Some(draw_material(e, vm, mid, block.as_deref())?));
     }
     Ok(out)
+}
+
+pub(super) fn draw_material(e:&Engine,vm:&mut Runtime,mid:i32,block:Option<&crate::native::gfx::MaterialData>) -> Result<UnityMaterial> {
+    let mut m = std::sync::Arc::unwrap_or_clone(material::material(e, vm, mid)?);
+    if let Some(b) = block {
+        m.colors.extend(b.colors.clone());
+        m.textures.extend(b.textures.clone());
+        m.floats.extend(b.floats.clone());
+    }
+    let name = e.world()?.obj(mid)?.name.clone();
+    Ok(UnityMaterial {
+        name,
+        shader: m
+            .shader
+            .map(|s| material::shader_name(e, s))
+            .transpose()?
+            .unwrap_or_default(),
+        floats: m.floats.into_iter().collect(),
+        colors: m
+            .colors
+            .into_iter()
+            .map(|(n, c)| (n, c.to_array()))
+            .collect(),
+        textures: m
+            .textures
+            .into_iter()
+            .filter_map(|(n, t)| {
+                Some((
+                    n,
+                    TexEnv {
+                        texture: PPtr {
+                            file_id: 0,
+                            path_id: i64::from(t.texture?),
+                        },
+                        scale: t.scale.to_array(),
+                        offset: t.offset.to_array(),
+                    },
+                ))
+            })
+            .collect(),
+        keywords: m.keywords,
+        render_queue: m.render_queue,
+        ..Default::default()
+    })
 }
 
 /// Encoded texture images by texture, usage and pixel revision, shared by
@@ -243,11 +244,12 @@ pub(super) fn build(
         .submeshes
         .get(start..end)
         .context("static batch submesh range exceeds mesh")?;
-    for sub in slices {
+    for (offset, sub) in slices.iter().enumerate() {
+        let indices = data.lod_indices(start + offset, geometry.level).context("invalid mesh LOD interval")?;
         if sub.topology == 0 {
             ensure!(
-                sub.indices.len().is_multiple_of(3)
-                    && sub.indices.iter().all(|i| i
+                indices.len().is_multiple_of(3)
+                    && indices.iter().all(|i| i
                         .checked_add(sub.base_vertex)
                         .is_some_and(|v| (v as usize) < mesh.positions.len())),
                 "mesh {name}: invalid triangle index"
@@ -255,11 +257,11 @@ pub(super) fn build(
         }
         mesh.submeshes.push(SubMesh6 {
             first_index: u32::try_from(mesh.indices.len())?,
-            index_count: u32::try_from(sub.indices.len())?,
+            index_count: u32::try_from(indices.len())?,
             topology: sub.topology,
             base_vertex: sub.base_vertex,
         });
-        mesh.indices.extend_from_slice(&sub.indices);
+        mesh.indices.extend_from_slice(indices);
     }
     let index = match &geometry.rig {
         Some(rig) => super::skin::add_mesh(

@@ -165,6 +165,39 @@ mod tests {
         b
     }
     #[test]
+    fn resource_edits_stay_within_the_original_directory() -> Result<()> {
+        for wide in [false, true] {
+            let mut b = fixture(wide);
+            let dirs = 0x98 + if wide { 112 } else { 96 };
+            b[dirs-4..dirs].copy_from_slice(&16u32.to_le_bytes());
+            b[dirs+16..dirs+20].copy_from_slice(&0x1000u32.to_le_bytes());
+            b[dirs+20..dirs+24].copy_from_slice(&400u32.to_le_bytes());
+            b[dirs+128..dirs+133].copy_from_slice(b".rsrc");
+            b[912..].fill(0xaa);
+            let image = PeData::parse(&b)?;
+            let key = PeResourceName::Id(10);
+            let row = PeRawResource {
+                name: PeResourceName::Name("DATA".into()),
+                language: 0x411,
+                bytes: vec![1, 2, 3],
+            };
+            let mut rows = vec![(key.clone(), row.clone())];
+            let edited = image.with_resources(&rows)?;
+            assert_eq!(edited[..512], b[..512]);
+            assert_eq!(edited[912..], b[912..]);
+            let roundtrip = PeData::parse(&edited)?;
+            assert_eq!(roundtrip.resource_types()?, vec![key.clone()]);
+            assert_eq!(roundtrip.raw_resources(&key, &|| Ok(()))?, vec![row]);
+            rows[0].1.bytes.resize(400, 0);
+            assert!(image.with_resources(&rows).unwrap_err().is::<ResourceDirectoryFull>());
+            b[dirs+32..dirs+36].copy_from_slice(&912u32.to_le_bytes());
+            assert!(PeData::parse(&b)?.with_resources(&[]).is_err());
+            let signed = PeData::parse(&b)?.with_resources(&rows).unwrap_err();
+            assert!(!signed.is::<ResourceDirectoryFull>());
+        }
+        Ok(())
+    }
+    #[test]
     fn pe32_and_pe64_backed_ranges_are_read_only_and_thread_safe() {
         fn send_sync<T: Send + Sync>() {}
         send_sync::<PeData<'static>>();
@@ -268,3 +301,17 @@ impl PeData<'_> {
 
 mod raw_resources;
 pub use raw_resources::PeRawResource;
+
+mod resource_directory;
+
+/// A validated edit would exceed the existing PE resource directory span.
+/// Callers can distinguish this from invalid input and policy failures.
+#[derive(Debug)]
+pub struct ResourceDirectoryFull;
+
+impl std::fmt::Display for ResourceDirectoryFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("insufficient space in resource directory")
+    }
+}
+impl std::error::Error for ResourceDirectoryFull {}

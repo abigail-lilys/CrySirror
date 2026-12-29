@@ -6,11 +6,11 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| Uncharted 2: Among Thieves | [Gameplay](../../validation/uncharted2-campaign-acceptance-2026-12-12.md) | New Game reached the train escape and Flynn flashback on BCAS20097. Later checkpoint tests do not establish campaign completion. |
-| Uncharted: Drake's Fortune | [Level viewer](../../validation/uncharted1-3-level-viewer-2026-12-17.md) and retail CPU-host checks | Title and New Game navigation, original startup film with audio, and opening story/checkpoint assets. Campaign completion is not verified. |
-| Uncharted 3: Drake's Deception | [Title and script checks](../../validation/uncharted3-front-end-ai-2026-12-18.md) | Campaign menu and early London scripts under development. Full pub combat remains unverified. [Level viewer](../../validation/uncharted1-3-level-viewer-2026-12-17.md) available. |
+| Uncharted 2: Among Thieves | Gameplay | New Game reached the train escape and Flynn flashback on BCAS20097. Later checkpoint tests do not establish campaign completion. |
+| Uncharted: Drake's Fortune | Level viewer and retail CPU-host checks | Title and New Game navigation, original startup film with audio, and opening story/checkpoint assets. Campaign completion is not verified. |
+| Uncharted 3: Drake's Deception | Title and script checks | Campaign menu and early London scripts under development. Full pub combat remains unverified. Level viewer available. |
 
-[Switch water shader checks](../../validation/switch-shaders-2026-12-16.md) cover offline compilation and loading. The [Ryujinx boot smoke](../../validation/switch-uncharted2-title-smoke-2026-12-16.md) passed disc detection and the autosave warning with a controlled font input. A subsequent private build reached the actual fixed temple title camera and presented title frames, including the packaged halo passes. Physical Switch, image parity, and gameplay remain unverified.
+Switch water shader checks cover offline compilation and loading. The Ryujinx boot smoke passed disc detection and the autosave warning with a controlled font input. A subsequent private build reached the actual fixed temple title camera and presented title frames, including the packaged halo passes. Physical Switch, image parity, and gameplay remain unverified.
 
 ## Which installation do I open?
 
@@ -27,7 +27,7 @@ opens a manifest level in the viewer.
 ## What can I verify?
 
 For BCAS20097, a clean New Game replay reached Flynn's flashback after the
-first train escape. [P189](../../validation/uncharted2-campaign-acceptance-2026-12-12.md#p189--mid-auto-predicate-and-outgoing-reference-audit-before-edit)
+first train escape. P189
 records the inputs, build and results. It does not establish full Chapter 1
 or visual parity. A direct checkpoint start is useful for isolating bugs,
 but does not verify the route into that checkpoint.
@@ -563,7 +563,6 @@ French dictionaries with standalone ANSI œ retain their original IDs.
 This does not establish voiced gameplay subtitle presentation, pause
 menu parity, cross-session settings persistence or original menu layout.
 
-
 The Amazon entry selects nine on-disc particle placements through the
 original UC1 DC00 bank (496 groups, 848 emitter records). The material
 table is also resolved by the exact original case-sensitive name ID.
@@ -602,7 +601,6 @@ mist around the rocks. The comparison is an engine probe, not a
 matched PS3 image or an original gameplay camera. Native global
 random-seed order and the large ray's dust are not covered.
 
-
 Amazon's separate `part-jungle-falls-splash4` emitter uses retail
 material `General/Particles/splashfoam/Default`, not mist material 162.
 Its independently replayed particle-update SPU applies a 30–80 metre
@@ -633,7 +631,6 @@ draws with no errors, and masking only the sheet's RGB writes isolated
 58,077 differences of at least 20 RGB levels in the vertical falls.
 The ordinary forward color pass is covered; original distance-LOD fade
 dispatch, the projected variant, and matched PS3 raster parity are not.
-
 
 ### Amazon entrance director
 
@@ -876,11 +873,7 @@ release still lack a parity check.
 - [Implementation](../../../crates/crysirror-naughty-dog/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/naughty_dog.rs)
 
-## Validation
-
-- [Uncharted2 campaign acceptance (2026-12-12)](../../validation/uncharted2-campaign-acceptance-2026-12-12.md)
-- [SSC/VM module audit (2026-12-16)](../../validation/uncharted2-ssc-module-audit-2026-12-16.md): script bindings, original consumers and offline evidence for UI, loading/cutscenes and interactions.
-- [Uncharted 1 and 3 level viewer (2026-12-17)](../../validation/uncharted1-3-level-viewer-2026-12-17.md): per-disc layout, package census, first renders.
+## UC1 reticle
 
 The independent UC1 reticle table has 19 weapon profiles. It is loaded on
 boot from the original `HudSettings+0x24` table, with the original dot
@@ -892,439 +885,6 @@ unrotated quads in the real engine and expires when the request is
 not repeated. The physical aim request is not yet connected, and this
 does not enable a default crosshair.
 
-### Cross-title opening movement checks
+## Known gaps
 
-The same host input transport is used for separately mounted PS3 checkpoints.
-Neither a registered animation name nor player displacement proves a correct
-pose. The ignored `nd_opening_baseline` fixtures sample filtered pad, live
-actor/root, graphics-facing animation layers, and the original task.
-
-- **UC1 Dive Boat:** 24 physical-W frames moved the live player 3.60011 m in
-  0.600 s. The host still submitted only `idle-base-big2` and `idle` before,
-  during, and after that movement. The measured motion is the current generic
-  6 m/s fallback, not the stock ground controller. Installed GRAF and actor
-  bank contain the four directional idle→run graphs and their 12 ordinary
-  entry tracks. Native `290438 → 283750` projects the desired input against
-  the actor-owner quaternion for quadrant selection, reads the distinct
-  `*mirror*` +24 word (exactly 1), then computes the transition factor against
-  the current movement-support forward and writes `*move-ctrl*` +0x2c.
-  These are not one camera yaw. The typed request models those inputs and
-  outputs; it does not yet run the complete grounded transition or replace
-  the fallback speed. The PS3 `82eb1db2` registration (18CC0, 58408)
-  resolves initializer 19CA8 and runtime vtable 100ABCB8. Its 3843A0
-  evaluator compares the routed input against an inclusive [0.9, 1e8]
-  window, with a wrapped-window branch for reversed bounds. This sets a
-  candidate bit only: 383188 separately validates the live registration
-  generation and resolves its target selector. A confirmed candidate passes
-  its authored +54/+58/+5C packet through 383404, 382AE0 and 37DDDC.
-  The fade's 378548 initializer reads (0.3, −1, 0) for this route:
-  the second span inherits the first rate and both use the native cubic
-  weight curve. 382318 supplies the graph tick to 378928. This envelope
-  does not replace the separate [0.9, 1e8] candidate input. GRAF
-  link `00020005 01010303 00000100` writes the first WalkMode leaf's
-  group 3 word 3 into the transition input. 57C68 / 58520 register
-  a persistent one-word copy (58CE0 uses the final byte as a retire
-  flag), not a one-shot timer or a pass selector. The leaf emits its
-  stored normalized phase (371760/3717C4). The regular clock computes
-  an integral 30 Hz duration from the installed clip header (43CF0)
-  and wraps looping phases using the native signed remainder; negative
-  remainders add 1, while exact positive wrap stays zero. Initial bind
-  keeps +104 phase and +112 pace separate (372818 / 372754). The fresh
-  default is phase zero and pace one; an explicit frame override changes
-  only the phase. For steady run the mounted base and motion graphs wire
-  move-ctrl +32 into all nine live pace inputs (+136), separately from
-  the bind-seed input. The original normal-rate comparison is >= −1000
-  (3718E8 / 371B20). Original run-mode gating also uses a separate +96
-  low-input clock, with WALK admitted only below squared power 0.95 and
-  after more than 30 native ticks. Setter 285FC8 is the writer of the
-  live mode and move-ctrl +72/+76; the requested mode is not that writer.
-  BCUS98103 GoIdle/GoRun publish type-0 states 0/1 respectively when
-  their authored lifecycle actually issues a request. The ordinary query
-  tests only the newest weak request and returns −1 for absent or other
-  controller; a displayed idle cannot forge state 0. The raw squared
-  ingress can enter GoIdle before the move-ctrl +0x7c/+0x80 fence.
-  The live fresh-neutral GoRun arm reaches 36CCF8 with logical `run`:
-  36E98C maps it to graph packet +12, while 36E9A8 writes explicit
-  selector +8 as zero. The authored *idle* graph does not edge straight
-  to *run*: it selects one of four first-hop entry states. The matching
-  first-hop cost is 0.1 only for currently live registered candidates.
-  The graph's event generation and desired selector control whether
-  the transition can accept the request. The actor's neutral render
-  lane is separately receipt-bound to its exact current generation.
-  For aligned streams the two-child node 376C88 blends XYZ with a fused
-  multiply-add and passes the two +16 quaternions independently through
-  6FF080: shortest arc, native linear threshold 0.999000013, no final
-  normalization, one surviving input copied. CPU uses equivalent
-  spherical weights rather than bit-identical VMX polynomial output.
-  Original `LocoAnimControl::Update` (370600) separately prefers
-  `m_animOffset` (+328). Its movement-only +324 branch rotates the
-  translation through actor orientation using 6AD740, then copies the
-  original movement quaternion, not the actor's. 2B8DFC–2B8EA8 publishes
-  that returned locator to actor animation data +32/+48; this is not yet
-  proof of collision-authoritative world-root integration. The outer
-  `MoveOffsetBlend` differs from the inner animation blend: a lone
-  stream fades against identity (37FDD0/380328/3804C0), not full-strength
-  passthrough. For the collision path the stock front-entry RUN code
-  285120–2852F8 advances controller velocity +160 toward +192 × the
-  282528 scalar, with a 15 m/s² cap and 0.0001 m/s error cutoff.
-  290278 calls 2DDFA0, writing this vector to PlayerCollision +16.
-  `MoveAtCurrentVelocity` (2E0D40) reads that velocity, not the visual
-  locator. 2E09F0 queries from the generation-bound body plus the
-  collision offset and separates the accepted world-motion sweep from
-  its support update. Its ordinary sweep uses the 914 filter and the
-  packed original .5 radius/.001 tolerance; the following support
-  query uses filter 786 and varies by the previous support byte
-  (radius .05 and drop .7 without support, radius .1 and drop .4 with it).
-  The final 2DE858 store reads the
-  refreshed body and removes the collision offset; it does not reuse
-  a stale render origin. The direction writer holds +192 if new squared power is
-  no more than 0.7 of the previous smoothed value, then independently
-  averages +216 at 0.5. The ingress's two basis axes are from actor
-  state (+808, built from the movement quaternion), not the composed
-  camera. These verified scalar/rotation kernels are not yet a fully
-  bound live collision command. The session retains the validated run, four entry,
-  brake and pivot graphs. The mounted Player library now contains 37 verified
-  original aligned leaves, including the five stop/180° and twelve turn/settle clips. The installed
-  `move^idle2` braking clip has 26 keys at 15 Hz and a +0.571621 m
-  alignment displacement. The original alternate 180° slide has 18 keys
-  at that rate and a −0.936778 m signed Z displacement. The stock brake
-  candidate reads its rendered leaf phase, admits idle at 0.3 and supplies
-  the 2 s fade packet; the 180° branch has distinct 0.9/0.1 s and 0.3/0.2 s
-  candidates. On directional entry, the original first-leaf phase
-  additionally reaches the native GoIdle selector through table 0
-  move-ctrl group 1, word 8 (+112). At phase ≥0.2 the original queues
-  the regular run-idle state. Below 0.2 only a heading dot strictly
-  greater than the stock cos(30°) queues the short stop; the other path
-  requests a turn. The short state's initial clip phase comes from its
-  separate authored 0.28 constant. The ordinary late-release arm now
-  drives the mounted Dive Boat player: 23 original advancing FR layers,
-  followed by 21 advancing original regular brake samples on physical W
-  release. The original direct fade packet is forwarded by the retail
-  controller +72 thunk to its +68 receiver (36CD90→36F938), then into
-  382FB0/3825E0; a distinct 2 s outgoing candidate belongs to the brake.
-  The separate sustained-run path is verified at the original graph and
-  controller boundary. The first directional leaf opens the steady
-  0.3 s fade at phase 0.9; the receiving eight stock clip clocks bind from
-  *player-base* move-ctrl +48, not the outgoing +112 phase. The *run*
-  graph writes its own first `move` leaf back to +112. Steady GoIdle
-  selects the original 0.2 s run-idle fade, zeros the brake's distinct
-  +68 bind seed, and flips the current mirror only outside [0.1, 0.6).
-  The native active-run phase feedback also copies the running graph's
-  own +112 output to the independently owned +48 bind phase and +108
-  blend anchor; only exact *run* receives the copy. The original normal
-  and PAT feed independent 25/s and 10/s slope dampers, while retained
-  angular rate feeds signed turn lean. These routes are separate from
-  the two speed dampers and from the animation's own phase.
-  A bounded mounted Dive Boat sample verifies the original 786 flat
-  primary support vote (PAT 0x17) against registered foreground as
-  well as mounted background. A horizontal 914 dual-sphere query may
-  exclude strictly interior upward plane contacts (normal-dot-motion
-  is zero), but not an edge or a Water/unknown registration. The
-  bench uses observed host translation as a directed query, not a
-  substitute for the original OldPlayer velocity or collision history.
-  The recorded held-W transition snapshot clears both exact sphere
-  shapes across all 12 resident packages and current actor registrations.
-  The original groundplate-2 piece's rectangular bounds alone overlap
-  the lower sphere. Its original 12 faces are strictly separated on a
-  diagonal; the mounted same-owner query then recovers its next stock
-  +Y 786 support without writing the player root. A world pose change
-  invalidates this proof, rather than reusing bind-frame clearance.
-  The PPU +16 velocity is a controller command (2DDFA0), not a
-  difference between two resolved roots (2E0D40 consumes it, and
-  the world-resolution path publishes the position separately).
-  The mounted first live actor binds eight installed steady Run clocks
-  from the separately owned base MoveControl +48 (0), not the old
-  directional leaf’s +112 (0.900). The bounded clock fold advances both
-  sources independently. Real mounted held W now publishes all 15
-  consecutive stock steady Run joint buffers before release (49–63,
-  native transition weight 0.08333→1, phase .04491→.67434). On the sixth
-  request the live lower query resolves just one candidate, the original
-  groundplate-2 body (entity 272 / 0x110); original static terrain, the upper
-  shape, Elena and both crew slots certify clear. The stock bind
-  box's top corner is genuinely within the swept .5m sphere (endpoint
-  gaps .50956→.48735m); the geometric entry fraction .270258 is not
-  the native adjusted endpoint or a selected contact packet. In the
-  directed stock-PPC 5F44F0/5F6618 harness the plate's mounted
-  mode-5 packet decodes a separate Q11 corner
-  (-.703125,.03125,-.7197265625). The actual lower query yields
-  eight rows, selects Q15 [-9130,31451,-1086], and shortens W to
-  .03842931 metres. The original endpoint-to-length reduction
-  reports .2814540863 in shape-local ingress (the rounded world entry
-  yields .2814555764); the directed 2DE8F8 receiver advances its
-  center before rotating the residual, and the same original plate
-  kernel leaves the retry's W unshortened. The following 786 primary
-  has a shorter deck candidate (about .27287m) than the plate
-  (.30968m) when the mounted shape sources are driven separately.
-  The active mounted CPU resolves the sixth proposal through the
-  same live plate and every other registered initial/retry shape,
-  then takes the earlier 786 deck support before the seventh Run
-  pose. The eighth and ninth same-owner shapes now certify disjoint
-  against the packet's full Q11 staging radius; the eighth original
-  mode-5 CPU emits zero rows rather than the float proxy's uncertain
-  candidate. The rest of this mounted hold completes the native
-  .3-second blend. The separate mounted physical release at phase .584375
-  keeps the original unmirrored foot side: Run continues from its own
-  clocks during the .2-second fade, while original `move^idle2` starts
-  at zero and fully takes over. Its original phase gate then opens the
-  complete 2-second GoIdle fold; paired authored neutral pose owns sample
-  164, and a physical second W acquires the FR pose again. The bounded
-  first neutral→FR→Run→unmirrored-stop route now submits the native
-  endpoint to the live body and scene once, only after the same actor,
-  generation, starting root and current collision owners certify it.
-  The mounted no-opt-in input fixture sees 38 exact held endpoints
-  (first displacement .009375m), 14 release samples to zero, and no root
-  change through the 2-second GoIdle fold and original neutral. The
-  terminal 914 has exactly zero displacement and requires a separately
-  resolved 786 support; the stationary 786 scope admits B1 and both
-  exact live passengers without widening the moving/steering queries.
-  Outside that proven route the compatibility integrator stays in use.
-  Second W currently proves pose reentry, not a second native root.
-  The original hero's linked flip table
-  owns 36 paired and 12 centered joints across the 84 body-joint prefix;
-  the packed lane transform is still unimplemented, so mirror-changing
-  releases are not covered. The 24–48 held-W directed corridor originally clears 11/25
-  sampled requests before the ProcessNpc fix; the earliest unresolved
-  sample crosses a coplanar Type-E seam. The published Elena joint
-  matrices carry a 59/64 scale, but retail B2044→55F58→46A20→6AD3C0
-  normalizes the joint basis before applying the capsule-local offset.
-  Using that rigid shape (bounding both virtual-mount orders) recovered
-  35–38 and raised the old directed result to 15/25. The same registered
-  pose resolves a different negative query in the lower 3986 steering
-  probe: the old affine envelope rejected actual pad samples 34–36
-  and dropped the facing owner on 35. The native rigid body proves
-  separation on those same samples, retaining 24 consecutive original
-  facing updates through the first Run offer. The shot, Zoom, and
-  coarse primary-support paths are unchanged. At identical XZ the
-  render-derived fixed Ground had y=.611551762, but the mounted PAT17
-  deck is y=.650390625 (11 islands, 5,752 faces in the original
-  `dive-boat` package). The scoped Dive fixed support now uses the
-  mounted deck. The original 786 primary support fraction is .625
-  on the measured flat sample. Before applying the independent
-  Type-E geometric staging guard the corridor was counted at 18/25.
-  With the verified +.01 candidate enclosure the conservative result
-  was 13/25. Exact per-face separating projections raise that
-  conservative result to 14/25: near-seam samples 25–28 and 38–41
-  remain unresolved, plus the lower-sphere plate at 44–46. This
-  does not assert hits.
-  The plate is not removable by the category filter. The installed
-  `dive-boat-groundplate-2` StateObject uses original COL2 joint 1.
-  Its 1B7F40→11B410 extra-role argument adds 0x400 to the Pusher's
-  D0=0x10 (CC=0x10), and the dual 914 query pair (0x392, 0) still
-  matches 0x10 in 5F67A0–5F67B8. Its 12 authored faces all store
-  material 0x08000017; this is distinct from the body's pair and
-  doesn't establish the selected contact or response. The observed
-  host path is not the original
-  velocity source.
-  The foreground first-wave task's flags 0x80 do not write the Run
-  blend. The separately running original `encounter-common` manager
-  has flags 0x14 and enables the 5/s controller spring. At the mounted
-  held-W transition (48 admitted ticks, 1.275 logical seconds), the
-  same body carries 0.98734164 in that spring and zero in the separate
-  Sprint-event spring. The Run +28/+32 outgoing pose inputs use these
-  authored dampers and don't imply a physical speed. Original
-  28F314–28F464 reads controller previous +48 and current +144 as the
-  separate signed turn input, not a difference of two host roots;
-  28EBA8 copies +144 forward into the next sample's +48. The same
-  original Ground activation +0x14 (284878) initializes +144/+192/+48
-  from the mounted actor's rotation, separately from initial +160/+180
-  velocity. The actual Dive actor's initial forward vector has a small
-  nonzero Y component (about −1.51e−9); it is retained separately from
-  the existing host's planar-bearing projection.
-  Stock dual contact iteration reads the sphere slot at +14, signed
-  score at +28 and raw PAT at +6; strict improvement over the initial
-  −.001 score requires negative Q15 normal dot requested movement.
-  Selection is separate from the adjusted-endpoint fraction and world
-  root publication. The original Type-E kernel also has a +.01
-  geometric staging vector, separate from query +92=1−tolerance;
-  neither justifies discarding support seams or shrinking actor shapes.
-  A mounted Dive Boat physical W release now also submits the short stop:
-  the original clip begins at 0.46667 s, with the outgoing FR/idle composite
-  still at 0.84375 and 16 advancing outer-fade samples. The original
-  37DCD8→37CE98 retains both pose nodes, then 6BB674→6B8D60 writes IceAnim
-  mode 1. The mounted SPU job separately confirms shortest-arc quaternion
-  interpolation, linear scale/translation and one-child sparse joint passthrough.
-  The original regular stop returned to the separately owned idle pose in
-  the mounted Dive Boat fixture: the fade ran for all 80 measured steps
-  at 25 ms (2 s), and a second physical W published 11 advancing FR
-  samples on the same actor generation. The mounted release supplied the
-  frozen idle delta at 2/30 s. This bounded pose fold is not native world
-  displacement. A six-frame W pulse also tested the different early
-  short return: the idle parent began 75 ms after release, retaining both
-  advancing source leaves while their own 0.4 s blend remained unfinished,
-  then completed the separate 2 s idle fade. A separate real three-frame
-  W pulse retains the wider old neutral→FR→short tree while admitting
-  the new neutral. Its original first composed return is sample 30:
-  85 keyed joints are published for two frames through the existing
-  procedural pose transport. At sample 32 the oldest fade retires and
-  the regular clip transport resumes; clean neutral owns sample 110.
-  The scoped CPU fold does not raise the shared clip-layer limit or
-  drive the world body.
-  Misaligned release uses the distinct *idle-turn-{fl,fr,bl,br}* data,
-  not *run-180*. The sixteen explicit GRAF edges connect each owned
-  directional departure to all four turns. Their flags do not admit
-  automatic entry: the original type-0 event supplies a .2 s transition
-  instead of the .1 s authored default. The *mirror* registration has
-  no original base-graph initializer override; factory 2AE120 sets its
-  +24 word to zero, and RequestTurn reads the live word through 2B7770,
-  so constructor zero is not a substitute for later 2B7640 writes.
-  The mounted bank validates twelve real turn and settling
-  clips (8/6 keys respectively at 15 Hz). The stock GRAF writes
-  move-ctrl +20 to both initial phase +104 and live phase override +144
-  for the two turn leaves; actor-facing feedback from
-  285790 → 29029C → 6B3540 is separate from the pose compositor.
-  A mounted CPU comparison uses the real old/new buffers (85 joints
-  in both and 30 in just the new buffer). The separately clocked
-  original turn→settle fold also matches the independent per-joint
-  reference on 115 overlapping joints, with 8.592 mm of measured
-  maximum local travel. A bounded real three-frame physical A case
-  now agrees with the independent original facing calculation: actual
-  body-facing changes from 110.229° error to 106.779° on its first
-  update, retaining 94.517° when the original phase .075 requests
-  BackLeft. The live pose and body enter turn at sample 27, settle at
-  41 (12.475° remaining), return to idle at 55, and retire the two-second
-  outgoing fold at 135. This is one original rear-left receiver, not
-  world-displacement parity or every directional turn. Original
-  2858D8/2859DC reads the global step separately from squared stick
-  power; 285C14/18 takes 4π times that step for ordinary steering.
-  The four early turn heads take 3π/2 times the same step (285A60).
-  The authored steady *run* also writes base *move-ctrl* group 1 word
-  12 (=1, +128), with no incoming connection competing for that slot.
-  That on-disc receipt is distinct from the active head owning the
-  same live base generation. Mode 1 in these
-  authored GRAF states requests two 0.2 m sphere tests, 0.7 and 1.4 m
-  above the registered root, before selecting that steering branch.
-  A query with no original result is unresolved; the direct arm accepts
-  a signed miss or a resolved normal strictly above 0.5 at each height.
-  Mode 1 also does not unconditionally suppress the ordinary run request:
-  the post-facing reversal check needs a heading dot below −0.5 **and**
-  the actual controller speed above 2.5. A fresh neutral pose alone is
-  not evidence of those dynamic words.
-  Both actual starting deck/Ocean/Temple background probes have disjoint
-  envelopes; a lowered deck probe does not. The bounded starting
-  body-facing path additionally requires clear receipts from all
-  resident original scene wrappers, foreground bodies, Elena's current
-  posed capsules and both current A1 seats at the accepted clock. On
-  three mounted physical W runs, the first two body updates reduce
-  facing error from 20.229° to 19.596° and 18.099°, not an instant snap.
-  It leaves the current host translation and camera follow on their
-  previous requested heading; the 24-frame W, its regular stop,
-  neutral return and second W are unchanged. This is not a certificate
-  for other moving props/NPCs or the full game. Other rear turns and
-  optional transition overlaps retain their separate unported routes.
-  The same mounted physical input updates the actor-owned desired direction;
-  neutral input halves the retained strength history without changing it.
-  Original physical contact separately retains the world-sweep normal at +0
-  and the primary support vote at +134 (initialized true on control birth).
-  The job descriptors for motion and support carry distinct 0x12 and 0x02
-  operation flags, not surface PAT masks. The WorldMove sphere descriptor
-  passes 0x0400/0 for admission, while both history-dependent primary
-  support queries pass 0/0. The normal world-motion reducer can submit
-  two sphere candidates, each .5 m radius and .001 margin, the second
-  .75 m above the first. The 10617200 tuning byte and the live
-  PlayerCollision +133 byte both have to be zero for that batch; this
-  is distinct from the two .2 m pre-turn obstacle queries. On the
-  same genuinely controlled Dive actor, before the first graph switch,
-  original neutral → W yields a .375 m/s requested speed (+180) and
-  +16 = [.36773425, 0, −.07346113]. Both scoped 914 shapes and original
-  786 support qualify the 9.375 mm candidate advance from the actor's
-  original stance. This is an observed source-owned proposal, not
-  the live hosted displacement (which remains ≈150 mm for that tick).
-  Ten subsequent physically driven FR proposals preserve original
-  flat contact through the same 914/786 sequence, reaching
-  [0.7394087, 0.6503906, 9.7864275]. In the ninth and tenth requests
-  only the lower shape approaches the diagonal of the original
-  Dive Boat Type-E island 4/group 14, faces 2 and 3 (height .650390625,
-  PAT 0x17, side halfword 0). The original CPU preprocessor and
-  complete Type-E face routine (5F44F0 → 5F6618) were also executed
-  on those mounted packet bytes in a directed PPC harness. The
-  ninth emits only tangent. The tenth emits tangent and an edge
-  with Q15 [-698,32411,4771] and score −.00550312, the initial
-  distance, not the hypothetical endpoint score −.000103.
-  The original 301DB8/E20 vote rejects both. The production bound
-  is restricted to that exact deck pair and non-crossing approach;
-  the lower-height, crossing and near-start controls stay excluded.
-  The eleventh request crosses the diagonal. With separately laid
-  out query and control records, the exact input emits a tangent
-  plus edge Q15 [-96,32761,658], PAT 0x17, score −.00010317564.
-  The edge qualifies on score and opposing normal for the directed
-  ordinary reducer. The original query leaves a zero travel fraction,
-  then 2DE8F8 reprojects the residual and retries with the same pair.
-  The authored near-edge is accepted three times; the fourth
-  rounded normal dot changes sign, permitting the residual.
-  The actual held-W candidate advances through this eleventh sample
-  to [0.83575433, 0.6518167, 9.72948], with the original Q15 world
-  normal retained through the independent 786 support vote.
-  This is a same-owner proposal, not a live root write, and its
-  narrowly measured contact rules are not a general seam exemption.
-  The next physically held W after the first FR → Run offer verifies
-  the two independent 3986 probes and signed +68/ +64 controller update;
-  it does not yet activate the Run pose or sweep history on its own.
-  The mounted ordinary Run CPU pose receiver separately folds the
-  installed uphill and stair absolute clips and downhill spine/lean
-  local offsets in original GRAF order. Directed rotations matched
-  32 uphill/down-stair and 22 downhill/up-stair common joints with
-  the old flat fold unchanged. It does not fabricate a live grade
-  normal, admit the unknown context child or write root motion.
-  BCUS98103 541230 selects sphere job 5FFD80;
-  its 5F6618 type-E family masks authored packet+144 and packs the same
-  halfword into the accepted contact's +6; the independently indexed
-  triangle side metadata instead occupies +12. These are not sequel PAT
-  interpretations. Neither the render root nor the primary support
-  probe can substitute for the filtered world-sweep receipt.
-  The second speed damper is gated by the original separate Enable Sprint
-  option, not by the ordinary pressure timestamp. These collision/speed
-  receipts do not yet control the live body. This fixture measures 3.60 m at the generic body speed and no
-  release displacement, so it is not world-root parity.
-- **UC1 Jungle A0/A1:** the original independent `pre-start`
-  30-tick timer switches the mounted `world-1` camera volume's
-  `level-load-17` from scheme 1 (A0 + sky) to scheme 2 (A0 + A1 +
-  sky) while the camera remains inside it. A mounted test directs the
-  two authored region contacts, not task state or NPC births. It
-  retains the initial OldPlayer through A1 `encounter-control` with
-  `idle-base-big2` + `idle`; both original jumper eyes and his
-  original posed `spined` spot can be sampled in the same tick.
-  The held A0 start position is behind A1 terrain for both sampled
-  sight segments. This is a residency, identity and pose receipt,
-  not physical traversal or autonomous perception.
-  On the mounted BCAS20024 disc, separate ordinary controller
-  fixtures keep the same OldPlayer Move across the original Type-E
-  support seam, and reach the lower eastern lip with a completed
-  original GoIdle. A separate west route reaches original treasure
-  #59 on physical Triangle, publishes its low reach, saves it once
-  at the original 7/30 callback on logical tick 16, and returns to
-  the same player. Neither route verifies a completed eastern climb
-  or natural A1 enemy acquisition.
-- **UC2 Train Wreck:** the actual opening `train-wreck-first/train-wreck-climb`
-  enters Hang with `ledge-grab` and submits `ledge-hang-idle-base`. W
-  reaches the filtered pad; no pull-up occurs on the original first
-  handrail. The opening audit's exact edge 7 and its authored links
-  have no standable lip on that feature owner. Work aimed at traversal
-  should preserve that expected rejection rather than enabling W to
-  climb the rail itself. The earlier normal-input A probe legally
-  shimmied to edge 5. The 0.091 m root delta during held W is not evidence of walking: the hanging
-  actor continues moving another 0.113 m after release. Original control,
-  rope/rail/AP and hurt-walk/run selections pass in separate directed
-  fixtures. No native script errors in this mounted window. Independently,
-  the later flaming-boxcar Soldier starts moving on its authored patrol
-  at 3.552 s and acquires Drake at 5.248 s via the transformed animated-eye
-  to player-chest query; natural knowledge becomes 4. This is not combat
-  parity or completion of the chapter.
-- **UC3 London:** the actual `london/pub-upstairs` mount loads
-  `ldn-pub-office` with nine navigation meshes. Before the MOVE receiver
-  fix, physical W put the ordinary graph in `idle-run-r` with zero rendered
-  weight under the Cutter paired clip. The host now consumes the original
-  `move` command gate (`8422A4 → 8744E0`) before ordinary left-stick movement.
-  Mounted release held W for 24 frames: effective left was zero and
-  `pub-upstairs-tutorial-cutter-hits-drake-hero` remained at weight one.
-  Four already-relocated stock London lambdas independently verified
-  block / allow MOVE / block / allow MOVE. None of these four allow-only
-  lists contains CAMERA; the physical right stick remains independently
-  masked, and both raw stick values remain available to scripts.
-  The native direct entry mounts both original grapple tracks, without
-  asserting escape or autonomous enemy melee. These are not an end-to-end
-  Pub tutorial claim. A separate
-  BCAS25009 `DcTagSymbol` reader fix follows the original aligned `+0`
-  value, distinguishing stored zero from a missing tag. The unbound voice
-  operation and the separate missing Boolean owner remain. The 107-entry
-  header-only animation stream does not name a literal Pub Upstairs clip
-  and is not established as the opening blocker.
+- **Retail runtime.** Determine native package variant/overlay and streaming priority. Recover typed geometry, VRAM textures and material bindings, scene object placement, animation, camera and physics from their matching data.

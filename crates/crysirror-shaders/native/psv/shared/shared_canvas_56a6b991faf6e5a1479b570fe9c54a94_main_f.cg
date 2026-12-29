@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MPL-2.0
+// Generated from canonical WGSL by crysirror-shader-tools.
+int min(int a,int b){return a<b?a:b;}
+int max(int a,int b){return a>b?a:b;}
+int clamp(int a,int lo,int hi){return min(max(a,lo),hi);}
+int2 min(int2 a,int2 b){return a<b?a:b;}
+int2 max(int2 a,int2 b){return a>b?a:b;}
+int2 clamp(int2 a,int2 lo,int2 hi){return min(max(a,lo),hi);}
+int3 min(int3 a,int3 b){return a<b?a:b;}
+int3 max(int3 a,int3 b){return a>b?a:b;}
+int3 clamp(int3 a,int3 lo,int3 hi){return min(max(a,lo),hi);}
+int4 min(int4 a,int4 b){return a<b?a:b;}
+int4 max(int4 a,int4 b){return a>b?a:b;}
+int4 clamp(int4 a,int4 lo,int4 hi){return min(max(a,lo),hi);}
+
+
+// SGX has no general integer divide. Bias a full-width float estimate
+// below the quotient, refine its small remainder, then correct in integers.
+// The 2^-20 bias dominates f32 conversion/division error (all inputs normal).
+// The refinement quotient is below 2048, so three corrections are sufficient.
+int cg_div_positive(int a,int b){
+ if(b==1)return a;
+ bool negative=a<0;
+ int n=negative?-(a+1):a;
+ float estimate=float(n)/float(b);
+ int q=int(max(floor(estimate-max(estimate*0.00000095367431640625,2.0)),0.0));
+ int r=n-q*b;
+ int correction=max(int(floor(float(r)/float(b)))-2,0);
+ q+=correction;r-=correction*b;
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(negative)return -q-int(r==b-1);
+ return q;
+}
+int cg_div(int a,int b){
+ if(b==0)return a;
+ if(b==(-2147483647-1))return a==b?1:0;
+ if(a==(-2147483647-1)&&b==-1)return a;
+ return b<0?-cg_div_positive(a,-b):cg_div_positive(a,b);
+}
+int2 cg_div(int2 a,int2 b){return int2(cg_div(a.x,b.x),cg_div(a.y,b.y));}
+int3 cg_div(int3 a,int3 b){return int3(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z));}
+int4 cg_div(int4 a,int4 b){return int4(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z),cg_div(a.w,b.w));}
+float4 cg_load(sampler2D tex,int3 p,float4 size){
+ if(any(p.xy<0)||any(p.xy>=int2(size.xy))||p.z!=0)return float4(0,0,0,0);
+ return tex2Dlod(tex,float4((float2(p.xy)+0.5)*size.zw,0,0));
+}
+// Naga uses these for signed/unsigned integer wrapping, never float bitcasts.
+int asint(int v){return int(v);} int2 asint(int2 v){return int2(v);}
+int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
+int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
+int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
+
+struct CrsUniforms {
+    row_major float4x4 a_modelMat4_;
+    float2 a_size;
+    float a_phase;
+    float a_vague;
+    float a_opacity;
+    int _end_pad_0;
+    int _end_pad_1;
+    int _end_pad_2;
+};
+
+struct FragmentOutput {
+    float4 crs_frag_color : COLOR;
+};
+
+uniform CrsUniforms global;
+uniform sampler2D crs_t_s_tex0_ : TEXUNIT0;
+uniform float4 cg_size_crs_t_s_tex0_;
+uniform sampler2D crs_t_s_tex1_ : TEXUNIT1;
+uniform float4 cg_size_crs_t_s_tex1_;
+uniform sampler2D crs_t_s_tex2_ : TEXUNIT2;
+uniform float4 cg_size_crs_t_s_tex2_;
+static float2 v_texCoord_1_ = (float2)0;
+static float4 crs_frag_color = (float4)0;
+
+struct FragmentInput_main {
+    float2 v_texCoord_1 : TEXCOORD0;
+};
+
+void main_1_()
+{
+    float4 s1_ = (float4)0;
+    float4 s2_ = (float4)0;
+    float rule = (float)0;
+    float vague = (float)0;
+    float thres = (float)0;
+    float opa = (float)0;
+    float a1_ = (float)0;
+    float a2_ = (float)0;
+    float a = (float)0;
+    float alpha = 1.0;
+    float b = (float)0;
+    float ar = (float)0;
+
+    float2 _e14 = v_texCoord_1_;
+    float4 _e17 = tex2D(crs_t_s_tex0_,_e14);
+    s1_ = _e17;
+    float2 _e19 = v_texCoord_1_;
+    float4 _e22 = tex2D(crs_t_s_tex1_,_e19);
+    s2_ = _e22;
+    float2 _e24 = v_texCoord_1_;
+    float4 _e27 = tex2D(crs_t_s_tex2_,_e24);
+    rule = _e27.w;
+    float _e31 = global.a_vague;
+    vague = max(_e31, 0.003921569);
+    float _e36 = global.a_phase;
+    float _e37 = vague;
+    thres = (clamp(_e36, 0.0, 1.0) * (1.0 + _e37));
+    float _e44 = thres;
+    float _e45 = rule;
+    float _e46 = vague;
+    opa = clamp(((_e44 - _e45) / _e46), 0.0, 1.0);
+    float4 _e52 = s1_;
+    a1_ = _e52.w;
+    float4 _e54 = s2_;
+    a2_ = _e54.w;
+    float _e56 = a1_;
+    float _e57 = opa;
+    a = (_e56 * (1.0 - _e57));
+    float _e61 = a;
+    if ((_e61 != 0.0)) {
+        {
+            float _e64 = a2_;
+            float _e65 = opa;
+            b = (_e64 * _e65);
+            float _e67 = b;
+            float _e68 = a;
+            alpha = (_e67 / _e68);
+            float _e70 = alpha;
+            float _e71 = b;
+            float _e72 = alpha;
+            alpha = (_e70 / ((1.0 - _e71) + _e72));
+            float _e77 = alpha;
+            alpha = clamp(_e77, 0.0, 1.0);
+        }
+    }
+    float _e81 = a1_;
+    float _e82 = a2_;
+    float _e83 = a1_;
+    float _e84 = opa;
+    ar = (_e81 + ((_e82 - _e83) * _e84));
+    float4 _e88 = s1_;
+    float4 _e89 = s2_;
+    float _e90 = alpha;
+    float3 _e94 = lerp(_e88.xyz, _e89.xyz, (_e90).xxx);
+    float _e95 = ar;
+    float _e98 = global.a_opacity;
+    crs_frag_color = float4(_e94.x, _e94.y, _e94.z, (_e95 * _e98));
+    return;
+}
+
+FragmentOutput ConstructFragmentOutput(float4 arg0) {
+    FragmentOutput ret = (FragmentOutput)0;
+    ret.crs_frag_color = arg0;
+    return ret;
+}
+
+FragmentOutput main(FragmentInput_main fragmentinput_main)
+{
+    float2 v_texCoord = fragmentinput_main.v_texCoord_1;
+    v_texCoord_1_ = v_texCoord;
+    main_1_();
+    float4 _e3 = crs_frag_color;
+    const FragmentOutput fragmentoutput = ConstructFragmentOutput(_e3);
+    return fragmentoutput;
+}

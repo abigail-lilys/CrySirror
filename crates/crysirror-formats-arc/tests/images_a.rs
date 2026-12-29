@@ -649,11 +649,29 @@ fn eri_synthetic_gamma_gray_and_unknown_architecture() {
     let mut b = b"Entis\x1a\0\0\0\x01\0\x03\0\0\0\0Entis Rasterized Image".to_vec();
     b.resize(0x40, 0);
     b.extend(section(b"Header  ", &section(b"ImageInf", &info)));
+    let mut header = b.clone();
     b.extend(section(
         b"Stream  ",
         &section(b"ImageFrm", &[8, 0, 0, 8, 0x28]),
     ));
     assert_eq!(decode("entis/eri", &b).unwrap().rgba, [0, 0, 0, 255]);
+    // Encoded samples +1, +2, -7 and an independent zero keyframe.
+    // Deltas accumulate in encoded channels. Grayscale opacity stays opaque.
+    let difference = section(b"DiffeFrm", &[8, 0, 0, 8, 72, 0]);
+    header.extend(section(b"Stream  ", &difference));
+    assert!(decode("entis/eri", &header).is_err());
+    header.truncate(header.len() - 16 - difference.len());
+    let mut frames = section(b"ImageFrm", &[8, 0, 0, 8, 64, 0]);
+    frames.extend(difference);
+    frames.extend(section(b"DiffeFrm", &[8, 0, 0, 8, 95, 0]));
+    frames.extend(section(b"ImageFrm", &[8, 0, 0, 8, 0x28]));
+    header.extend(section(b"Stream  ", &frames));
+    let strip = decode("entis/eri", &header).unwrap();
+    assert_eq!((strip.width, strip.height), (1, 4));
+    assert_eq!(
+        strip.rgba,
+        [1, 1, 1, 255, 3, 3, 3, 255, 252, 252, 252, 255, 0, 0, 0, 255]
+    );
     b[0x40 + 16 + 16 + 8..0x40 + 16 + 16 + 12].copy_from_slice(&1u32.to_le_bytes());
     assert!(decode("entis/eri", &b).is_err());
 }
@@ -884,4 +902,51 @@ fn malformed_dimensions_do_not_overflow_before_validation() {
     for id in images_a::FORMATS {
         assert!(decode(id, &b).is_err(), "{id}");
     }
+}
+
+#[test]
+fn eri_signed_hot_spot_in_utf16_description() {
+    use crysirror_resource::io::memory;
+    let mut b = b"Entis\x1a".to_vec();
+    b.resize(64, 0);
+    let description = "\u{feff}#hot-spot\r\n-14,5\r\n#resolution\r\n72"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    b.extend(b"Header  ");
+    b.extend((16 + description.len() as u64).to_le_bytes());
+    b.extend(b"descript");
+    b.extend((description.len() as u64).to_le_bytes());
+    b.extend(description);
+    assert_eq!(
+        images_a::eri_hot_spot(memory(b.clone()).as_ref()).unwrap(),
+        [-14, 5]
+    );
+    b.pop();
+    assert!(images_a::eri_hot_spot(memory(b).as_ref()).is_err());
+}
+
+#[test]
+fn eri_sequence_maps_logical_steps_to_strip_frames() {
+    use crysirror_resource::io::memory;
+    let mut b = b"Entis\x1a".to_vec();
+    b.resize(64, 0);
+    b.extend(b"Header  ");
+    b.extend(68u64.to_le_bytes());
+    b.extend(b"FileHdr ");
+    b.extend(20u64.to_le_bytes());
+    b.extend(
+        [0x20100u32, 1, 0, 2, 1000]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    b.extend(b"Sequence");
+    b.extend(16u64.to_le_bytes());
+    b.extend([1u32, 1, 0, 1].into_iter().flat_map(u32::to_le_bytes));
+    let info = images_a::eri_metadata(memory(b.clone()).as_ref()).unwrap();
+    assert_eq!((info.frames, info.duration_ms), (2, 1000));
+    assert_eq!(info.sequence, [1, 0]);
+    let n = b.len();
+    b[n - 8] = 2;
+    assert!(images_a::eri_metadata(memory(b).as_ref()).is_err());
 }

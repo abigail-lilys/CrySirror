@@ -3,6 +3,7 @@
 //! rendering loop or replacing the scripts' ParameterOverride objects.
 //! Unity.Postprocessing.Runtime, 2018.2: PostProcessManager.UpdateSettings,
 //! PostProcessLayer.OverrideSettings and PostProcessVolume.get_profileRef.
+pub(crate) mod universal;
 use super::{Engine, Kind, Result, Runtime, Value, json, project_color};
 use crate::native::bind::{extras::get_field, physics};
 use crysirror_dotnet::clr::{ObjectRef, Value as Managed};
@@ -14,8 +15,10 @@ const NS: &str = "UnityEngine.Rendering.PostProcessing.";
 #[derive(Default)]
 pub(super) struct Registry {
     pub(super) lut: Option<(i32, f32)>,
-    revision: Option<u64>,
+    revision: Option<(u64, bool)>,
     volumes: Vec<i32>,
+    hd_probe: super::programs::sky::ambient::CubeProbe,
+    hd_probe_error: Option<i32>,
 }
 
 fn blend_weight(weight: f32, distance_sq: f32, radius: f32) -> f32 {
@@ -35,6 +38,22 @@ impl Registry {
         env: &mut Value,
     ) -> Result<()> {
         self.lut = None;
+        let post = e.gfx()?.srp.submitted.post.get(&camera).cloned();
+        if let Some(post) = post {
+            for (key, value) in post.env {
+                env[key] = value;
+            }
+            self.lut = post.lut;
+            return Ok(());
+        }
+        let hd = e.gfx()?.srp.hd_material_view;
+        let (layer_type, volume_type, mask_field, anchor_field) = if hd {
+            ("UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData",
+             "UnityEngine.Rendering.Volume", "volumeLayerMask", "volumeAnchorOverride")
+        } else {
+            ("UnityEngine.Rendering.PostProcessing.PostProcessLayer",
+             "UnityEngine.Rendering.PostProcessing.PostProcessVolume", "volumeLayer", "volumeTrigger")
+        };
         let w = e.world()?;
         let mut layer = None;
         for &id in &w.go(w.owner(camera)?)?.components {
@@ -42,42 +61,45 @@ impl Registry {
             if let Kind::Script(s) = &o.kind
                 && s.enabled
                 && !s.destroying
-                && vm.type_name(&o.ty)? == "UnityEngine.Rendering.PostProcessing.PostProcessLayer"
+                && vm.type_name(&o.ty)? == layer_type
             {
                 layer = Some(o.wrapper.object());
                 break;
             }
         }
         let Some(layer) = layer else { return Ok(()) };
-        let mode = vm.get_field(layer, "antialiasingMode")?.as_i32()?;
-        env["temporal_aa"] = json!(mode == 3);
-        if mode == 2 {
-            let smaa = vm.get_field(layer, "subpixelMorphologicalAntialiasing")?;
-            if smaa != Managed::Null {
-                env["smaa"] = json!(vm.get_field(smaa.as_object()?, "quality")?.as_i32()?);
+        if !hd {
+            let mode = vm.get_field(layer, "antialiasingMode")?.as_i32()?;
+            env["temporal_aa"] = json!(mode == 3);
+            if mode == 2 {
+                let smaa = vm.get_field(layer, "subpixelMorphologicalAntialiasing")?;
+                if smaa != Managed::Null {
+                    env["smaa"] = json!(vm.get_field(smaa.as_object()?, "quality")?.as_i32()?);
+                }
             }
         }
-        let layers = vm.get_field(layer, "volumeLayer")?;
+        let layers = vm.get_field(layer, mask_field)?;
         let mask = get_field(vm, &layers, "m_Mask")?.as_i32()? as u32;
         if mask == 0 {
             return Ok(());
         }
+        let default_anchor = if hd { Some(w.transform_of(w.owner(camera)?)?) } else { None };
         let trigger = w
-            .try_id(&vm.get_field(layer, "volumeTrigger")?)
+            .try_id(&vm.get_field(layer, anchor_field)?)
+            .or(default_anchor)
             .map(|tr| w.world_position(tr))
             .transpose()?;
-        if self.revision != Some(w.membership) {
+        if self.revision != Some((w.membership, hd)) {
             self.volumes.clear();
             for &id in &w.order {
                 if let Some(o) = w.objects.get(&id)
                     && matches!(o.kind, Kind::Script(_))
-                    && vm.type_name(&o.ty)?
-                        == "UnityEngine.Rendering.PostProcessing.PostProcessVolume"
+                    && vm.type_name(&o.ty)? == volume_type
                 {
                     self.volumes.push(id);
                 }
             }
-            self.revision = Some(w.membership);
+            self.revision = Some((w.membership, hd));
         }
         let mut profiles = Vec::new();
         for &id in &self.volumes {
@@ -123,6 +145,7 @@ impl Registry {
         drop(w);
         profiles.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut stack = Stack::default();
+        let mut exposure = HdExposure::default();
         for (_, profile, weight, local) in profiles {
             let t = match (local, trigger) {
                 (Some((go, radius)), Some(p)) => blend_weight(
@@ -133,8 +156,32 @@ impl Registry {
                 _ => blend_weight(weight, 0., 0.),
             };
             if t > 0. {
-                stack.profile(e, vm, profile, t)?;
+                if hd {
+                    exposure.profile(e, vm, profile, t)?;
+                } else {
+                    stack.profile(e, vm, profile, t)?;
+                }
             }
+        }
+        if hd {
+            let perfect_lens = e.gfx()?.srp.hd_perfect_lens;
+            exposure.publish(env, perfect_lens);
+            if exposure.sky_type == 1 && let Some(id) = exposure.cube
+                && let Some(gain) = exposure.sky_gain(perfect_lens)
+            {
+                match self.hd_probe.read(e, id, exposure.rotation) {
+                    Ok(coeff) => {
+                        self.hd_probe_error = None;
+                        env["diffuse_sh"] = json!(diffuse_sh(coeff.map(|c| c * gain)));
+                    }
+                    Err(err) if self.hd_probe_error != Some(id) => {
+                        e.warn(format!("HDRI cubemap {id} ambient probe: {err:#}"));
+                        self.hd_probe_error = Some(id);
+                    }
+                    Err(_) => {}
+                }
+            }
+            return Ok(());
         }
         let deferred = stack.switches.get("ssr") == Some(&1)
             && super::props::get_num(e, camera, "m_RenderingPath", 1.)? as i32 == 3;
@@ -197,6 +244,157 @@ struct Stack {
     colors: BTreeMap<&'static str, Vec3>,
     center: Option<[f32; 2]>,
     lut: Option<i32>,
+}
+
+// HDRP 10.x uses VolumeParameter, not the older ParameterOverride layout.
+// Blend only explicitly overridden values, in ascending volume priority.
+#[derive(Default)]
+struct HdExposure {
+    mode: i32,
+    fixed: f32,
+    compensation: f32,
+    post: f32,
+    tone: i32,
+    enabled: bool,
+    sky_type: i32,
+    cube: Option<i32>,
+    rotation: f32,
+    sky_mode: i32,
+    sky_ev: f32,
+    multiplier: Option<f32>,
+    desired_lux: Option<f32>,
+    upper_lux: Option<f32>,
+}
+
+impl HdExposure {
+    fn sky_gain(&self, perfect_lens: bool) -> Option<f32> {
+        // SkySettings.GetIntensityFromSettings uses EV100 with inverted sign.
+        let gain = match self.sky_mode {
+            0 => self.sky_ev.exp2() / if perfect_lens { 1. } else { 1.2 },
+            1 => self.multiplier.unwrap_or(1.),
+            2 => self.desired_lux.unwrap_or(20000.) / self.upper_lux.unwrap_or(1.).max(1e-5),
+            _ => return None,
+        };
+        gain.is_finite().then_some(gain.max(0.))
+    }
+
+    fn profile(&mut self, e: &Engine, vm: &mut Runtime, profile: ObjectRef, t: f32) -> Result<()> {
+        let list = vm.get_field(profile, "components")?;
+        if list.is_null() {
+            return Ok(());
+        }
+        for entry in vm.list_values(list.as_object()?)? {
+            if entry.is_null() {
+                continue;
+            }
+            let ty = vm.runtime_type(&entry)?;
+            let name = vm.type_name(&ty)?;
+            let Some(effect) = name.strip_prefix("UnityEngine.Rendering.HighDefinition.") else {
+                continue;
+            };
+            let obj = entry.as_object()?;
+            if vm.get_field(obj, "active")?.as_i32()? == 0 {
+                continue;
+            }
+            let mut value = |key: &str| -> Result<Option<Managed>> {
+                let p = vm.get_field(obj, key)?;
+                if p.is_null() || vm.get_field(p.as_object()?, "m_OverrideState")?.as_i32()? == 0 {
+                    return Ok(None);
+                }
+                Ok(Some(vm.get_field(p.as_object()?, "m_Value")?))
+            };
+            let blend = |dest: &mut f32, v: Option<Managed>| -> Result<()> {
+                if let Some(v) = v {
+                    let x = v.as_f32()?;
+                    if x.is_finite() {
+                        *dest += (x - *dest) * t;
+                    }
+                }
+                Ok(())
+            };
+            match effect {
+                "VisualEnvironment" => {
+                    if let Some(v) = value("skyType")? {
+                        self.sky_type = v.as_i32()?;
+                    }
+                }
+                "HDRISky" => {
+                    if let Some(v) = value("hdriSky")? {
+                        self.cube = e.world()?.try_id(&v);
+                    }
+                    if let Some(v) = value("skyIntensityMode")? {
+                        self.sky_mode = v.as_i32()?;
+                    }
+                    blend(&mut self.rotation, value("rotation")?)?;
+                    blend(&mut self.sky_ev, value("exposure")?)?;
+                    blend(self.multiplier.get_or_insert(1.), value("multiplier")?)?;
+                    blend(self.desired_lux.get_or_insert(20000.), value("desiredLuxValue")?)?;
+                    blend(self.upper_lux.get_or_insert(1.), value("upperHemisphereLuxValue")?)?;
+                }
+                "Exposure" => {
+                    self.enabled = true;
+                    if let Some(v) = value("mode")? {
+                        self.mode = v.as_i32()?;
+                    }
+                    blend(&mut self.fixed, value("fixedExposure")?)?;
+                    blend(&mut self.compensation, value("compensation")?)?;
+                }
+                "ColorAdjustments" => blend(&mut self.post, value("postExposure")?)?,
+                "Tonemapping" => {
+                    if let Some(v) = value("mode")? {
+                        self.tone = v.as_i32()?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn publish(&self, env: &mut Value, perfect_lens: bool) {
+        // Fixed exposure kernel: 1 / ((0.78/q) * 2^(EV100 - compensation)).
+        // The renderer expects a multiplier expressed in stops.
+        let mut stops = self.post;
+        if self.enabled && self.mode == 0 {
+            let scale = if perfect_lens { 1.0f32 } else { 1.2 };
+            stops += self.compensation - self.fixed - scale.log2();
+        }
+        if stops.is_finite() && stops != 0. {
+            env["exposure"] = json!(stops.clamp(-20., 20.));
+        }
+        if self.tone == 2 {
+            env["tonemap"] = json!("aces_fitted");
+        }
+    }
+}
+
+#[test]
+fn hd_sky_intensity_tracks_ev_multiplier_and_lux() {
+    let mut hd = HdExposure { sky_ev: 6., ..Default::default() };
+    assert_eq!(hd.sky_gain(true), Some(64.));
+    assert_eq!(hd.sky_gain(false), Some(64. / 1.2));
+    hd.sky_mode = 1;
+    hd.multiplier = Some(0.5);
+    assert_eq!(hd.sky_gain(true), Some(0.5));
+    hd.sky_mode = 2;
+    hd.desired_lux = Some(600.);
+    hd.upper_lux = Some(20.);
+    assert_eq!(hd.sky_gain(true), Some(30.));
+}
+
+#[test]
+fn hd_fixed_exposure_respects_compensation_and_lens() {
+    let mut hd = HdExposure { enabled: true, fixed: 7., compensation: 1., post: -0.5, tone: 2, ..Default::default() };
+    let mut env = json!({});
+    hd.publish(&mut env, false);
+    let scale = (env["exposure"].as_f64().unwrap() + 6.5).exp2();
+    assert!((scale - 1. / 1.2).abs() < 1e-6);
+    assert_eq!(env["tonemap"], "aces_fitted");
+    hd.publish(&mut env, true);
+    assert_eq!(env["exposure"], -6.5);
+    hd.mode = 1;
+    hd.publish(&mut env, false);
+    assert_eq!(env["exposure"], -0.5);
 }
 
 fn parameter(vm: &mut Runtime, settings: ObjectRef, name: &str) -> Result<Option<Managed>> {

@@ -47,8 +47,8 @@ fn dir(name: &str) -> Item {
 }
 
 /// Build a complete BSA: 16-byte header, data area, then the index at the
-/// tail. Version 1 keeps fixed 0x20-byte names in 0x28-byte records; versions
-/// 2 and 3 use 12-byte records and a name area after the entry array.
+/// tail. Versions 1 and 2 keep fixed 0x20-byte names in 0x28-byte records;
+/// version 3 uses 12-byte records and a name area after the entry array.
 fn build_bsa(version: u16, items: &[Item]) -> Vec<u8> {
     let mut extents: Vec<(u64, u64)> = Vec::new();
     let mut data = Vec::new();
@@ -81,11 +81,11 @@ fn build_bsa(version: u16, items: &[Item]) -> Vec<u8> {
     out.extend_from_slice(&data);
     let index_offset = out.len() as u32;
     let mut files = 0usize;
-    if version == 1 {
+    if version < 3 {
         for item in items {
             let mut record = [0u8; 0x28];
             let name = item_name(item);
-            assert!(name.len() < 0x20, "V1 name must fit the fixed field");
+            assert!(name.len() < 0x20, "the name must fit the fixed field");
             record[..name.len()].copy_from_slice(name.as_bytes());
             if let Item::File { .. } = item {
                 let (offset, size) = extents[files];
@@ -392,21 +392,23 @@ fn bishop_unknown_archive_profile_rejected() {
 }
 
 #[test]
-fn bishop_bsa_v1_index_reads_fixed_names() {
-    let bytes = build_bsa(
-        1,
-        &[
-            dir("map"),
-            file("date.txt", b"date"),
-            Item::Up,
-            file("root.bin", b"root"),
-        ],
-    );
-    let index = BsaFormat::read_index(source(bytes).as_ref(), NAMES_LIMIT).unwrap();
-    assert_eq!(index.version, 1);
-    let paths: Vec<_> = index.entries.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(paths, ["map/date.txt", "root.bin"]);
-    assert_eq!(index.entries[0].size, 4);
+fn bishop_bsa_v1_and_v2_indexes_read_fixed_names() {
+    for version in [1u16, 2] {
+        let bytes = build_bsa(
+            version,
+            &[
+                dir("map"),
+                file("date.txt", b"date"),
+                Item::Up,
+                file("root.bin", b"root"),
+            ],
+        );
+        let index = BsaFormat::read_index(source(bytes).as_ref(), NAMES_LIMIT).unwrap();
+        assert_eq!(index.version, version);
+        let paths: Vec<_> = index.entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["map/date.txt", "root.bin"]);
+        assert_eq!(index.entries[0].size, 4);
+    }
 }
 
 #[test]
@@ -429,4 +431,46 @@ fn bishop_composition_rejects_zero_layer_count() {
         format!("{error:#}").contains("layer count is zero"),
         "{error:#}"
     );
+}
+
+fn composition_header(count: u8) -> Vec<u8> {
+    let mut header = vec![0u8; 0x20];
+    header[..16].copy_from_slice(b"BSS-Composition\0");
+    header[0x11] = count;
+    header
+}
+
+fn graphics_layer(data: &[u8]) -> Vec<u8> {
+    let mut layer = vec![0u8; 0x40];
+    layer[..13].copy_from_slice(b"BSS-Graphics\0");
+    layer[0x36..0x3A].copy_from_slice(&(data.len() as u32).to_le_bytes());
+    layer.extend_from_slice(data);
+    layer
+}
+
+#[test]
+fn bishop_composition_lists_nested_layers_in_place() {
+    let mut bytes = composition_header(2);
+    bytes.extend(graphics_layer(&[1; 4]));
+    bytes.extend(composition_header(2));
+    bytes.extend(graphics_layer(&[2; 8]));
+    bytes.extend(graphics_layer(&[3; 4]));
+    assert_eq!(
+        composition_parts(&bytes).unwrap(),
+        [0x20..0x64, 0x84..0xCC, 0xCC..0x110]
+    );
+    bytes.push(0);
+    let error = composition_parts(&bytes).unwrap_err();
+    assert!(format!("{error:#}").contains("1 trailing bytes"), "{error:#}");
+}
+
+#[test]
+fn bishop_composition_bounds_nesting_and_rejects_missing_layers() {
+    let deep: Vec<u8> = (0..64).flat_map(|_| composition_header(1)).collect();
+    let error = composition_parts(&deep).unwrap_err();
+    assert!(format!("{error:#}").contains("nests deeper"), "{error:#}");
+    // The engine's loader also fails a layer without a graphics signature
+    // (snskdl.exe 0x4927EB), so a header without its layer stays an error.
+    let error = composition_parts(&composition_header(1)).unwrap_err();
+    assert!(format!("{error:#}").contains("header is truncated"), "{error:#}");
 }

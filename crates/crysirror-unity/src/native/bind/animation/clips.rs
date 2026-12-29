@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! AnimationClip time bounds and the original controller's ordered clip table.
 mod edit;
+mod injected_events;
 use super::{on, props};
 use crate::managed::{Fields, Value as Field};
-use crate::native::{R, Shared, host, loader};
-use crysirror_dotnet::clr::{Runtime, Value};
+use crate::native::{Engine, R, Shared, host, loader};
+use crysirror_dotnet::clr::{Runtime, Value, runtime::MethodKey};
 
 pub(super) fn time_bounds(f: &Fields) -> R<(f32, f32)> {
     if !f.bool("m_Legacy").unwrap_or(false)
@@ -156,6 +157,19 @@ fn event_object(e: &crate::native::Engine, vm: &mut Runtime, file: Option<usize>
 fn event_fields(e: &crate::native::Engine, vm: &mut Runtime, v: &Value) -> R<Field> {
     let o = v.as_object()?;
     let mut f = Fields::default();
+    if super::native_event::active(e) {
+        let d = super::native_event::read(vm, v)?;
+        let object = if d.object == 0 { crate::PPtr::default() } else { crate::PPtr { file_id: props::INSTANCE_FILE, path_id: i64::from(d.object) } };
+        for (name, value) in [
+            ("time", Field::Float(d.time.into())), ("functionName", Field::String(d.function)),
+            ("data", Field::String(d.string)), ("floatParameter", Field::Float(d.float.into())),
+            ("intParameter", Field::Int(d.int.into())), ("messageOptions", Field::Int(d.options.into())),
+            ("objectReferenceParameter", Field::PPtr(object)),
+        ] {
+            props::set_field(&mut f, name, value);
+        }
+        return Ok(Field::Struct(f));
+    }
     for (managed_name, serialized) in EVENT_FIELDS {
         let value = vm.get_field(o, managed_name).unwrap_or(Value::Null);
         let field = match serialized {
@@ -251,7 +265,7 @@ fn install_clip_data(vm: &mut Runtime, e: &Shared) {
     });
 
     const CLIP: &str = "UnityEngine.AnimationClip";
-    on(vm, e, CLIP, &["GetEventsInternal"], 0, false, |e, vm, a| {
+    let get_events = |e: &Engine, vm: &mut Runtime, a: &[Value]| {
         let id = e.world()?.id(&a[0])?;
         let (f, file) = props::component_fields(e, id)?;
         let mut events = Vec::new();
@@ -263,8 +277,9 @@ fn install_clip_data(vm: &mut Runtime, e: &Shared) {
         // Events are kept in time order.
         let ty = e.managed_type(vm, "UnityEngine.AnimationEvent")?;
         Ok(Some(Value::Object(vm.new_array(ty, events)?)))
-    });
-    on(vm, e, CLIP, &["SetEventsInternal"], 1, false, |e, vm, a| {
+    };
+    on(vm, e, CLIP, &["GetEventsInternal"], 0, false, get_events);
+    let set_events = |e: &Engine, vm: &mut Runtime, a: &[Value]| {
         let id = e.world()?.id(&a[0])?;
         let items = if a[1].is_null() { Vec::new() } else { vm.array_values(&a[1])? };
         let mut events = Vec::with_capacity(items.len());
@@ -277,7 +292,17 @@ fn install_clip_data(vm: &mut Runtime, e: &Shared) {
         });
         props::update_fields(e, id, |f| props::set_field(f, "m_Events", Field::Array(events)))?;
         Ok(None)
-    });
+    };
+    on(vm, e, CLIP, &["SetEventsInternal"], 1, false, set_events);
+    injected_events::install(vm, e, get_events, set_events);
+    // From 2023 the internal calls exchange event records whose references
+    // are handles; the public property still carries the managed array.
+    if crate::native::bind::generated_wrappers::applies(&e.unity_version) {
+        let engine = e.clone();
+        vm.bind(MethodKey::new(CLIP, "get_events", &[], false), move |vm, a| get_events(&engine, vm, a));
+        let engine = e.clone();
+        vm.bind(MethodKey::new(CLIP, "set_events", &["UnityEngine.AnimationEvent[]"], false), move |vm, a| set_events(&engine, vm, a));
+    }
     on(vm, e, CLIP, &["AddEventInternal"], 1, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         if a[1].is_null() {

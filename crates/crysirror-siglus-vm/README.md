@@ -6,6 +6,11 @@ This crate preserves the previous extraction implementation for explicit
 capability fixtures through `AdapterRegistry::with_reference_siglus()`; it is
 not automatically registered or used by the default player.
 
+Framework snapshots declare the reference VM’s published G00 uploads through
+`VmAdapter::visit_snapshot_uploads`. During restore the VM republishes the
+serialized pixels through the host. The runtime checks the client and content
+paths before replacing the scene. The integrated player uses native saves.
+
 ## Decode material
 
 `keys.rs` and `key_recovery.rs` adopt the upstream fixed format tables and

@@ -6,13 +6,14 @@ use crysirror_core::{
     service::ClientStorage,
     state::ClientId,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::{Arc, Mutex}};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 #[path = "assets_async.rs"]
 mod asynchronous;
 pub use asynchronous::{AssetKind, AssetLease, AssetState, AssetStatus, AssetTicket};
+pub(crate) use asynchronous::{ImageFacts, ImagePreparation, shares_image_preparation};
 
 /// Immutable assets with a capability root per client, not merely a string prefix.
 /// Explicit reload constructs a new store/runtime. This is not a native-code sandbox.
@@ -20,7 +21,7 @@ pub struct Assets {
     pub(crate) published_images: crate::published_images::PublishedImages,
     frame_surfaces: Option<SurfaceSnapshot>,
     pub profiler: crysirror_tasks::profile::Profiler,
-    asynchronous: asynchronous::AsyncAssets,
+    asynchronous: Arc<Mutex<asynchronous::AsyncAssets>>,
     /// CPU text resources belong to engine resources, not a GPU/device lifetime.
     pub text: crysirror_text::TextSystem,
     pub decoders: crysirror_image::DecoderRegistry,
@@ -28,7 +29,6 @@ pub struct Assets {
     #[cfg(not(target_arch = "wasm32"))]
     native_root: Option<crysirror_capfs::fs::Dir>,
     clients: BTreeMap<ClientId, Arc<dyn ClientStorage>>,
-    storage: BTreeMap<ClientId, Arc<dyn ClientStorage>>,
     bytes: BTreeMap<String, Arc<[u8]>>,
     total: usize,
     /// Immutable GLBs with explicit release_model ownership on native 64-bit hosts.
@@ -124,14 +124,13 @@ impl Assets {
             published_images: Default::default(),
             frame_surfaces: None,
             profiler: Default::default(),
-            asynchronous: asynchronous::AsyncAssets::new()?,
+            asynchronous: Arc::new(Mutex::new(asynchronous::AsyncAssets::new()?)),
             text: Default::default(),
             decoders,
             root,
             #[cfg(not(target_arch = "wasm32"))]
             native_root: None,
             clients: BTreeMap::new(),
-            storage: BTreeMap::new(),
             bytes: BTreeMap::new(),
             total: 0,
             models: BTreeMap::new(),
@@ -160,9 +159,10 @@ impl Assets {
         resources: Option<&crysirror_resource::DecodeContext>,
         format: Option<&str>,
     ) -> Result<crysirror_image::ImageSurface> {
+        let storage = self.asset_storage(client);
         let source = |name: &str| -> crysirror_core::Result<Vec<u8>> {
             let logical = VfsPath::new(Mount::Asset, name)?;
-            if let Some(storage) = self.storage.get(&client) {
+            if let Some(storage) = &storage {
                 storage.read(&logical)
             } else if let Some(dir) = self.clients.get(&client) {
                 dir.read(&logical)
@@ -252,7 +252,7 @@ impl Assets {
             return Ok(bytes.clone());
         }
         let logical = VfsPath::new(Mount::Asset, path).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let bytes = if let Some(storage) = self.storage.get(&client) {
+        let bytes = if let Some(storage) = self.asset_storage(client) {
             storage.read(&logical).map_err(|e| anyhow::anyhow!("client asset {path}: {e}"))?
         } else {
             let dir = self.clients.get(&client).context("unknown asset client")?;
@@ -269,7 +269,7 @@ impl Assets {
         if let Some(bytes) = self.prepared_bytes(client, path) {
             return Ok(bytes);
         }
-        let bytes = if let Some(storage) = self.storage.get(&client) {
+        let bytes = if let Some(storage) = self.asset_storage(client) {
             let logical = VfsPath::new(Mount::Asset, path).map_err(|e| anyhow::anyhow!("{e}"))?;
             storage
                 .read(&logical)
@@ -299,8 +299,9 @@ impl Assets {
                 true
             }
         });
-        self.asynchronous.invalidate(client);
-        self.storage.insert(client, storage);
+        let mut prepared = self.prepared();
+        prepared.invalidate(client);
+        prepared.storage.insert(client, storage);
         Ok(())
     }
     pub fn register_generated(
@@ -335,7 +336,7 @@ impl Assets {
         }
         if asynchronous::DEFAULT_PREPARED_BUDGET.is_none() && (path.ends_with(".glb") || is_model_image(path)) {
             let total = self.model_bytes.checked_add(data.len()).context("generated model byte count overflow")?;
-            if let Some(limit) = self.asynchronous.budget {
+            if let Some(limit) = self.prepared().budget {
                 ensure!(total <= limit, "generated models exceed {} MiB budget (resident={}, incoming={})", limit >> 20, self.model_bytes, data.len());
             }
             self.models.insert(key, data.into());
@@ -394,7 +395,7 @@ impl Assets {
     /// Whether `path` is served by a mounted container for this client (its
     /// bytes cannot change while mounted, unlike plain project files).
     pub fn container_backed(&self, client: ClientId, path: &str) -> bool {
-        let (Some(storage), Ok(logical)) = (self.storage.get(&client), VfsPath::new(Mount::Asset, path)) else {
+        let (Some(storage), Ok(logical)) = (self.asset_storage(client), VfsPath::new(Mount::Asset, path)) else {
             return false;
         };
         storage.served_by_container(&logical)
@@ -525,8 +526,11 @@ impl Assets {
     }
     pub fn clear(&mut self) {
         let clients: Vec<_> = self.clients.keys().copied().collect();
-        for client in clients {
-            self.asynchronous.invalidate(client);
+        {
+            let mut prepared = self.prepared();
+            for client in clients {
+                prepared.invalidate(client);
+            }
         }
         self.bytes.clear();
         self.models.clear();

@@ -139,3 +139,42 @@ mod tests {
         assert!(alternate.contains([50, 20]));
     }
 }
+
+/// Horizontal runs of exact ARGB matches, coalesced across equal scan bands.
+/// Output order is top-to-bottom, then left-to-right in each band.
+pub fn color_rectangles(rgba:&[u8],[width,height]:[u32;2],argb:u32,limit:usize)->anyhow::Result<Vec<[u32;4]>>{
+    anyhow::ensure!(width>0 && height>0 && rgba.len()==crate::rgba_len(width,height)?,"invalid scan image");
+    let [a,r,g,b]=argb.to_be_bytes();
+    let target=[r,g,b,a];
+    let mut runs=vec![];
+    let mut out:Vec<[u32;4]>=vec![];
+    let mut band=0;
+    for (y,row) in rgba.chunks_exact(width as usize*4).enumerate(){
+        runs.clear();
+        let mut x=0;
+        while x<row.len(){
+            if row[x..x+4]!=target{x+=4;continue}
+            let start=x;
+            while x<row.len() && row[x..x+4]==target{x+=4;}
+            anyhow::ensure!(runs.len()<limit,"color scan limit");
+            runs.push([(start/4) as u32,y as u32,((x-start)/4) as u32,1]);
+        }
+        if runs.len()==out.len()-band && runs.iter().zip(&out[band..]).all(|(a,b)| a[0]==b[0] && a[2]==b[2]){
+            for r in &mut out[band..]{r[3]+=1;}
+        }else{
+            anyhow::ensure!(out.len()+runs.len()<=limit,"color scan limit");
+            band=out.len();
+            out.extend_from_slice(&runs);
+        }
+    }
+    Ok(out)
+}
+#[cfg(test)]
+#[test]
+fn color_scans_merge_equal_bands_and_respect_alpha(){
+    let red=[255,0,0,255];
+    let empty=[255,0,0,0];
+    let pixels=[red,empty,red,red,empty,red,empty,empty,empty,red,red,red].concat();
+    assert_eq!(color_rectangles(&pixels,[3,4],0xffff0000,3).unwrap(),[[0,0,1,2],[2,0,1,2],[0,3,3,1]]);
+    assert!(color_rectangles(&pixels,[3,4],0xffff0000,2).is_err());
+}

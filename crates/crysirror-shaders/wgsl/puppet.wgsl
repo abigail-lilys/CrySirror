@@ -7,18 +7,21 @@ struct In {
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
     @location(7) screen: vec3<f32>,
+    @location(8) alpha_transfer: vec2<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) screen: vec3<f32>,
+    @location(3) @interpolate(flat) alpha_transfer: vec2<f32>,
 };
 struct BackdropOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(6) screen: vec3<f32>,
+    @location(7) @interpolate(flat) alpha_transfer: vec2<f32>,
     @location(2) @interpolate(flat) region: vec4<u32>,
     @location(3) @interpolate(flat) cell: u32,
     @location(4) @interpolate(flat) grid: vec4<f32>,
@@ -57,6 +60,7 @@ fn part_sample(uv: vec2<f32>) -> vec4<f32> {
     o.uv = i.uv;
     o.color = i.color;
     o.screen = i.screen;
+    o.alpha_transfer = i.alpha_transfer;
     return o;
 }
 // The texture colour times the multiply colour, then screened (Cubism 4.02+:
@@ -74,8 +78,11 @@ fn source_color(texel: vec4<f32>, color: vec4<f32>, screen: vec3<f32>) -> vec4<f
     if destination_effect == 5u { return cubism_screened(texel, color, screen); }
     return screened(texel * color, screen);
 }
+fn transfer_alpha(c: vec4<f32>, ab: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(c.rgb, clamp(c.a * ab.x + ab.y, 0.0, 1.0));
+}
 fn part_color(i: Out) -> vec4<f32> {
-    let c = screened(part_sample(i.uv) * i.color, i.screen);
+    let c = transfer_alpha(screened(part_sample(i.uv) * i.color, i.screen), i.alpha_transfer);
     // The stored-byte source-over stage saturates MODULATE2X before the
     // source alpha or mask attenuates its contribution to the destination.
     if saturate_source { return clamp(c, vec4<f32>(0.0), vec4<f32>(1.0)); }
@@ -95,7 +102,7 @@ fn mask_factor(value: f32) -> f32 {
 }
 @vertex fn vs_backdrop(i: In, @location(3) region: vec4<u32>, @location(4) cell: u32,
                        @location(5) grid: vec4<f32>, @location(6) mode: u32) -> BackdropOut {
-    return BackdropOut(vec4<f32>(i.position, 0.0, 1.0), i.uv, i.color, i.screen, region, cell, grid, mode);
+    return BackdropOut(vec4<f32>(i.position, 0.0, 1.0), i.uv, i.color, i.screen, i.alpha_transfer, region, cell, grid, mode);
 }
 // Cubism 5.3 blends (crysirror_puppet::cubism_blend is the reference):
 // colour blend `mode & 0xff`, alpha blend `mode >> 8`.
@@ -230,23 +237,23 @@ fn backdrop_color(i: BackdropOut) -> vec4<f32> {
     return textureLoad(backdrop, vec2<i32>(pixel - i.region.xy), 0);
 }
 @fragment fn fs_destination(i: BackdropOut) -> @location(0) vec4<f32> {
-    let src = source_color(part_sample(i.uv), i.color, i.screen);
+    let src = transfer_alpha(source_color(part_sample(i.uv), i.color, i.screen), i.alpha_transfer);
     let dst = backdrop_color(i);
     return composite_destination(i, src, dst, 1.0);
 }
 @fragment fn fs_destination_covered(i: BackdropOut) -> @location(0) vec4<f32> {
-    let src = source_color(part_sample(i.uv), i.color, i.screen);
+    let src = transfer_alpha(source_color(part_sample(i.uv), i.color, i.screen), i.alpha_transfer);
     let dst = backdrop_color(i);
     let coverage = mask_factor(textureLoad(destination_coverage, vec2<i32>(i.position.xy), 0).r);
     return composite_destination(i, src, dst, coverage);
 }
 @fragment fn fs_coverage(i: Out) -> @location(0) vec4<f32> {
-    let alpha = textureSample(image, image_sampler, i.uv).a * i.color.a;
+    let alpha = transfer_alpha(textureSample(image, image_sampler, i.uv) * i.color, i.alpha_transfer).a;
     return vec4<f32>(alpha);
 }
 // Mask coverage: stencil only, where the mask part is substantially opaque.
 @fragment fn fs_mask(i: Out) -> @location(0) vec4<f32> {
-    let a = textureSample(image, image_sampler, i.uv).a * i.color.a;
+    let a = transfer_alpha(textureSample(image, image_sampler, i.uv) * i.color, i.alpha_transfer).a;
     if a < 0.5 {
         discard;
     }
@@ -260,6 +267,7 @@ fn backdrop_color(i: BackdropOut) -> vec4<f32> {
     o.uv = vec2<f32>(p.x, 1.0 - p.y);
     o.color = vec4<f32>(1.0);
     o.screen = vec3<f32>(0.0);
+    o.alpha_transfer = vec2<f32>(1.0, 0.0);
     return o;
 }
 @fragment fn fs_unpremultiply(i: Out) -> @location(0) vec4<f32> {

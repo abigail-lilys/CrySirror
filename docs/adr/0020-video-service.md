@@ -1,7 +1,6 @@
 # 0020: Engine video service over the Siglus decoders
 
-Date: 2026-10-25. Status: implemented; MPEG-2 and WMV2 behavior-validated,
-OMV/Theora compile-only.
+Status: accepted.
 
 ## Context
 
@@ -37,31 +36,3 @@ client). Any layer image or texture path naming that surface shows the video.
 Scripts: `World.playVideo(name, asset, {loop?, paused?}) → surface path`,
 `pauseVideo`, `resumeVideo`, `seekVideo`, `stopVideo`, `video(name)`. The Python
 schema accepts `set_video`.
-
-## Validation (2026-10-25)
-
-- `crysirror-video/tests/decode.rs` with synthetic ffmpeg fixtures (solid
-  colors, no game data): MPEG-2 PS 25 fps and WMV2/ASF 10 fps. Exact frame
-  counts, timestamps, colors (≥250 / ≤5), rewind, timed `Player` presentation,
-  looping, NaN step rejection, and visible failure of unknown/truncated input.
-- `crysirror-engine/tests/video.rs`: script → world → runtime → surface; red
-  then blue by world time, pause holds time, backward seek rebuilds, end of
-  stream, stop, path escape and unknown-option rejection.
-
-**Upstream finding:** `na_mpeg2_decoder` emits the final MPEG-2 picture only
-partly decoded at flush (mean blue 170 versus ffmpeg's 255). The same pipeline
-backs `siglus_scene_vm`; the test isolates and documents that frame instead
-of hiding it.
-
-**Not validated:** OMV/Ogg-Theora decoding has no fixture (the local ffmpeg
-lacks a Theora encoder and no Theora/OMV file is available). Only container
-sniffing and the failure path are tested; this is compile-only.
-
-## Follow-up implementation and gaps
-
-The original full-memory MPEG/no-audio boundary was extended by shared incremental
-Media decoding and worker-prepared PCM routing (ADRs 0048/0072); final DSP/output
-workers followed in 0079/0080. Codec-specific buffering and seek limitations must
-still be reviewed separately. PBR video-material binding and hardware decoding
-are not established by this ADR. The Theora fixture limitation above belongs to
-its original validation checkpoint, not a claim that all video paths are untested.

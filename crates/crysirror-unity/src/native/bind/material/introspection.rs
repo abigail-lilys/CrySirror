@@ -9,6 +9,7 @@
 //! shader, values and keywords: equal materials have equal CRCs; the value
 //! itself is this implementation's, not Unity's.
 use super::*;
+use crate::native::bind::compute;
 use crate::shader::ShaderInfo;
 use glam::Mat4;
 use std::collections::{HashMap, HashSet};
@@ -20,8 +21,6 @@ struct State {
     tag_ids: HashMap<String, i32>,
     override_tags: HashMap<i32, HashMap<String, String>>,
     disabled_passes: HashMap<i32, HashSet<String>>,
-    global_buffers: HashMap<String, Option<i32>>,
-    material_buffers: HashMap<(i32, String), Option<i32>>,
     global_lod: Option<i32>,
     render_pipeline: String,
     defaults: HashMap<&'static str, Option<i32>>,
@@ -30,6 +29,12 @@ struct State {
 fn state() -> R<std::sync::MutexGuard<'static, State>> {
     static STATE: std::sync::OnceLock<Mutex<State>> = std::sync::OnceLock::new();
     STATE.get_or_init(Default::default).lock().map_err(|_| host("shader state lock"))
+}
+
+/// `Shader.globalRenderPipeline`: the names sub-shaders of the running
+/// pipeline carry, comma-separated.
+pub(crate) fn render_pipeline_tag() -> R<String> {
+    Ok(state()?.render_pipeline.clone())
 }
 
 pub(crate) fn tag_id(name: &str) -> R<i32> {
@@ -50,6 +55,21 @@ pub(crate) fn tag_id(name: &str) -> R<i32> {
 pub(crate) fn render_type_tag(id: i32) -> R<String> {
     if id == 0 { return Ok(String::new()); }
     state()?.tags.get(id as usize).cloned().ok_or_else(|| host("invalid shader render-type tag"))
+}
+
+/// A material's value for an upper-case tag of its first sub-shader, or
+/// with `pass` of the first pass that has it.
+pub(crate) fn shader_tag(e: &Engine, vm: &mut Runtime, material: i32, tag: &str, pass: bool) -> R<Option<String>> {
+    if !pass && let Some(v) = state()?.override_tags.get(&material).and_then(|t| t.get(tag)) {
+        return Ok(Some(v.clone()));
+    }
+    let Some(shader) = super::material(e, vm, material)?.shader else { return Ok(None) };
+    let s = info(e, shader)?;
+    let Some(sub) = s.sub_shaders.first() else { return Ok(None) };
+    if pass {
+        return Ok(sub.passes.iter().find_map(|p| p.tags.get(tag).or_else(|| p.state.tags.get(tag))).cloned());
+    }
+    Ok(sub.tags.get(tag).cloned())
 }
 
 /// The parsed form of a Shader object (cached per object).
@@ -268,6 +288,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let m = e.layouts.mat4(vm, &a[1])?;
         let mut g = e.gfx()?;
         let name = g.property_name(a[0].as_i32()?);
+        g.shader_changes.property(a[0].as_i32()?);
         g.global_matrices.insert(name, m);
         Ok(None)
     });
@@ -285,16 +306,16 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let t = e.gfx()?.global_textures.get(&name).copied();
         Ok(Some(e.world()?.wrapper_opt(t)))
     });
-    on(vm, e, SH, &["SetGlobalBuffer", "SetGlobalBufferImpl"], 2, true, |e, _, a| {
+    on(vm, e, SH, &["SetGlobalBuffer", "SetGlobalBufferImpl"], 2, true, |e, vm, a| {
         let name = global_name(e, &a[0])?;
-        let buffer = e.world()?.try_id(&a[1]);
-        state()?.global_buffers.insert(name, buffer);
+        let buffer = compute::binding_id(e, vm, &a[1])?;
+        e.gfx()?.global_buffers.insert(name, buffer);
         Ok(None)
     });
-    on(vm, e, SH, &["SetGlobalConstantBufferImpl"], 4, true, |e, _, a| {
+    on(vm, e, SH, &["SetGlobalConstantBufferImpl"], 4, true, |e, vm, a| {
         let name = global_name(e, &a[0])?;
-        let buffer = e.world()?.try_id(&a[1]);
-        state()?.global_buffers.insert(name, buffer);
+        let range = compute::constant_range(e, vm, &a[1], &a[2], &a[3])?;
+        e.gfx()?.global_constants.insert(name, range);
         Ok(None)
     });
     for (kind, element, width) in ARRAY_KINDS {
@@ -314,6 +335,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             {
                 super::fix_array_length(&mut flat,old);
             }
+            g.shader_changes.property(a[0].as_i32()?);
             g.global_arrays.insert(name, flat);
             Ok(None)
         });
@@ -384,7 +406,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     });
     on(vm, e, MA, &["SetOverrideTag"], 2, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
-        let tag = text(vm, &a[1])?;
+        let tag = text(vm, &a[1])?.to_ascii_uppercase();
         let val = if a[2].is_null() { String::new() } else { text(vm, &a[2])? };
         let mut s = state()?;
         let tags = s.override_tags.entry(id).or_default();
@@ -394,7 +416,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     // GetTag: an override tag, the sub-shader's tag, then the fallback's.
     on(vm, e, MA, &["GetTagImpl", "GetTag"], 3, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
-        let tag = text(vm, &a[1])?;
+        let tag = text(vm, &a[1])?.to_ascii_uppercase();
         if let Some(v) = state()?.override_tags.get(&id).and_then(|t| t.get(&tag)).cloned() {
             return e.string(vm, &v);
         }
@@ -499,11 +521,12 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     };
     on(vm, e, MA, &["GetMatrixImpl_Injected"], 2, false, move |e, vm, a| get_matrix(e, vm, &a[0], &a[1], &a[2]));
     on(vm, e, MA, &["INTERNAL_CALL_GetMatrixImpl"], 3, true, move |e, vm, a| get_matrix(e, vm, &a[0], &a[1], &a[2]));
-    on(vm, e, MA, &["SetConstantBufferImpl"], 4, false, |e, _, a| {
+    on(vm, e, MA, &["SetConstantBufferImpl"], 4, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         let name = global_name(e, &a[1])?;
-        let buffer = e.world()?.try_id(&a[2]);
-        state()?.material_buffers.insert((id, name), buffer);
+        let range = compute::constant_range(e, vm, &a[2], &a[3], &a[4])?;
+        let mut g = e.gfx()?;
+        if range.buffer == 0 { g.material_constants.remove(&(id, name)); } else { g.material_constants.insert((id, name), range); }
         Ok(None)
     });
     on(vm, e, MA, &["GetDefaultMaterial"], 0, true, |e, vm, _| default_material(e, vm, "Default-Material"));

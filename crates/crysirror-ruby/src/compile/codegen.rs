@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! Code generator from the parser's AST to mruby 4.1 instructions. Register discipline,
 //! call layouts, catch tables and loop handling follow mruby-compiler's `codegen.c`
 //! (4.1.0-rc, MIT); the peephole optimizations are left out. Ruby 1.8/1.9 differences

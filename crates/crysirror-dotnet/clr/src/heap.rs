@@ -96,8 +96,8 @@ struct Slot {
     remembered: bool,
     /// Minor-collection mark; false outside a minor collection.
     marked: bool,
-    /// Payload charge at allocation (saturating), for promotion accounting.
-    bytes: u32,
+    /// Payload charge at allocation, for promotion and live-byte accounting.
+    bytes: u64,
 }
 
 /// Generational state: objects allocated since the last collection, and old
@@ -272,9 +272,11 @@ impl Heap {
 
     pub fn with_config(config: HeapConfig) -> Self {
         // Never wrap: reuse could make a handle from a destroyed runtime valid
-        // in a different runtime. Exhaustion requires creating 2^64 heaps.
+        // in a different runtime. Handles store 32 bits, so exhaustion requires
+        // creating 2^32 heaps in one process.
         let id = NEXT_HEAP_ID
             .next()
+            .filter(|id| u32::try_from(*id).is_ok())
             .expect("managed heap identity space exhausted");
         Self {
             id,
@@ -298,6 +300,10 @@ impl Heap {
         }
     }
 
+    /// `id` as stored in object handles; construction checked that it fits.
+    fn object_id(&self) -> u32 {
+        self.id as u32
+    }
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -331,8 +337,9 @@ impl Heap {
             .young
             .try_reserve(1)
             .map_err(|error| Error::ResourceLimit(error.to_string()))?;
-        let bytes = u32::try_from(allocation_charge).unwrap_or(u32::MAX);
+        let bytes = allocation_charge;
 
+        let heap_id = self.object_id();
         let object = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
             debug_assert!(slot.data.is_none());
@@ -342,7 +349,7 @@ impl Heap {
             slot.marked = false;
             slot.bytes = bytes;
             ObjectRef {
-                heap_id: self.id,
+                heap_id,
                 slot: index,
                 generation: slot.generation,
             }
@@ -362,7 +369,7 @@ impl Heap {
                 bytes,
             });
             ObjectRef {
-                heap_id: self.id,
+                heap_id: self.object_id(),
                 slot: index,
                 generation: 1,
             }
@@ -531,7 +538,7 @@ impl Heap {
             let slot = &self.slots[index as usize];
             if let Some(data) = slot.data.as_deref() {
                 self.visit_children(data, |child| pending.push(child));
-                let object = ObjectRef { heap_id: self.id, slot: index, generation: slot.generation };
+                let object = ObjectRef { heap_id: self.object_id(), slot: index, generation: slot.generation };
                 metadata.object_roots(object, data, &mut pending);
             }
         }
@@ -571,7 +578,7 @@ impl Heap {
             if slot.marked {
                 slot.marked = false;
                 slot.old = true;
-                promoted += u64::from(slot.bytes);
+                promoted += slot.bytes;
             } else if slot.data.is_some() && !slot.old {
                 garbage.extend(slot.data.take());
                 if let Some(next) = slot.generation.checked_add(1) {
@@ -874,7 +881,7 @@ impl Heap {
                 }
             } else if slot.data.is_some() {
                 slot.old = true;
-                old_bytes += u64::from(slot.bytes);
+                old_bytes += slot.bytes;
             }
             slot.remembered = false;
             slot.marked = false;
@@ -956,7 +963,7 @@ impl Heap {
     }
 
     fn check_heap(&self, object: ObjectRef) -> Result<()> {
-        if object.heap_id != self.id {
+        if u64::from(object.heap_id) != self.id {
             return Err(Error::InvalidHandle(format!(
                 "object belongs to heap {}, expected {}",
                 object.heap_id, self.id

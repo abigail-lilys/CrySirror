@@ -4,7 +4,7 @@
 // the shared crysirror-text-legacy service, not a private VM implementation.
 use super::*;
 use crysirror_text_legacy::{
-    ByteNumberSymbols, ByteStringContext, ByteStringLimits, ByteStringProfile, NumericCompaction,
+    ByteStringContext, ByteStringLimits, NumericCompaction,
 };
 impl Machine {
     pub(super) fn execute_strings(
@@ -13,7 +13,7 @@ impl Machine {
         check: &(dyn Fn() -> Result<()> + Sync),
     ) -> Result<bool> {
         let text = ByteStringContext::new(
-            ByteStringProfile::SHIFT_JIS_MASK,
+            self.program.code_page.bytes(),
             ByteStringLimits::default(),
             check,
         )?;
@@ -51,19 +51,19 @@ impl Machine {
                 let result = self.heap.alloc(Object::String(Arc::new(bytes)))?;
                 self.push(result)?;
             }
-            "S_PUSHBACK2" => {
+            "S_PUSHBACK" | "S_PUSHBACK2" => {
                 let (character, slot) = (self.peek(0)?, self.peek(1)?);
                 let bytes = text.push_character(&self.heap.string(slot)?, character as u32)?;
                 self.heap.set_string(slot, Arc::new(bytes))?;
                 self.consume(2)?;
             }
-            "S_POPBACK2" => {
+            "S_POPBACK" | "S_POPBACK2" => {
                 let slot = self.peek(0)?;
                 let bytes = text.pop_character(&self.heap.string(slot)?)?;
                 self.heap.set_string(slot, Arc::new(bytes))?;
                 self.consume(1)?;
             }
-            "S_ERASE2" => {
+            "S_ERASE" | "S_ERASE2" => {
                 let (_reserved, index, slot) = (self.peek(0)?, self.peek(1)?, self.peek(2)?);
                 let bytes = text.erase_character(&self.heap.string(slot)?, index)?;
                 self.heap.set_string(slot, Arc::new(bytes))?;
@@ -87,7 +87,7 @@ impl Machine {
                 let slot = self.peek(0)?;
                 let value = text.decimal_integer(
                     &self.heap.string(slot)?,
-                    ByteNumberSymbols::ShiftJis,
+                    self.program.code_page.digits(),
                     NumericCompaction::PreserveStoredTail,
                 )?;
                 self.consume(1)?;

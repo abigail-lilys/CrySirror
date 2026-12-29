@@ -10,29 +10,37 @@ use glam::Vec3;
 use serde_json::json;
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod core2018_tests;
+
 const OWNER: &str = "UnityEngine.ReflectionProbe";
 
 #[derive(Default)]
 pub(crate) struct Probes {
     next_render_id: i32,
     requests: BTreeMap<i32, i32>,
+    completed: BTreeMap<i32, i32>,
     published: BTreeMap<i32, (Transform, ReflectionProbeSpec)>,
 }
 
 impl Probes {
-    fn schedule(&mut self, probe: i32) -> crate::native::R<i32> {
+    fn next_ticket(&mut self) -> crate::native::R<i32> {
         let next = self
             .next_render_id
             .checked_add(1)
             .ok_or_else(|| host("ReflectionProbe render id space exhausted"))?;
         self.next_render_id = next;
+        Ok(next)
+    }
+    fn schedule(&mut self, probe: i32) -> crate::native::R<i32> {
+        let next = self.next_ticket()?;
         self.requests.insert(probe, next);
         Ok(next)
     }
 }
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
-    let (name, arity) = if e.unity_version.starts_with("2017.") {
+    let (name, arity) = if e.unity_version.starts_with("2017.") || e.unity_version.starts_with("2018.1.") || e.unity_version.starts_with("5.") {
         ("RenderProbe", 1)
     } else {
         ("ScheduleRender", 2)
@@ -43,10 +51,24 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         let id = e.world()?.id(&a[0])?;
         let render = a[1].as_i32()?;
         let probes = e.probes.lock().map_err(|_| host("reflection probe lock"))?;
-        Ok(crate::native::math::boolean(probes.published.get(&id).is_some_and(|(_, s)| s.revision as i64 >= i64::from(render))))
+        let published = probes.published.get(&id).is_some_and(|(_, s)| i64::from(s.revision) >= i64::from(render));
+        let explicit = probes.completed.get(&id).is_some_and(|&last| render > 0 && render <= last)
+            && probes.requests.get(&id) != Some(&render);
+        Ok(crate::native::math::boolean(published || explicit))
     });
-    on(vm, e, OWNER, &[name], arity, false, move |e, _, a| {
+    on(vm, e, OWNER, &[name], arity, false, move |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
+        if !a[arity].is_null() && e.unity_version.starts_with("2018.1.") {
+            let target = e.world()?.id(&a[arity])?;
+            if !super::camera::cubemap::capture(e, vm, id, target, 63, 2, true)? {
+                return Err(host("ReflectionProbe needs a square cubemap RenderTexture"));
+            }
+            // Explicit targets do not replace the probe's own environment.
+            let mut p = e.probes.lock().map_err(|_| host("reflection probe lock"))?;
+            let ticket = p.next_ticket()?;
+            p.completed.insert(id, ticket);
+            return Ok(Some(Value::I32(ticket)));
+        }
         if !a[arity].is_null() {
             return Err(host(
                 "ReflectionProbe capture into an explicit cubemap RenderTexture is unavailable",
@@ -105,11 +127,12 @@ pub(crate) fn present(
         .probes
         .lock()
         .map_err(|_| anyhow::anyhow!("reflection probe lock"))?;
-    if probes.requests.is_empty() && probes.published.is_empty() {
+    if probes.requests.is_empty() && probes.published.is_empty() && probes.completed.is_empty() {
         return Ok(());
     }
     let w = e.world()?;
     probes.requests.retain(|id, _| w.objects.contains_key(id));
+    probes.completed.retain(|id, _| w.objects.contains_key(id));
     let enabled = e.settings()?.quality.real_time_probes();
     let mut visible = BTreeMap::new();
     let mut commands = Vec::new();

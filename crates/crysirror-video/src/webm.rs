@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-//! WebM (Matroska subset) demuxing over a caller-owned seekable reader, and
-//! VP8 decoding through the pinned pure-Rust `vp8-decoder` (RFC 6386,
-//! bit-exact against the WebM test vectors). One video track is read;
-//! Segment/Cluster elements may have unknown sizes. Pictures are converted
-//! from I420 (BT.601 studio range, as VP8 specifies) to RGBA8. Alpha
-//! BlockAdditions are not decoded: pictures are opaque.
-//! No VM state, filesystem path, clock or device is held here.
+//! WebM over a seekable reader. VP8 with optional BlockAdditional alpha,
+//! profile 0 VP9, and LUCA MVT-wrapped VP9 with an optional packed matte.
+//! Both the streaming worker and the memory stream use the same decoder.
+mod mvt;
+mod vp9;
+pub use mvt::Mvt;
 use crate::mpeg::{DecodeStats, VideoFrame};
 use anyhow::{bail, ensure, Context, Result};
 use std::io::{Read, Seek, SeekFrom};
@@ -119,7 +118,12 @@ pub fn is_input(reader: &mut (impl Read + Seek)) -> Result<bool> {
     let result = reader.by_ref().take(64).read_to_end(&mut head);
     reader.seek(SeekFrom::Start(start))?;
     result?;
-    Ok(head.starts_with(&EBML.to_be_bytes()) && head.windows(4).any(|w| w == b"webm"))
+    Ok(matches_header(&head))
+}
+
+pub(crate) fn matches_header(head: &[u8]) -> bool {
+    head.starts_with(b"MVT\0") ||
+        (head.starts_with(&EBML.to_be_bytes()) && head[..head.len().min(64)].windows(4).any(|w| w == b"webm"))
 }
 /// Buffered reader with a locally tracked position: element headers are
 /// read a byte at a time, which must not reach a decrypting asset reader.
@@ -153,16 +157,24 @@ impl<R: Read> Read for Input<R> {
 pub struct Demuxer<R> {
     reader: Input<R>,
     pub info: Info,
+    mvt: Option<Mvt>,
     segment_end: u64,
     cluster_end: Option<u64>,
     cluster_unknown: bool,
     cluster_time: i64,
 }
 impl<R: Read + Seek> Demuxer<R> {
+    /// Native MVT presentation parameters, absent for standalone WebM.
+    pub fn mvt(&self) -> Option<Mvt> {
+        self.mvt
+    }
+
     pub fn new(mut reader: R) -> Result<Self> {
         let len = reader.seek(SeekFrom::End(0))?;
         reader.seek(SeekFrom::Start(0))?;
-        let mut reader = Input { inner: std::io::BufReader::with_capacity(256 * 1024, reader), pos: 0 };
+        let mvt = Mvt::read(&mut reader, len)?;
+        let pos = reader.stream_position()?;
+        let mut reader = Input { inner: std::io::BufReader::with_capacity(256 * 1024, reader), pos };
         ensure!(read_id(&mut reader)? == Some(EBML), "WebM EBML header");
         let size = read_size(&mut reader)?.context("WebM EBML header size")?;
         let header = read_bytes(&mut reader, size, 4096)?;
@@ -247,11 +259,21 @@ impl<R: Read + Seek> Demuxer<R> {
         }
         let (track, codec, dur, w, h, alpha) = video.context("WebM has no video track")?;
         info.alpha = alpha;
-        ensure!(codec == "V_VP8", "WebM video codec {codec:?} is not supported");
+        ensure!(matches!(codec.as_str(), "V_VP8" | "V_VP9"), "WebM video codec {codec:?} is not supported");
         ensure!((1..=8192).contains(&w) && (1..=8192).contains(&h), "WebM video dimensions");
         ensure!((1..=1_000_000_000).contains(&info.timecode_scale_ns), "WebM timecode scale");
         info.width = w as u32;
         info.height = h as u32;
+        if codec == "V_VP9" {
+            ensure!(!alpha, "VP9 BlockAdditional alpha unsupported");
+            ensure!(w * h <= 8_388_608, "VP9 coded frame exceeds pixel budget");
+            crysirror_image::rgba_len(info.width, info.height)?;
+        }
+        if let Some(layout) = mvt {
+            ensure!(codec == "V_VP9" && !info.has_audio, "unsupported MVT tracks");
+            ensure!(layout.coded_size() == [info.width, info.height], "MVT and WebM dimensions disagree");
+            [info.width, info.height] = layout.size;
+        }
         info.codec = codec;
         info.track = track;
         info.frame_ms = dur.map(|ns| ns as f64 / 1e6).filter(|ms| *ms > 0. && *ms <= 10_000.);
@@ -259,9 +281,9 @@ impl<R: Read + Seek> Demuxer<R> {
             .map(|d| d * info.timecode_scale_ns as f64 / 1e6)
             .filter(|d| d.is_finite() && *d >= 0. && *d < 1e12)
             .map(|d| d.round() as u64);
-        Ok(Self { reader, info, segment_end, cluster_end: None, cluster_unknown: false, cluster_time: 0 })
+        Ok(Self { reader, info, mvt, segment_end, cluster_end: None, cluster_unknown: false, cluster_time: 0 })
     }
-    /// Next video packet: (presentation ms, VP8 frame bytes).
+    /// Next video packet: (presentation ms, coded frame bytes).
     pub fn next_packet(&mut self) -> Result<Option<(i64, Vec<u8>)>> {
         Ok(self.next_packet_alpha()?.map(|(t, d, _)| (t, d)))
     }
@@ -367,25 +389,7 @@ impl<R: Read + Seek> Demuxer<R> {
 }
 /// BT.601 studio-range I420 to RGBA8 (fixed point, 8-bit fraction).
 pub fn i420_to_rgba(p: &vp8_decoder::Picture<'_>) -> Result<Vec<u8>> {
-    let (w, h) = (p.width as usize, p.height as usize);
-    let mut out = vec![0u8; crysirror_image::rgba_len(p.width, p.height)?];
-    for y in 0..h {
-        let yr = &p.y[y * p.y_stride..];
-        let ur = &p.u[(y / 2) * p.uv_stride..];
-        let vr = &p.v[(y / 2) * p.uv_stride..];
-        let row = &mut out[y * w * 4..(y + 1) * w * 4];
-        for x in 0..w {
-            let c = (i32::from(yr[x]) - 16) * 298;
-            let d = i32::from(ur[x / 2]) - 128;
-            let e = i32::from(vr[x / 2]) - 128;
-            let px = &mut row[x * 4..x * 4 + 4];
-            px[0] = ((c + 409 * e + 128) >> 8).clamp(0, 255) as u8;
-            px[1] = ((c - 100 * d - 208 * e + 128) >> 8).clamp(0, 255) as u8;
-            px[2] = ((c + 516 * d + 128) >> 8).clamp(0, 255) as u8;
-            px[3] = 255;
-        }
-    }
-    Ok(out)
+    crate::i420::rgba(p.width, p.height, [p.y, p.u, p.v], [p.y_stride, p.uv_stride])
 }
 /// Decode the alpha VP8 frame and copy its luma into the alpha channel.
 /// A block without an alpha frame keeps the previous alpha picture.
@@ -404,6 +408,43 @@ fn apply_alpha(decoder: &mut vp8_decoder::Decoder, data: Option<&[u8]>, rgba: &m
     }
     Ok(())
 }
+enum Decoder {
+    Vp8(Box<(vp8_decoder::Decoder, vp8_decoder::Decoder)>),
+    Vp9(Box<vp9::Decoder>),
+}
+
+impl Decoder {
+    fn new<R>(demux: &Demuxer<R>) -> Self {
+        if demux.info.codec == "V_VP9" {
+            Self::Vp9(Box::new(vp9::Decoder::new([demux.info.width, demux.info.height], demux.mvt)))
+        } else {
+            Self::Vp8(Box::new((vp8_decoder::Decoder::new(), vp8_decoder::Decoder::new())))
+        }
+    }
+
+    fn decode(&mut self, info: &Info, pts: i64, data: &[u8], alpha: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+        match self {
+            Self::Vp9(codec) => {
+                ensure!(alpha.is_none(), "VP9 BlockAdditional alpha unsupported");
+                codec.decode(data, pts).with_context(|| format!("VP9 decode at {pts} ms"))
+            }
+            Self::Vp8(pair) => {
+                let picture = match pair.0.decode(data) {
+                    Ok(Some(p)) => p,
+                    Ok(None) | Err(vp8_decoder::DecodeError::NeedKeyframe) => return Ok(None),
+                    Err(e) => bail!("VP8 decode at {pts} ms: {e:?}"),
+                };
+                ensure!(picture.width == info.width && picture.height == info.height, "VP8 picture size changed within the track");
+                let mut rgba = i420_to_rgba(&picture)?;
+                if info.alpha {
+                    apply_alpha(&mut pair.1, alpha, &mut rgba, info.width, info.height)?;
+                }
+                Ok(Some(rgba))
+            }
+        }
+    }
+}
+
 pub fn info(reader: impl Read + Seek) -> Result<Info> {
     Ok(Demuxer::new(reader)?.info)
 }
@@ -421,24 +462,14 @@ pub fn decode_video_with_metadata<R: Read + Seek>(
     let mut demux = Demuxer::new(reader)?;
     let info = demux.info.clone();
     metadata(crate::VideoMetadata { size: [info.width, info.height], duration_ms: info.duration_ms, frame_ms: info.frame_ms })?;
-    let mut decoder = vp8_decoder::Decoder::new();
-    let mut alpha_decoder = vp8_decoder::Decoder::new();
+    let mut decoder = Decoder::new(&demux);
     while let Some((pts_ms, data, alpha)) = demux.next_packet_alpha()? {
         if cancelled() {
             stats.cancelled = true;
             break;
         }
         stats.encoded_bytes += data.len() as u64;
-        let picture = match decoder.decode(&data) {
-            Ok(Some(p)) => p,
-            Ok(None) | Err(vp8_decoder::DecodeError::NeedKeyframe) => continue,
-            Err(e) => bail!("VP8 decode at {pts_ms} ms: {e:?}"),
-        };
-        ensure!(picture.width == info.width && picture.height == info.height, "VP8 picture size changed within the track");
-        let mut rgba = i420_to_rgba(&picture)?;
-        if info.alpha {
-            apply_alpha(&mut alpha_decoder, alpha.as_deref(), &mut rgba, info.width, info.height)?;
-        }
+        let Some(rgba) = decoder.decode(&info, pts_ms, &data, alpha.as_deref())? else { continue };
         let frame = VideoFrame { pts_ms, width: info.width, height: info.height, rgba };
         stats.outputs += 1;
         if !publish(frame)? {
@@ -453,8 +484,7 @@ pub fn decode_video_with_metadata<R: Read + Seek>(
 pub struct WebmStream {
     bytes: std::sync::Arc<[u8]>,
     demux: Demuxer<std::io::Cursor<std::sync::Arc<[u8]>>>,
-    decoder: vp8_decoder::Decoder,
-    alpha: vp8_decoder::Decoder,
+    decoder: Decoder,
     info: crate::VideoInfo,
 }
 impl WebmStream {
@@ -467,7 +497,7 @@ impl WebmStream {
             height: demux.info.height,
             fps: demux.info.frame_ms.map(|ms| 1000. / ms),
         };
-        Ok(Self { bytes, demux, decoder: vp8_decoder::Decoder::new(), alpha: vp8_decoder::Decoder::new(), info })
+        Ok(Self { bytes, decoder: Decoder::new(&demux), demux, info })
     }
 }
 impl crate::VideoStream for WebmStream {
@@ -476,25 +506,17 @@ impl crate::VideoStream for WebmStream {
     }
     fn next_frame(&mut self) -> Result<Option<crate::Frame>> {
         while let Some((pts, data, alpha)) = self.demux.next_packet_alpha()? {
-            match self.decoder.decode(&data) {
-                Ok(Some(p)) => {
-                    let (w, h) = (p.width, p.height);
-                    let mut rgba = i420_to_rgba(&p)?;
-                    if self.demux.info.alpha {
-                        apply_alpha(&mut self.alpha, alpha.as_deref(), &mut rgba, w, h)?;
-                    }
-                    return Ok(Some(crate::Frame { pts_ms: pts.max(0) as u64, width: w, height: h, rgba }));
-                }
-                Ok(None) | Err(vp8_decoder::DecodeError::NeedKeyframe) => {}
-                Err(e) => bail!("VP8 decode at {pts} ms: {e:?}"),
+            if let Some(rgba) = self.decoder.decode(&self.demux.info, pts, &data, alpha.as_deref())? {
+                return Ok(Some(crate::Frame {
+                    pts_ms: pts.max(0) as u64, width: self.info.width, height: self.info.height, rgba,
+                }));
             }
         }
         Ok(None)
     }
     fn rewind(&mut self) -> Result<()> {
         self.demux = Demuxer::new(std::io::Cursor::new(self.bytes.clone()))?;
-        self.decoder.reset();
-        self.alpha.reset();
+        self.decoder = Decoder::new(&self.demux);
         Ok(())
     }
 }

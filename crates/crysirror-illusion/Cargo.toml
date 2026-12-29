@@ -1,0 +1,18 @@
+[package]
+name = "crysirror-illusion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "ILLUSION legacy scene, navigation and camera semantics for CrySirror"
+
+[dependencies]
+anyhow.workspace = true
+glam.workspace = true
+crysirror-physics.workspace = true
+crysirror-scene.workspace = true
+crysirror-audio.workspace = true
+crysirror-core.workspace = true
+crysirror-puppet.workspace = true
+crysirror-image.workspace = true

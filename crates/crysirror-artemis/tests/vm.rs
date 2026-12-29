@@ -1198,7 +1198,7 @@ end\n\
 /// `system/extend/image_bg.lua:57` because the shared compiler wrote the lookup
 /// into the destination register before the fallback operand read it: the `t`
 /// fallback then resolved to the already-clobbered register and the value was
-/// nil (`SATD-artemis-lua-or-assignment`, fixed in `crysirror-lua`). The two
+/// nil (`Lua or assignment`, fixed in `crysirror-lua`). The two
 /// shapes below are the direct assignment and the framework's `trans` branch;
 /// both must answer the fade value.
 #[test]
@@ -1308,7 +1308,7 @@ end\n\
     // Step 2 fires the handler once — not once per consumed item — then the
     // stream re-registers for the next tick. The `@` before the second
     // registration is a click wait: it holds until a push arrives
-    // (`docs/validation/artemis-title-interaction.md` §18), so the resume
+    // (the frame drive model in `docs/native-api/artemis.md`), so the resume
     // frame carries one.
     let mut resume = crysirror_core::service::InputFrame::default();
     resume.buttons_pressed = crysirror_core::service::buttons::ENTER;
@@ -1985,7 +1985,7 @@ fn test_vm_inventory_covers_used_surface_with_open_rows() {
         );
     }
     // `trans` left the Open list with the request record and the wait it arms;
-    // the pixel transition stays Open in the SATD row because no shared
+    // the pixel transition stays Open because no shared
     // transition surface exists.
     let trans = inventory.find(Namespace::Tag, "trans").expect("trans");
     assert_eq!(trans.entry.route.state(), State::Handled);
@@ -2092,8 +2092,7 @@ fn test_vm_handled_tags_dispatch_to_host_services() {
     );
 
     // The click wait holds until a push arrives and the frame that carries one
-    // also runs the trailing `[stop]` (`docs/validation/artemis-title-
-    // interaction.md` §18: the native `@` releases only on a press).
+    // also runs the trailing `[stop]` (the native `@` releases only on a press; the frame drive model in `docs/native-api/artemis.md`).
     let mut resume = crysirror_core::service::InputFrame::default();
     resume.buttons_pressed = crysirror_core::service::buttons::ENTER;
     let second = machine.step(&mut host, resume, 256).unwrap();
@@ -2734,7 +2733,7 @@ fn test_vm_sound_records_refuse_foreign_and_out_of_range_fields() {
 
     // `seplay` reads `id` (0x7de38c) and `skippable` (0x7ded6c) into the SE
     // object it plays. Both are native fields, so they are accepted and
-    // recorded rather than refused (`SATD-artemis-audio-record`); every
+    // recorded rather than refused; every
     // framework SE carries them (`system/media/sound.lua:91`).
     let (_dir, mut machine) = boot_sound_machine(
         "*first\n[seplay file=\"se/bgm01.ogg\" id=3 skippable=1]\n[stop]\n",
@@ -3761,8 +3760,7 @@ end\n\
     // Down without a press keeps `isDown` true past a wait; the next frame
     // releases the key and `isUpEdge` observes it exactly once. The `@` is a
     // click wait and only releases on a push, so the resume frame carries one
-    // on a key the probe does not watch (`docs/validation/artemis-title-
-    // interaction.md` §18).
+    // on a key the probe does not watch (the frame drive model in `docs/native-api/artemis.md`).
     let (_dir, mut machine) = boot_machine(PROBE);
     let mut host2 = fresh_host();
     let mut held = crysirror_core::service::InputFrame::default();
@@ -4469,7 +4467,7 @@ end\n\
     // A path id is a tree key of its own: `lyc` creates the node under the
     // exact string and `lydel` erases exactly that node, leaving its leading
     // integer sibling alone. The walk's sibling-range erase is not
-    // established (`SATD-artemis-layer-path`), so no wider erase is claimed.
+    // established, so no wider erase is claimed.
     let script = "\
 *top\n\
 [lua]\nfunction boot(engine) e = engine end\nfunction go()\n\
@@ -5881,8 +5879,7 @@ fn artemis_wait_clock_predicate_follows_the_handler() {
 
 /// `input=0` selects status 4 (the auto wait); `video` and `scenario=1/2`
 /// engage their cells and complete at the first tick because the video
-/// pipeline is Unsupported and the text tween path is Open here
-/// (`SATD-artemis-wait-predicates`).
+/// pipeline is Unsupported and the text tween path is Open here.
 #[test]
 fn artemis_wait_input_and_tween_predicates_follow_the_handler() {
     for queue in [
@@ -7305,7 +7302,7 @@ fn artemis_branch_structure_errors_fail_at_load() {
 }
 
 /// Unestablished operators (outside `!=`, `==`, `>=`, `+`) must still fail
-/// by name, with the SATD row, instead of being guessed.
+/// by name, naming the gap, instead of being guessed.
 #[test]
 fn artemis_estimate_rejects_unestablished_operators() {
     for (expr, op) in [
@@ -7328,8 +7325,8 @@ fn artemis_estimate_rejects_unestablished_operators() {
             "wrong error for `{expr}`: {text}"
         );
         assert!(
-            text.contains("SATD-artemis-estimate-expression"),
-            "the refusal for `{expr}` does not cite its SATD row: {text}"
+            text.contains("estimate expression"),
+            "the refusal for `{expr}` does not name its gap: {text}"
         );
     }
 }
@@ -7573,8 +7570,8 @@ end\n\
     let text = format!("{error:#}");
     assert!(text.contains("operator `%` is Open"), "wrong error: {text}");
     assert!(
-        text.contains("SATD-artemis-estimate-expression"),
-        "the refusal does not cite its SATD row: {text}"
+        text.contains("estimate expression"),
+        "the refusal does not name its gap: {text}"
     );
 }
 
@@ -7873,7 +7870,7 @@ end\n\
 ///
 /// The native handler (`0x16a460`) compares `mode` against `init` (0x3de518),
 /// `reset` (0x3d8538), `enable` (0x3deb94) and `disable` (0x3deb9c); only the
-/// `init` registration is modelled (`SATD-artemis-event-callbacks`).
+/// `init` registration is modelled.
 #[test]
 fn artemis_lyevent_refuses_an_unestablished_shape() {
     for (probe, want) in [
@@ -8420,7 +8417,7 @@ end\n\
 
     // The overwrite edits the live store; the load path runs with the slot
     // name. Applying the saved record back onto the live store stays a named
-    // Open: the restore writer is the next batch (SATD-artemis-native-save).
+    // Open: the restore writer is the next batch.
     assert_eq!(text(&machine, "load_seen"), "save_0001.dat");
     // The global container the save wrote is the frame-empty shape and reads
     // back through the same parser.
@@ -9005,8 +9002,8 @@ end\n\
 /// (`Machine::pump_input`), so `VK_SPACE` with records for 118/119 runs no
 /// handler and `param.key` is never read. `e:isDown` on a code outside
 /// `KEY_BINDINGS` and the surrogate table (`999`, the pad block `260`) has no
-/// shared bit to read: the answer is false and the code is logged
-/// (`SATD-artemis-input-keys`). A `setonpush` record that names no `function`
+/// shared bit to read: the answer is false and the code is logged.
+/// A `setonpush` record that names no `function`
 /// fails by name when it fires, rather than dispatching nothing silently.
 #[test]
 fn artemis_param_key_unregistered_press_delivers_no_key() {

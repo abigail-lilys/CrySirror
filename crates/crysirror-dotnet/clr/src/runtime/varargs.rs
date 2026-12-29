@@ -141,12 +141,12 @@ impl Runtime {
                 Ok(None)
             }
             ("GetNextArgType", TypeSig::ValueType(_), []) => {
-                Ok(Some(Value::Token(RuntimeToken::Type(next()?))))
+                Ok(Some(Value::Token(RuntimeToken::Type(next()?.into()))))
             }
             ("GetNextArg", TypeSig::TypedByRef, [] | [Value::Token(RuntimeToken::Type(_))]) => {
                 let ty = next()?;
                 if let Some(Value::Token(RuntimeToken::Type(requested))) = args.get(1)
-                    && *requested != ty
+                    && **requested != ty
                 {
                     return Err(managed(
                         "System.InvalidCastException",

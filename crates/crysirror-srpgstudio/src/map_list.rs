@@ -94,7 +94,7 @@
 //! two `+0x28C`/`+0x290` texts, the `+0x10`/`+0x14` words, name, description
 //! and the six sub-list counts. The bodies it walks — the placement records,
 //! events, pages and commands — are priced and discarded, so no sub-list
-//! element is addressable yet; that is what the remaining debt id covers.
+//! element is addressable yet; that is what the remaining gap covers.
 //!
 //! # The project's map-common-event list
 //!
@@ -113,17 +113,17 @@ use anyhow::{Context, Result, bail};
 
 use crate::event::DataSection;
 
-/// Debt id: the `IScriptReferenceList` element resolution behind
+/// Gap: the `IScriptReferenceList` element resolution behind
 /// `IScriptUnit.getSkillReferenceList` — the class-4 (skill) data record and
 /// the `+0x1A8` script object its `getTypeData` answers.
-pub const SATD_SKILL_REFERENCE_LIST: &str = "SATD-srpgstudio-skill-reference-list";
+pub const GAP_SKILL_REFERENCE_LIST: &str = "skill reference list";
 
-/// Debt id: the class-0 record's `+0x134` custom-data text, which the native
+/// Gap: the class-0 record's `+0x134` custom-data text, which the native
 /// evaluates through `sys_getObjectFromString` (`0x46F8C0`) into the element's
 /// `+0x1E8` object. This port does not run a record's custom-data text, so
 /// `IScriptUnit.custom` fails by name instead of answering an empty object the
 /// record does not describe.
-pub const SATD_UNIT_CUSTOM: &str = "SATD-srpgstudio-unit-custom";
+pub const GAP_UNIT_CUSTOM: &str = "unit custom";
 
 /// The class of the map list (`0x494CF8`).
 pub const MAP_CLASS: u32 = 0x190;
@@ -293,8 +293,7 @@ pub struct PlaceUnit {
     /// so in the save grammar this block is the item-id array. The player-mode
     /// loader zeroes the *runtime* pointers (`0x475FDF..0x476005`, twenty
     /// words) and never resolves these ids, so the port keeps the ids as words
-    /// and `getItem` answers the null pointers that load produced
-    /// (`SATD-srpgstudio-event-params`).
+    /// and `getItem` answers the null pointers that load produced.
     pub item_ids: [u32; 20],
     /// `+0xC..+0x34`: the eleven parameter words the `0x483A10` loader reads
     /// into the record (`0x2C` bytes at tag `>= 0x418`, `0x28` below it). The
@@ -314,7 +313,7 @@ pub struct PlaceUnit {
     /// the class-4 data list (skills, `[0x503270]+0x10`). Its `getTypeCount`
     /// (`0x428220`) counts this list's nodes, so the count is all the member
     /// chain needs before the element resolution; the ids themselves are priced
-    /// by the walk and not retained (`SATD-srpgstudio-skill-reference-list`).
+    /// by the walk and not retained.
     pub skill_reference_count: u32,
     /// `+0x134`: the custom-data script text.
     ///
@@ -372,7 +371,7 @@ pub struct ReinforcementPage {
     pub relative_turn: u32,
     /// `+0x28`: the gate `isCondition` (`0x4361C0`) evaluates through
     /// `0x4127C0`; the `0x48A800` block behind it is priced but not retained
-    /// (the evaluator is the event layer's debt, `SATD-srpgstudio-event-params`).
+    /// (the evaluator is the event layer's debt).
     pub condition: u32,
 }
 
@@ -418,7 +417,7 @@ pub struct LocalSwitch {
 /// `0x195` list; the cache builder `0x480370` stores a shop-data wrapper at
 /// `node+0x1C` (`0x4DE030`), whose `getId` is `node+8` and whose other members
 /// resolve the project shop table `+0x6D4` (not decoded,
-/// `SATD-srpgstudio-base-data-lists`).
+/// `base data lists`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShopData {
     /// `+8`: the list index `getId` answers.
@@ -568,8 +567,7 @@ pub struct MapRecord {
     /// `0` in most cells and values such as `0x2002020E`/`0x10000000` elsewhere,
     /// and record 63 (the `OP` start map) carries a distinct ascending value in
     /// every cell — a low-half id with high-half flags is one reading, not a
-    /// measured one, so the draw path does not interpret these words yet
-    /// (`SATD-srpgstudio-map-scene`).
+    /// measured one, so the draw path does not interpret these words yet.
     pub cells: Vec<u32>,
     /// The second `width*height*4` array (`+0x224`), the same shape read again.
     pub cells_second: Vec<u32>,
@@ -803,7 +801,7 @@ impl MapCell {
 
 /// The two session graphics-set lists the map blitter searches (`0x4067A4`,
 /// `0x406793`). Both are filled from the project's map-chip data, which the
-/// port does not decode yet (`SATD-srpgstudio-map-scene`).
+/// port does not decode yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipGraphicsSet {
     /// `[session+0x490]`: selectors `2`/`3`.

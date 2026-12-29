@@ -1,0 +1,43 @@
+[package]
+name = "crysirror-system35"
+description = "AliceSoft System 3.5 to 3.9 scenario interpreter over CrySirror services"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["runtime"]
+# The adapter and the shared services. The interpreter uses std and crysirror-indexed.
+runtime = [
+    "dep:anyhow",
+    "dep:encoding_rs",
+    "dep:flate2",
+    "dep:log",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:crysirror-core",
+    "dep:crysirror-formats-arc",
+    "dep:crysirror-image",
+    "dep:crysirror-resource",
+    "dep:crysirror-runtime",
+]
+
+[dependencies]
+crysirror-indexed.workspace = true
+anyhow = { workspace = true, optional = true }
+encoding_rs = { version = "0.8", optional = true }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+log = { version = "0.4", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+crysirror-core = { workspace = true, optional = true }
+crysirror-formats-arc = { workspace = true, optional = true }
+crysirror-image = { workspace = true, optional = true }
+crysirror-resource = { workspace = true, optional = true }
+crysirror-runtime = { workspace = true, optional = true }
+
+[[example]]
+name = "system35_inspect"
+required-features = ["runtime"]

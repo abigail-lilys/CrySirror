@@ -3,6 +3,7 @@
 // xsystem4 a85467d src/system4.c. Native configuration policy only.
 //! Bounded original System40.ini syntax over caller-owned bytes. Backslashes
 //! in strings are literal (as in the native lexer), not JSON escapes.
+use crate::code_page::CodePage;
 use anyhow::{bail, ensure, Context, Result};
 use crysirror_core::path::{Mount, VfsPath};
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +31,7 @@ pub struct Entry {
 pub struct Document {
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
+    pub code_page: CodePage,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
@@ -255,8 +257,12 @@ impl Document {
             !bytes.is_empty() && bytes.len() <= 1024 * 1024 && !bytes.contains(&0),
             "System4 INI byte budget/NUL"
         );
-        let text = encoding_rs::SHIFT_JIS
-            .decode_without_bom_handling_and_without_replacement(bytes)
+        // A few names say little about the encoding, so the bytes decide in doubt.
+        let first = CodePage::guess([bytes]).unwrap_or_default();
+        let other = if first == CodePage::Gbk { CodePage::ShiftJis } else { CodePage::Gbk };
+        let (code_page, text) = [first, other]
+            .into_iter()
+            .find_map(|page| page.text(bytes, bytes.len()).ok().map(|text| (page, text)))
             .context("System4 INI encoding")?;
         let mut parser = Parser {
             tokens: tokens(&text)?,
@@ -272,6 +278,7 @@ impl Document {
         Ok(Self {
             entries,
             warnings: parser.warnings,
+            code_page,
         })
     }
 }
@@ -289,6 +296,8 @@ pub struct Bootstrap {
     pub native_vm: Option<String>,
     pub joypad: bool,
     pub mixers: Vec<Mixer>,
+    /// The encoding of the settings.
+    pub code_page: CodePage,
 }
 impl Bootstrap {
     pub fn from_document(doc: &Document) -> Result<Self> {
@@ -389,6 +398,7 @@ impl Bootstrap {
             native_vm,
             joypad,
             mixers,
+            code_page: doc.code_page,
         })
     }
 }

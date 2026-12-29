@@ -1610,8 +1610,7 @@ fn srpg_title_real_copy_enter_draws_the_transition_fill() -> anyhow::Result<()> 
             // `0x43DF90` → `0x404190`: the port measures the walk, the
             // placement (`cell * chip-size - scroll + slide`) and the unit
             // chip lookup `0x48E660` over `[0x503270]+0x4D0`, and names the
-            // class-`0x12C` chip block this copy's section does not carry
-            // (SATD-srpgstudio-map-scene).
+            // class-`0x12C` chip block this copy's section does not carry.
             anyhow::ensure!(
                 stop.contains("drawUnitSet"),
                 "the BATTLESETUP entry completes and the first frame's Draw \
@@ -2317,7 +2316,7 @@ fn srpg_battle_map_units_name_an_unloaded_graphics_set() -> anyhow::Result<()> {
     println!("battle_map_units_set_error={error}");
     assert!(error.contains("graphics set 1"), "{error}");
     assert!(error.contains("+0x4D0"), "{error}");
-    assert!(error.contains("SATD-srpgstudio-unit-chip"), "{error}");
+    assert!(error.contains("unit chip"), "{error}");
     Ok(())
 }
 

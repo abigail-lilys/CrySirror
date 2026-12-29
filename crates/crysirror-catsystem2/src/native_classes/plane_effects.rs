@@ -361,7 +361,7 @@ pub(crate) fn tick(host: &mut dyn HostServices, client: ClientId, tasks: &mut cr
         }
         let model = &run.model;
         let span = [(model.maximum[0] - model.minimum[0]).max(1.), (model.maximum[1] - model.minimum[1]).max(1.)];
-        let mut part = crysirror_puppet::FramePart { id: "kx2".into(), texture: 0, positions: Vec::new(), uvs: Vec::new(), indices: Vec::new(), colors: Vec::new(), blend: crysirror_puppet::PartBlend::Normal, masks: Vec::new(), screen: Vec::new(), invert_mask: false, visible: true };
+        let mut part = crysirror_puppet::FramePart { id: "kx2".into(), texture: 0, positions: Vec::new(), uvs: Vec::new(), indices: Vec::new(), colors: Vec::new(), blend: crysirror_puppet::PartBlend::Normal, masks: Vec::new(), screen: Vec::new(), alpha_transfer: None, invert_mask: false, visible: true };
         for (index, (position, argb)) in model.corners.iter().enumerate() {
             part.positions.push([position[0], position[1]]);
             part.uvs.push([(position[0] - model.minimum[0]) / span[0], (position[1] - model.minimum[1]) / span[1]]);

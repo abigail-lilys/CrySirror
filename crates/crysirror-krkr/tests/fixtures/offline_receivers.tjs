@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MPL-2.0
+// Named NCB attachments in krkr2 dec49af9, win32 plugin registration blocks.
+// Check the receiver immediately after linking, before unrelated extensions.
+var w=new Window(),l=new Layer(w,null),missing="",count=0;
+function surface(c,o,methods,props){
+ var a=[].split(" ",methods);
+ for(var j=0;j<a.count;j++){
+  var k=a[j];if(k=="")continue;
+  count++;
+  try{if(typeof o[k]!="Object")missing+=" "+c+"."+k;}catch(e){missing+=" !"+c+"."+k;}
+ }
+ a.split(" ",props);
+ for(var j=0;j<a.count;j++){
+  var k=a[j];if(k=="")continue;
+  count++;
+  try{var val=o[k];}catch(e){missing+=" !"+c+"."+k;}
+ }
+}
+Plugins.link("fstat.dll");
+surface("fstat.Storages",Storages,"changeDirectory clearStorageCaches copyFile copyFileNoNormalize createDirectory createDirectoryNoNormalize deleteFile dirlist dirlistEx exportFile fstat getDisplayName getFileAttributes getLastModifiedFileTime getMD5HashString getTemporaryName getTime isExistentDirectory isExistentStorageNoSearchNoNormalize moveFile removeDirectory resetFileAttributes searchPath selectDirectory setFileAttributes setLastModifiedFileTime setTime truncateFile","currentPath");
+surface("fstat.TemporaryFiles",new TemporaryFiles(),"entry entryFolder","");
+Plugins.link("saveStruct.dll");
+surface("saveStruct.Array",[],"save2 saveStruct2 toStructString","");
+surface("saveStruct.Dictionary",Dictionary,"saveStruct2 toStructString","");
+surface("saveStruct.Scripts",Scripts,"toStructString","");
+Plugins.link("clipboardEx.dll");
+surface("clipboardEx.Clipboard",Clipboard,"getAsBitmap hasFormat setAsBitmap setMultipleData","asTJS");
+surface("clipboardEx.Window",w,"","clipboardWatchEnabled");
+Plugins.link("layerExAVI.dll");
+surface("layerExAVI.Layer",l,"closeAVI closeWAV openAVI openCompressedAVI openWAV recordAVI startWAV stopWAV","");
+Plugins.link("layerExAreaAverage.dll");
+surface("layerExAreaAverage.Layer",l,"stretchCopyAA","");
+Plugins.link("layerExBTOA.dll");
+surface("layerExBTOA.Layer",l,"clipAlphaRect copyAlphaToProvince copyBottomBlueToTopAlpha copyRightBlueToLeftAlpha fillAlpha fillByProvince","");
+Plugins.link("layerExImage.dll");
+surface("layerExImage.Layer",l,"colorize gaussianBlur generateWhiteNoise light modulate noise","");
+Plugins.link("layerExLongExposure.dll");
+surface("layerExLongExposure.Layer",l,"copyExposure initExposure snapExposure statExposure termExposure","");
+Plugins.link("layerExMovie.dll");
+surface("layerExMovie.Layer",l,"isPlayingMovie openMovie startMovie stopMovie","");
+Plugins.link("layerExRaster.dll");
+surface("layerExRaster.Layer",l,"copyRaster","");
+Plugins.link("layerExSave.dll");
+surface("layerExSave.Window",w,"cancelSaveLayerImage startSaveLayerImage stopSaveLayerImage","");
+surface("layerExSave.Layer",l,"clearAlpha copyBlueToAlpha getAverageColor getCropRect getCropRectZero getDiffPixel getDiffRect isBlank oozeColor saveLayerImagePng saveLayerImagePngOctet saveLayerImageTlg5","");
+Plugins.link("psdfile.dll");
+surface("psdfile.PSD",new PSD(),"clearStorageCache getBlend getGuides getLayerComp getLayerData getLayerDataMask getLayerDataRaw getLayerInfo getLayerName getLayerType getSlices load","channels color_mode depth height layer_count width");
+Plugins.link("tftSave.dll");
+surface("tftSave.Layer",l,"drawGlyph setGlyphInfo","");
+surface("tftSave.System",System,"loadPreRenderedFont savePreRenderedFont","");
+Plugins.link("layerExDraw.dll");
+surface("layerExDraw.Layer",l,"clear drawArc drawBezier drawBeziers drawClosedCurve drawClosedCurve2 drawCurve drawCurve2 drawCurve3 drawEllipse drawImage drawImageAffine drawImageRect drawImageStretch drawLine drawLines drawPath drawPathString drawPie drawPolygon drawRectangle drawRectangles drawString getColorRegionRects loadRecord measureString measureStringInternal redrawRecord resetTransform resetViewTransform rotateTransform rotateViewTransform saveRecord scaleTransform scaleViewTransform setTransform setViewTransform translateTransform translateViewTransform","record smoothingMode textRenderingHint updateWhenDraw");
+if(!Storages.isExistentStorageNoSearchNoNormalize("startup.tjs")||Storages.isExistentStorageNoSearchNoNormalize("absent"))throw "exact storage";
+if(count!=154)throw "count";
+if(missing!="")throw missing;
+Debug.message("classic-ok");

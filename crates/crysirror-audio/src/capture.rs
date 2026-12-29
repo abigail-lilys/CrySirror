@@ -251,3 +251,60 @@ mod tests {
         assert_eq!(*out.last().unwrap(), [0.; 2]);
     }
 }
+
+/// A bounded, one-shot PCM capture. The caller supplies a host-granted stream
+/// and drains it on the owner clock. Short buffers are padded with silence.
+pub struct PcmCaptureBuffer {
+    data: Vec<u8>,
+    written: usize,
+    channels: u8,
+    bits: u8,
+}
+impl PcmCaptureBuffer {
+    pub fn new(channels: u8, bits: u8, frames: usize) -> Result<Self> {
+        anyhow::ensure!(matches!(channels, 1 | 2) && matches!(bits, 8 | 16 | 24 | 32), "PCM capture format");
+        anyhow::ensure!((1..=crysirror_core::service::MAX_PCM_FRAMES).contains(&frames), "PCM capture frames");
+        Ok(Self {
+            data: vec![if bits == 8 { 128 } else { 0 }; frames * channels as usize * (bits / 8) as usize],
+            written: 0,
+            channels,
+            bits,
+        })
+    }
+    /// Returns true once the buffer is full. Input after that point is discarded.
+    pub fn append(&mut self, input: &[Frame]) -> bool {
+        let width = usize::from(self.bits / 8);
+        for &[left, right] in input {
+            if self.written == self.data.len() { break; }
+            let channels = if self.channels == 1 { [(left + right) * 0.5, 0.] } else { [left, right] };
+            for sample in &channels[..self.channels as usize] {
+                let scale = 1i64 << (self.bits - 1);
+                let value = (f64::from(*sample) * scale as f64).round() as i64;
+                let signed = value.clamp(-scale, scale - 1);
+                let bytes = if self.bits == 8 { signed + 128 } else { signed }.to_le_bytes();
+                self.data[self.written..self.written + width].copy_from_slice(&bytes[..width]);
+                self.written += width;
+            }
+        }
+        self.written == self.data.len()
+    }
+    /// Complete captured frames, excluding the unused tail of the interval.
+    pub fn captured(&self) -> &[u8] { &self.data[..self.written] }
+    pub fn bytes(&self) -> &[u8] { &self.data }
+}
+
+#[test]
+fn converts_pcm_capture_frames_without_crossing_the_interval() {
+    let mut mono = PcmCaptureBuffer::new(1, 8, 2).unwrap();
+    assert!(!mono.append(&[[-1., -1.]]));
+    assert_eq!(mono.bytes(), &[0, 128]);
+    assert_eq!(mono.captured(), &[0]);
+    assert!(mono.append(&[[1., 1.], [0., 0.]]));
+    assert_eq!(mono.bytes(), &[0, 255]);
+    for bits in [16, 24, 32] {
+        let mut stereo = PcmCaptureBuffer::new(2, bits, 1).unwrap();
+        assert!(stereo.append(&[[-1., 1.]]));
+        assert_eq!(stereo.bytes()[usize::from(bits / 8) - 1], 0x80);
+        assert_eq!(*stereo.bytes().last().unwrap(), 0x7f);
+    }
+}

@@ -151,6 +151,32 @@ fn srgb(e: &Engine, id: i32, linear: bool) -> Result<bool> {
     Ok(linear && props::get_num(e, id, "m_ColorSpace", 1.)? == 1.)
 }
 
+/// Project the unexposed HDRI once per source revision and rotation.
+/// The camera and sky exposures are applied separately by the caller.
+#[derive(Default)]
+pub(crate) struct CubeProbe {
+    last: Option<((i32, u64, u32, u32, bool), [f32; 27])>,
+}
+
+impl CubeProbe {
+    pub(crate) fn read(&mut self, e: &Engine, id: i32, rotation: f32) -> Result<[f32; 27]> {
+        let linear = e.settings()?.quality.color_space == 1;
+        let key = {
+            let g = e.gfx()?;
+            (id, g.textures.get(&id).map_or(0, |p| p.revision),
+             g.texture_updates.get(&id).copied().unwrap_or_default(), rotation.to_bits(), linear)
+        };
+        if let Some((old, coeff)) = self.last && old == key {
+            return Ok(coeff);
+        }
+        let pixels = cube_pixels(e, id, srgb(e, id, linear)?, SIDE)?;
+        let coeff = project(|face, x, y| pixels[(face * SIDE + y) * SIDE + x],
+                            rotation, Vec3::ONE)?;
+        self.last = Some((key, coeff));
+        Ok(coeff)
+    }
+}
+
 pub(crate) fn update(e: &Engine, vm: &mut Runtime) -> Result<[f32; 27]> {
     let (f, file) = auto::static_fields(e, "UnityEngine.RenderSettings")?;
     let linear = e.settings()?.quality.color_space == 1;
@@ -330,10 +356,13 @@ fn lookup(pixels: &[Vec3], side: usize, d: Vec3) -> Vec3 {
 /// Draw the sky from the camera orientation, even for a reflected view with
 /// an oblique near plane. Translation and depth clipping do not affect rays.
 pub(crate) fn background(e: &Engine, vm: &mut Runtime, cam: i32, target: i32) -> Result<()> {
+    background_view(e, vm, cam, target, &camera::view(e, cam)?)
+}
+
+pub(crate) fn background_view(e: &Engine, vm: &mut Runtime, cam: i32, target: i32, view: &camera::View) -> Result<()> {
     let Some(id) = crate::native::render::skybox::camera_material(e, vm, cam)? else {
         return Ok(());
     };
-    let view = camera::view(e, cam)?;
     let linear = e.settings()?.quality.color_space == 1;
     let srgb = linear && props::get_num(e, target, "m_Flags", 0.)? as i64 & 4 != 0;
     let (width, height) = {

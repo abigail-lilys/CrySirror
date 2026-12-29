@@ -230,6 +230,8 @@ fn link_info(e: &Engine, vm: &mut Runtime, id: i32, next: bool) -> R<Value> {
                 "m_EndPos" => end.clone(),
                 other => return Err(host(format!("unrecognized OffMeshLinkData field {other}"))),
             };
+            let sig = vm.assembly(field.assembly)?.field(field.token)?.ty.clone();
+            let value = crate::native::bind::entity_ids::typed(vm, field.assembly, &sig, value)?;
             record.fields.insert(field, value);
         }
     }
@@ -606,6 +608,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, AGENT, &["Stop", "StopInternal"], 0, false, |e, _, a| {
         let id = e.world()?.id(&a[0])?;
         state(e, id, |s| { s.stopped = true; s.velocity = Vec3::ZERO; })?;
+        Ok(None)
+    });
+    on(vm, e, AGENT, &["Stop"], 1, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        let immediate = a[1].as_i32()? != 0;
+        state(e, id, |s| {
+            s.stopped = true;
+            if immediate { s.velocity = Vec3::ZERO; }
+        })?;
         Ok(None)
     });
     on(vm, e, AGENT, &["Resume"], 0, false, |e, _, a| {

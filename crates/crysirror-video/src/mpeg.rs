@@ -165,7 +165,7 @@ pub fn decode_video<R: Read + Seek>(
     );
     Ok(stats)
 }
-fn chunk(pts_ms: i64, rate: u32, channels: u16, samples: &[f32]) -> Result<AudioChunk> {
+pub(crate) fn chunk(pts_ms: i64, rate: u32, channels: u16, samples: &[f32]) -> Result<AudioChunk> {
     ensure!(
         (8000..=192000).contains(&rate)
             && (1..=8).contains(&channels)

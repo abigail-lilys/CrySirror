@@ -137,7 +137,7 @@ fn compiled_methods_match_interpreter() {
             if mode == "interpreter" { "0" } else { "1" },
         )
         .env_remove("CRYSIRROR_CLR_LLVM_EAGER")
-        .env_remove("CRYSIRROR_CLR_LLVM_CACHE")
+        .env("CRYSIRROR_CLR_LLVM_CACHE", "1")
         .env("CRYSIRROR_CLR_LLVM_REPORT", "1")
         .env("CRYSIRROR_CLR_LLVM_REGIONS", "0");
         if mode != "native" {

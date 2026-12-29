@@ -1,7 +1,6 @@
 # ADR 0079: exclusive worker DSP frames and owner publication
 
-Date: 2026-10-27. Status: implemented bounded profile.
-Follows ADR 0050 and 0069–0078. Actual validation is recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Research and scope
 
@@ -81,24 +80,3 @@ cannot accept another simulation tick; only completion advances to PCM submissio
 and scene extraction. The optional audio feature controls the device bridge,
 not CPU frame ownership. Muted verification uses the same worker path without
 opening a device. Offline movie/capture interfaces retain synchronous execution.
-
-## Limits and follow-up
-
-This is frame-dependent audio scheduling. It can stall simulation/render progress
-when final DSP misses its dependency deadline, and a slow shared CPU pool can
-cause a device underrun. It does not queue future controls sample-accurately or
-run a dedicated audio clock/thread independent of visual frames. Owner snapshot
-allocation/control copying, worker PCM allocation, completed DSP/resource drops,
-pose/control preparation and some deferred-effect retirement still incur costs.
-The change does not demonstrate improved throughput or bounded realtime latency.
-The paired product retains the two existing mix instances: duck detection and
-effect histories remain per mixer. Summing PCM does not create cross-mixer
-sidechains or a general submix network.
-
-PcmOutput still lazily opens its platform device on submission and uses a mutex
-for its bounded queue/refill callback. Platform stream lifecycle, lock-free
-sample transfer, device-loss recovery, dedicated scheduling and graceful pool
-shutdown/join remain separate work. No output-device, Windows/Linux, GPU or
-underrun claim follows from CPU tests. Siglus whole-ms polling still uses the
-existing VM-before-mix phase; worker publication does not change native wait,
-resource or save policies. No new original VM hooks are implemented by this ADR.

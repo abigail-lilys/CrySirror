@@ -29,6 +29,11 @@ impl Ac3AudioDecoder {
         }
     }
 
+    /// Bytes waiting for the rest of a frame across container packets.
+    pub fn pending_bytes(&self) -> usize {
+        self.buf.len()
+    }
+
     pub fn push_with<F>(&mut self, data: &[u8], pts_ms: Option<i64>, mut on_chunk: F) -> Result<()>
     where
         F: FnMut(Ac3AudioChunk),

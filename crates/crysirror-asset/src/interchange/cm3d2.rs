@@ -503,7 +503,7 @@ fn mirror_matrix(m: [f32; 16]) -> [f32; 16] {
 /// The `CM3D2/Toony_Lighted*` family maps to the engine toon model with the
 /// semantics of their compiled forward passes; `table` is the `_MultiColTex`
 /// colour table (`MaidParts`, 256 RGBA texels) when `_UseMulticolTex` is on.
-/// SATD-cm3d2-rendering (crates/crysirror-cm3d2/SATD.md): non-toon shaders.
+/// rendering: non-toon shaders.
 fn engine_material(
     m: &Material,
     images: &mut Images,

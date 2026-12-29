@@ -51,7 +51,7 @@ mod tests {
     use crysirror_core::{Error, path::Mount};
     use std::collections::BTreeMap;
     #[derive(Default)]
-    struct Storage(BTreeMap<String, Vec<String>>);
+    struct Storage(BTreeMap<String, std::sync::Arc<Vec<String>>>);
     impl ClientStorage for Storage {
         fn read(&self, _: &VfsPath) -> crysirror_core::Result<Vec<u8>> {
             panic!("name lookup must not read payloads")
@@ -66,14 +66,17 @@ mod tests {
             if mount != Mount::Asset {
                 return Err(Error::ReadOnly);
             }
-            self.0.get(dir).cloned().ok_or(Error::NotFound)
+            self.0
+                .get(dir)
+                .map(|names| names.as_ref().clone())
+                .ok_or(Error::NotFound)
         }
     }
     #[test]
     fn resolves_only_names_in_the_supplied_capability_and_preserves_actual_case() {
         let storage = Storage(BTreeMap::from([
-            ("".into(), vec!["Wav".into()]),
-            ("Wav".into(), vec!["MN_SS_SE31.nwa".into()]),
+            ("".into(), vec!["Wav".into()].into()),
+            ("Wav".into(), vec!["MN_SS_SE31.nwa".into()].into()),
         ]));
         assert_eq!(
             resolve_ascii_case_insensitive(
@@ -104,16 +107,39 @@ mod tests {
     }
     #[test]
     fn ambiguous_names_and_budgets_fail_without_opening_files() {
-        let storage = Storage(BTreeMap::from([("".into(), vec!["a".into(), "A".into()])]));
+        let storage = Storage(BTreeMap::from([(
+            "".into(),
+            vec!["a".into(), "A".into()].into(),
+        )]));
         assert!(
             resolve_ascii_case_insensitive(&storage, &VfsPath::new(Mount::Asset, "a").unwrap())
                 .unwrap_err()
                 .to_string()
                 .contains("ambiguous")
         );
-        let storage = Storage(BTreeMap::from([("".into(), vec!["other".into(); 65537])]));
+        // Reuse one directory to reach the aggregate limit without
+        // keeping two million allocated names in the fixture.
+        let mut names = (1..65536).map(|i| i.to_string()).collect::<Vec<_>>();
+        names.push("a".into());
+        let names = std::sync::Arc::new(names);
+        let mut storage = Storage::default();
+        let mut path = String::new();
+        for _ in 0..32 {
+            storage.0.insert(path.clone(), names.clone());
+            if !path.is_empty() {
+                path.push('/');
+            }
+            path.push('a');
+        }
+        let exact = VfsPath::new(Mount::Asset, &path).unwrap();
+        assert_eq!(
+            resolve_ascii_case_insensitive(&storage, &exact).unwrap(),
+            Some(exact)
+        );
+        storage.0.insert(path.clone(), vec!["a".into()].into());
+        let excess = VfsPath::new(Mount::Asset, &format!("{path}/a")).unwrap();
         assert!(
-            resolve_ascii_case_insensitive(&storage, &VfsPath::new(Mount::Asset, "a").unwrap())
+            resolve_ascii_case_insensitive(&storage, &excess)
                 .unwrap_err()
                 .to_string()
                 .contains("entry budget")

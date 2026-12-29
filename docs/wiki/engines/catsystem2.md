@@ -113,3 +113,4 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Adapter guide](../../../crates/crysirror-catsystem2/README.md)
 - [Technical reference](../../native-api/catsystem2.md)
 - [Implementation](../../../crates/crysirror-catsystem2/src)
+- [Puppet physics](../../../crates/crysirror-puppet-physics/README.md) (E-mote inertia springs of the M2 driver)

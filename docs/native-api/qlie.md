@@ -28,7 +28,7 @@ rules below retain `kind` guards rather than merging `list`, `timer`, `sys`,
 
 Source/provenance: [crate](../../crates/crysirror-qlie/),
 [object dispatch](../../crates/crysirror-qlie/src/adapter/objects.rs).
-Behavior: [save/effect validation](../validation/qlie-saves-effects-2026-11-06.md).
+Behavior: save/effect validation.
 
 ## Localized FilePack and save-menu behavior
 
@@ -952,7 +952,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / QlieVm::due_timer
+### Adapter.rs / QlieVm::due_timer
 
 ```rust
 fn due_timer(&mut self, m: &Machine) -> Option<thread::Callback>
@@ -962,7 +962,7 @@ fn due_timer(&mut self, m: &Machine) -> Option<thread::Callback>
 | --- | --- | --- | --- | --- |
 | `condition` | `o.kind != "timer" \|\| o.thread != thread` | Local state/value operations | Handled | [1013](../../crates/crysirror-qlie/src/adapter.rs#L1013) |
 
-### adapter.rs / QlieVm::key_callback
+### Adapter.rs / QlieVm::key_callback
 
 ```rust
 fn key_callback(&self, m: &Machine) -> Result<Option<thread::Callback>>
@@ -972,7 +972,7 @@ fn key_callback(&self, m: &Machine) -> Result<Option<thread::Callback>>
 | --- | --- | --- | --- | --- |
 | `condition` | `code & 0xffff == 0x120` | Local state/value operations | Handled | [1108](../../crates/crysirror-qlie/src/adapter.rs#L1108) |
 
-### adapter.rs / QlieVm::native
+### Adapter.rs / QlieVm::native
 
 ```rust
 fn native(
@@ -996,7 +996,7 @@ fn native(
 | `ins.op.as_str()` | `op if op.starts_with('^')` | self.expand_line | Handled | [1742](../../crates/crysirror-qlie/src/adapter.rs#L1742) |
 | `ins.op.as_str()` | `_` | self.selection.len, self.object_method, self.selection.get, self.selection.first | Handled | [1745](../../crates/crysirror-qlie/src/adapter.rs#L1745) |
 
-### adapter/abmp_native.rs / QlieVm::abmp_native_method
+### Adapter/abmp_native.rs / QlieVm::abmp_native_method
 
 ```rust
 fn abmp_native_method(
@@ -1021,7 +1021,7 @@ fn abmp_native_method(
 | `condition; under op="?tmp"` | `self.objects[id].properties.contains_key("tmp")` | Value::Int | Handled | [209](../../crates/crysirror-qlie/src/adapter/abmp_native.rs#L209) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [283](../../crates/crysirror-qlie/src/adapter/abmp_native.rs#L283) |
 
-### adapter/animation.rs / easing_with_strength
+### Adapter/animation.rs / easing_with_strength
 
 ```rust
 fn easing_with_strength(
@@ -1048,7 +1048,7 @@ fn easing_with_strength(
 | `mode` | `21` | Local state/value operations | Handled | [501](../../crates/crysirror-qlie/src/adapter/animation.rs#L501) |
 | `mode` | `_` | Local state/value operations | Handled | [510](../../crates/crysirror-qlie/src/adapter/animation.rs#L510) |
 
-### adapter/animation.rs / sample
+### Adapter/animation.rs / sample
 
 ```rust
 fn sample(
@@ -1072,7 +1072,7 @@ fn sample(
 | `condition` | `a[45] != 0 && a[0] != b[0]` | Local state/value operations | Handled | [696](../../crates/crysirror-qlie/src/adapter/animation.rs#L696) |
 | `condition` | `b[0]>a[0]` | Local state/value operations | Handled | [739](../../crates/crysirror-qlie/src/adapter/animation.rs#L739) |
 
-### adapter/animation/legacy.rs / finish
+### Adapter/animation/legacy.rs / finish
 
 ```rust
 fn finish(tag: &str, channel: u8, frames: &mut [[i32; 115]]) -> ()
@@ -1087,7 +1087,7 @@ fn finish(tag: &str, channel: u8, frames: &mut [[i32; 115]]) -> ()
 | `condition` | `key[94] & 8 != 0` | Local state/value operations | Handled | [130](../../crates/crysirror-qlie/src/adapter/animation/legacy.rs#L130) |
 | `condition` | `matches!(kind, 20 \| 21)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [135](../../crates/crysirror-qlie/src/adapter/animation/legacy.rs#L135) |
 
-### adapter/animation/legacy.rs / upgrade
+### Adapter/animation/legacy.rs / upgrade
 
 ```rust
 fn upgrade(tag: &str, raw: &[u8]) -> Result<[i32; 115]>
@@ -1097,7 +1097,7 @@ fn upgrade(tag: &str, raw: &[u8]) -> Result<[i32; 115]>
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(key[1] as u8, 3 \| 4 \| 7 \| 13 \| 18 \| 19)` | Local state/value operations | Handled | [77](../../crates/crysirror-qlie/src/adapter/animation/legacy.rs#L77) |
 
-### adapter/animation_clock.rs / motion_uses_elapsed
+### Adapter/animation_clock.rs / motion_uses_elapsed
 
 ```rust
 fn motion_uses_elapsed(motion: &animation::Motion) -> bool
@@ -1107,7 +1107,7 @@ fn motion_uses_elapsed(motion: &animation::Motion) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(selector, 0x10000100 \| 0x10000101)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [148](../../crates/crysirror-qlie/src/adapter/animation_clock.rs#L148) |
 
-### adapter/animation_clock.rs / Clock::advance_once
+### Adapter/animation_clock.rs / Clock::advance_once
 
 ```rust
 fn advance_once(
@@ -1147,7 +1147,7 @@ fn advance_once(
 | `key[52]` | `3 \| 5 \| 6 \| 9 \| 10 \| 12 \| 13 \| 14 \| 15` | Local state/value operations | Empty handler: Original no-op status not established | [574](../../crates/crysirror-qlie/src/adapter/animation_clock.rs#L574) |
 | `key[52]` | `event` | Local state/value operations | Unsupported: unsupported QLIE animation event {event} | [575](../../crates/crysirror-qlie/src/adapter/animation_clock.rs#L575) |
 
-### adapter/camera.rs / QlieVm::camera_method
+### Adapter/camera.rs / QlieVm::camera_method
 
 ```rust
 fn camera_method(
@@ -1172,7 +1172,7 @@ fn camera_method(
 | `condition` | `matches!(op, "pri" \| "i")` | self.objects.values, self.submit | Handled | [281](../../crates/crysirror-qlie/src/adapter/camera.rs#L281) |
 | `condition` | `matches!(op, "pri" \| "i")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [281](../../crates/crysirror-qlie/src/adapter/camera.rs#L281) |
 
-### adapter/capture.rs / freeze_glyph_reveal
+### Adapter/capture.rs / freeze_glyph_reveal
 
 ```rust
 fn freeze_glyph_reveal(paint: &serde_json::Value) -> Result<Option<serde_json::Value>>
@@ -1182,7 +1182,7 @@ fn freeze_glyph_reveal(paint: &serde_json::Value) -> Result<Option<serde_json::V
 | --- | --- | --- | --- | --- |
 | `condition` | `paint["kind"].as_str() != Some("glyph_run")` | Local state/value operations | Handled | [303](../../crates/crysirror-qlie/src/adapter/capture.rs#L303) |
 
-### adapter/capture.rs / scale_paint_alpha
+### Adapter/capture.rs / scale_paint_alpha
 
 ```rust
 fn scale_paint_alpha(mut paint: serde_json::Value, alpha: u64) -> Result<serde_json::Value>
@@ -1195,7 +1195,7 @@ fn scale_paint_alpha(mut paint: serde_json::Value, alpha: u64) -> Result<serde_j
 | `paint["kind"].as_str().unwrap_or("")` | `"image" \| "projected_mesh"` | Local state/value operations | Handled | [289](../../crates/crysirror-qlie/src/adapter/capture.rs#L289) |
 | `paint["kind"].as_str().unwrap_or("")` | `kind` | Local state/value operations | Unsupported: QLIE capture alpha for paint kind {kind} | [290](../../crates/crysirror-qlie/src/adapter/capture.rs#L290) |
 
-### adapter/capture.rs / QlieVm::capture_scene
+### Adapter/capture.rs / QlieVm::capture_scene
 
 ```rust
 fn capture_scene(
@@ -1214,7 +1214,7 @@ fn capture_scene(
 | `condition` | `command["op"] != "copy_subtree"` | Local state/value operations | Handled | [153](../../crates/crysirror-qlie/src/adapter/capture.rs#L153) |
 | `condition` | `command["op"] != "copy_subtree"` | Local state/value operations | Handled | [256](../../crates/crysirror-qlie/src/adapter/capture.rs#L256) |
 
-### adapter/cfg_settings.rs / QlieVm::cfg_setting_method
+### Adapter/cfg_settings.rs / QlieVm::cfg_setting_method
 
 ```rust
 fn cfg_setting_method(
@@ -1232,7 +1232,7 @@ fn cfg_setting_method(
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [187](../../crates/crysirror-qlie/src/adapter/cfg_settings.rs#L187) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [326](../../crates/crysirror-qlie/src/adapter/cfg_settings.rs#L326) |
 
-### adapter/cfg_settings.rs / QlieVm::game_bool
+### Adapter/cfg_settings.rs / QlieVm::game_bool
 
 ```rust
 fn game_bool(&self, key: &str, default: bool) -> bool
@@ -1244,7 +1244,7 @@ fn game_bool(&self, key: &str, default: bool) -> bool
 | `self.game_settings() .into_iter() .flat_map(\|s\| s.lines()) .filter_map(\|line\| line.split_once('=')) .find(\|(k, _)\| k.trim().eq_ignore_ascii_case(key)) .map(\|(_, v)\| v.trim().to_ascii_lowercase()) .as_deref()` | `Some("false")` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [105](../../crates/crysirror-qlie/src/adapter/cfg_settings.rs#L105) |
 | `self.game_settings() .into_iter() .flat_map(\|s\| s.lines()) .filter_map(\|line\| line.split_once('=')) .find(\|(k, _)\| k.trim().eq_ignore_ascii_case(key)) .map(\|(_, v)\| v.trim().to_ascii_lowercase()) .as_deref()` | `_` | Local state/value operations | Handled | [106](../../crates/crysirror-qlie/src/adapter/cfg_settings.rs#L106) |
 
-### adapter/clip.rs / QlieVm::clip_method
+### Adapter/clip.rs / QlieVm::clip_method
 
 ```rust
 fn clip_method(
@@ -1263,7 +1263,7 @@ fn clip_method(
 | `condition; under op="pl"` | `let Some(o) = self.objects.get_mut(&s(0)).filter(\|o\| o.kind == "list")` | super::objects::strings_install | Handled | [66](../../crates/crysirror-qlie/src/adapter/clip.rs#L66) |
 | `op` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [70](../../crates/crysirror-qlie/src/adapter/clip.rs#L70) |
 
-### adapter/dialogs.rs / QlieVm::dialog_method
+### Adapter/dialogs.rs / QlieVm::dialog_method
 
 ```rust
 fn dialog_method(
@@ -1287,7 +1287,7 @@ fn dialog_method(
 | `condition` | `(widget == Some(d.field as u64) && event["kind"] == "submit") \|\| (widget == Some(d.button as u64) && event["kind"] == "activate")` | Local state/value operations | Handled | [87](../../crates/crysirror-qlie/src/adapter/dialogs.rs#L87) |
 | `condition` | `(widget == Some(d.field as u64) && event["kind"] == "cancel") \|\| (d.cancel.is_some_and(\|cancel\| widget == Some(cancel as u64)) && event["kind"] == "activate")` | Local state/value operations | Handled | [93](../../crates/crysirror-qlie/src/adapter/dialogs.rs#L93) |
 
-### adapter/dialogs/choice.rs / QlieVm::choice_dialog_method
+### Adapter/dialogs/choice.rs / QlieVm::choice_dialog_method
 
 ```rust
 fn choice_dialog_method(
@@ -1304,7 +1304,7 @@ fn choice_dialog_method(
 | `op` | `_` | usize::from | Handled | [68](../../crates/crysirror-qlie/src/adapter/dialogs/choice.rs#L68) |
 | `condition` | `event["kind"] == "activate"` | Local state/value operations | Handled | [114](../../crates/crysirror-qlie/src/adapter/dialogs/choice.rs#L114) |
 
-### adapter/dialogs/color.rs / QlieVm::color_dialog_method
+### Adapter/dialogs/color.rs / QlieVm::color_dialog_method
 
 ```rust
 fn color_dialog_method(
@@ -1319,7 +1319,7 @@ fn color_dialog_method(
 | --- | --- | --- | --- | --- |
 | `condition` | `event["kind"] == "activate"` | u64::from | Handled | [47](../../crates/crysirror-qlie/src/adapter/dialogs/color.rs#L47) |
 
-### adapter/dialogs/file.rs / QlieVm::file_dialog_method
+### Adapter/dialogs/file.rs / QlieVm::file_dialog_method
 
 ```rust
 fn file_dialog_method(
@@ -1335,7 +1335,7 @@ fn file_dialog_method(
 | --- | --- | --- | --- | --- |
 | `condition` | `op == "o"` | Local state/value operations | Handled | [53](../../crates/crysirror-qlie/src/adapter/dialogs/file.rs#L53) |
 
-### adapter/dialogs/font.rs / QlieVm::font_dialog
+### Adapter/dialogs/font.rs / QlieVm::font_dialog
 
 ```rust
 fn font_dialog(
@@ -1357,7 +1357,7 @@ fn font_dialog(
 | `condition` | `kind == "activate" && matches!(id,value if value==dialog.root+6\|\|value==dialog.root+7)` | self.submit | Handled | [193](../../crates/crysirror-qlie/src/adapter/dialogs/font.rs#L193) |
 | `condition; under receiver=kind == "activate" && matches!(id,value if value==dialog.root+6\|\|value==dialog.root+7)` | `id == dialog.root + 6` | Local state/value operations | Handled | [196](../../crates/crysirror-qlie/src/adapter/dialogs/font.rs#L196) |
 
-### adapter/dialogs/list.rs / QlieVm::list_dialog
+### Adapter/dialogs/list.rs / QlieVm::list_dialog
 
 ```rust
 fn list_dialog(
@@ -1376,7 +1376,7 @@ fn list_dialog(
 | `condition` | `id == dialog.root + 6` | Local state/value operations | Handled | [157](../../crates/crysirror-qlie/src/adapter/dialogs/list.rs#L157) |
 | `condition` | `id == dialog.root + 5 && picker.clipboard.is_none()` | self.list_dialog_read_fields, h.begin_desktop_request, self.submit | Handled | [166](../../crates/crysirror-qlie/src/adapter/dialogs/list.rs#L166) |
 
-### adapter/files.rs / decode_list
+### Adapter/files.rs / decode_list
 
 ```rust
 fn decode_list(bytes: Vec<u8>, mode: i32, key: i32) -> Option<Vec<u8>>
@@ -1386,7 +1386,7 @@ fn decode_list(bytes: Vec<u8>, mode: i32, key: i32) -> Option<Vec<u8>>
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == 1` | crysirror_resource::lane_feedback::decrypt | Handled | [362](../../crates/crysirror-qlie/src/adapter/files.rs#L362) |
 
-### adapter/files.rs / encode_list
+### Adapter/files.rs / encode_list
 
 ```rust
 fn encode_list(text: &[u8], mode: i32, key: i32) -> Option<Vec<u8>>
@@ -1398,7 +1398,7 @@ fn encode_list(text: &[u8], mode: i32, key: i32) -> Option<Vec<u8>>
 | `mode` | `1` | crysirror_resource::lane_feedback::encrypt | Handled | [376](../../crates/crysirror-qlie/src/adapter/files.rs#L376) |
 | `mode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [382](../../crates/crysirror-qlie/src/adapter/files.rs#L382) |
 
-### adapter/files.rs / QlieVm::file_method
+### Adapter/files.rs / QlieVm::file_method
 
 ```rust
 fn file_method(
@@ -1419,7 +1419,7 @@ fn file_method(
 | `condition; under op="g" \| "gl"` | `op == "g"` | Local state/value operations | Handled | [318](../../crates/crysirror-qlie/src/adapter/files.rs#L318) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported QLIE file method {op} | [337](../../crates/crysirror-qlie/src/adapter/files.rs#L337) |
 
-### adapter/files.rs / QlieVm::list_file_method
+### Adapter/files.rs / QlieVm::list_file_method
 
 ```rust
 fn list_file_method(
@@ -1437,7 +1437,7 @@ fn list_file_method(
 | `condition` | `op == "lff"` | self.pool.spawn, VfsPath::new, crysirror_resource::read_all, crate::program::decode_text | Handled | [406](../../crates/crysirror-qlie/src/adapter/files.rs#L406) |
 | `condition` | `op == "lff"` | Value::Int, self.objects.get_mut, super::objects::strings_install | Handled | [445](../../crates/crysirror-qlie/src/adapter/files.rs#L445) |
 
-### adapter/filters.rs / constant_mode
+### Adapter/filters.rs / constant_mode
 
 ```rust
 fn constant_mode(value: &str) -> Result<crysirror_image::rgb_lut::ConstantByteBlend>
@@ -1461,7 +1461,7 @@ fn constant_mode(value: &str) -> Result<crysirror_image::rgb_lut::ConstantByteBl
 | `(id, value.to_ascii_lowercase().as_str())` | `(14, _) \| (_, "pinlight")` | Local state/value operations | Handled | [28](../../crates/crysirror-qlie/src/adapter/filters.rs#L28) |
 | `(id, value.to_ascii_lowercase().as_str())` | `_` | Local state/value operations | Unsupported: unsupported QLIE constant blend {value} | [29](../../crates/crysirror-qlie/src/adapter/filters.rs#L29) |
 
-### adapter/filters.rs / luminance_map
+### Adapter/filters.rs / luminance_map
 
 ```rust
 fn luminance_map(a: &[String]) -> Result<serde_json::Value>
@@ -1474,7 +1474,7 @@ fn luminance_map(a: &[String]) -> Result<serde_json::Value>
 | `a[0].as_str()` | `"gmap3"` | Local state/value operations | Handled | [67](../../crates/crysirror-qlie/src/adapter/filters.rs#L67) |
 | `a[0].as_str()` | `_` | Local state/value operations | Unsupported: QLIE unknown colour-map method | [84](../../crates/crysirror-qlie/src/adapter/filters.rs#L84) |
 
-### adapter/filters.rs / QlieVm::filter_steps
+### Adapter/filters.rs / QlieVm::filter_steps
 
 ```rust
 fn filter_steps(&self, source: &str) -> Result<Vec<Step>>
@@ -1508,7 +1508,7 @@ fn filter_steps(&self, source: &str) -> Result<Vec<Step>>
 | `a[0].as_str()` | `"canvas"` | Local state/value operations | Handled | [379](../../crates/crysirror-qlie/src/adapter/filters.rs#L379) |
 | `a[0].as_str()` | `_` | Local state/value operations | Unsupported: unsupported QLIE resource filter {command} | [380](../../crates/crysirror-qlie/src/adapter/filters.rs#L380) |
 
-### adapter/generator.rs / QlieVm::generator_method
+### Adapter/generator.rs / QlieVm::generator_method
 
 ```rust
 fn generator_method(
@@ -1525,7 +1525,7 @@ fn generator_method(
 | `condition` | `op == "g"` | h.now_ms | Handled | [126](../../crates/crysirror-qlie/src/adapter/generator.rs#L126) |
 | `condition` | `!reset && (source.is_empty() \|\| self.objects[id].generator.is_some()) && self.objects[id] .properties .get("generator_source") .and_then(\|v\| v.first()) .map(Value::text) .as_deref() == Some(source.as_str())` | Local state/value operations | Handled | [162](../../crates/crysirror-qlie/src/adapter/generator.rs#L162) |
 
-### adapter/generator.rs / QlieVm::update_generators
+### Adapter/generator.rs / QlieVm::update_generators
 
 ```rust
 fn update_generators(&mut self, h: &mut dyn HostServices) -> Result<()>
@@ -1535,7 +1535,7 @@ fn update_generators(&mut self, h: &mut dyn HostServices) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(o.kind.as_str(), "cam" \| "camex")` | Local state/value operations | Handled | [346](../../crates/crysirror-qlie/src/adapter/generator.rs#L346) |
 
-### adapter/generator/string.rs / parse
+### Adapter/generator/string.rs / parse
 
 ```rust
 fn parse(source: &str, seed: u32, now: u64) -> Result<BTreeMap<u8, Generator>>
@@ -1558,7 +1558,7 @@ fn parse(source: &str, seed: u32, now: u64) -> Result<BTreeMap<u8, Generator>>
 | `name.as_str()` | `"absrandombezier"` | Local state/value operations | Handled | [45](../../crates/crysirror-qlie/src/adapter/generator/string.rs#L45) |
 | `name.as_str()` | `_` | Local state/value operations | Unsupported: unsupported QLIE generator wave {name} | [46](../../crates/crysirror-qlie/src/adapter/generator/string.rs#L46) |
 
-### adapter/gesture_guide.rs / QlieVm::gesture_guide_method
+### Adapter/gesture_guide.rs / QlieVm::gesture_guide_method
 
 ```rust
 fn gesture_guide_method(
@@ -1574,7 +1574,7 @@ fn gesture_guide_method(
 | --- | --- | --- | --- | --- |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [96](../../crates/crysirror-qlie/src/adapter/gesture_guide.rs#L96) |
 
-### adapter/glyph_pictures.rs / QlieVm::glyph_picture_method
+### Adapter/glyph_pictures.rs / QlieVm::glyph_picture_method
 
 ```rust
 fn glyph_picture_method(
@@ -1593,7 +1593,7 @@ fn glyph_picture_method(
 | `condition` | `matches!(op, "glpi" \| "glpo" \| "glps" \| "glpf" \| "glpa" \| "gt")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [267](../../crates/crysirror-qlie/src/adapter/glyph_pictures.rs#L267) |
 | `op` | `_` | Local state/value operations | Handled | [385](../../crates/crysirror-qlie/src/adapter/glyph_pictures.rs#L385) |
 
-### adapter/image_native.rs / QlieVm::image_native_method
+### Adapter/image_native.rs / QlieVm::image_native_method
 
 ```rust
 fn image_native_method(
@@ -1615,7 +1615,7 @@ fn image_native_method(
 | `condition; under op="bc"` | `o.kind == "sbtn"` | self.button_callbacks.push_back | Handled | [167](../../crates/crysirror-qlie/src/adapter/image_native.rs#L167) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [172](../../crates/crysirror-qlie/src/adapter/image_native.rs#L172) |
 
-### adapter/input_device.rs / QlieVm::input_device_method
+### Adapter/input_device.rs / QlieVm::input_device_method
 
 ```rust
 fn input_device_method(
@@ -1633,7 +1633,7 @@ fn input_device_method(
 | `condition; under op="?bsv" \| "?swe"` | `op == "?swe"` | Local state/value operations | Handled | [139](../../crates/crysirror-qlie/src/adapter/input_device.rs#L139) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [156](../../crates/crysirror-qlie/src/adapter/input_device.rs#L156) |
 
-### adapter/input_device.rs / QlieVm::synthetic_key
+### Adapter/input_device.rs / QlieVm::synthetic_key
 
 ```rust
 fn synthetic_key(&mut self, code: i32) -> Result<()>
@@ -1648,7 +1648,7 @@ fn synthetic_key(&mut self, code: i32) -> Result<()>
 | `code & 0xF0000` | `0x20000 \| 0x30000 \| 0x40000` | Local state/value operations | Handled | [186](../../crates/crysirror-qlie/src/adapter/input_device.rs#L186) |
 | `code & 0xF0000` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [190](../../crates/crysirror-qlie/src/adapter/input_device.rs#L190) |
 
-### adapter/keys.rs / gesture_bit
+### Adapter/keys.rs / gesture_bit
 
 ```rust
 fn gesture_bit(key: i32) -> Option<u64>
@@ -1661,7 +1661,7 @@ fn gesture_bit(key: i32) -> Option<u64>
 | `key` | `0x121` | Local state/value operations | Handled | [40](../../crates/crysirror-qlie/src/adapter/keys.rs#L40) |
 | `key` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [41](../../crates/crysirror-qlie/src/adapter/keys.rs#L41) |
 
-### adapter/keys.rs / QlieVm::key_without_drag
+### Adapter/keys.rs / QlieVm::key_without_drag
 
 ```rust
 fn key_without_drag(&self, code: i32, edge: Edge) -> Result<bool>
@@ -1672,7 +1672,7 @@ fn key_without_drag(&self, code: i32, edge: Edge) -> Result<bool>
 | `condition` | `self.keys.gesture_mask & bit != 0 && range.contains(&key)` | self.key_edge, i32::from | Handled | [131](../../crates/crysirror-qlie/src/adapter/keys.rs#L131) |
 | `condition` | `matches!(key, 1 \| 2 \| 4)` | self.key_edge, self.swipe.dragging, self.swipe.latched | Handled | [135](../../crates/crysirror-qlie/src/adapter/keys.rs#L135) |
 
-### adapter/keys.rs / QlieVm::native_key_active
+### Adapter/keys.rs / QlieVm::native_key_active
 
 ```rust
 fn native_key_active(&self, code: i32) -> Result<bool>
@@ -1689,7 +1689,7 @@ fn native_key_active(&self, code: i32) -> Result<bool>
 | `code & 0xF0000` | `0xC0000` | self.key_without_drag | Handled | [154](../../crates/crysirror-qlie/src/adapter/keys.rs#L154) |
 | `code & 0xF0000` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [155](../../crates/crysirror-qlie/src/adapter/keys.rs#L155) |
 
-### adapter/math.rs / QlieVm::math_method
+### Adapter/math.rs / QlieVm::math_method
 
 ```rust
 fn math_method(
@@ -1708,7 +1708,7 @@ fn math_method(
 | `condition; under op="abs" \| "sqr"` | `op == "abs"` | Local state/value operations | Handled | [195](../../crates/crysirror-qlie/src/adapter/math.rs#L195) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported QLIE math method \\{op} | [203](../../crates/crysirror-qlie/src/adapter/math.rs#L203) |
 
-### adapter/math.rs / QlieVm::misc_method
+### Adapter/math.rs / QlieVm::misc_method
 
 ```rust
 fn misc_method(
@@ -1726,7 +1726,7 @@ fn misc_method(
 | `condition; under op="gsf"` | `matches!(selector, 0x1000 \| 0x1001)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [292](../../crates/crysirror-qlie/src/adapter/math.rs#L292) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported QLIE miscellaneous method \\{op} | [303](../../crates/crysirror-qlie/src/adapter/math.rs#L303) |
 
-### adapter/message.rs / QlieVm::message_method
+### Adapter/message.rs / QlieVm::message_method
 
 ```rust
 fn message_method(
@@ -1748,7 +1748,7 @@ fn message_method(
 | `condition; under op="kwd" \| "tlt"` | `op == "kwd"` | i32::from | Handled | [1004](../../crates/crysirror-qlie/src/adapter/message.rs#L1004) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1053](../../crates/crysirror-qlie/src/adapter/message.rs#L1053) |
 
-### adapter/minor_kinds.rs / QlieVm::minor_kind_method
+### Adapter/minor_kinds.rs / QlieVm::minor_kind_method
 
 ```rust
 fn minor_kind_method(
@@ -1777,7 +1777,7 @@ fn minor_kind_method(
 | `(kind, op)` | `("twitter", "auth" \| "post")` | h.append_log | Handled | [80](../../crates/crysirror-qlie/src/adapter/minor_kinds.rs#L80) |
 | `(kind, op)` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [85](../../crates/crysirror-qlie/src/adapter/minor_kinds.rs#L85) |
 
-### adapter/misc_native.rs / QlieVm::file_query
+### Adapter/misc_native.rs / QlieVm::file_query
 
 ```rust
 fn file_query(
@@ -1794,7 +1794,7 @@ fn file_query(
 | `condition` | `op == "bsno" \|\| (op == "fsha" && name.eq_ignore_ascii_case("self"))` | VfsPath::new, crate::program::canonical, h.storage, self.pool.spawn, crysirror_resource::checksum::sha256 | Handled | [415](../../crates/crysirror-qlie/src/adapter/misc_native.rs#L415) |
 | `condition` | `self.misc_io.is_none() && op == "fid"` | Value::Int, self.capability_path, h.storage, self.pool.spawn, MiscIo::Exists | Handled | [433](../../crates/crysirror-qlie/src/adapter/misc_native.rs#L433) |
 
-### adapter/misc_native.rs / QlieVm::misc_native_method
+### Adapter/misc_native.rs / QlieVm::misc_native_method
 
 ```rust
 fn misc_native_method(
@@ -1814,7 +1814,7 @@ fn misc_native_method(
 | `condition; under op="code"` | `mode == 0` | Local state/value operations | Handled | [328](../../crates/crysirror-qlie/src/adapter/misc_native.rs#L328) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [338](../../crates/crysirror-qlie/src/adapter/misc_native.rs#L338) |
 
-### adapter/misc_native.rs / QlieVm::resource_to_file
+### Adapter/misc_native.rs / QlieVm::resource_to_file
 
 ```rust
 fn resource_to_file(&mut self, h: &mut dyn HostServices, m: &mut Machine, a: &[Value]) -> Result<bool>
@@ -1824,7 +1824,7 @@ fn resource_to_file(&mut self, h: &mut dyn HostServices, m: &mut Machine, a: &[V
 | --- | --- | --- | --- | --- |
 | `condition` | `a[0].text().is_empty()` | Local state/value operations | Handled | [537](../../crates/crysirror-qlie/src/adapter/misc_native.rs#L537) |
 
-### adapter/native_system_data.rs / parse_svar_block
+### Adapter/native_system_data.rs / parse_svar_block
 
 ```rust
 fn parse_svar_block(
@@ -1845,7 +1845,7 @@ fn parse_svar_block(
 | `condition` | `kind == 0` | Value::Int | Handled | [206](../../crates/crysirror-qlie/src/adapter/native_system_data.rs#L206) |
 | `condition` | `kind == 0` | Local state/value operations | Handled | [217](../../crates/crysirror-qlie/src/adapter/native_system_data.rs#L217) |
 
-### adapter/native_wait.rs / QlieVm::frame_wait_method
+### Adapter/native_wait.rs / QlieVm::frame_wait_method
 
 ```rust
 fn frame_wait_method(
@@ -1861,7 +1861,7 @@ fn frame_wait_method(
 | --- | --- | --- | --- | --- |
 | `condition` | `op == "?msd"` | Value::Int, i32::from | Handled | [308](../../crates/crysirror-qlie/src/adapter/native_wait.rs#L308) |
 
-### adapter/native_wait.rs / QlieVm::wait_of
+### Adapter/native_wait.rs / QlieVm::wait_of
 
 ```rust
 fn wait_of(&self, record: &Record, now: u64, m: &mut Machine) -> Result<Option<Wait>>
@@ -1881,7 +1881,7 @@ fn wait_of(&self, record: &Record, now: u64, m: &mut Machine) -> Result<Option<W
 | `record.mode` | `10` | Local state/value operations | Handled | [267](../../crates/crysirror-qlie/src/adapter/native_wait.rs#L267) |
 | `record.mode` | `mode` | Local state/value operations | Unsupported: QLIE msd wait mode {mode} is not a native mode | [268](../../crates/crysirror-qlie/src/adapter/native_wait.rs#L268) |
 
-### adapter/native_wait.rs / QlieVm::wait_statement
+### Adapter/native_wait.rs / QlieVm::wait_statement
 
 ```rust
 fn wait_statement(
@@ -1897,7 +1897,7 @@ fn wait_statement(
 | --- | --- | --- | --- | --- |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [107](../../crates/crysirror-qlie/src/adapter/native_wait.rs#L107) |
 
-### adapter/objects.rs / log_plain_text
+### Adapter/objects.rs / log_plain_text
 
 ```rust
 fn log_plain_text(source: &str) -> String
@@ -1909,7 +1909,7 @@ fn log_plain_text(source: &str) -> String
 | `(name, parts.len())` | `("pc" \| "pr", 2) \| ("rb", 3)` | Local state/value operations | Handled | [39](../../crates/crysirror-qlie/src/adapter/objects.rs#L39) |
 | `(name, parts.len())` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [40](../../crates/crysirror-qlie/src/adapter/objects.rs#L40) |
 
-### adapter/objects.rs / native_key
+### Adapter/objects.rs / native_key
 
 ```rust
 fn native_key(code: i32) -> Result<u64>
@@ -1921,7 +1921,7 @@ fn native_key(code: i32) -> Result<u64>
 | `code & 0xffff` | `0xf1` | Local state/value operations | Handled | [83](../../crates/crysirror-qlie/src/adapter/objects.rs#L83) |
 | `code & 0xffff` | `value` | B::windows_virtual_key | Partial: unsupported QLIE input key {code:#x} | [84](../../crates/crysirror-qlie/src/adapter/objects.rs#L84) |
 
-### adapter/objects.rs / set_name_value
+### Adapter/objects.rs / set_name_value
 
 ```rust
 fn set_name_value(o: &mut Object, name: &str, value: &str) -> ()
@@ -1931,7 +1931,7 @@ fn set_name_value(o: &mut Object, name: &str, value: &str) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(line) = o.lines.iter_mut().find(\|l\| { l.split_once('=') .is_some_and(\|p\| p.0.eq_ignore_ascii_case(name)) })` | Local state/value operations | Handled | [69](../../crates/crysirror-qlie/src/adapter/objects.rs#L69) |
 
-### adapter/objects.rs / QlieVm::free_object
+### Adapter/objects.rs / QlieVm::free_object
 
 ```rust
 fn free_object(&mut self, h: &mut dyn HostServices, o: Object) -> Result<()>
@@ -1943,7 +1943,7 @@ fn free_object(&mut self, h: &mut dyn HostServices, o: Object) -> Result<()>
 | `condition` | `matches!(o.kind.as_str(), "cam" \| "camex") && o.properties.contains_key("col")` | self.remove_layer_if_present | Handled | [278](../../crates/crysirror-qlie/src/adapter/objects.rs#L278) |
 | `condition` | `o.kind == "snd" && o.channel != 0` | h.submit_audio | Handled | [287](../../crates/crysirror-qlie/src/adapter/objects.rs#L287) |
 
-### adapter/objects.rs / QlieVm::object
+### Adapter/objects.rs / QlieVm::object
 
 ```rust
 fn object(&mut self, m: &Machine) -> Result<String>
@@ -1955,7 +1955,7 @@ fn object(&mut self, m: &Machine) -> Result<String>
 | `condition` | `id.starts_with("system/")` | Local state/value operations | Handled | [358](../../crates/crysirror-qlie/src/adapter/objects.rs#L358) |
 | `condition` | `id.starts_with("object/")` | Local state/value operations | Handled | [360](../../crates/crysirror-qlie/src/adapter/objects.rs#L360) |
 
-### adapter/objects.rs / QlieVm::object_method
+### Adapter/objects.rs / QlieVm::object_method
 
 ```rust
 fn object_method(
@@ -2099,7 +2099,7 @@ fn object_method(
 | `op` | `"?v" if kind == "snd"` | h.audio_info, Value::Int | Handled | [3202](../../crates/crysirror-qlie/src/adapter/objects.rs#L3202) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported QLIE {kind} method \\{op} | [3357](../../crates/crysirror-qlie/src/adapter/objects.rs#L3357) |
 
-### adapter/objects.rs / RecordingHost::submit_engine
+### Adapter/objects.rs / RecordingHost::submit_engine
 
 ```rust
 fn submit_engine(&mut self, _: ClientId, _: u32, payload: &[u8]) -> CoreResult<()>
@@ -2117,7 +2117,7 @@ fn submit_engine(&mut self, _: ClientId, _: u32, payload: &[u8]) -> CoreResult<(
 | `op["op"].as_str()` | `Some("set_enabled")` | Local state/value operations | Handled | [5428](../../crates/crysirror-qlie/src/adapter/objects.rs#L5428) |
 | `op["op"].as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [5433](../../crates/crysirror-qlie/src/adapter/objects.rs#L5433) |
 
-### adapter/objects.rs / RenderHost::submit_engine
+### Adapter/objects.rs / RenderHost::submit_engine
 
 ```rust
 fn submit_engine(&mut self, _: ClientId, _: u32, payload: &[u8]) -> CoreResult<()>
@@ -2130,7 +2130,7 @@ fn submit_engine(&mut self, _: ClientId, _: u32, payload: &[u8]) -> CoreResult<(
 | `op["op"].as_str()` | `Some("set_parent")` | self.layers.get_mut | Handled | [4530](../../crates/crysirror-qlie/src/adapter/objects.rs#L4530) |
 | `op["op"].as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [4536](../../crates/crysirror-qlie/src/adapter/objects.rs#L4536) |
 
-### adapter/objects.rs / VisibilityHost::submit_engine
+### Adapter/objects.rs / VisibilityHost::submit_engine
 
 ```rust
 fn submit_engine(&mut self, _: ClientId, _: u32, payload: &[u8]) -> CoreResult<()>
@@ -2140,7 +2140,7 @@ fn submit_engine(&mut self, _: ClientId, _: u32, payload: &[u8]) -> CoreResult<(
 | --- | --- | --- | --- | --- |
 | `condition` | `op["op"].as_str() == Some("set_visible")` | self.visibility_ops.push | Handled | [5037](../../crates/crysirror-qlie/src/adapter/objects.rs#L5037) |
 
-### adapter/objects/bar.rs / QlieVm::bar_method
+### Adapter/objects/bar.rs / QlieVm::bar_method
 
 ```rust
 fn bar_method(
@@ -2170,7 +2170,7 @@ fn bar_method(
 | `condition; under op="?in" \| "?out" \| "?mi" \| "?vtn"` | `matches!(op, "?in" \| "?out")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [414](../../crates/crysirror-qlie/src/adapter/objects/bar.rs#L414) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported QLIE scrollbar method \\{op} | [421](../../crates/crysirror-qlie/src/adapter/objects/bar.rs#L421) |
 
-### adapter/objects/native_log.rs / method
+### Adapter/objects/native_log.rs / method
 
 ```rust
 fn method(
@@ -2189,7 +2189,7 @@ fn method(
 | `operation` | `"s" if object.properties.contains_key(LEGACY)` | usize::try_from, serde_json::to_string | Handled | [77](../../crates/crysirror-qlie/src/adapter/objects/native_log.rs#L77) |
 | `operation` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [85](../../crates/crysirror-qlie/src/adapter/objects/native_log.rs#L85) |
 
-### adapter/objects/strings.rs / install_text
+### Adapter/objects/strings.rs / install_text
 
 ```rust
 fn install_text(object: &mut Object, source: &str) -> Result<()>
@@ -2200,7 +2200,7 @@ fn install_text(object: &mut Object, source: &str) -> Result<()>
 | `condition` | `object.kind == "table"` | Local state/value operations | Handled | [15](../../crates/crysirror-qlie/src/adapter/objects/strings.rs#L15) |
 | `condition; under receiver=object.kind == "table"` | `!name.is_empty() && !name.contains("//") && !value.contains("//")` | Local state/value operations | Handled | [20](../../crates/crysirror-qlie/src/adapter/objects/strings.rs#L20) |
 
-### adapter/pointer_pick.rs / QlieVm::active_widget_claims_click
+### Adapter/pointer_pick.rs / QlieVm::active_widget_claims_click
 
 ```rust
 fn active_widget_claims_click(
@@ -2215,7 +2215,7 @@ fn active_widget_claims_click(
 | `condition` | `(o.kind == "btn" && o.properties.contains_key("input/pending_click")) \|\| (o.kind == "bar" && o.properties.contains_key("bar/pending_change"))` | Local state/value operations | Handled | [115](../../crates/crysirror-qlie/src/adapter/pointer_pick.rs#L115) |
 | `condition` | `!pointer_on && (o.button_state.1 \|\| self.collision_hit(h, id, x, y)?)` | Local state/value operations | Handled | [122](../../crates/crysirror-qlie/src/adapter/pointer_pick.rs#L122) |
 
-### adapter/pointer_pick.rs / QlieVm::collision_hit_object
+### Adapter/pointer_pick.rs / QlieVm::collision_hit_object
 
 ```rust
 fn collision_hit_object(o: &Object, x: i32, y: i32) -> bool
@@ -2225,7 +2225,7 @@ fn collision_hit_object(o: &Object, x: i32, y: i32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `o.kind == "bar"` | Local state/value operations | Handled | [64](../../crates/crysirror-qlie/src/adapter/pointer_pick.rs#L64) |
 
-### adapter/pointer_pick.rs / QlieVm::select_points
+### Adapter/pointer_pick.rs / QlieVm::select_points
 
 ```rust
 fn select_points(&self, h: &mut dyn HostServices) -> Result<Vec<([i32; 2], i32)>>
@@ -2235,7 +2235,7 @@ fn select_points(&self, h: &mut dyn HostServices) -> Result<Vec<([i32; 2], i32)>
 | --- | --- | --- | --- | --- |
 | `condition` | `sp == [0, 0] \|\| !self.group_admitted(&id)` | Local state/value operations | Handled | [193](../../crates/crysirror-qlie/src/adapter/pointer_pick.rs#L193) |
 
-### adapter/reg.rs / QlieVm::reg_method
+### Adapter/reg.rs / QlieVm::reg_method
 
 ```rust
 fn reg_method(
@@ -2256,7 +2256,7 @@ fn reg_method(
 | `condition; under op="?kl" \| "?vl" / names=Some(names)` | `let Some(o) = self.objects.get_mut(&target).filter(\|o\| o.kind == "list")` | super::objects::strings_install | Handled | [134](../../crates/crysirror-qlie/src/adapter/reg.rs#L134) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported QLIE reg method \\{op} | [142](../../crates/crysirror-qlie/src/adapter/reg.rs#L142) |
 
-### adapter/render.rs / object_samples_time
+### Adapter/render.rs / object_samples_time
 
 ```rust
 fn object_samples_time(o: &Object, now: u64) -> bool
@@ -2266,7 +2266,7 @@ fn object_samples_time(o: &Object, now: u64) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `o.kind == "bar"` | Local state/value operations | Handled | [1994](../../crates/crysirror-qlie/src/adapter/render.rs#L1994) |
 
-### adapter/render.rs / update
+### Adapter/render.rs / update
 
 ```rust
 fn update(vm: &mut QlieVm, h: &mut dyn HostServices) -> Result<()>
@@ -2281,7 +2281,7 @@ fn update(vm: &mut QlieVm, h: &mut dyn HostServices) -> Result<()>
 | `condition` | `o.kind != "theora"` | h.media_request | Handled | [3428](../../crates/crysirror-qlie/src/adapter/render.rs#L3428) |
 | `condition` | `matches!(o.kind.as_str(), "btn" \| "sbtn")` | QlieVm::object_display_space_rect, usize::from | Handled | [3645](../../crates/crysirror-qlie/src/adapter/render.rs#L3645) |
 
-### adapter/render.rs / update_bars
+### Adapter/render.rs / update_bars
 
 ```rust
 fn update_bars(
@@ -2296,7 +2296,7 @@ fn update_bars(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(event) = events.into_iter().rev().find(\|e\| e.kind == "change")` | Local state/value operations | Handled | [1698](../../crates/crysirror-qlie/src/adapter/render.rs#L1698) |
 
-### adapter/render.rs / Traversal<'_>::bundle
+### Adapter/render.rs / Traversal<'_>::bundle
 
 ```rust
 fn bundle(
@@ -2337,7 +2337,7 @@ fn bundle(
 | `condition` | `sample.kind == 22` | Local state/value operations | Handled | [1410](../../crates/crysirror-qlie/src/adapter/render.rs#L1410) |
 | `condition` | `sample.kind == 10` | usize::try_from | Handled | [1422](../../crates/crysirror-qlie/src/adapter/render.rs#L1422) |
 
-### adapter/render.rs / Traversal<'_>::collision_frame
+### Adapter/render.rs / Traversal<'_>::collision_frame
 
 ```rust
 fn collision_frame(&mut self, parent:u32) -> Result<crysirror_scene::projection::HierarchyFrame>
@@ -2347,7 +2347,7 @@ fn collision_frame(&mut self, parent:u32) -> Result<crysirror_scene::projection:
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(node)=self.object.published_children.iter() .find(\|node\|node["id"].as_u64()==Some(u64::from(id)))` | serde_json::from_value, Default::default | Handled | [187](../../crates/crysirror-qlie/src/adapter/render.rs#L187) |
 
-### adapter/render.rs / Traversal<'_>::dual_image
+### Adapter/render.rs / Traversal<'_>::dual_image
 
 ```rust
 fn dual_image(
@@ -2368,7 +2368,7 @@ fn dual_image(
 | `sample.kind` | `24` | Local state/value operations | Handled | [402](../../crates/crysirror-qlie/src/adapter/render.rs#L402) |
 | `sample.kind` | `_` | Local state/value operations | Handled | [403](../../crates/crysirror-qlie/src/adapter/render.rs#L403) |
 
-### adapter/render.rs / Traversal<'_>::layer
+### Adapter/render.rs / Traversal<'_>::layer
 
 ```rust
 fn layer(&mut self, mut spec: serde_json::Value) -> Result<u32>
@@ -2381,7 +2381,7 @@ fn layer(&mut self, mut spec: serde_json::Value) -> Result<u32>
 | `condition` | `matches!(kind,"group"\|"ordered_state"\|"coverage_reset"\|"coverage_write")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [290](../../crates/crysirror-qlie/src/adapter/render.rs#L290) |
 | `condition` | `!matches!(spec["paint"]["kind"].as_str(),Some("image"\|"legacy_mesh"\|"projected_mesh"\|"coverage_write"))` | Local state/value operations | Handled | [293](../../crates/crysirror-qlie/src/adapter/render.rs#L293) |
 
-### adapter/render.rs / Traversal<'_>::particles
+### Adapter/render.rs / Traversal<'_>::particles
 
 ```rust
 fn particles(
@@ -2397,7 +2397,7 @@ fn particles(
 | --- | --- | --- | --- | --- |
 | `condition` | `sample.kind == 21` | Local state/value operations | Handled | [509](../../crates/crysirror-qlie/src/adapter/render.rs#L509) |
 
-### adapter/render.rs / Traversal<'_>::sampling
+### Adapter/render.rs / Traversal<'_>::sampling
 
 ```rust
 fn sampling(&self,sample:&animation::Sample) -> u8
@@ -2408,7 +2408,7 @@ fn sampling(&self,sample:&animation::Sample) -> u8
 | `condition` | `sample.kind==22` | Local state/value operations | Handled | [241](../../crates/crysirror-qlie/src/adapter/render.rs#L241) |
 | `condition` | `mode==0` | Local state/value operations | Handled | [243](../../crates/crysirror-qlie/src/adapter/render.rs#L243) |
 
-### adapter/replacement.rs / QlieVm::expand_line
+### Adapter/replacement.rs / QlieVm::expand_line
 
 ```rust
 fn expand_line(&mut self, m: &mut Machine, ins: &Instruction) -> Result<bool>
@@ -2419,7 +2419,7 @@ fn expand_line(&mut self, m: &mut Machine, ins: &Instruction) -> Result<bool>
 | `condition` | `ins.op == "blank"` | String::new | Handled | [121](../../crates/crysirror-qlie/src/adapter/replacement.rs#L121) |
 | `condition` | `ins.op == "text"` | Local state/value operations | Handled | [123](../../crates/crysirror-qlie/src/adapter/replacement.rs#L123) |
 
-### adapter/replacement.rs / QlieVm::rewrite_line
+### Adapter/replacement.rs / QlieVm::rewrite_line
 
 ```rust
 fn rewrite_line(&self, line: &str, manager: &str) -> Result<String>
@@ -2433,7 +2433,7 @@ fn rewrite_line(&self, line: &str, manager: &str) -> Result<String>
 | `mode` | `3` | String::new | Handled | [61](../../crates/crysirror-qlie/src/adapter/replacement.rs#L61) |
 | `mode` | `_` | Local state/value operations | Unsupported: unsupported QLIE replacement mode {mode} | [78](../../crates/crysirror-qlie/src/adapter/replacement.rs#L78) |
 
-### adapter/resources.rs / bundle
+### Adapter/resources.rs / bundle
 
 ```rust
 fn bundle(
@@ -2451,7 +2451,7 @@ fn bundle(
 | `condition` | `e.metadata["kind"] == 6 && !bytes.is_empty()` | Arc::from, Box::new | Handled | [224](../../crates/crysirror-qlie/src/adapter/resources.rs#L224) |
 | `condition` | `e.metadata["kind"] == 8 && !bytes.is_empty()` | crysirror_asset::tqmo::Model::parse, Arc::from, Arc::new | Handled | [231](../../crates/crysirror-qlie/src/adapter/resources.rs#L231) |
 
-### adapter/save_metadata.rs / Envelope::set_body
+### Adapter/save_metadata.rs / Envelope::set_body
 
 ```rust
 fn set_body(&mut self, bytes: &[u8], key: u32, mode: u8) -> Result<()>
@@ -2464,7 +2464,7 @@ fn set_body(&mut self, bytes: &[u8], key: u32, mode: u8) -> Result<()>
 | `mode` | `2` | crysirror_resource::word_run_length::encode_literals | Handled | [199](../../crates/crysirror-qlie/src/adapter/save_metadata.rs#L199) |
 | `mode` | `_` | Local state/value operations | Unsupported: unsupported QLIE save encoding mode {mode} | [200](../../crates/crysirror-qlie/src/adapter/save_metadata.rs#L200) |
 
-### adapter/save_metadata/native.rs / NativeObject::read
+### Adapter/save_metadata/native.rs / NativeObject::read
 
 ```rust
 fn read(kind: &Text, r: &mut Reader<'_>) -> Result<Self>
@@ -2483,7 +2483,7 @@ fn read(kind: &Text, r: &mut Reader<'_>) -> Result<Self>
 | `kind.as_str()` | `"sys" \| "dat" \| "sdat" \| "snd" \| "dsnd" \| "eff" \| "scsr" \| "csr" \| "log" \| "rep" \| "path" \| "slog" \| "flog" \| "llog" \| "math" \| "cfg" \| "misc" \| "inp" \| "skey" \| "clip" \| "dlgs" \| "reg" \| "mdat" \| "tdat" \| "cam" \| "camex" \| "twitter" \| "ext"` | Local state/value operations | Handled | [1414](../../crates/crysirror-qlie/src/adapter/save_metadata/native.rs#L1414) |
 | `kind.as_str()` | `_` | Local state/value operations | Unsupported: unsupported QLIE native object payload class {kind} | [1419](../../crates/crysirror-qlie/src/adapter/save_metadata/native.rs#L1419) |
 
-### adapter/save_metadata/native.rs / ValueRecord::read
+### Adapter/save_metadata/native.rs / ValueRecord::read
 
 ```rust
 fn read(r: &mut Reader<'_>, objects: &mut dyn ObjectCodec) -> Result<Self>
@@ -2497,7 +2497,7 @@ fn read(r: &mut Reader<'_>, objects: &mut dyn ObjectCodec) -> Result<Self>
 | `kind; under receiver=else: kind == 3` | `2` | Vec::with_capacity, Vec::new | Handled | [876](../../crates/crysirror-qlie/src/adapter/save_metadata/native.rs#L876) |
 | `kind; under receiver=else: kind == 3` | `_` | Local state/value operations | Handled | [892](../../crates/crysirror-qlie/src/adapter/save_metadata/native.rs#L892) |
 
-### adapter/save_state.rs / LoadCover::remove
+### Adapter/save_state.rs / LoadCover::remove
 
 ```rust
 fn remove(&mut self, vm: &mut QlieVm, h: &mut dyn HostServices) -> Result<()>
@@ -2508,7 +2508,7 @@ fn remove(&mut self, vm: &mut QlieVm, h: &mut dyn HostServices) -> Result<()>
 | `condition` | `let Err(error) = vm.submit(h, json!({"layers":[{"op":"remove","id":layer}]}))` | Local state/value operations | Handled | [541](../../crates/crysirror-qlie/src/adapter/save_state.rs#L541) |
 | `condition` | `let Err(error) = vm.submit(h, json!({"canvases":[{"op":"destroy","id":self.canvas}]}))` | Local state/value operations | Handled | [546](../../crates/crysirror-qlie/src/adapter/save_state.rs#L546) |
 
-### adapter/save_state.rs / QlieVm::begin_restore_inner
+### Adapter/save_state.rs / QlieVm::begin_restore_inner
 
 ```rust
 fn begin_restore_inner(
@@ -2528,7 +2528,7 @@ fn begin_restore_inner(
 | `condition; under ready=Ok(true) / h.begin_canvas_image(self.client, canvas)=Err(error)` | `let Err(error) = self.submit(h, json!({"canvases":[{"op":"destroy","id":canvas}]}))` | self.log_failure | Handled | [1057](../../crates/crysirror-qlie/src/adapter/save_state.rs#L1057) |
 | `condition` | `saved.kind == "sbtn"` | Local state/value operations | Handled | [1183](../../crates/crysirror-qlie/src/adapter/save_state.rs#L1183) |
 
-### adapter/save_state.rs / QlieVm::capture_state
+### Adapter/save_state.rs / QlieVm::capture_state
 
 ```rust
 fn capture_state(
@@ -2546,7 +2546,7 @@ fn capture_state(
 | `(o.kind.as_str(), o.media)` | `_` | Local state/value operations | Handled | [808](../../crates/crysirror-qlie/src/adapter/save_state.rs#L808) |
 | `condition` | `matches!(o.kind.as_str(), "cam" \| "camex") && o.properties.contains_key("col")` | Local state/value operations | Handled | [884](../../crates/crysirror-qlie/src/adapter/save_state.rs#L884) |
 
-### adapter/save_state.rs / SavedObject::restore_phases
+### Adapter/save_state.rs / SavedObject::restore_phases
 
 ```rust
 fn restore_phases(&self) -> Vec<Phase>
@@ -2557,7 +2557,7 @@ fn restore_phases(&self) -> Vec<Phase>
 | `condition` | `self.kind == "theora" && self.media_position.is_some()` | Local state/value operations | Handled | [712](../../crates/crysirror-qlie/src/adapter/save_state.rs#L712) |
 | `condition` | `self.kind == "eff" && self.capture_views.as_ref().is_some_and(\|views\| !views.is_empty())` | Local state/value operations | Handled | [719](../../crates/crysirror-qlie/src/adapter/save_state.rs#L719) |
 
-### adapter/sdat.rs / QlieVm::sdat_method
+### Adapter/sdat.rs / QlieVm::sdat_method
 
 ```rust
 fn sdat_method(
@@ -2575,7 +2575,7 @@ fn sdat_method(
 | `condition` | `op == "d"` | Local state/value operations | Handled | [39](../../crates/crysirror-qlie/src/adapter/sdat.rs#L39) |
 | `op` | `_` | self.pool.spawn, SdatIo::Exists, system_data::exists | Handled | [80](../../crates/crysirror-qlie/src/adapter/sdat.rs#L80) |
 
-### adapter/snd_native.rs / QlieVm::snd_native_method
+### Adapter/snd_native.rs / QlieVm::snd_native_method
 
 ```rust
 fn snd_native_method(
@@ -2593,7 +2593,7 @@ fn snd_native_method(
 | `condition` | `vm.objects[id].channel == 0` | Local state/value operations | Handled | [36](../../crates/crysirror-qlie/src/adapter/snd_native.rs#L36) |
 | `op` | `_` | Local state/value operations | Handled | [246](../../crates/crysirror-qlie/src/adapter/snd_native.rs#L246) |
 
-### adapter/sound_filters.rs / parse
+### Adapter/sound_filters.rs / parse
 
 ```rust
 fn parse(source: &str) -> Result<Chain>
@@ -2614,7 +2614,7 @@ fn parse(source: &str) -> Result<Chain>
 | `name.as_str()` | `"agc"` | Local state/value operations | Handled | [114](../../crates/crysirror-qlie/src/adapter/sound_filters.rs#L114) |
 | `name.as_str()` | `other` | Local state/value operations | Unsupported: unsupported QLIE sound filter {other} | [120](../../crates/crysirror-qlie/src/adapter/sound_filters.rs#L120) |
 
-### adapter/sys_native.rs / QlieVm::sys_native_method
+### Adapter/sys_native.rs / QlieVm::sys_native_method
 
 ```rust
 fn sys_native_method(
@@ -2634,7 +2634,7 @@ fn sys_native_method(
 | `condition; under op="srr" \| "rsr"` | `op == "srr"` | Local state/value operations | Handled | [220](../../crates/crysirror-qlie/src/adapter/sys_native.rs#L220) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [280](../../crates/crysirror-qlie/src/adapter/sys_native.rs#L280) |
 
-### adapter/text_statements.rs / QlieVm::text_statement
+### Adapter/text_statements.rs / QlieVm::text_statement
 
 ```rust
 fn text_statement(&mut self, m: &mut Machine, op: &str, a: &[String]) -> Result<bool>
@@ -2646,7 +2646,7 @@ fn text_statement(&mut self, m: &mut Machine, op: &str, a: &[String]) -> Result<
 | `condition; under op="drun"` | `command == "file" \|\| command.is_empty()` | self.global_strings.get | Handled | [97](../../crates/crysirror-qlie/src/adapter/text_statements.rs#L97) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [110](../../crates/crysirror-qlie/src/adapter/text_statements.rs#L110) |
 
-### adapter/theora_native.rs / QlieVm::theora_native_method
+### Adapter/theora_native.rs / QlieVm::theora_native_method
 
 ```rust
 fn theora_native_method(
@@ -2668,7 +2668,7 @@ fn theora_native_method(
 | `op; under op="?bm" \| "?in" \| "?out" \| "?tf" \| "?vtn"` | `_` | Local state/value operations | Handled | [60](../../crates/crysirror-qlie/src/adapter/theora_native.rs#L60) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [90](../../crates/crysirror-qlie/src/adapter/theora_native.rs#L90) |
 
-### adapter/thread.rs / QlieVm::is_structural_layer_kind
+### Adapter/thread.rs / QlieVm::is_structural_layer_kind
 
 ```rust
 fn is_structural_layer_kind(kind: &str) -> bool
@@ -2678,7 +2678,7 @@ fn is_structural_layer_kind(kind: &str) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind, "eff" \| "cam" \| "camex")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [325](../../crates/crysirror-qlie/src/adapter/thread.rs#L325) |
 
-### adapter/thread.rs / QlieVm::output_mask_allows_with
+### Adapter/thread.rs / QlieVm::output_mask_allows_with
 
 ```rust
 fn output_mask_allows_with(o: &Object, mask: i32) -> bool
@@ -2688,7 +2688,7 @@ fn output_mask_allows_with(o: &Object, mask: i32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `o.kind == "theora"` | Local state/value operations | Handled | [334](../../crates/crysirror-qlie/src/adapter/thread.rs#L334) |
 
-### adapter/thread.rs / QlieVm::thread_instruction
+### Adapter/thread.rs / QlieVm::thread_instruction
 
 ```rust
 fn thread_instruction(
@@ -2709,7 +2709,7 @@ fn thread_instruction(
 | `ins.op.as_str()` | `"tsub"` | self.take_host_context, h.now_ms | Handled | [855](../../crates/crysirror-qlie/src/adapter/thread.rs#L855) |
 | `ins.op.as_str()` | `_` | Local state/value operations | Handled | [895](../../crates/crysirror-qlie/src/adapter/thread.rs#L895) |
 
-### adapter/visual.rs / parse_game_thread_image_priority
+### Adapter/visual.rs / parse_game_thread_image_priority
 
 ```rust
 fn parse_game_thread_image_priority(name: &str) -> Result<i32>
@@ -2721,7 +2721,7 @@ fn parse_game_thread_image_priority(name: &str) -> Result<i32>
 | `kind` | `"$$$gamethreadimagez"` | crate::expression::parse_integer | Handled | [39](../../crates/crysirror-qlie/src/adapter/visual.rs#L39) |
 | `kind` | `_` | Local state/value operations | Unsupported: unsupported QLIE game-thread capture {name} | [47](../../crates/crysirror-qlie/src/adapter/visual.rs#L47) |
 
-### adapter/visual.rs / QlieVm::effect_current
+### Adapter/visual.rs / QlieVm::effect_current
 
 ```rust
 fn effect_current(
@@ -2744,7 +2744,7 @@ fn effect_current(
 | `op` | `"fdo" if !matches!(a.first().map(Value::integer).transpose()?, Some(0 \| 1 \| 3)) \|\| a.get(2).map(Value::text).unwrap_or_default().to_ascii_lowercase().ends_with(".b")` | Local state/value operations | Empty handler: Original no-op status not established | [2043](../../crates/crysirror-qlie/src/adapter/visual.rs#L2043) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported QLIE effect method \\{op} | [2134](../../crates/crysirror-qlie/src/adapter/visual.rs#L2134) |
 
-### adapter/visual.rs / QlieVm::position_repeated
+### Adapter/visual.rs / QlieVm::position_repeated
 
 ```rust
 fn position_repeated(
@@ -2760,7 +2760,7 @@ fn position_repeated(
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == 6` | self.begin_jitter_position | Handled | [1812](../../crates/crysirror-qlie/src/adapter/visual.rs#L1812) |
 
-### adapter/visual.rs / QlieVm::property_easing
+### Adapter/visual.rs / QlieVm::property_easing
 
 ```rust
 fn property_easing(
@@ -2778,7 +2778,7 @@ fn property_easing(
 | `condition` | `matches!(self.objects[id].kind.as_str(), "cam" \| "camex")` | Local state/value operations | Handled | [341](../../crates/crysirror-qlie/src/adapter/visual.rs#L341) |
 | `condition` | `!matches!(mode, 0 \| 1 \| 3 \| 4 \| 7 \| 8 \| 12..=20)` | Local state/value operations | Handled | [345](../../crates/crysirror-qlie/src/adapter/visual.rs#L345) |
 
-### adapter/visual.rs / QlieVm::put_parent
+### Adapter/visual.rs / QlieVm::put_parent
 
 ```rust
 fn put_parent(&mut self, h: &mut dyn HostServices, id: &str) -> Result<()>
@@ -2788,7 +2788,7 @@ fn put_parent(&mut self, h: &mut dyn HostServices, id: &str) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `o.kind == "eff"` | self.root_layer_for | Handled | [1635](../../crates/crysirror-qlie/src/adapter/visual.rs#L1635) |
 
-### adapter/visual.rs / QlieVm::retire_slot_contents
+### Adapter/visual.rs / QlieVm::retire_slot_contents
 
 ```rust
 fn retire_slot_contents(
@@ -2804,7 +2804,7 @@ fn retire_slot_contents(
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(member.metadata["kind"].as_i64(), Some(6..=8))` | Local state/value operations | Handled | [1076](../../crates/crysirror-qlie/src/adapter/visual.rs#L1076) |
 
-### adapter/visual.rs / QlieVm::update_slot_overrides_for
+### Adapter/visual.rs / QlieVm::update_slot_overrides_for
 
 ```rust
 fn update_slot_overrides_for(
@@ -2818,7 +2818,7 @@ fn update_slot_overrides_for(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.slot_override_batch.is_empty() && !self.objects.values().any(\|object\| { object .properties .keys() .any(\|key\| key.starts_with("load/slot/")) })` | Local state/value operations | Handled | [2260](../../crates/crysirror-qlie/src/adapter/visual.rs#L2260) |
 
-### expression.rs / malformed_expressions_never_panic
+### Expression.rs / malformed_expressions_never_panic
 
 ```rust
 fn malformed_expressions_never_panic() -> ()
@@ -2829,7 +2829,7 @@ fn malformed_expressions_never_panic() -> ()
 | `name` | `"a"` | Value::Int | Handled | [387](../../crates/crysirror-qlie/src/expression.rs#L387) |
 | `name` | `_` | Value::Int | Handled | [388](../../crates/crysirror-qlie/src/expression.rs#L388) |
 
-### expression.rs / Parser<'_, F>::expression
+### Expression.rs / Parser<'_, F>::expression
 
 ```rust
 fn expression(&mut self, min: u8, evaluate: bool) -> Result<Value>
@@ -2877,7 +2877,7 @@ fn expression(&mut self, min: u8, evaluate: bool) -> Result<Value>
 | `op.as_str()` | `"==" \| "!="` | Value::Int, i32::from | Handled | [253](../../crates/crysirror-qlie/src/expression.rs#L253) |
 | `op.as_str()` | `_` | Value::Int, i32::from | Handled | [260](../../crates/crysirror-qlie/src/expression.rs#L260) |
 
-### machine.rs / run_control
+### Machine.rs / run_control
 
 ```rust
 fn run_control(m: &mut Machine, limit: usize) -> ()
@@ -2887,7 +2887,7 @@ fn run_control(m: &mut Machine, limit: usize) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `ins.op == "ret"` | Local state/value operations | Handled | [2071](../../crates/crysirror-qlie/src/machine.rs#L2071) |
 
-### machine.rs / Machine::assign
+### Machine.rs / Machine::assign
 
 ```rust
 fn assign(&mut self, name: &str, value: Value) -> Result<()>
@@ -2900,7 +2900,7 @@ fn assign(&mut self, name: &str, value: Value) -> Result<()>
 | `kind.map(String::as_str)` | `Some("str")` | Value::Text | Handled | [463](../../crates/crysirror-qlie/src/machine.rs#L463) |
 | `kind.map(String::as_str)` | `_` | Local state/value operations | Handled | [464](../../crates/crysirror-qlie/src/machine.rs#L464) |
 
-### machine.rs / Machine::cal
+### Machine.rs / Machine::cal
 
 ```rust
 fn cal(&mut self, source: &str) -> Result<()>
@@ -2911,7 +2911,7 @@ fn cal(&mut self, source: &str) -> Result<()>
 | `condition` | `let Some(name) = assignment.strip_suffix("++")` | self.eval, self.assign, Value::Int | Handled | [491](../../crates/crysirror-qlie/src/machine.rs#L491) |
 | `condition` | `let Some(name) = assignment.strip_suffix("--")` | self.eval, self.assign, Value::Int | Handled | [494](../../crates/crysirror-qlie/src/machine.rs#L494) |
 
-### machine.rs / Machine::control
+### Machine.rs / Machine::control
 
 ```rust
 fn control(&mut self, ins: &Instruction) -> Result<bool>
@@ -2956,7 +2956,7 @@ fn control(&mut self, ins: &Instruction) -> Result<bool>
 | `ins.op.as_str()` | `"garr"` | self.frame_array_shape, self.frame.locals.contains_key, self.global_contains, self.global_array_extent, self.undeclared_arrays_warned.insert | Handled | [1454](../../crates/crysirror-qlie/src/machine.rs#L1454) |
 | `ins.op.as_str()` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1499](../../crates/crysirror-qlie/src/machine.rs#L1499) |
 
-### machine.rs / Machine::declare
+### Machine.rs / Machine::declare
 
 ```rust
 fn declare(&mut self, op: &str, args: &[String]) -> Result<()>
@@ -2975,7 +2975,7 @@ fn declare(&mut self, op: &str, args: &[String]) -> Result<()>
 | `kind.as_str()` | `_` | self.object_types.insert, Value::Text | Handled | [606](../../crates/crysirror-qlie/src/machine.rs#L606) |
 | `condition` | `op == "svar"` | self.shared_bank.values.insert | Handled | [617](../../crates/crysirror-qlie/src/machine.rs#L617) |
 
-### machine.rs / Machine::inject
+### Machine.rs / Machine::inject
 
 ```rust
 fn inject(&mut self, source: &str, bindings: BTreeMap<String, Value>) -> Result<()>
@@ -2985,7 +2985,7 @@ fn inject(&mut self, source: &str, bindings: BTreeMap<String, Value>) -> Result<
 | --- | --- | --- | --- | --- |
 | `condition` | `let Err(error) = self.jump("@@top", Some(&name), Some(vec![]), false)` | self.transient.remove, self.programs.remove | Unsupported: Unconditional rejection | [376](../../crates/crysirror-qlie/src/machine.rs#L376) |
 
-### machine.rs / Machine::inline_label_chain
+### Machine.rs / Machine::inline_label_chain
 
 ```rust
 fn inline_label_chain(
@@ -3000,7 +3000,7 @@ fn inline_label_chain(
 | --- | --- | --- | --- | --- |
 | `condition` | `ins.op != "include"` | Local state/value operations | Handled | [896](../../crates/crysirror-qlie/src/machine.rs#L896) |
 
-### machine.rs / Machine::value
+### Machine.rs / Machine::value
 
 ```rust
 fn value(&self, name: &str) -> Result<Value>
@@ -3023,7 +3023,7 @@ fn value(&self, name: &str) -> Result<Value>
 | `name.as_str()` | `"selfthreadname"` | Value::Text, self.thread_kind | Handled | [307](../../crates/crysirror-qlie/src/machine.rs#L307) |
 | `name.as_str()` | `_` | Local state/value operations | Unsupported: undefined QLIE variable {name} | [308](../../crates/crysirror-qlie/src/machine.rs#L308) |
 
-### machine/context.rs / Machine::assign_game
+### Machine/context.rs / Machine::assign_game
 
 ```rust
 fn assign_game(&mut self, name: &str, value: Value) -> Result<()>
@@ -3033,7 +3033,7 @@ fn assign_game(&mut self, name: &str, value: Value) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `!game.frame.locals.contains_key(&key) && (game.frame.arrays.get(&key).is_some_and(\|count\| *count > 0) \|\| (!self.globals.contains_key(&key) && !self.shared_bank.values.contains_key(&key) && self .arrays .get(&key) .or_else(\|\| self.shared_bank.arrays.get(&key)) .is_some_and(\|count\| *count > 0)))` | Local state/value operations | Handled | [101](../../crates/crysirror-qlie/src/machine/context.rs#L101) |
 
-### machine/context.rs / Machine::game_value
+### Machine/context.rs / Machine::game_value
 
 ```rust
 fn game_value(&self, name: &str) -> Result<Value>
@@ -3046,7 +3046,7 @@ fn game_value(&self, name: &str) -> Result<Value>
 | `condition` | `self .arrays .get(&name) .or_else(\|\| self.shared_bank.arrays.get(&name)) .is_some_and(\|count\| *count > 0)` | self.global_value_for | Handled | [52](../../crates/crysirror-qlie/src/machine/context.rs#L52) |
 | `condition` | `let Some(value) = self.global_value_for(ThreadKind::Game, &format!("{name}[0]"))` | Local state/value operations | Handled | [58](../../crates/crysirror-qlie/src/machine/context.rs#L58) |
 
-### machine/context.rs / Machine::set_source_thread
+### Machine/context.rs / Machine::set_source_thread
 
 ```rust
 fn set_source_thread(&mut self, selector: i32) -> Result<()>
@@ -3058,7 +3058,7 @@ fn set_source_thread(&mut self, selector: i32) -> Result<()>
 | `selector` | `1` | Local state/value operations | Handled | [141](../../crates/crysirror-qlie/src/machine/context.rs#L141) |
 | `selector` | `_` | Local state/value operations | Unsupported: unsupported QLIE source-thread selector {selector} | [142](../../crates/crysirror-qlie/src/machine/context.rs#L142) |
 
-### program.rs / Program::parse_source
+### Program.rs / Program::parse_source
 
 ```rust
 fn parse_source(path: &str, text: &str, file_admission: bool) -> Result<Self>

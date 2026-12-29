@@ -72,6 +72,9 @@ struct Limited {
     position: u64,
 }
 impl AudioSource for Limited {
+    fn configure_output(&mut self, policy: crysirror_core::service::AudioDecodePolicy) {
+        self.inner.configure_output(policy);
+    }
     fn has_replay_gain(&self) -> bool {
         self.inner.has_replay_gain()
     }

@@ -1,7 +1,6 @@
 # ADR 0092: Shared document grammar and native JSON facade
 
-Date: 2026-10-28
-Status: implemented bounded document/native JSON profile; async read boundaries remain partial
+Status: accepted.
 
 ## Decision and ownership
 
@@ -51,19 +50,7 @@ The current user-facing plug-in compatibility list is in
 [the KiriKiri guide](../KIRIKIRI.md#plug-in-compatibility). A DLL distributed with
 a game does not by itself establish compatibility with that interface.
 
-This batch implements the bounded JSON facade. ADR 0093 separately records the
-solid-linear LayerExDraw mapping. No alternate software rasterizer is imported.
+ADR 0093 covers the solid-linear LayerExDraw mapping. No alternate software rasterizer is imported.
 Extended KAG parsers
 are not aliases for the current KAGParser facade. Unknown plugins continue to
 fail visibly; no automatically enabled registration shells are added.
-
-## Validation
-
-Implementation, release compilation and behavior results remain separate.
-Release `cargo check -p crysirror-runtime -p crysirror-krkr --tests` passed during
-implementation. Release shared-kernel tests: **2 passed**. Release native fixture
-tests: **2 passed**. Local logs are target/verification/krkr-json-{shared,native}-tests.log.
-The integrating owner records these separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). They cover dialect
-quirks, independent round trips, shape/error
-budgets, actual plugin registration, original TJS waits, UTF-8 atomic save/load,
-cycles and rejection of an oversized stream. No game files or fonts are shipped.

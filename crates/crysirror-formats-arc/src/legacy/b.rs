@@ -9,6 +9,13 @@ pub(crate) static FORMATS: &[Legacy] = &[
         probe: Some(|s| magic(s, 0, b"YPF\0")),
         open: ypf,
     },
+    // Self-contained executables append YPF to the PE overlay. Selected
+    // explicitly; ordinary executables are not scanned by auto-detection.
+    Legacy {
+        id: "yuris/ypf-exe",
+        probe: None,
+        open: ypf_exe,
+    },
     Legacy {
         id: "yuka-script/ykc",
         probe: Some(|s| magic(s, 0, b"YKC001")),
@@ -76,6 +83,9 @@ const YPF_COMMON: &[(u8, u8)] = &[
     (0x2C, 0x2F),
     (0x2E, 0x32),
 ];
+/// Name-length decoders applied to `!encoded`. From 0.500 on the table
+/// swaps 3↔0x0A, 0x11↔0x18 and 0x2E↔0x14 instead of 3↔0x48, 0x11↔0x19
+/// and 0x2E↔0x32 (Whirlpool 2025 `sc.ypf`: 0x18 → 17, 0x0D → 19).
 fn ypf_tables() -> [[u8; 256]; 4] {
     let with = |extra: &[(u8, u8)]| {
         let mut all = extra.to_vec();
@@ -83,39 +93,111 @@ fn ypf_tables() -> [[u8; 256]; 4] {
         swap_table(&all)
     };
     [
-        with(&[
-            (0x03, 0x48),
-            (0x06, 0x35),
-            (0x0C, 0x10),
-            (0x11, 0x19),
-            (0x1C, 0x1E),
-        ]),
+        with(&[(0x03, 0x48), (0x06, 0x35), (0x0C, 0x10), (0x11, 0x19), (0x1C, 0x1E)]),
         with(&[(0x0C, 0x10), (0x11, 0x19), (0x1C, 0x1E)]),
         with(&[]),
-        with(&[
-            (0x03, 0x48),
-            (0x06, 0x35),
-            (0x0C, 0x10),
-            (0x11, 0x19),
-            (0x1C, 0x1E),
+        swap_table(&[
+            (0x03, 0x0A), (0x06, 0x35), (0x09, 0x0B), (0x0C, 0x10), (0x0D, 0x13), (0x11, 0x18),
+            (0x15, 0x1B), (0x1C, 0x1E), (0x20, 0x23), (0x26, 0x29), (0x2C, 0x2F), (0x2E, 0x14),
         ]),
     ]
 }
+// YU-RIS scripts can use a different ASCII case from the packed
+// filenames (e.g. upper-case base names for lower-case BMP and Ogg
+// entries in 0.238). ArchiveMount tries the original spelling first.
+// Keep the directory intact and decline ambiguous alternate spellings.
+struct YpfNames {
+    inner: Box<dyn Archive>,
+    aliases: std::collections::HashMap<String, Option<u32>>,
+}
+
+pub(super) fn ypf_names(inner: Box<dyn Archive>) -> Box<dyn Archive> {
+    let mut aliases = std::collections::HashMap::with_capacity(inner.entries().len());
+    for entry in inner.entries() {
+        aliases
+            .entry(entry.path.to_ascii_lowercase())
+            .and_modify(|id| *id = None)
+            .or_insert(Some(entry.id));
+    }
+    Box::new(YpfNames { inner, aliases })
+}
+
+impl Archive for YpfNames {
+    fn entries(&self) -> &[ArchiveEntry] {
+        self.inner.entries()
+    }
+
+    fn resolve(&self, path: &str) -> Option<u32> {
+        self.aliases.get(&path.to_ascii_lowercase()).copied().flatten()
+    }
+
+    fn open(&self, id: u32, cx: &DecodeContext) -> Result<Arc<dyn AssetReader>> {
+        self.inner.open(id, cx)
+    }
+
+    fn entry_metadata(&self, id: u32) -> serde_json::Value {
+        self.inner.entry_metadata(id)
+    }
+}
+
 /// YU-RIS YPF: name lengths are permuted through one of four known swap
 /// tables and name bytes are XORed by a key recovered from known extensions.
 fn ypf(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {
-    let h = bytes(s, 0, 16, 16)?;
+    ypf_at(s, cx, 0)
+}
+
+/// The overlay begins after the furthest PE section; a 16-byte aligned
+/// `YSER` block there gives the YPF offset in its second dword.
+fn ypf_exe(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {
+    let dos = bytes(s, 0, 0x40, 0x40)?;
+    ensure!(dos.starts_with(b"MZ"), "YPF executable lacks an MZ header");
+    let pe = u64::from(le32(&dos, 0x3c)?);
+    let file = bytes(s, pe, 24, 24)?;
+    ensure!(file.starts_with(b"PE\0\0"), "YPF executable lacks a PE header");
+    let sections = u64::from(u16::from_le_bytes([file[6], file[7]]));
+    let optional = u64::from(u16::from_le_bytes([file[20], file[21]]));
+    ensure!(sections <= 96, "PE section count");
+    let table = bytes(s, pe + 24 + optional, sections * 40, 96 * 40)?;
+    let overlay = table
+        .chunks_exact(40)
+        .map(|r| Ok(u64::from(le32(r, 20)?) + u64::from(le32(r, 16)?)))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+        .next_multiple_of(16);
+    let len = s.len()?;
+    let window = (len.saturating_sub(overlay)).min(64 * 1024 * 1024);
+    let chunk = bytes(s, overlay, window, 64 * 1024 * 1024)?;
+    let at = (0..chunk.len().saturating_sub(8))
+        .step_by(16)
+        .find(|&i| &chunk[i..i + 4] == b"YSER")
+        .context("YSER block not found in executable overlay")?;
+    let base = overlay + at as u64 + u64::from(le32(&chunk, at + 4)?);
+    ensure!(magic(s, base, b"YPF\0")?, "YSER block does not lead to YPF");
+    ypf_at(s, cx, base)
+}
+
+fn ypf_at(s: &dyn AssetReader, cx: &DecodeContext, base: u64) -> Result<Vec<Row>> {
+    let h = bytes(s, base, 16, 16)?;
     let version = le32(&h, 4)?;
     let count = le32(&h, 8)? as usize;
     limits(cx, count)?;
-    let table = index(s, cx, 0x20, u64::from(le32(&h, 12)?))?;
-    let extra = if version == 0xDE {
+    if version == 118 {
+        return ypf_118(s, cx, base, count);
+    }
+    let table = index(s, cx, base + 0x20, u64::from(le32(&h, 12)?))?;
+    // Trailing record bytes: 12 for the 0.2xx packages (versions 220 and 222
+    // witnessed). The 0.238 retail archives already use four bytes.
+    // Keep the existing policy for releases without a witness.
+    let extra = if version < 0xFF && version != 238 {
         12
     } else if version >= 0x1D9 {
         8
     } else {
         4
     };
+    let file_len = s.len()?;
     let parse = |sizes: &[u8; 256]| -> Result<Vec<(Vec<u8>, bool, u64, u64, u64)>> {
         let mut c = Cursor::new(&table);
         let mut out = Vec::with_capacity(count);
@@ -127,38 +209,168 @@ fn ypf(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {
             let compressed = c.u8()? == 1;
             let size = u64::from(c.le32()?);
             let stored = u64::from(c.le32()?);
-            let offset = u64::from(c.le32()?);
+            let offset = base + u64::from(c.le32()?);
             c.take(extra)?;
+            ensure!(offset.checked_add(stored).is_some_and(|end| end <= file_len), "YPF entry outside the file");
             out.push((name, compressed, size, stored, offset));
         }
         Ok(out)
     };
-    let records = ypf_tables()
-        .iter()
-        .find_map(|t| parse(t).ok())
-        .context("Failed to guess name size permutation table")?;
-    let key = records
-        .iter()
-        .filter(|r| r.0.len() >= 4)
-        .find_map(|(name, ..)| {
-            let key = name[name.len() - 4] ^ b'.';
-            let ext: Vec<u8> = name[name.len() - 3..].iter().map(|b| b ^ key).collect();
-            [&b"bmp"[..], b"png", b"ogg", b"wav", b"txt", b"ybn"]
-                .contains(&ext.as_slice())
-                .then_some(key)
-        })
-        .context("Failed to guess the key")?;
+    let tables = ypf_tables();
+    let records = match tables.iter().find_map(|t| parse(t).ok()) {
+        Some(records) => records,
+        None => {
+            let sizes = infer_ypf_lengths(&table, count, extra, base, file_len, &tables)
+                .context("Failed to guess name size permutation table")?;
+            parse(&sizes)?
+        }
+    };
+    // The key puts a '.' before a 3- or 4-letter ASCII extension;
+    // vote over all names (packed font/system names are often non-ASCII).
+    let mut votes = [0usize; 256];
+    for (name, ..) in &records {
+        for ext in [3, 4] {
+            if name.len() <= ext + 1 { continue; }
+            let key = name[name.len() - ext - 1] ^ b'.';
+            if name[name.len() - ext..].iter().all(|b| (b ^ key).is_ascii_alphanumeric()) {
+                votes[usize::from(key)] += 1;
+            }
+        }
+    }
+    let (key, count) = votes.iter().enumerate().max_by_key(|(_, v)| **v).map(|(k, v)| (k as u8, *v)).unwrap_or((0, 0));
+    ensure!(count * 2 > records.len() || records.is_empty(), "Failed to guess the key");
     records
         .into_iter()
         .map(|(name, compressed, size, stored, offset)| {
             let name: Vec<u8> = name.iter().map(|b| b ^ key).collect();
-            let path = sjis(&name)?;
+            // Packed names keep the Windows separator, e.g. ysbin\\yst00000.ybn.
+            let path = sjis(&name)?.replace('\\', "/");
             Ok(if compressed {
                 Row::packed(path, offset, stored, size, Plan::Zlib)
             } else {
                 Row::raw(path, offset, stored)
             }
             .meta(serde_json::json!({"version": version, "name_key": key})))
+        })
+        .collect()
+}
+
+/// Recovers a title-specific name-length table from the index structure.
+/// The table is a bijection on `!encoded`; a candidate length must leave a
+/// record whose compression flag is 0/1 and whose stored bytes lie after the
+/// records and inside the file (equal sizes when stored raw). The records
+/// must end at the declared index size, which 0.500 titles count from the
+/// file start (header included) and older fixtures from 0x20. Lengths already fixed by earlier records are reused;
+/// otherwise identity and the stock tables' choices are tried first, then the
+/// rest, backtracking within a step budget.
+fn infer_ypf_lengths(
+    table: &[u8],
+    count: usize,
+    extra: usize,
+    base: u64,
+    file_len: u64,
+    stock: &[[u8; 256]],
+) -> Option<[u8; 256]> {
+    const UNSET: u16 = 0x100;
+    let fixed = 4 + 1 + 2 + 12 + extra;
+    let fits = |pos: usize, len: usize| -> Option<(usize, u64)> {
+        let at = pos + 5 + len;
+        let end = pos + fixed + len;
+        if end > table.len() || table[at + 1] > 1 {
+            return None;
+        }
+        let word = |o: usize| u64::from(u32::from_le_bytes(table[at + o..at + o + 4].try_into().unwrap()));
+        let (size, stored, offset) = (word(2), word(6), base + word(10));
+        let raw_ok = table[at + 1] == 1 || size == stored;
+        (raw_ok && offset >= base + 0x20 + end as u64 && offset + stored <= file_len).then_some((end, offset))
+    };
+    let order = |e: u8| -> Vec<u8> {
+        let mut v = vec![e];
+        v.extend(stock.iter().map(|t| t[usize::from(e)]));
+        v.extend(0..=255u8);
+        let mut seen = [false; 256];
+        v.retain(|&l| !std::mem::replace(&mut seen[usize::from(l)], true));
+        v
+    };
+    let mut map = [UNSET; 256];
+    let mut used = [false; 256];
+    // (record start, encoded byte, candidates, next candidate, assigned here)
+    let mut stack: Vec<(usize, u8, Vec<u8>, usize, bool)> = Vec::with_capacity(count);
+    let mut pos = 0usize;
+    let mut budget = 2_000_000u32;
+    loop {
+        if stack.len() == count {
+            let ends = pos == table.len() || pos + 0x20 == table.len();
+            let data = base + 0x20 + pos as u64;
+            if ends && stack.iter().all(|f| fits(f.0, usize::from(map[usize::from(f.1)] as u8)).is_some_and(|(_, o)| o >= data)) {
+                break;
+            }
+        } else if pos + fixed <= table.len() {
+            let e = table[pos + 4] ^ 0xFF;
+            let cands = match map[usize::from(e)] {
+                UNSET => order(e),
+                l => vec![l as u8],
+            };
+            stack.push((pos, e, cands, 0, false));
+        }
+        // Advance the top frame to its next viable candidate, backtracking.
+        loop {
+            budget = budget.checked_sub(1)?;
+            let (start, e, cands, next, assigned) = stack.last_mut()?;
+            if *assigned {
+                used[usize::from(map[usize::from(*e)] as u8)] = false;
+                map[usize::from(*e)] = UNSET;
+                *assigned = false;
+            }
+            let fresh = map[usize::from(*e)] == UNSET;
+            let found = cands[*next..].iter().position(|&l| (!fresh || !used[usize::from(l)]) && fits(*start, usize::from(l)).is_some());
+            match found {
+                Some(i) => {
+                    let l = cands[*next + i];
+                    *next += i + 1;
+                    if fresh {
+                        map[usize::from(*e)] = u16::from(l);
+                        used[usize::from(l)] = true;
+                        *assigned = true;
+                    }
+                    pos = fits(*start, usize::from(l))?.0;
+                    break;
+                }
+                None => {
+                    stack.pop();
+                }
+            }
+        }
+    }
+    // Unseen codes keep a bijection: fill them with the unused lengths.
+    let mut free = (0..=255u8).filter(|&l| !used[usize::from(l)]);
+    let mut out = [0u8; 256];
+    for (e, slot) in out.iter_mut().enumerate() {
+        *slot = match map[e] {
+            UNSET => free.next().unwrap_or(0),
+            l => l as u8,
+        };
+    }
+    // `parse` indexes the table by `!encoded`.
+    Some(out)
+}
+
+/// The 2003 layout (version 118): fixed 288-byte records holding a plain
+/// 256-byte name, then u32 zlib flag, size, stored size and offset.
+fn ypf_118(s: &dyn AssetReader, cx: &DecodeContext, base: u64, count: usize) -> Result<Vec<Row>> {
+    let table = index(s, cx, base + 0x20, count as u64 * 288)?;
+    table
+        .chunks_exact(288)
+        .map(|r| {
+            let path = sjis(zstr(&r[..256]))?.replace('\\', "/");
+            let (size, stored) = (u64::from(le32(r, 272)?), u64::from(le32(r, 276)?));
+            let offset = base + u64::from(le32(r, 280)?);
+            Ok(match le32(r, 268)? {
+                0 => Row::raw(path, offset, stored),
+                1 => Row::packed(path, offset, stored, size, Plan::Zlib),
+                other => bail!("YPF 118 entry compression {other}"),
+            }
+            .meta(serde_json::json!({"version": 118})))
         })
         .collect()
 }

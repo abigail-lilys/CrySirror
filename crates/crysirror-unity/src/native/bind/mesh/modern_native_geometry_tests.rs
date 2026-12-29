@@ -280,6 +280,9 @@ fn original_native_array_geometry_upload_preserves_submeshes_and_owned_bytes() -
     let actual = mesh(&e, id)?;
     assert_eq!(actual.positions.as_slice(), expected);
     assert_eq!(actual.bounds, (Vec3::splat(0.5), Vec3::splat(0.5)));
+    if late {
+        check_lods(&mut vm, &e, asm, imports, &obj, id)?;
+    }
     let get_positions = vm.find_method(asm, MESH, "get_vertices", 0)?;
     let positions = vm
         .invoke(get_positions, &[obj])?
@@ -294,6 +297,397 @@ fn original_native_array_geometry_upload_preserves_submeshes_and_owned_bytes() -
     }
     println!(
         "{v}: original tracked vertex and UInt16/Int32 index slice uploads own their bytes across Dispose; both CPU submeshes persist and invalid inputs do not publish"
+    );
+    Ok(())
+}
+
+fn check_lods(
+    vm: &mut Runtime,
+    e: &crate::native::Shared,
+    asm: usize,
+    imports: usize,
+    obj: &Value,
+    id: i32,
+) -> anyhow::Result<()> {
+    use super::super::modern_triangle_readback::edit_struct;
+    use bind::extras::get_field;
+    let ty = vm.find_type(asm, MESH)?;
+    let range = vm.find_type(asm, "UnityEngine.MeshLodRange")?;
+    let curve = vm.find_type(asm, "UnityEngine.Mesh+LodSelectionCurve")?;
+    let flags = vm.find_type(asm, "UnityEngine.Rendering.MeshUpdateFlags")?;
+    let z = Value::I32(0);
+    let one = Value::I32(1);
+    let make = |vm: &mut Runtime, start, count| {
+        let mut entry = vm.default_value(&range)?;
+        edit_struct(
+            vm,
+            &mut entry,
+            &[
+                ("m_IndexStart", Value::I32(start)),
+                ("m_IndexCount", Value::I32(count)),
+            ],
+        )?;
+        R::Ok(entry)
+    };
+    let base = make(vm, 0, 3)?;
+    let empty = make(vm, 3, 0)?;
+    let outside = make(vm, -1, 3)?;
+    let get = vm.find_method(asm, MESH, "GetLod", 2)?;
+    let get_all = vm.find_method(asm, MESH, "GetLods", 1)?;
+    let set = vm.find_method(asm, MESH, "SetLod", 4)?;
+    let count = vm.find_method(asm, MESH, "set_lodCount", 1)?;
+    let get_curve = vm.find_method(asm, MESH, "get_lodSelectionCurve", 0)?;
+    let set_curve = vm.find_method(asm, MESH, "set_lodSelectionCurve", 1)?;
+    let mut c = vm.default_value(&curve)?;
+    assert_eq!(
+        vm.invoke(get_curve.clone(), std::slice::from_ref(obj))
+            .context("fresh curve")?,
+        Some(c.clone())
+    );
+    edit_struct(
+        vm,
+        &mut c,
+        &[
+            ("m_LodSlope", Value::F32(0.001)),
+            ("m_LodBias", Value::F32(-0.5)),
+        ],
+    )?;
+    assert!(
+        vm.invoke(set_curve.clone(), &[obj.clone(), c.clone()])
+            .is_err()
+    );
+    edit_struct(
+        vm,
+        &mut c,
+        &[
+            ("m_LodSlope", Value::F32(1.25)),
+            ("m_LodBias", Value::F32(-0.5)),
+        ],
+    )?;
+    vm.invoke(set_curve, &[obj.clone(), c.clone()])
+        .context("curve change")?;
+    assert_eq!(vm.invoke(get_curve, std::slice::from_ref(obj))?, Some(c));
+    assert_eq!(
+        vm.invoke(get.clone(), &[obj.clone(), z.clone(), z.clone()])?,
+        Some(base.clone())
+    );
+    assert!(
+        vm.invoke(
+            set.clone(),
+            &[obj.clone(), z.clone(), z.clone(), empty.clone(), z.clone()]
+        )
+        .is_err()
+    );
+    assert!(vm.invoke(count.clone(), &[obj.clone(), z.clone()]).is_err());
+    vm.invoke(count.clone(), &[obj.clone(), Value::I32(3)])
+        .context("activate three levels")?;
+    assert_eq!(mesh(e, id)?.lod_count(), 3);
+    vm.invoke(
+        set,
+        &[
+            obj.clone(),
+            one.clone(),
+            one.clone(),
+            empty.clone(),
+            z.clone(),
+        ],
+    )
+    .context("set single range")?;
+    assert_eq!(
+        vm.invoke(get.clone(), &[obj.clone(), one.clone(), one.clone()])?,
+        Some(empty.clone())
+    );
+    let arr = vm.sz_array_type(&range)?;
+    let int = vm.builtin(INT);
+    let bulk = vm.find_method_by_signature(
+        &ty,
+        "SetLods",
+        &[arr, int.clone(), int.clone(), int.clone(), flags.clone()],
+    )?;
+    let src = Value::Object(vm.new_array(
+        range.clone(),
+        vec![
+            outside.clone(),
+            empty.clone(),
+            base.clone(),
+            outside.clone(),
+        ],
+    )?);
+    let _src = vm.root(src.as_object()?)?;
+    let args = |start| {
+        [
+            obj.clone(),
+            src.clone(),
+            Value::I32(start),
+            Value::I32(2),
+            z.clone(),
+            z.clone(),
+        ]
+    };
+    vm.invoke(bulk.clone(), &args(1))
+        .context("managed array nonzero offset")?;
+    let before = mesh(e, id)?;
+    assert_eq!(before.lod_indices(0, 0), Some(&[][..]));
+    assert_eq!(before.lod_indices(0, 2), Some(&[0, 1, 2][..]));
+    assert_eq!(before.lod_indices(1, 0), Some(&[2, 1, 0][..]));
+    assert!(vm.invoke(bulk, &args(2)).is_err());
+    assert_eq!(before.revision, mesh(e, id)?.revision);
+    let (cell, reference, dispose) = tracked(
+        vm,
+        imports,
+        range.clone(),
+        vec![outside, base.clone(), empty.clone()],
+    )?;
+    let _cell = vm.root(cell)?;
+    let source = vm.read_byref(&reference)?;
+    let ptr = get_field(vm, &source, "m_Buffer")?;
+    let mut native = vm.find_type(imports, "Unity.Collections.NativeArray`1")?;
+    native.generic_args = vec![range.clone()].into();
+    let upload = vm.find_method_by_signature(
+        &ty,
+        "SetLods",
+        &[native, int.clone(), int.clone(), int.clone(), flags],
+    )?;
+    vm.invoke(
+        upload,
+        &[
+            obj.clone(),
+            source,
+            one.clone(),
+            Value::I32(2),
+            z.clone(),
+            z.clone(),
+        ],
+    )
+    .context("tracked LOD slice")?;
+    vm.invoke(dispose, &[Value::ByRef(reference)])?;
+    let leaf = vm.find_method(asm, MESH, "SetLodsFromNativeArray_Injected", 5)?;
+    let raw = vm.get_field(obj.as_object()?, "m_CachedPtr")?;
+    assert!(
+        vm.invoke(leaf, &[raw, ptr, one.clone(), z.clone(), z.clone()])
+            .is_err()
+    );
+    let want = vec![base.clone(), empty.clone(), base.clone()];
+    for api in ["GetIndexCount", "GetIndexStart"] {
+        let query = vm.find_method(asm, MESH, api, 2)?;
+        let expected = if api == "GetIndexCount" { 0 } else { 3 };
+        assert_eq!(
+            vm.invoke(query.clone(), &[obj.clone(), z.clone(), one.clone()])?,
+            Some(Value::I32(expected))
+        );
+        let expected = if api == "GetIndexCount" { 3 } else { 0 };
+        assert_eq!(
+            vm.invoke(query, &[obj.clone(), z.clone(), Value::I32(2)])?,
+            Some(Value::I32(expected))
+        );
+    }
+    let boolean = vm.builtin("System.Boolean");
+    for api in ["GetTriangles", "GetIndices"] {
+        let query =
+            vm.find_method_by_signature(&ty, api, &[int.clone(), int.clone(), boolean.clone()])?;
+        for (sub, level, expected) in [(0, 1, vec![]), (0, 2, vec![0, 1, 2]), (1, 0, vec![5, 4, 3])]
+        {
+            let list = vm
+                .invoke(
+                    query.clone(),
+                    &[obj.clone(), Value::I32(sub), Value::I32(level), one.clone()],
+                )?
+                .unwrap();
+            assert_eq!(
+                vm.array_values(&list)?,
+                expected.into_iter().map(Value::I32).collect::<Vec<_>>()
+            );
+        }
+    }
+    let bytes = vm.resource_usage()?.native_buffer_bytes;
+    let out = vm
+        .invoke(get_all, &[obj.clone(), z.clone()])
+        .context("owned LOD array")?
+        .unwrap();
+    assert_eq!(vm.array_values(&out)?, want);
+    assert_eq!(vm.resource_usage()?.native_buffer_bytes, bytes);
+    let mut list_ty = vm.builtin("System.Collections.Generic.List`1");
+    list_ty.generic_args = vec![range.clone()].into();
+    let get_list = vm.find_method_by_signature(&ty, "GetLods", &[list_ty.clone(), int])?;
+    for capacity in [0, 5] {
+        let list = vm.new_list(&list_ty, vec![empty.clone(); capacity])?;
+        let _root = vm.root(list)?;
+        vm.invoke(
+            get_list.clone(),
+            &[obj.clone(), Value::Object(list), z.clone()],
+        )
+        .context("nonalloc LOD list")?;
+        let (items, n) = vm.list_backing(list)?;
+        assert_eq!(n, 3);
+        assert_eq!(&vm.array_values(&Value::Object(items))?[..n], want);
+    }
+    vm.invoke(count.clone(), &[obj.clone(), Value::I32(2)])?;
+    vm.invoke(count.clone(), &[obj.clone(), Value::I32(4)])?;
+    assert_eq!(
+        vm.invoke(get, &[obj.clone(), z.clone(), Value::I32(3)])?,
+        Some(base)
+    );
+    let topology = vm.find_type(asm, "UnityEngine.MeshTopology")?;
+    let int = vm.builtin(INT);
+    let int_array = vm.sz_array_type(&int)?;
+    let write = vm.find_method_by_signature(
+        &ty,
+        "SetIndices",
+        &[
+            int_array,
+            topology,
+            int.clone(),
+            int.clone(),
+            boolean,
+            int.clone(),
+        ],
+    )?;
+    let input = Value::Object(vm.new_array(int, vec![Value::I32(2), Value::I32(1), z.clone()])?);
+    vm.invoke(
+        write,
+        &[
+            obj.clone(),
+            input,
+            z.clone(),
+            z.clone(),
+            one.clone(),
+            z.clone(),
+            z.clone(),
+        ],
+    )
+    .context("write alternate index level")?;
+    let changed = mesh(e, id)?;
+    assert_eq!(changed.lod_indices(0, 1), Some(&[2, 1, 0][..]));
+    assert_eq!(changed.lod_indices(0, 0), Some(&[0, 1, 2][..]));
+    assert_eq!(changed.lod_indices(0, 2), Some(&[0, 1, 2][..]));
+    check_lod_staging(vm, e, asm, obj, id, &empty)?;
+    let single = vm.find_method(asm, MESH, "SetLod", 4)?;
+    vm.invoke(single, &[obj.clone(), z.clone(), z.clone(), empty, z])?;
+    vm.invoke(count, &[obj.clone(), one])?;
+    let after = mesh(e, id)?;
+    assert_eq!(after.lod_count(), 1);
+    assert!(after.submeshes[0].indices.is_empty());
+    assert_eq!(after.index_start(0), 3);
+    assert_eq!(after.submeshes[1].indices, [2, 1, 0]);
+    println!(
+        "original Mesh LOD curve, grow/shrink, staged/freed ranges, arrays/list and level-zero collapse passed"
+    );
+    Ok(())
+}
+
+fn check_lod_staging(
+    vm: &mut Runtime,
+    e: &crate::native::Shared,
+    asm: usize,
+    obj: &Value,
+    id: i32,
+    empty: &Value,
+) -> anyhow::Result<()> {
+    use super::super::modern_triangle_readback::edit_struct;
+    const DATA: &str = "UnityEngine.Mesh+MeshData";
+    const ARRAY: &str = "UnityEngine.Mesh+MeshDataArray";
+    let mesh_ty = vm.find_type(asm, MESH)?;
+    let array = vm.find_type(asm, ARRAY)?;
+    let data = vm.find_type(asm, DATA)?;
+    let flags = vm.find_type(asm, "UnityEngine.Rendering.MeshUpdateFlags")?;
+    let get = vm.find_method(asm, DATA, "GetLod", 2)?;
+    let set = vm.find_method(asm, DATA, "SetLod", 4)?;
+    let read_count = vm.find_method(asm, DATA, "get_lodCount", 0)?;
+    let change_count = vm.find_method(asm, DATA, "set_lodCount", 1)?;
+    let get_curve = vm.find_method(asm, DATA, "get_lodSelectionCurve", 0)?;
+    let set_curve = vm.find_method(asm, DATA, "set_lodSelectionCurve", 1)?;
+    let apply = vm.find_method_by_signature(
+        &mesh_ty,
+        "ApplyAndDisposeWritableMeshData",
+        &[array.clone(), mesh_ty.clone(), flags],
+    )?;
+    let item = vm.find_method(asm, ARRAY, "get_Item", 1)?;
+    let dispose = vm.find_method(asm, ARRAY, "Dispose", 0)?;
+    let z = Value::I32(0);
+    for writable in [false, true] {
+        let method = if writable {
+            "AllocateWritableMeshData"
+        } else {
+            "AcquireReadOnlyMeshData"
+        };
+        let acquire =
+            vm.find_method_by_signature(&mesh_ty, method, std::slice::from_ref(&mesh_ty))?;
+        let owner = vm
+            .invoke(acquire, std::slice::from_ref(obj))
+            .with_context(|| format!("original {method}"))?
+            .unwrap();
+        let storage = vm.new_array(array.clone(), vec![owner.clone()])?;
+        let _storage = vm.root(storage)?;
+        let header = Value::ByRef(ManagedByRef::ArrayElement {
+            array: storage,
+            index: 0,
+        });
+        let value = vm
+            .invoke(item.clone(), &[header.clone(), z.clone()])
+            .context("MeshDataArray indexer")?
+            .unwrap();
+        let row = vm.new_array(data.clone(), vec![value])?;
+        let _row = vm.root(row)?;
+        let d = Value::ByRef(ManagedByRef::ArrayElement {
+            array: row,
+            index: 0,
+        });
+        assert_eq!(
+            vm.invoke(read_count.clone(), std::slice::from_ref(&d))?,
+            Some(Value::I32(4))
+        );
+        let mut c = vm
+            .invoke(get_curve.clone(), std::slice::from_ref(&d))?
+            .unwrap();
+        assert_eq!(
+            bind::extras::get_field(vm, &c, "m_LodBias")?,
+            Value::F32(-0.5)
+        );
+        let args = [
+            d.clone(),
+            z.clone(),
+            Value::I32(2),
+            empty.clone(),
+            z.clone(),
+        ];
+        if !writable {
+            assert!(vm.invoke(set.clone(), &args).is_err());
+            assert!(
+                vm.invoke(change_count.clone(), &[d.clone(), Value::I32(2)])
+                    .is_err()
+            );
+            vm.invoke(dispose.clone(), &[header])?;
+        } else {
+            vm.invoke(change_count.clone(), &[d.clone(), Value::I32(3)])
+                .context("staged resize")?;
+            edit_struct(
+                vm,
+                &mut c,
+                &[
+                    ("m_LodSlope", Value::F32(1.75)),
+                    ("m_LodBias", Value::F32(-0.25)),
+                ],
+            )?;
+            vm.invoke(set_curve.clone(), &[d.clone(), c.clone()])?;
+            vm.invoke(set.clone(), &args)?;
+            assert_eq!(
+                vm.invoke(get.clone(), &[d.clone(), z.clone(), Value::I32(2)])?,
+                Some(empty.clone())
+            );
+            assert_eq!(mesh(e, id)?.lod_count(), 4);
+            assert_eq!(mesh(e, id)?.lod_range(0, 2), Some([0, 3]));
+            vm.invoke(apply.clone(), &[owner, obj.clone(), z.clone()])
+                .context("apply MeshData LODs")?;
+            let updated = mesh(e, id)?;
+            assert_eq!(updated.lod_count(), 3);
+            assert_eq!(updated.lod_curve, [1.75, -0.25]);
+            assert_eq!(updated.lod_range(0, 2), Some([3, 0]));
+            assert_eq!(updated.lod_indices(0, 1), Some(&[2, 1, 0][..]));
+        }
+        assert!(vm.invoke(read_count.clone(), &[d]).is_err());
+    }
+    println!(
+        "original MeshData read-only & writable snapshot, apply, disposal and LOD range ownership passed"
     );
     Ok(())
 }

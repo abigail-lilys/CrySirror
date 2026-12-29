@@ -1427,6 +1427,26 @@ mod tests {
     }
 
     #[test]
+    fn top_level_property_can_be_referenced_before_its_declaration() {
+        let result = execute_source(
+            "forward_property.tjs",
+            r#"
+                var backing = 2, target = %[];
+                with (target) { .value = &Later; }
+                Later = 5;
+                var original = Later;
+                delete global.Later;
+                property Later {
+                    getter { return backing; }
+                    setter(v) { backing = v; }
+                }
+                return original + ":" + typeof global.Later + ":" + *(&target.value);
+            "#,
+        );
+        assert_eq!(result.expect("execute"), Variant::String("5:undefined:5".into()));
+    }
+
+    #[test]
     fn execute_source_runs_property_getter_and_setter_calls() {
         assert_eq!(
             execute_source(

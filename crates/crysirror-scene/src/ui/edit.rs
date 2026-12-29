@@ -259,7 +259,7 @@ impl Editor {
                         lines.height.ceil() + 2.,
                     ],
                     Paint::Text {
-                        text: s.text[from..to].into(),
+                        text: if s.password {masked(&s.text[from..to])} else {s.text[from..to].into()},
                         font: s.font.clone().unwrap_or_default(),
                         size: s.text_size,
                         color: s.text_color,
@@ -318,10 +318,10 @@ impl Lines {
                 previous = None;
                 continue;
             }
-            let advance = api.measure_simple(font, size, g)?.advance;
+            let advance = api.measure_simple(font, size, if s.password {"•"} else {g})?.advance;
             let mut x = line.last().unwrap().1;
             if let Some((start, prev_width)) = previous {
-                let pair = api.measure_simple(font, size, &s.text[start..end])?.advance;
+                let pair = api.measure_simple(font, size, if s.password {"••"} else {&s.text[start..end]})?.advance;
                 x += pair - prev_width - advance;
             }
             if s.multiline && !s.no_wrap && line.len() > 1 && x + advance > width {
@@ -407,4 +407,8 @@ impl UiSystem {
         editor.reveal(&w.spec);
         Ok(())
     }
+}
+
+pub(super) fn masked(text:&str)->String {
+    text.graphemes(true).map(|g|if matches!(g,"\n"|"\r"|"\r\n"){'\n'}else{'•'}).collect()
 }

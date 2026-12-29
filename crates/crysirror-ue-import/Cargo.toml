@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Developer tool: read authorized Unreal Engine 5 IoStore builds and convert content to CrySirror (ADR 0013). Not part of the player."
+description = "Developer tool: read authorized Unreal Engine 5 IoStore builds and convert content to CrySirror. Not part of the player."
 
 [[bin]]
 name = "ue-import"

@@ -156,7 +156,8 @@ fn rows(
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if !exact(e) || !crate::player_objects::original_windows_mono56(vm, &e.unity_version) {
+    let standalone = (2..=5).contains(&super::super::generated_wrappers::release(&e.unity_version));
+    if !standalone && (!exact(e) || !crate::player_objects::original_windows_mono56(vm, &e.unity_version)) {
         return;
     }
     on(
@@ -188,7 +189,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             let (rs, _) = auto::static_fields(e, "UnityEngine.RenderSettings")?;
             let ambient = convert(
                 color(
-                    rs.get("m_AmbientSkyColor"),
+                    rs.get("m_AmbientSkyColor").or_else(|| rs.get("m_AmbientLight")),
                     Vec4::new(0.212, 0.227, 0.259, 1.),
                 ),
                 1.,

@@ -11,7 +11,7 @@ use crate::runtime::{
 };
 
 use super::opcode::{OpcodeForm, binary_family, execute_binary_value, opcode_form};
-use super::{CallOutcome, Continuation, DispatchFlags, Frame, Vm};
+use super::{CallOutcome, Continuation, DispatchFlags, Frame, Step, Vm};
 
 /// Labels `error` with the member access or call that was in flight, unless
 /// the error already describes a failure of its own.
@@ -60,11 +60,19 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
         &self,
         value: &Variant,
     ) -> Result<(ObjectHandle, Option<ObjectHandle>)> {
-        match self.materialize_code_object(value.clone()) {
-            Variant::Object(handle) => Ok((handle, None)),
-            Variant::Closure(closure) => Ok((closure.object, closure.this_obj)),
-            Variant::Null => Err(TjsError::null_access()),
-            other => Err(TjsError::variant_convert_to_object(&other)),
+        self.member_dispatch(value).ok_or_else(|| match value {
+            Variant::Null => TjsError::null_access(),
+            _ => TjsError::variant_convert_to_object(value),
+        })
+    }
+
+    /// Only object variants participate in TJSDefaultPropGet / TJSDefaultPropSet.
+    fn member_dispatch(&self, value: &Variant) -> Option<(ObjectHandle, Option<ObjectHandle>)> {
+        match value {
+            Variant::Object(handle) => Some((*handle, None)),
+            Variant::Closure(closure) => Some((closure.object, closure.this_obj)),
+            Variant::CodeObject(index) => self.code_handles.get(*index).map(|h| (*h, None)),
+            _ => None,
         }
     }
 
@@ -251,7 +259,12 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                     Err(error) => return Err(error),
                 }
             }
-            if let Some(class_handle) = self.super_class_handle(handle)? {
+            // An instance links back to the class for inherited accessors.
+            // A static member skipped by REGMEMBER must not leak through that link.
+            if let Some(class_handle) = self.super_class_handle(handle)?
+                && (self.is_class_object(handle)
+                    || self.runtime.heap[class_handle.0].members.attributes(name) & 0x10000 == 0)
+            {
                 let receiver = self.inherited_member_this(handle, caller_this);
                 // `tTJSInterCodeContext::PropGet` (`tjsInterCodeExec.cpp:3144`)
                 // walks on only for TJS_E_MEMBERNOTFOUND, so a super class
@@ -280,11 +293,18 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
             if let Some(value) = self.call_get_missing(handle, name)? {
                 return Ok(value);
             }
+            if flags.ensure {
+                self.runtime.heap[handle.0].set(name, Variant::Void);
+                return Ok(Variant::Void);
+            }
             return self.missing_member(handle, name, flags);
         };
 
+        let Some((member_object, member_this)) = self.member_dispatch(&value) else {
+            return Ok(value);
+        };
         if !flags.ignore_prop
-            && let Some(getter) = self.property_getter(value.clone(), caller_this)?
+            && let Some(getter) = self.property_getter(member_object, member_this, caller_this)?
         {
             return Ok(getter);
         }
@@ -344,7 +364,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
     /// only this entry point can reach the reference's numeric-index branch;
     /// every other receiver keeps the name-based path, where the value is
     /// converted to a name the way `GetPropertyIndirect` does.
-    pub(super) fn prop_get_member(
+    pub(crate) fn prop_get_member(
         &mut self,
         target: Variant,
         member: &Variant,
@@ -376,7 +396,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
     /// NULL member name with `TJS_E_INVALIDTYPE` (`tjsObject.cpp:1405-1408`
     /// for `PropGet`, `:1577-1581` for `PropSetByVS`) -- and throws the
     /// official convert error for an octet.
-    fn indirect_member_name(&self, member: &Variant) -> Result<String> {
+    pub(crate) fn indirect_member_name(&self, member: &Variant) -> Result<String> {
         match member {
             Variant::Integer(value) => Ok((*value as i32).to_string()),
             Variant::Void => Err(TjsError::invalid_type()),
@@ -450,7 +470,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
     /// Write a member whose operand is the raw value of a VM register or data
     /// area (`SET_STR_ID`/`SET_STR_IND`), the write-side counterpart of
     /// [`Vm::prop_get_member`].
-    pub(super) fn prop_set_member(
+    pub(crate) fn prop_set_member(
         &mut self,
         target: Variant,
         member: &Variant,
@@ -511,7 +531,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                         if !flags.ignore_prop
                             && let Some(existing) = primary_value.clone()
                             && self
-                                .property_setter(existing, value.clone(), Some(this_obj))?
+                                .property_setter(existing, &value, Some(this_obj))?
                                 .is_some()
                         {
                             return Ok(());
@@ -525,7 +545,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                         if !flags.ignore_prop
                             && let Some(existing) = primary_value.clone()
                             && self
-                                .property_setter(existing, value.clone(), Some(this_obj))?
+                                .property_setter(existing, &value, Some(this_obj))?
                                 .is_some()
                         {
                             return Ok(());
@@ -578,7 +598,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
         if !flags.ignore_prop
             && let Some(existing) = self.runtime.heap[handle.0].get_raw(name)
             && self
-                .property_setter(existing, value.clone(), caller_this)?
+                .property_setter(existing, &value, caller_this)?
                 .is_some()
         {
             return Ok(());
@@ -587,9 +607,14 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
             let receiver = self.inherited_member_this(handle, caller_this);
             let mut current = self.super_class_handle(handle)?;
             while let Some(class_handle) = current {
+                if !self.is_class_object(handle)
+                    && self.runtime.heap[class_handle.0].members.attributes(name) & 0x10000 != 0
+                {
+                    break;
+                }
                 if let Some(existing) = self.runtime.heap[class_handle.0].get_raw(name)
                     && self
-                        .property_setter(existing, value.clone(), receiver)?
+                        .property_setter(existing, &value, receiver)?
                         .is_some()
                 {
                     return Ok(());
@@ -883,12 +908,10 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
 
     pub(super) fn property_getter(
         &mut self,
-        value: Variant,
+        handle: ObjectHandle,
+        closure_this: Option<ObjectHandle>,
         caller_this: Option<ObjectHandle>,
     ) -> Result<Option<Variant>> {
-        let Ok((handle, closure_this)) = self.closure_parts(&value) else {
-            return Ok(None);
-        };
         match self.runtime.heap[handle.0].kind {
             ObjectKind::InterCode {
                 file_id,
@@ -945,10 +968,10 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
     pub(super) fn property_setter(
         &mut self,
         target: Variant,
-        value: Variant,
+        value: &Variant,
         caller_this: Option<ObjectHandle>,
     ) -> Result<Option<()>> {
-        let Ok((handle, closure_this)) = self.closure_parts(&target) else {
+        let Some((handle, closure_this)) = self.member_dispatch(&target) else {
             return Ok(None);
         };
         match self.runtime.heap[handle.0].kind {
@@ -967,7 +990,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                     return Err(TjsError::access_denied());
                 };
                 let effective_this = self.effective_member_this(closure_this, caller_this)?;
-                self.execute_file_object_with_this(file_id, setter, vec![value], effective_this)?;
+                self.execute_file_object_with_this(file_id, setter, vec![value.clone()], effective_this)?;
                 Ok(Some(()))
             }
             ObjectKind::NativeProperty { id, access } => {
@@ -981,7 +1004,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                     .cloned()
                     .ok_or_else(|| TjsError::runtime(format!("native property {id} missing")))?;
                 let effective_this = self.effective_member_this(closure_this, caller_this)?;
-                property.set(self.runtime, effective_this, value)?;
+                property.set(self.runtime, effective_this, value.clone())?;
                 Ok(Some(()))
             }
             _ => Ok(None),
@@ -1001,7 +1024,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                 },
             )
         })?;
-        Ok(self.runtime.heap[handle.0].delete(name))
+        self.runtime.dispatch_delete(handle, name)
     }
 
     /// `DeleteMemberIndirect` (`tjsInterCodeExec.cpp:2058-2075`), the
@@ -1037,7 +1060,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
             Variant::Octet(_) => return Err(TjsError::variant_convert(member, "string")),
             other => other.to_tjs_string()?,
         };
-        Ok(self.runtime.heap[handle.0].delete(&name))
+        self.runtime.dispatch_delete(handle, &name)
     }
 
     /// `GetStringProperty` (`tjsInterCodeExec.cpp:46-100`).
@@ -1420,6 +1443,7 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
         frame: &Frame,
         object: &CodeObject,
         args: Option<&CallArgs>,
+        direct: &mut Vec<(usize, i16)>,
     ) -> Result<Vec<Variant>> {
         let Some(args) = args else {
             return Err(TjsError::runtime("call instruction has no argspec"));
@@ -1431,7 +1455,10 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                 let mut values = Vec::new();
                 for arg in args {
                     match arg.arg_type {
-                        0 => values.push(frame.get(arg.reg)?),
+                        0 => {
+                            direct.push((values.len(), arg.reg));
+                            values.push(frame.get(arg.reg)?);
+                        }
                         1 => {
                             let value = frame.get(arg.reg)?;
                             values.extend(self.expand_argument(value)?);
@@ -2464,9 +2491,16 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                 }
                 let needed = !matches!(continuation, Continuation::CallerRegister { dest: None });
                 let prior = self.runtime.set_native_result_needed(needed);
+                let prior_outputs = self.runtime.native_real_outputs.take();
                 let result = function.call(self.runtime, native_this, args);
+                let outputs = std::mem::replace(&mut self.runtime.native_real_outputs, prior_outputs);
                 self.runtime.set_native_result_needed(prior);
                 let value = result?;
+                let continuation = match (continuation, outputs) {
+                    (Continuation::CallerRegister { dest }, Some((first, values))) =>
+                        Continuation::NativeReals { dest, first, values },
+                    (other, _) => other,
+                };
                 if let Some(instance) = native_class_body {
                     for (name, value) in self.runtime.object_members(handle) {
                         let value = match value {
@@ -2873,6 +2907,11 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                 let Some(pattern) = args.first() else {
                     return Ok(Variant::String(value));
                 };
+                if let Some(re) = regexp_object_handle(&self.runtime, pattern)
+                    && self.runtime.has_object_member(re, "replace")
+                {
+                    return self.runtime.call_object_method(re, "replace", vec![Variant::String(value), args[1].clone()]);
+                }
                 let replacement = args
                     .get(1)
                     .map(Variant::to_tjs_string)
@@ -2931,6 +2970,11 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
                     .filter(|value| !matches!(value, Variant::Void))
                     .is_some_and(Variant::is_truthy);
                 if let Some(regexp) = regexp_object_handle(&self.runtime, pattern) {
+                    if self.runtime.has_object_member(regexp, "split") {
+                        return self.runtime.call_object_method(regexp, "split", vec![
+                            Variant::String(value), Variant::Void, Variant::Integer(purge_empty.into()),
+                        ]);
+                    }
                     let regex = regexp_regex(&self.runtime, regexp)?;
                     let array = self.runtime.alloc_array_object(split_string_by_regex(
                         &value,
@@ -3011,11 +3055,15 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
     }
 
     fn call_octet_method(
-        &self,
-        _value: Vec<u8>,
+        &mut self,
+        value: Vec<u8>,
         name: &str,
-        _args: Vec<Variant>,
+        args: Vec<Variant>,
     ) -> Result<Variant> {
+        if name=="unpack" {
+            let values=crate::octpack::unpack(&value,&args)?;
+            return Ok(Variant::Object(self.runtime.alloc_array_object(values)));
+        }
         // `ProcessOctetFunction` mirrors the string path: an unknown octet
         // method is `TJS_E_MEMBERNOTFOUND` with the member name
         // (`tjsInterCodeExec.cpp:2896`).
@@ -3247,13 +3295,14 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
         frame: &mut Frame,
         reg: i16,
         result_needed: bool,
-    ) -> Result<()> {
+        next_pc: usize,
+    ) -> Result<Step> {
         let source = frame.get(reg)?.to_tjs_string()?;
         if source.is_empty() {
             if result_needed {
                 frame.set(reg, Variant::Void)?;
             }
-            return Ok(());
+            return Ok(Step::Next(next_pc));
         }
 
         let source = if result_needed {
@@ -3261,17 +3310,22 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
         } else {
             format!("{source};")
         };
-        let file = self.runtime.compile_source("<eval>", &source)?;
-        let top_level = file
-            .top_level
-            .ok_or_else(|| TjsError::runtime("eval bytecode has no top-level object"))?;
-        let file_id = self.runtime.install_script_file(Arc::new(file));
-        let value =
-            self.execute_file_object_with_this(file_id, top_level, Vec::new(), frame.this_obj)?;
-        if result_needed {
-            frame.set(reg, value)?;
-        }
-        Ok(())
+        let (file_id, top_level) = self.runtime.prepare_expression("<eval>", &source)?;
+        // Keep the evaluated code on the caller's stack so its result reaches
+        // the operand register even when a host resource lookup suspends it.
+        let evaluated = self.create_call_frame(
+            file_id,
+            top_level,
+            Vec::new(),
+            frame.this_obj,
+            Continuation::CallerRegister {
+                dest: result_needed.then_some(reg),
+            },
+        )?;
+        Ok(Step::Call {
+            frame: Box::new(evaluated),
+            resume_pc: next_pc,
+        })
     }
 
     pub(super) fn instance_of(&mut self, value: &Variant, class_name: &str) -> Result<bool> {
@@ -3362,6 +3416,10 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
     ) -> Result<()> {
         let members = self.runtime.heap[source.0].member_entries();
         for (name, value) in members {
+            let attributes = self.runtime.heap[source.0].members.attributes(&name);
+            if attributes & 0x10000 != 0 {
+                continue;
+            }
             let mut value = self.materialize_code_object(value);
             match &mut value {
                 Variant::Closure(closure) => closure.this_obj = Some(dest),
@@ -3382,7 +3440,10 @@ impl<'bc, 'rt, H: TjsHost + 'static> Vm<'bc, 'rt, H> {
             {
                 continue;
             }
-            self.runtime.heap[dest.0].set(name, value);
+            self.runtime.heap[dest.0].set(name.clone(), value);
+            if attributes != 0 {
+                self.runtime.heap[dest.0].members.set_attributes(&name, attributes);
+            }
         }
         Ok(())
     }
@@ -5763,5 +5824,34 @@ mod tests {
                 .expect("cleared before the source is converted"),
             Variant::Integer(0)
         );
+    }
+}
+
+impl CallOutcome {
+    /// Native tTJSVariant* arguments refer to registers in the calling frame.
+    /// Array expansion creates temporary values. Keep only the direct register
+    /// positions around an expansion, as measured before invoking the callee.
+    pub(super) fn write_arguments(
+        self, frame: &mut Frame, args: Option<&CallArgs>, direct: &[(usize, i16)],
+    ) -> Result<Self> {
+        let Self::Immediate(result, Continuation::NativeReals { dest, first, values }) = self
+        else { return Ok(self) };
+        for (index, value) in (first..).zip(values) {
+            let value = Variant::Real(value);
+            let reg = match args {
+                Some(CallArgs::Normal(regs)) => regs.get(index).copied(),
+                Some(CallArgs::Expanded(_)) =>
+                    direct.iter().find(|(i, _)| *i == index).map(|&(_, r)| r),
+                Some(CallArgs::OmittedCallerArgs) => {
+                    if let Some(slot) = frame.caller_args.get_mut(index) { *slot = value; }
+                    continue;
+                }
+                None => None,
+            };
+            if let Some(reg) = reg.filter(|r| !matches!(*r, -1 | -2 | 0)) {
+                frame.set(reg, value)?;
+            }
+        }
+        Ok(Self::Immediate(result, Continuation::CallerRegister { dest }))
     }
 }

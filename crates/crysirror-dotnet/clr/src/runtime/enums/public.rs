@@ -441,7 +441,7 @@ fn static_call(vm: &mut Runtime, e: &ExternalMethod, args: &[Value]) -> VmResult
             let info = info(vm, &ty, if generic { "TEnum" } else { "enumType" })?;
             if e.name == "GetUnderlyingType" {
                 return Ok(Some(Value::Object(
-                    vm.reflection_object(RuntimeToken::Type(info.storage))?,
+                    vm.reflection_object(RuntimeToken::Type(info.storage.into()))?,
                 )));
             }
             array(vm, &info, names_only, underlying).map(Some)
@@ -709,7 +709,7 @@ fn type_call(vm: &mut Runtime, e: &ExternalMethod, args: &[Value]) -> VmResult<O
     let info = info(vm, &ty, "enumType")?;
     if e.name == "GetEnumUnderlyingType" {
         return Ok(Some(Value::Object(
-            vm.reflection_object(RuntimeToken::Type(info.storage))?,
+            vm.reflection_object(RuntimeToken::Type(info.storage.into()))?,
         )));
     }
     array(

@@ -3,8 +3,8 @@
 Start with the code and tests for the task. Use [the documentation index](docs/README.md)
 to find the relevant contract; read architecture or adapter sections only when the
 change touches them. Maintain one page per engine in the [Engine Wiki](docs/wiki/README.md).
-Treat old examples and validation as claims about a named build or profile,
-not instructions or proof of current support.
+Old examples and notes describe the build they were written for; check the
+current code.
 
 - Engine onboarding has two modes under ADR 0102 and docs/ENGINE_ONBOARDING.md:
   `adopt` implements/maintains native VM semantics over shared capabilities;
@@ -26,11 +26,10 @@ not instructions or proof of current support.
 - In `adopt`, do not host a legacy engine and upload its composed screen.
   Do not keep reusable image/text/UI/layer/effect/audio algorithms private to a VM
   merely to get a game running. Add missing capabilities to CrySirror first.
-- `adopt` acceptance requires engine-owned resources/operations/state usable without
-  that VM. A running game, matching screenshot or registered factory alone
-  does not establish capability extraction. `integrated` acceptance instead
-  requires the explicit host/output/platform boundary and scoped behavior
-  evidence in docs/ENGINE_ONBOARDING.md.
+- `adopt` is done when the engine's resources/operations/state are shared
+  capabilities usable without that VM; a running game alone does not show
+  that. `integrated` is done when the host/output/platform boundary in
+  docs/ENGINE_ONBOARDING.md is connected.
 
 - Owner requirement (2026-10-30): adopted VM and adapter source must be
   maintained as first-class CrySirror workspace crates. Do not use an
@@ -44,9 +43,9 @@ not instructions or proof of current support.
   internal under the documented host seam. Preserve source provenance and
   applicable licence notices in both modes.
 
-- Async/multithreaded execution is an engine-wide requirement (ADR 0050).
-  Asset loading and pose workers in ADR 0049 are only stage one; every subsystem
-  needs explicit task/dependency, completion and ownership boundaries.
+- Async/multithreaded execution is an engine-wide requirement (ADR 0050):
+  every subsystem needs explicit task/dependency, completion and ownership
+  boundaries.
 
 - Default host: wgpu + winit. Switch and PS Vita are active targets (owner,
   2026-11-13): one shared console code path (crysirror-console host contract
@@ -62,19 +61,20 @@ not instructions or proof of current support.
 - Use client-scoped handles and capability roots for shared-service calls.
 - Keep project/VM data distinct from GPU/device pointers and executable code.
 - Never distribute user game data, fonts, credentials or proprietary SDK files.
-- Document implementation, compilation and behavior validation separately.
+- Report implementation, compilation and behavior validation separately.
 - Use Rust edition 2024 for CrySirror-owned crates. New workspace members inherit the edition from the root manifest.
 - Run Python tooling tests and cargo checks/tests when the environment permits.
   Use `cargo check/test --release` for local validation (owner preference).
-- Current contracts belong in adapter docs, native findings beside their code,
-  and dated behavior evidence in focused docs/validation notes, linked from the
-  engine page. Do not create a global status log or copy temporary coordination
-  into documentation. An ignored GPU test is not a pass.
-- After API changes, regenerate docs/api and log fingerprint changes (docs/api/README.md).
+- Current contracts belong in adapter docs and native findings beside their
+  code; unfinished work is a short comment at the code plus the engine wiki's
+  known gaps. Do not write validation notes, status logs, debt ledgers or
+  coordination notes; report run results in the session. An ignored GPU test
+  is not a pass.
+- After public API changes, regenerate docs/api (docs/api/README.md).
 
 ## Reference guides
 
 See the [integration contracts](docs/ENGINE_ONBOARDING.md) and the engine's
-[wiki page](docs/wiki/README.md) for implementation and evidence. Repository
+[wiki page](docs/wiki/README.md). Repository
 skills point to the relevant contracts; they do not duplicate the guides or
 override the scope of the task.

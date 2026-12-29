@@ -1,0 +1,35 @@
+[package]
+name = "crysirror-flash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Scoped standalone and embedded Flash playback for CrySirror"
+
+[dependencies]
+anyhow.workspace = true
+crysirror-core.workspace = true
+crysirror-runtime.workspace = true
+crysirror-image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+encoding_rs = "0.8"
+tracing = "0.1"
+pollster = "0.3"
+ruffle_core = { git = "https://github.com/ruffle-rs/ruffle.git", rev = "f64085ef12bd3c01995105c5ca20fee310fc6d87", features = ["default_font", "lzma", "mp3", "aac", "nellymoser", "audio"] }
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std","simd"] }
+crysirror-video = { path = "../crysirror-video" }
+ruffle_render = { git = "https://github.com/ruffle-rs/ruffle.git", rev = "f64085ef12bd3c01995105c5ca20fee310fc6d87" }
+ruffle_video = { git = "https://github.com/ruffle-rs/ruffle.git", rev = "f64085ef12bd3c01995105c5ca20fee310fc6d87" }
+slotmap = "1"
+async-channel = "2"
+flate2 = "1"
+indexmap = "2"
+url = "2"
+
+[features]
+software = []
+
+[target.'cfg(not(any(target_os="vita",target_os="horizon")))'.dependencies]
+ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle.git", rev = "f64085ef12bd3c01995105c5ca20fee310fc6d87" }

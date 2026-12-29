@@ -1,6 +1,6 @@
 # ADR 0095: Installed AVG32 games over a shared raster device
 
-Status: implemented installed-game runtime profile.
+Status: accepted.
 
 ## Context
 

@@ -12,7 +12,7 @@ use crysirror_core::{
     Error,
 };
 use crysirror_tasks::{Cancellation, Task, TaskPool};
-use crysirror_video::{amv, asf, avi, cmv, imoavi, mgv, isobmff, mpeg, theora, webm};
+use crysirror_video::{amv, asf, avi, cmv, flv, imoavi, mgv, isobmff, mpeg, theora, webm};
 use std::{
     cell::Cell,
     io::{Read, Seek, SeekFrom},
@@ -108,11 +108,18 @@ fn describe(owner: ClientId, reader: Arc<dyn AssetReader>, cancel: &Cancellation
         result.video_decoder = decoder.codec().into();
         result.has_audio = Some(decoder.has_audio());
         result.frame_ms = decoder.info().fps.map(|fps| 1000. / fps);
+    } else if flv::is_input(&mut input)? {
+        let stream = flv::FlvStream::new(input, || cancel.is_cancelled())?;
+        result.size = stream.metadata().size;
+        result.container = "flv".into();
+        result.video_decoder = "sorenson-spark".into();
+        result.has_audio = Some(stream.has_audio());
     } else if webm::is_input(&mut input)? {
-        let info = webm::info(input)?;
+        let demux = webm::Demuxer::new(input)?;
+        let info = &demux.info;
         result.size = [info.width, info.height];
-        result.container = "webm".into();
-        result.video_decoder = "vp8".into();
+        result.container = if demux.mvt().is_some() { "mvt" } else { "webm" }.into();
+        result.video_decoder = info.codec.trim_start_matches("V_").to_ascii_lowercase();
         result.has_audio = Some(info.has_audio);
         result.duration_ms = info.duration_ms;
         result.frame_ms = info.frame_ms;
@@ -147,6 +154,7 @@ fn describe(owner: ClientId, reader: Arc<dyn AssetReader>, cancel: &Cancellation
         result.size = info.size;
         result.container = "avi".into();
         result.video_decoder = movie.codec()?.into();
+        result.audio_decoder = movie.audio_codec().map(str::to_owned);
         result.duration_ms = info.duration_ms;
         result.frame_ms = info.frame_ms;
         result.has_audio = Some(movie.has_audio());
@@ -265,4 +273,13 @@ pub(crate) fn begin(
         task: Some(task),
         state: MediaProbeState::Pending,
     }))
+}
+
+pub fn avi_audio_streams(source: Arc<dyn AssetReader>) -> anyhow::Result<usize> {
+    let len = source.len()?;
+    ensure!((12..=crysirror_video::MAX_VIDEO_BYTES as u64).contains(&len), "AVI probe input length");
+    let reader = Arc::new(Reader {
+        source, len, left: AtomicUsize::new(MAX_HEADER_BYTES), cancel: Cancellation::default(),
+    });
+    Ok(avi::stream::Movie::open(super::AssetCursor::new(reader)?)?.audio_streams())
 }

@@ -23,7 +23,7 @@ impl Runtime {
         let Value::Token(RuntimeToken::Type(ty)) = self.expr_get(label, K_TYPE)? else {
             return Err(invalid("expression label type").into());
         };
-        Ok(ty)
+        Ok(std::sync::Arc::unwrap_or_clone(ty))
     }
 
     fn expr_jump_value(&mut self, label: &Value, value: &Value) -> VmResult<TypeHandle> {
@@ -101,7 +101,7 @@ impl Runtime {
                         LABEL_TARGET,
                         &[],
                         vec![
-                            (K_TYPE, Value::Token(RuntimeToken::Type(ty))),
+                            (K_TYPE, Value::Token(RuntimeToken::Type(ty.into()))),
                             (K_NAME, label_name),
                         ],
                     )

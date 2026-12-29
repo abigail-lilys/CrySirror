@@ -52,6 +52,9 @@ int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
 int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
 int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
 
+
+static const int TURN_GLOSS[13] = { 0, 0, 0, 0, 16, 48, 80, 128, 192, 128, 80, 48, 16 };
+
 float4 main(float cg_vertex_index : ATTR0) : POSITION
 {
  int i=int(cg_vertex_index);

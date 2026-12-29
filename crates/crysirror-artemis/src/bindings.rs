@@ -243,7 +243,7 @@ pub struct Bindings {
     /// on (`system/adv/fileio.lua:262-267` reads the pluto payload only when
     /// `p ~= "0"`) and what `system/extend/image_sys.lua:31` seeds
     /// (`s.clickskip = "0"`). That default is an inference from the framework's
-    /// own guards, recorded in `SATD.md`.
+    /// own guards.
     variables: BTreeMap<String, Vec<u8>>,
     /// The `e:setMagicPath` name→prefix table (`std::map` at exe VA 0x8a6d80);
     /// `":name/rest"` paths resolve through it before any pack lookup.
@@ -274,7 +274,7 @@ pub struct Bindings {
     script_status_previous: i64,
     /// `e:setEventFilter` / `e:setLogFilter` function slots (`CLua+0x2c` and
     /// `+0x34`). Registration stores the function; no native consumer is
-    /// modelled here (SATD-artemis-script-filters).
+    /// modelled here.
     event_filter: Option<FuncRef>,
     log_filter: Option<FuncRef>,
     /// Snapshot of the machine frame stack `(source, item cursor)` for
@@ -300,7 +300,7 @@ pub struct Bindings {
 /// isolated, so the adapter seeds with MT19937's published default (5489).
 /// That keeps `e:random` deterministic across runs of the same script, which
 /// is what a replay needs; the seed source stays named in
-/// `SATD-artemis-native-denominator`'s method rows.
+/// `native denominator`'s method rows.
 struct Mt19937 {
     state: [u32; 624],
     index: usize,
@@ -434,7 +434,7 @@ impl Bindings {
         // not isolated (only the `overrideKey` writer and the constructor's
         // clear are visible in `.text`), and the framework re-issues the
         // override every frame it wants to block input, so a per-step
-        // lifetime is the recorded boundary (SATD-artemis-input-keys).
+        // lifetime is the recorded boundary.
         self.key_overrides.clear();
     }
 
@@ -455,8 +455,7 @@ impl Bindings {
     /// click-wait advance into `flg.exclick = 124` (`system/adv/adv.lua:188`)
     /// and `vsync` converts exactly that into `overrideKey{key=124,
     /// status=32}`. The native input poll publishes the word as the key's
-    /// push event for that frame, which is what releases the `@` wait
-    /// (`SATD-artemis-input-keys`).
+    /// push event for that frame, which is what releases the `@` wait.
     pub fn override_push(&self) -> bool {
         self.key_overrides.values().any(|word| word & 0x20 != 0)
     }
@@ -574,7 +573,7 @@ impl Bindings {
     /// The input pump's dispatches have to run in the frame they arrive
     /// (`e:tag` is immediate in the native, 0x1c0691), while a queue left by
     /// `e:enqueueTag` on a parked stream stays where it is
-    /// (`docs/validation/artemis-title-interaction.md` §10.1). The queue is one
+    /// (the frame drive model in `docs/native-api/artemis.md`). The queue is one
     /// deque, so the arrival index is what separates the two populations.
     pub fn take_queued_from(&mut self, pending: usize) -> Vec<QueuedTag> {
         self.queue.split_off(pending.min(self.queue.len())).into()
@@ -1482,7 +1481,7 @@ impl Host for Bindings {
                 // (+0xad2), `sound` = value at +0xad4 (+0xad3), `video` =
                 // value at +0xaf4 (+0xaf0). The adapter's waits are the frame
                 // wait and the queue wait; none of the five native sources is
-                // driven, so the honest table is empty (SATD-artemis-script-wait-reason).
+                // driven, so the honest table is empty.
                 Ok(vec![Value::Table(lua.new_table())])
             }
             "getScriptStack" => {
@@ -1607,8 +1606,7 @@ impl Host for Bindings {
                 // Bodies 0x1c1680/0x1c16c0 require LUA_TFUNCTION (type 6) and
                 // store the function on the `CLua` object (+0x2c / +0x34).
                 // The native consumer of those slots is not part of this
-                // adapter, so registration is the whole implemented contract
-                // (SATD-artemis-script-filters).
+                // adapter, so registration is the whole implemented contract.
                 let body = if name == "setEventFilter" { 0x1c1680 } else { 0x1c16c0 };
                 let function = match args.first() {
                     Some(Value::Function(function)) => *function,
@@ -1662,7 +1660,7 @@ impl Host for Bindings {
                 // Bodies 0x1c3840 (sync) and 0x1c3970 (async): one string, then
                 // surface-manager virtual slots +4 and +8. Both bind here and
                 // complete synchronously; the deferred decode is the recorded
-                // boundary (SATD-artemis-layer-and-tween).
+                // boundary.
                 self.bind_surface(args, &name)?;
                 Ok(Vec::new())
             }
@@ -1776,7 +1774,7 @@ fn path_arg(value: &Value, method: &str) -> Result<String> {
 /// (`0x17ef40`); a failed one logs「tagの引数が不正です」(`0x7e1b98`) and drops
 /// the request, so the adapter keeps the tag instead of stopping the boot.
 /// The exact bytes the native queue stores for a boolean are not isolated, and
-/// the batch-8 negative in `SATD-artemis-tag-boolean-attribute` says they need
+/// the batch-8 negative in `tag boolean attribute` says they need
 /// not be: no native body reads the attribute, so its only reader is a Lua
 /// handler receiving the tag map as its `p` argument, and the Lua textual form
 /// is the one form that keeps the truthiness `sys=true` carries.

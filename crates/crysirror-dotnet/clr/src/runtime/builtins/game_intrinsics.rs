@@ -203,7 +203,8 @@ pub(super) fn call(
         return result;
     }
     if (key.type_name == "System.AppDomain" && matches!(e.name.as_str(),
-        "get_CurrentDomain" | "GetAssemblies" | "GetData" | "SetData" | "add_AssemblyLoad" | "remove_AssemblyLoad")
+        "get_CurrentDomain" | "GetAssemblies" | "GetData" | "SetData" | "add_AssemblyLoad" | "remove_AssemblyLoad"
+        | "add_DomainUnload" | "remove_DomainUnload" | "add_ProcessExit" | "remove_ProcessExit")
         || key.type_name == "System.AssemblyLoadEventArgs"
             && matches!(e.name.as_str(), ".ctor" | "get_LoadedAssembly"))
         && let Some(result) = legacy_policy::call(vm, e, args)
@@ -399,6 +400,8 @@ pub(super) fn call(
         | ("System.UIntPtr", "ToUInt64", true, [], U8)
         | ("System.IntPtr" | "System.UIntPtr", "get_Size", false, [], I4) => vm.scalar_call(e, args, key),
         ("System.IntPtr" | "System.UIntPtr", "op_Explicit", false, [I | U | Ptr(_)], I | U | Ptr(_)) => vm.scalar_call(e, args, key),
+        ("System.IntPtr" | "System.UIntPtr", ".ctor", true, [Ptr(element)], Void)
+            if **element == Void => vm.scalar_call(e, args, key),
         ("System.IntPtr" | "System.UIntPtr", "ToPointer", true, [], Ptr(element))
             if **element == Void => vm.scalar_call(e, args, key),
         (owner @ ("System.IntPtr" | "System.UIntPtr"), "op_Equality" | "op_Inequality",

@@ -16,7 +16,6 @@
 //!
 //! Params: p1 → +36 and p2 → +40 through the setter 0x165F34 (p1 at least
 //! 2, p2 at least 1); the pie wipes read p1 as a start angle in degrees.
-//! Facts and inferred parts per wipe are listed in SATD.md.
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value as Json, json};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};

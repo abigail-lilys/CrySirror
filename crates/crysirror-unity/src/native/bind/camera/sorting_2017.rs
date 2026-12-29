@@ -40,7 +40,7 @@ pub(crate) fn strip_clone_overrides(fields: &mut crate::managed::Fields) {
 }
 
 pub(crate) fn active(e: &Engine) -> bool {
-    e.unity_version == VERSION
+    matches!(e.unity_version.as_str(), VERSION | "5.6.2f1" | "5.6.7f1")
 }
 
 pub(crate) struct History {
@@ -235,7 +235,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     matrix(vm, projection(e, nonj)? * v.world_to_camera)?,
                 ),
             ];
-            put_fields(vm, &a[1], &fields)?;
+            // 5.6 ends at _sortOrthographic and has no VP history.
+            let count = if e.unity_version.starts_with("5.") { 4 } else { fields.len() };
+            put_fields(vm, &a[1], &fields[..count])?;
             Ok(None)
         },
     );

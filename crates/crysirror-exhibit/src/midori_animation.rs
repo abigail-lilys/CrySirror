@@ -75,7 +75,7 @@ impl Enter {
         // Width/height only enlarge a created layer beyond the clip size;
         // the order -2 and the unlimited delta (-1) are all the corpus uses.
         // The delta limit caps the frames TmAsyncDelta applies per pass; the
-        // shared delta player keeps its own pacing (SATD).
+        // shared delta player keeps its own pacing.
         ensure!(n(8)? == -1 && n(9)? == -1 && n(10)? == -2 && n(11)? >= -1,
             "unsupported ExHibit animation layer size, order or delta limit");
         let exit = if view { Some(n(12)?) } else { None };

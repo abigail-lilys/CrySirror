@@ -175,6 +175,9 @@ pub struct ColliderDesc {
     /// Caller identity of this collider for pair filtering (0: untagged).
     #[serde(default)]
     pub tag: u32,
+    /// Also report contacts between two bodies neither of which is dynamic.
+    #[serde(default)]
+    pub all_contacts: bool,
 }
 impl Default for ColliderDesc {
     fn default() -> Self {
@@ -189,6 +192,7 @@ impl Default for ColliderDesc {
             enabled: true,
             contact_force_threshold: None,
             tag: 0,
+            all_contacts: false,
         }
     }
 }

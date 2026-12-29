@@ -18,4 +18,4 @@ the corrected shared implementation passes the complete matrix. The reference
 module is neither linked into production nor retained as a second converter.
 This establishes these sampled numeric cases, not every possible PCM sequence,
 decoder equivalence or listening quality. The source and scope audit is
-`docs/siglus-koe-source-audit.json` in the repository root.
+`crates/crysirror-audio/audit/siglus-koe-source-audit.json`.

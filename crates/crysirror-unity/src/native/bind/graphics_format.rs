@@ -99,6 +99,9 @@ pub(super) fn graphics(t: i32, srgb: bool) -> crate::native::R<i32> {
         from_texture(storage).ok_or_else(|| host(format!("unmapped Unity texture format {t}")))?;
     Ok(if srgb { f.srgb } else { f.linear })
 }
+const DEPTH_AUTO: i32 = 142;
+const SHADOW_AUTO: i32 = 143;
+
 // Desktop World textures use RGBA8 for LDR render targets and RGBA16F for HDR.
 fn render_graphics(id: i32, srgb: bool) -> crate::native::R<i32> {
     Ok(match id {
@@ -179,6 +182,8 @@ fn render_id(id: i32) -> crate::native::R<i32> {
         81 | 82 => 26,
         83 | 84 => 27,
         21 => 28,
+        90..=94 | DEPTH_AUTO => 1,
+        SHADOW_AUTO => 3,
         _ => {
             return Err(host(format!(
                 "graphics format {id} has no mapped RenderTextureFormat"
@@ -209,11 +214,16 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         &["GetGraphicsFormat_Native_RenderTextureFormat"],
         2,
         true,
-        |_, _, a| {
-            Ok(Some(Value::I32(render_graphics(
-                a[0].as_i32()?,
-                bool_arg(&a[1])?,
-            )?)))
+        |e, _, a| {
+            let id = a[0].as_i32()?;
+            // Depth and Shadowmap: no colour format since 2022.1, the
+            // automatic ones before.
+            Ok(Some(Value::I32(match id {
+                1 | 3 if e.since(2022, 1) => 0,
+                1 => DEPTH_AUTO,
+                3 => SHADOW_AUTO,
+                _ => render_graphics(id, bool_arg(&a[1])?)?,
+            })))
         },
     );
     on(vm, e, U, &["GetRenderTextureFormat"], 1, true, |_, _, a| {

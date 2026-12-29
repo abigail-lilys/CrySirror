@@ -248,7 +248,7 @@ fn parse_ovk_entries_from_bytes(bytes: &[u8]) -> Result<Vec<ovk::OvkEntry>> {
 }
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-fn extract_ovk_entry_from_bytes(bytes: &[u8], idx: usize) -> Result<Vec<u8>> {
+fn extract_ovk_entry_from_bytes(bytes: &[u8], idx: usize) -> Result<(Vec<u8>, u32)> {
     let entries = parse_ovk_entries_from_bytes(bytes)?;
     let entry = entries.get(idx).copied().ok_or_else(|| {
         anyhow::anyhow!(
@@ -265,7 +265,7 @@ fn extract_ovk_entry_from_bytes(bytes: &[u8], idx: usize) -> Result<Vec<u8>> {
     if end > bytes.len() {
         bail!("OVK entry[{idx}] out of range");
     }
-    Ok(bytes[start..end].to_vec())
+    Ok((bytes[start..end].to_vec(), entry.sample_count))
 }
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
@@ -425,10 +425,10 @@ pub fn decode_bgm_to_wav_bytes(
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             {
                 let bytes = read_audio_container_bytes(input)?;
-                let ogg = extract_ovk_entry_from_bytes(&bytes, idx).context("extract OVK entry")?;
-                let wav_bytes =
-                    crate::native_assets::vorbis::decode_ogg_vorbis_reader_to_wav(Cursor::new(ogg))
-                        .context("decode OVK(entry) -> WAV")?;
+                let (ogg, frames) = extract_ovk_entry_from_bytes(&bytes, idx).context("extract OVK entry")?;
+                let pcm = crate::native_assets::vorbis::decode_ovk_vorbis_reader(Cursor::new(ogg), frames)
+                    .context("decode OVK entry")?;
+                let wav_bytes = crate::native_assets::vorbis::pcm16_to_wav_bytes(&pcm);
                 Ok(BgmDecoded {
                     container: kind,
                     wav_bytes,
@@ -529,9 +529,10 @@ pub fn decode_ovk_entry_by_no_to_wav_bytes(
                     input.display()
                 )
             })?;
-        let ogg = extract_ovk_entry_from_bytes(&bytes, idx)?;
-        let wav_bytes = crate::native_assets::vorbis::decode_ogg_vorbis_reader_to_wav(Cursor::new(ogg))
-            .with_context(|| format!("decode OVK(entry no={entry_no}) -> WAV"))?;
+        let (ogg, frames) = extract_ovk_entry_from_bytes(&bytes, idx)?;
+        let pcm = crate::native_assets::vorbis::decode_ovk_vorbis_reader(Cursor::new(ogg), frames)
+            .with_context(|| format!("decode OVK entry {entry_no}"))?;
+        let wav_bytes = crate::native_assets::vorbis::pcm16_to_wav_bytes(&pcm);
         Ok(BgmDecoded {
             container: BgmContainer::Ovk,
             wav_bytes,
@@ -585,7 +586,7 @@ pub fn extract_ogg_bytes(
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             {
                 let bytes = read_audio_container_bytes(input)?;
-                let ogg = extract_ovk_entry_from_bytes(&bytes, idx).context("extract OVK entry")?;
+                let (ogg, _) = extract_ovk_entry_from_bytes(&bytes, idx).context("extract OVK entry")?;
                 Ok((ogg, format!("OVK:{}[{}]", input.display(), idx)))
             }
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

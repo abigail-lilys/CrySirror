@@ -36,6 +36,10 @@ pub enum PixelMath {
     /// Copy all four channels only when the source alpha is nonzero. Alpha
     /// selects coverage; it does not become an additional blend weight.
     CopyNonTransparent,
+    /// Equal 32-bit pixels become zero, others take the source.
+    MatchClear,
+    /// Equal 32-bit pixels are kept, others become zero.
+    MatchKeep,
     /// Conventional straight RGBA source-over, including destination alpha.
     SourceOver,
     /// Encoded-byte scalar interpolation /256; full opacity copies RGBA,
@@ -79,6 +83,13 @@ pub enum PixelMath {
     /// saturating; mask zero skips, destination alpha is retained.
     /// Only opacity=255 is supported; native fade parameters need a separate operation.
     PremultipliedMask256,
+    /// Byte-table operation (`rgb_lut::byte_table::pixel`) at its own
+    /// 0..=256 opacity; the blit opacity only gates the draw.
+    ByteTable {
+        blend: crysirror_core::image_blend::ByteTableBlend,
+        opacity: u16,
+        alpha_channel: bool,
+    },
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -284,6 +295,10 @@ fn combine(d: &mut [u8], s: &[u8], opacity: u8, mode: PixelMath) {
         return;
     }
     match mode {
+        PixelMath::ByteTable { blend, opacity, alpha_channel } => {
+            let out = crate::rgb_lut::byte_table::pixel(blend, [d[0], d[1], d[2], d[3]], [s[0], s[1], s[2], s[3]], opacity, alpha_channel);
+            d[..4].copy_from_slice(&out);
+        }
         PixelMath::MaskSeparate256 => match s[3] {
             0 => {}
             255 => d[..3].copy_from_slice(&s[..3]),
@@ -359,6 +374,14 @@ fn combine(d: &mut [u8], s: &[u8], opacity: u8, mode: PixelMath) {
                     as u8;
             }
             d[3] = 0;
+        }
+        PixelMath::MatchClear | PixelMath::MatchKeep => {
+            let equal = d[..4] == s[..4];
+            if equal == (mode == PixelMath::MatchClear) {
+                d[..4].fill(0);
+            } else {
+                d[..4].copy_from_slice(&s[..4]);
+            }
         }
         PixelMath::OpaqueOnAlphaScalar256 | PixelMath::AlphaOnAlphaScalar256 => {
             if mode == PixelMath::OpaqueOnAlphaScalar256 && opacity == 255 {

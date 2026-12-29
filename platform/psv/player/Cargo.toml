@@ -35,4 +35,7 @@ vitasdk-sys = { version = "=0.3.3", default-features = false, features = ["SceAu
 # Same vendored sofar as the desktop workspace: upstream pins thiserror ^2.0.21,
 # which conflicts with ruffle flash-lso's =2.0.18 (vendor/sofar/SOURCE.json).
 [patch.crates-io]
+# Prepared before invoking Cargo by platform/console-sqlite/prepare.py.
+rustix = { path = "target/console-sqlite/rustix-1.1.6" }
+turso_core = { path = "target/console-sqlite/turso_core-0.6.1" }
 sofar = { path = "../../../vendor/sofar" }

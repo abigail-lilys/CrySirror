@@ -8,9 +8,6 @@ use crate::natives::*;
 mod extended;
 #[path = "kag_ext_save.rs"]
 mod extended_save;
-pub(crate) fn install_ext(rt: &mut Rt) {
-    extended::install(rt);
-}
 use crysirror_kag::{
     Attribute, AttributeValue, CallFrame, DebugLevel, KagError, KagHost, KagParser, LabelEvent,
     ScenarioLoadEvent, ScriptEvent, Tag,
@@ -27,12 +24,19 @@ pub struct ParserState {
     pub extended: bool,
     pub parser: KagParser,
     pub revision: u64,
+    macro_version: Option<(ObjectHandle, u64)>,
+}
+impl ParserState {
+    pub(crate) fn macro_table_root(&self) -> Option<ObjectHandle> {
+        self.macro_version.map(|(table, _)| table)
+    }
 }
 impl Default for ParserState {
     fn default() -> Self {
         Self {
             parser: KagParser::new(),
             revision: 0,
+            macro_version: None,
             boundary: true,
             extended: false,
         }
@@ -89,34 +93,54 @@ fn macro_table(rt: &Rt, h: ObjectHandle) -> Result<ObjectHandle> {
         .object_handle()
         .ok_or_else(|| error("native macro dictionary absent"))
 }
-fn synced_parser(rt: &Rt, h: ObjectHandle) -> Result<KagParser> {
-    let mut p = state(rt, h)?.parser.clone();
-    let m = macro_table(rt, h)?;
-    let definitions = rt
-        .object_members(m)
+fn read_macro_table(rt: &Rt, table: ObjectHandle, exb: bool) -> Result<Vec<(String, String)>> {
+    rt.object_members(table)
         .into_iter()
-        .map(|(n, v)| match v {
-            Variant::String(s) => Ok((n, s)),
-            _ => Err(error("native macro dictionary contains a non-string body")),
+        .filter(|(_, value)| !exb || !matches!(value, Variant::Void))
+        .map(|(name, value)| {
+            let body = match value {
+                Variant::String(body) => body,
+                other if exb => other.to_tjs_string()?,
+                _ => return Err(error("native macro dictionary contains a non-string body")),
+            };
+            Ok((name, body))
         })
-        .collect::<Result<Vec<_>>>()?;
-    p.set_macro_definitions(definitions);
+        .collect()
+}
+fn synced_parser(rt: &Rt, h: ObjectHandle) -> Result<KagParser> {
+    let state = state(rt, h)?;
+    let mut p = state.parser.clone();
+    let m = macro_table(rt, h)?;
+    let version = rt.object_member_revision(m).map(|rev| (m, rev));
+    if version.is_none() || version != state.macro_version {
+        let definitions = read_macro_table(rt, m, p.is_exb())?;
+        p.set_macro_definitions(definitions);
+    }
     extended::read(rt, h, &mut p)?;
     Ok(p)
 }
-fn publish_macros(rt: &mut Rt, h: ObjectHandle, p: &KagParser) -> Result<()> {
-    publish_macro_table(rt, h, p)?;
-    extended::publish(rt, h, p)
-}
-fn publish_macro_table(rt: &mut Rt, h: ObjectHandle, p: &KagParser) -> Result<()> {
+fn publish_macros(rt: &mut Rt, h: ObjectHandle, p: &KagParser) -> Result<Option<(ObjectHandle, u64)>> {
     let m = macro_table(rt, h)?;
+    let version = rt.object_member_revision(m).map(|rev| (m, rev));
+    let state = state(rt, h)?;
+    let version = if version.is_some() && version == state.macro_version
+        && p.shares_macro_definitions(&state.parser)
+    {
+        version
+    } else {
+        publish_macro_table(rt, m, p)
+    };
+    extended::publish(rt, h, p)?;
+    Ok(version)
+}
+fn publish_macro_table(rt: &mut Rt, m: ObjectHandle, p: &KagParser) -> Option<(ObjectHandle, u64)> {
     for (n, _) in rt.object_members(m) {
         rt.delete_object_member(m, &n);
     }
     for (n, s) in p.macro_definitions() {
         rt.set_object_member(m, n, Variant::String(s.into()));
     }
-    Ok(())
+    rt.object_member_revision(m).map(|rev| (m, rev))
 }
 fn operate(
     rt: &mut Rt,
@@ -140,13 +164,14 @@ fn operate(
             let s = state(host.rt, h)?;
             (s.boundary, s.extended)
         };
-        publish_macros(host.rt, h, &p)?;
+        let macro_version = publish_macros(host.rt, h, &p)?;
         host.rt.host_mut().parsers.insert(
             h.0,
             ParserState {
                 boundary,
                 extended,
                 parser: p,
+                macro_version,
                 revision: rev
                     .checked_add(1)
                     .ok_or_else(|| error("KAG parser revision exhausted"))?,
@@ -178,7 +203,12 @@ fn get(rt: &mut Rt, t: Option<ObjectHandle>, field: &str) -> Result<Variant> {
         "macros" => Variant::Object(macro_table(rt, h)?),
         "macroParams" | "mp" => {
             if p.is_ext_kag() {
-                if !p.macro_arguments_active() {
+                // Caller reload clears the token buffer before onScenarioLoaded.
+                // Suspended callers still own their live argument dictionaries.
+                if !p.macro_arguments_active() && p.macro_argument_depth() == 0 {
+                    if p.is_ex() {
+                        return Ok(Variant::Null);
+                    }
                     return Err(error("ExtKAGParser macro argument stack empty"));
                 }
                 rt.object_member(h, "__kag_params")
@@ -190,76 +220,67 @@ fn get(rt: &mut Rt, t: Option<ObjectHandle>, field: &str) -> Result<Variant> {
         _ => return Err(error("unknown KAG parser property")),
     })
 }
-/// KAGParserEx (wamsoft 61d5f1e): extended-format parsers plus `taglist`.
-/// The shared parser already keeps attributes written before `*`, which is the
-/// Ex rule. Multi-line tags and parameter macros are not mapped and fail.
-pub fn install_ex(rt: &mut Rt) {
-    if !matches!(rt.global_member("KAGParser"), Variant::Object(_)) {
-        install(rt);
-    }
-    rt.host_mut().kag_ex = true;
-    let c = rt
-        .global_member("KAGParser")
-        .object_handle()
-        .expect("KAGParser");
-    rt.register_object_native_property(
-        c,
-        "multiLineTagEnabled",
-        |_, _| Ok(Variant::Integer(0)),
-        |_, _, v| {
-            if v.is_truthy() {
-                return Err(unsupported(
-                    "KAGParser.multiLineTagEnabled",
-                    "KAGParserEx multi-line tag parsing",
-                ));
-            }
-            Ok(())
-        },
-    );
-    rt.register_object_native_property(
-        c,
-        "paramMacros",
-        |_, _| {
-            Err(unsupported(
-                "KAGParser.paramMacros",
-                "KAGParserEx parameter macros",
-            ))
-        },
-        |_, _, _| {
-            Err(unsupported(
-                "KAGParser.paramMacros",
-                "KAGParserEx parameter macros",
-            ))
-        },
-    );
+// Each V2Link installs a constructor with its own grammar. Linking another
+// parser must not mutate a live parser or expose extra properties on Ex.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Classic,
+    Ex,
+    Exb,
+    Ext,
 }
 
 pub fn install(rt: &mut Rt) {
-    let c = native_class(rt, "KAGParser", |rt, t, _| {
-        let h = this_of(rt, t, "KAGParser")?;
-        if rt.host().parsers.len() >= 128 && !rt.host().parsers.contains_key(&h.0) {
+    install_profile(rt, Profile::Classic);
+}
+pub fn install_ex(rt: &mut Rt) {
+    install_profile(rt, Profile::Ex);
+}
+pub(crate) fn install_exb(rt: &mut Rt) {
+    install_profile(rt, Profile::Exb);
+}
+pub(crate) fn install_ext(rt: &mut Rt) {
+    install_profile(rt, Profile::Ext);
+}
+
+fn construct(rt: &mut Rt, t: Option<ObjectHandle>, profile: Profile) -> Result<Variant> {
+    let h = this_of(rt, t, "KAGParser")?;
+    if !rt.host().parsers.contains_key(&h.0) {
+        if rt.host().parsers.len() >= 128 {
             return Err(error("KAG parser limit"));
         }
-        if !rt.host().parsers.contains_key(&h.0) {
-            let m = rt.alloc_dictionary_object();
-            rt.set_object_member(h, "__kag_macros", Variant::Object(m));
-            let extended = rt.host().kag_ex;
-            let mut parser = KagParser::new();
-            if rt.host().ext_kag {
-                parser.enable_ext_kag();
-                extended::initialize(rt, h);
-            }
-            rt.host_mut().parsers.insert(
-                h.0,
-                ParserState {
-                    parser,
-                    extended,
-                    ..ParserState::default()
-                },
-            );
+        let m = rt.alloc_dictionary_object();
+        rt.set_object_member(h, "__kag_macros", Variant::Object(m));
+        let mut parser = KagParser::new();
+        match profile {
+            Profile::Classic => {}
+            Profile::Ex => parser.enable_ex(),
+            Profile::Exb => parser.enable_exb(),
+            Profile::Ext => parser.enable_ext_kag(),
         }
-        Ok(Variant::Void)
-    });
+        if parser.is_ext_kag() {
+            extended::initialize(rt, h);
+        }
+        rt.host_mut().parsers.insert(h.0, ParserState {
+            extended: parser.uses_parameter_pairs(),
+            parser,
+            ..ParserState::default()
+        });
+    }
+    Ok(Variant::Void)
+}
+
+fn install_profile(rt: &mut Rt, profile: Profile) {
+    let constructor: Native = match profile {
+        Profile::Classic => |rt, t, _| construct(rt, t, Profile::Classic),
+        Profile::Ex => |rt, t, _| construct(rt, t, Profile::Ex),
+        Profile::Exb => |rt, t, _| construct(rt, t, Profile::Exb),
+        Profile::Ext => |rt, t, _| construct(rt, t, Profile::Ext),
+    };
+    let c = native_class(rt, "KAGParser", constructor);
+    if profile != Profile::Classic {
+        extended::install(rt, c, profile);
+    }
     methods(
         rt,
         c,
@@ -277,6 +298,7 @@ pub fn install(rt: &mut Rt) {
                 })
             }),
             ("getNextTag", |rt, t, _| {
+                rt.host_mut().before_scenario_tag()?;
                 operate(rt, t, |p, h| match p.next_tag_with(h)? {
                     Some(t) => {
                         if std::env::var_os("CRYSIRROR_KRKR_TRACE_TAGS").is_some() {
@@ -365,7 +387,10 @@ pub fn install(rt: &mut Rt) {
                 if src.is_ext_kag() {
                     let destination = this_of(rt, t, "ExtKAGParser.assign")?;
                     let current = state(rt, destination)?;
-                    if !current.parser.is_ext_kag() {
+                    if !current.parser.is_ext_kag()
+                        || current.parser.is_exb() != src.is_exb()
+                        || current.parser.is_ex() != src.is_ex()
+                    {
                         return Err(error(
                             "ExtKAGParser.assign requires matching native parser classes",
                         ));
@@ -380,7 +405,8 @@ pub fn install(rt: &mut Rt) {
                     // Copy parser data without publish() rebuilding its TJS
                     // dictionaries: native Array.assign shares local values,
                     // while macro argument dictionaries themselves are copied.
-                    publish_macro_table(rt, destination, &parser)?;
+                    let macros = macro_table(rt, destination)?;
+                    let macro_version = publish_macro_table(rt, macros, &parser);
                     extended::assign_values(rt, destination, h)?;
                     rt.host_mut().parsers.insert(
                         destination.0,
@@ -388,6 +414,7 @@ pub fn install(rt: &mut Rt) {
                             boundary,
                             extended,
                             parser,
+                            macro_version,
                             revision,
                         },
                     );
@@ -528,8 +555,7 @@ impl Bridge<'_> {
     fn eval(&mut self, s: &str) -> crysirror_kag::Result<Variant> {
         let old = self.rt.host().can_suspend;
         self.rt.host_mut().can_suspend = false;
-        let result = run_source(
-            self.rt,
+        let result = self.rt.execute_anonymous_expression(
             "KAG expression",
             &crate::natives::expression_source(s),
             Some(self.owner),
@@ -569,12 +595,14 @@ impl KagHost for Bridge<'_> {
     }
 
     fn sync_parser_state(&mut self, p: &KagParser) -> crysirror_kag::Result<()> {
+        let macro_version = publish_macros(self.rt, self.owner, p).map_err(|e| self.wrap(e))?;
         if let Some(s) = self.rt.host_mut().parsers.get_mut(&self.owner.0) {
             s.parser = p.clone();
+            s.macro_version = macro_version;
         }
-        publish_macros(self.rt, self.owner, p).map_err(|e| self.wrap(e))?;
         Ok(())
     }
+    fn reload_caller_on_return(&self) -> bool { true }
     fn load_scenario(&mut self, s: &str) -> crysirror_kag::Result<String> {
         self.rt.read_storage_text(s, "").map_err(|e| self.wrap(e))
     }

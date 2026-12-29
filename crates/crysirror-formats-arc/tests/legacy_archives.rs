@@ -310,6 +310,134 @@ fn fvp_bin_reads_string_pool() {
 
 #[test]
 fn yuris_ypf_guesses_name_table_and_key() {
+    let (ypf, body) = ypf_fixture("ysbin/yst00000.ybn");
+    assert_eq!(
+        extract("yuris/ypf", ypf, true),
+        vec![
+            ("ysbin/yst00000.ybn".into(), body),
+            ("cg.png".into(), b"PNG".to_vec())
+        ]
+    );
+}
+
+#[test]
+fn yuris_ypf_mounted_names_prefer_exact_and_reject_ambiguous_aliases() {
+    use crysirror_core::vfs::VfsProvider;
+    let mount = |first| {
+        let (mut ypf, body) = ypf_fixture(first);
+        ypf[4..8].copy_from_slice(&le(238));
+        let cx = DecodeContext::new(ClientId(7));
+        let (_, archive) = registry().open(memory(ypf), Some("yuris/ypf"), &cx).unwrap();
+        (crysirror_resource::ArchiveMount::new(archive, cx).unwrap(), body)
+    };
+    let (files, body) = mount("cg/ev/test001.bmp");
+    assert_eq!(files.read("cg/EV/TEST001.bmp").unwrap(), body);
+    assert_eq!(files.entries()[0].path, "cg/ev/test001.bmp");
+    assert!(!files.exists("cg/../cg/ev/test001.bmp"));
+    assert!(!files.exists("cg/ev/other.bmp"));
+    let (files, body) = mount("CG.PNG");
+    assert_eq!(files.read("CG.PNG").unwrap(), body);
+    assert_eq!(files.read("cg.png").unwrap(), b"PNG");
+    assert!(!files.exists("Cg.png"));
+}
+
+#[test]
+fn yuris_ypf_238_uses_four_byte_trailers() {
+    let (mut ypf, body) = ypf_fixture("ysbin/yst_list.ybn");
+    ypf[4..8].copy_from_slice(&le(238));
+    assert_eq!(
+        extract("yuris/ypf", ypf, true),
+        vec![
+            ("ysbin/yst_list.ybn".into(), body),
+            ("cg.png".into(), b"PNG".to_vec())
+        ]
+    );
+}
+
+#[test]
+fn yuris_ypf_recovers_title_specific_name_length_table() {
+    // A swap table outside the stock set: 0x12<->0x40 and 0x06<->0x07.
+    let swap = |n: u8| match n {
+        0x12 => 0x40,
+        0x40 => 0x12,
+        0x06 => 0x07,
+        0x07 => 0x06,
+        n => n,
+    };
+    let (ypf, body) = ypf_fixture_with("ysbin/yst00000.ybn", swap);
+    assert_eq!(
+        extract("yuris/ypf", ypf, true),
+        vec![
+            ("ysbin/yst00000.ybn".into(), body),
+            ("cg.png".into(), b"PNG".to_vec())
+        ]
+    );
+}
+
+#[test]
+fn yuris_ypf_in_executable_overlay_uses_yser_offset_and_slash_paths() {
+    let (ypf, body) = ypf_fixture("ysbin\\yst00000.ybn");
+    let mut exe = vec![0u8; 0x40];
+    exe[..2].copy_from_slice(b"MZ");
+    exe[0x3c..0x40].copy_from_slice(&le(0x40));
+    exe.extend(b"PE\0\0");
+    let mut coff = [0u8; 20];
+    coff[2] = 1; // one section
+    exe.extend(coff);
+    let mut section = [0u8; 40];
+    section[16..20].copy_from_slice(&le(0x100));
+    section[20..24].copy_from_slice(&le(0x100));
+    exe.extend(section);
+    exe.resize(0x200, 0);
+    exe.extend(b"YSER");
+    exe.extend(le(0x10));
+    exe.resize(0x210, 0);
+    exe.extend(ypf);
+    assert_eq!(
+        extract("yuris/ypf-exe", exe, false),
+        vec![
+            ("ysbin/yst00000.ybn".into(), body),
+            ("cg.png".into(), b"PNG".to_vec())
+        ]
+    );
+}
+
+#[test]
+fn yuris_ypf_118_reads_fixed_plain_records() {
+    let body = b"YSTB script".to_vec();
+    let packed = zlib(&body);
+    let mut ypf = b"YPF\0".to_vec();
+    ypf.extend(le(118));
+    ypf.extend(le(2));
+    ypf.resize(0x20, 0);
+    let data = 0x20 + 2 * 288;
+    for (name, flag, size, stored, at) in [
+        ("ysbin\\yst00001.dat", 1, body.len(), packed.len(), data),
+        ("cg\\white.bmp", 0, 2, 2, data + packed.len()),
+    ] {
+        let mut r = fixed(name.as_bytes(), 256);
+        r.extend([0; 12]);
+        for v in [flag, size as u32, stored as u32, at as u32, 0] {
+            r.extend(le(v));
+        }
+        ypf.extend(r);
+    }
+    ypf.extend(packed);
+    ypf.extend(b"BM");
+    assert_eq!(
+        extract("yuris/ypf", ypf, true),
+        vec![
+            ("ysbin/yst00001.dat".into(), body),
+            ("cg/white.bmp".into(), b"BM".to_vec())
+        ]
+    );
+}
+
+fn ypf_fixture(first: &str) -> (Vec<u8>, Vec<u8>) {
+    ypf_fixture_with(first, |n| n)
+}
+
+fn ypf_fixture_with(first: &str, encode_len: impl Fn(u8) -> u8) -> (Vec<u8>, Vec<u8>) {
     let key = 0x5Au8;
     let mut table = Vec::new();
     let body = b"ybn script".to_vec();
@@ -318,7 +446,7 @@ fn yuris_ypf_guesses_name_table_and_key() {
     let mut entries = Vec::new();
     for (name, compressed, size, stored) in [
         (
-            "ysbin/yst00000.ybn",
+            first,
             1u8,
             body.len() as u32,
             packed.len() as u32,
@@ -334,11 +462,7 @@ fn yuris_ypf_guesses_name_table_and_key() {
         offset += stored;
     }
     for ((name, compressed, size, stored), rel) in entries.iter().zip(&offsets) {
-        // Name lengths below 0x03 are untouched by every swap table.
-        let mut n = name.len() as u8;
-        if n == 0x12 {
-            n = 0x12;
-        }
+        let n = encode_len(name.len() as u8);
         table.extend(le(0));
         table.push(n ^ 0xFF);
         table.extend(name.bytes().map(|b| b ^ key));
@@ -364,13 +488,7 @@ fn yuris_ypf_guesses_name_table_and_key() {
     ypf.extend(table);
     ypf.extend(packed);
     ypf.extend(b"PNG");
-    assert_eq!(
-        extract("yuris/ypf", ypf, true),
-        vec![
-            ("ysbin/yst00000.ybn".into(), body),
-            ("cg.png".into(), b"PNG".to_vec())
-        ]
-    );
+    (ypf, body)
 }
 
 #[test]

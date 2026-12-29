@@ -91,10 +91,9 @@ fn receiver_address(vm: &Runtime, span: &Value, index: usize) -> Result<Value> {
     // These two internal SpanHelpers slots use MemoryMarshal.GetReference,
     // whose ref T intentionally permits a mutable value-type receiver even
     // for ReadOnlySpan<T>. No writable address is returned by the public API.
-    if let ManagedByRef::MemoryView {
-        owner, read_only, ..
-    } = &mut address
+    if let ManagedByRef::MemoryView(view) = &mut address
     {
+        let MemoryView { owner, read_only, .. } = &mut **view;
         if !matches!(vm.heap.get(*owner)?, ObjectData::Array { .. }) {
             return Err(invalid("span callback receiver requires array storage"));
         }

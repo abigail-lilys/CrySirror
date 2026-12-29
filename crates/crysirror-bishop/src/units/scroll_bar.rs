@@ -13,7 +13,7 @@
 //! ## Entry table (provisional ❓)
 //!
 //! The retail body is gone, so the entry shape is the adapter's minimal
-//! contract, guarded by `SATD-bishop-unit-entries`: `show`, `place`,
+//! contract, guarded by `unit entries`: `show`, `place`,
 //! `set_range`, `scroll` and `offset`. `show` only toggles the control; the
 //! scroll bar itself has no visual of its own — its offset is what the message
 //! window (a later binding) pages with.
@@ -23,7 +23,7 @@
 //! The shared `InputFrame` carries `buttons_down`/`buttons_pressed` and a
 //! pointer, no wheel field, so a primary-button drag maps the pointer's height
 //! ratio over the placed track onto the range. Wheel paging is registered as
-//! `SATD-bishop-unit-input` until the shared frame grows a wheel axis; the
+//! `unit input` until the shared frame grows a wheel axis; the
 //! unit never builds a private event loop.
 
 use super::{
@@ -94,7 +94,7 @@ impl ScrollBar {
     /// Returns the changed offset.
     ///
     /// The wheel is the shared `buttons::WHEEL_UP`/`WHEEL_DOWN` key pair: one
-    /// notch moves one `page` step (`SATD-bishop-unit-input`).
+    /// notch moves one `page` step.
     pub fn tick(&mut self, input: &InputFrame) -> Option<i64> {
         if !self.visible {
             return None;

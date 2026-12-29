@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("win32dialog.dll");
+var w=new Window(),l=new Layer(w,null);
+w.visible=true;
+if(!w.layerTreeOwnerInterface||w.layerTreeOwnerInterface!=w.layerTreeOwnerInterface)throw "window handle";
+l.setSize(3,2);l.setImageSize(3,2);
+if(l.provinceImageBuffer!=0||l.provinceImageBufferPitch!=0||l.mainImageBufferPitch!=12)throw "pitch";
+l.fillRect(0,0,3,2,0xff112233);
+var p=WIN32Dialog.Blob.ReferPointer(l.mainImageBuffer);
+if(p.getByte(0)!=0x33||p.getByte(1)!=0x22||p.getByte(2)!=0x11)throw "BGRA";
+var blocked=0;
+try{p.setByte(0,0);}catch(e){blocked++;}
+var q=WIN32Dialog.Blob.ReferPointer(l.mainImageBufferForWrite);
+try{q.setDWord(22,1);}catch(e){blocked++;}
+if(blocked!=2)throw "write guard";
+q.setDWord(12,0xff102030);
+if((l.getMainPixel(0,1)&0xffffff)!=0x102030||p.getByte(12)!=48)throw "live image";
+l.setProvincePixel(0,0,7);
+if(l.provinceImageBufferPitch!=3)throw "province pitch";
+var r=WIN32Dialog.Blob.ReferPointer(l.provinceImageBufferForWrite);
+if(r.getByte(0)!=7)throw "label";
+r.setWord(2,0x0605);
+if(l.getProvincePixel(2,0)!=5||l.getProvincePixel(0,1)!=6)throw "labels";
+System.graphicCacheLimit=1024;
+System.touchImages(["absent.png"],512,10);
+System.clearGraphicCache();
+if(System.graphicCacheLimit!=1024||p.getByte(12)!=48)throw "live resource";
+System.exitOnWindowClose=false;
+System.exitOnNoWindowStartup=true;
+w.close();
+if(w.visible||System.exitOnWindowClose||!System.exitOnNoWindowStartup)throw "window close";
+Debug.message("classic-ok");

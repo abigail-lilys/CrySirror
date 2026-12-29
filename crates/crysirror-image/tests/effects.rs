@@ -216,3 +216,26 @@ fn sine_row_copy_retains_uncovered_pixels_and_uses_truncating_legacy_offsets() {
         dest
     );
 }
+
+#[test]
+fn sine_row_copy_distinguishes_aliases_and_checks_clip_bounds() {
+    let mut image = ImageSurface::filled(6, 2, [0; 4]).unwrap();
+    for (i, pixel) in image.rgba.chunks_exact_mut(4).enumerate() {
+        pixel.copy_from_slice(&[i as u8, 0, 1, i as u8]);
+    }
+    let spec = crysirror_image::row_copy::SineRowCopy {
+        amplitude: 1,
+        lines: 4,
+        cycle: 1,
+        time: 0,
+    };
+    let clip = [1, 1, 4, 1];
+    let separate = image.sine_copy_region(Some(&image), &spec, clip, &|| Ok(())).unwrap();
+    let overlap = image.sine_copy_region(None, &spec, clip, &|| Ok(())).unwrap();
+    let alpha = |s: &ImageSurface| s.rgba[27..].iter().step_by(4).copied().collect::<Vec<_>>();
+    assert_eq!(alpha(&separate), [6, 7, 7, 8, 9, 11]);
+    assert_eq!(alpha(&overlap), [6, 7, 7, 7, 7, 11]);
+    assert_eq!(alpha(&image), [6, 7, 8, 9, 10, 11]);
+    assert!(image.sine_copy_region(None, &spec, [1, 0, u32::MAX, 1], &|| Ok(())).is_err());
+    assert!(image.sine_copy_region(None, &spec, clip, &|| anyhow::bail!("cancel")).is_err());
+}

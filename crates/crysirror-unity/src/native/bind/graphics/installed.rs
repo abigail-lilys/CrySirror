@@ -32,6 +32,17 @@ fn installed_ai_shader_find_resolves_the_original_weather_program() -> Result<()
     let mut vm = live.domain.lock()?;
     let ty = e.managed_type(&vm, "UnityEngine.Shader")?;
     let find = vm.find_method(ty.assembly, "UnityEngine.Shader", "Find", 1)?;
+    let missing = Value::Object(vm.string("Hidden/CrySirror/AbsentShader")?);
+    let before = e.files()?.indexed_shader_count();
+    for _ in 0..2 {
+        let value = vm.invoke(find.clone(), std::slice::from_ref(&missing))?.context("missing shader")?;
+        assert!(value.is_null());
+        assert!(e.files()?.indexed_shader_count() > before);
+    }
+    let indexed = e.files()?.indexed_shader_count();
+    let other = Value::Object(vm.string("Hidden/CrySirror/OtherAbsentShader")?);
+    assert!(vm.invoke(find.clone(), &[other])?.context("second missing shader")?.is_null());
+    assert_eq!(e.files()?.indexed_shader_count(), indexed);
     let name = Value::Object(vm.string("Enviro/WeatherMap")?);
     let shader = vm
         .invoke(find.clone(), std::slice::from_ref(&name))?

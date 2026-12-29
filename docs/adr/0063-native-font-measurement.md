@@ -1,6 +1,6 @@
 # 0063: Native font callbacks use engine text measurement
 
-Date: 2026-10-26. Status: implemented; validation recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Decision
 
@@ -37,12 +37,3 @@ Desktop font overrides populate both the renderer's CPU font resources and
 native host resources before the first capture VM tick. Loading only before
 GPU capture was too late for a script measuring text during startup.
 The interactive Run command also loads overrides before script init/start.
-
-## Source and acceptance boundaries
-
-Independent engine measurement tests and original TJS2 callback tests use a
-caller-provided licensed system font at runtime and are marked ignored by
-default. `examples/krkr-demo/metrics.json` is a self-authored script through
-the actual VM. Neither the example nor these callbacks constitute complete
-KAG3/game compatibility; XP3 boot, KAGParser natives, native save semantics
-and unmapped drawing operations remain separate work.

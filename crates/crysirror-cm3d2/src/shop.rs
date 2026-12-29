@@ -408,7 +408,7 @@ impl Screens for State {
             Some(_) => {
                 game.adv_ui(AdvUi::Eye { man: false, slot: 0, look: EyeLook::Camera("目と顔を向ける".into()), blend_s: 0.5 }, opener)?;
                 // Head bone − offset: the standing head height stands in for
-                // the posed bone (SATD-cm3d2-game-logic, CPU skeleton).
+                // the posed bone (game logic, CPU skeleton).
                 let p = game.characters[self.maid].position;
                 let target = [p[0] + 0.01597595, p[1] + 1.45 - 0.22453693, p[2] + 0.043105565];
                 game.adv_ui(AdvUi::Camera { target, distance: 1.6, around: [173.7126, 9.999997] }, opener)?;

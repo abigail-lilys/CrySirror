@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("win32dialog.dll");
+var dialogBadge=new Layer(new Window(),null);
+dialogBadge.setImageSize(12,12);
+dialogBadge.fillRect(0,0,12,12,0xffff0000);
+class Pick extends WIN32Dialog {
+ var paints=0;
+ function Pick(){
+  super.WIN32Dialog(null);
+  var head=new WIN32Dialog.Header(); head.store(%["title"=>"Controls","cx"=>180,"cy"=>100]);
+  var a=new WIN32Dialog.Items();
+  a.store(%["id"=>31,"windowClass"=>"GameAction","title"=>"First","x"=>10,"y"=>5,"cx"=>100,"cy"=>16]);
+  var b=new WIN32Dialog.Items();
+  b.store(%["id"=>32,"windowClass"=>"GameToggle","style"=>3,"x"=>10,"y"=>29,"cx"=>100,"cy"=>16]);
+  makeTemplate(head,a,b);
+ }
+ function onInit(m,w,l){
+  sendItemMessage(32,12,0,"Second");
+  if(getItemText(32)!="Second" || sendItemMessage(32,135)!=8224)throw "control info";
+  sendItemMessage(31,243,1);
+  if(!(sendItemMessage(31,242)&4))throw "pressed state";
+  sendItemMessage(31,243,0);
+  Debug.message("custom-ready");
+ }
+ function onDrawItem(id,d){
+  if(d.ctrlType!=4||d.ctrlID!=id||d.hwndItem!=getItem(id))throw "draw source";
+  if(id==32)d.draw(new WIN32Dialog.Bitmap(global.dialogBadge),44,8);
+  paints++;
+ }
+ function onCommand(m,w,l){
+  if(w==2){ close(2);return; }
+  if(m!=273||w!=32||l!=getItem(32)||!sendItemMessage(32,240))throw "activation";
+  close(w);
+ }
+}
+var picker=new Pick();
+var answer=picker.open();
+if(picker.paints<2)throw "no draw";
+Debug.message("custom-result="+answer);

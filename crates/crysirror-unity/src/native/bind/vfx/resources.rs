@@ -4,7 +4,6 @@
 use super::*;
 use crate::native::bind::{lines, particles};
 
-const ASSET: &str = "UnityEngine.VFX.VisualEffectAsset";
 const NAMED: &str = "m_NamedObject";
 fn object(e: &Engine, vm: &mut Runtime, id: i32, key: i32, asset: bool) -> R<Option<(Value, i32)>> {
     let entry = if asset {
@@ -37,6 +36,8 @@ pub(super) fn dimension(class: i32) -> Option<i32> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    let fx = owner!(e, "VisualEffect");
+    let asset_type = owner!(e, "VisualEffectAsset");
     metadata(vm, e);
     for (api, field, curve) in [
         ("AnimationCurve", "m_AnimationCurve", true),
@@ -45,7 +46,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         on(
             vm,
             e,
-            FX,
+            fx,
             &[&format!("Has{api}")],
             1,
             false,
@@ -57,7 +58,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         on(
             vm,
             e,
-            FX,
+            fx,
             &[&format!("Set{api}")],
             2,
             false,
@@ -79,7 +80,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         on(
             vm,
             e,
-            FX,
+            fx,
             &[&format!("Internal_Get{api}")],
             2,
             false,
@@ -115,7 +116,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         on(
             vm,
             e,
-            FX,
+            fx,
             &[&format!("Has{api}")],
             1,
             false,
@@ -133,7 +134,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         on(
             vm,
             e,
-            FX,
+            fx,
             &[&format!("Get{api}")],
             1,
             false,
@@ -148,7 +149,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         on(
             vm,
             e,
-            FX,
+            fx,
             &[&format!("Set{api}")],
             2,
             false,
@@ -181,7 +182,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             },
         );
     }
-    for owner in [FX, ASSET] {
+    for owner in [fx, asset_type] {
         on(
             vm,
             e,
@@ -191,7 +192,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             false,
             move |e, vm, a| {
                 let id = e.world()?.id(&a[0])?;
-                let asset = if owner == FX {
+                let asset = if owner == fx {
                     props::object_id(e, vm, id, "m_Asset")?
                 } else {
                     Some(id)
@@ -208,7 +209,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
 }
 
 fn metadata(vm: &mut Runtime, e: &Shared) {
-    on(vm, e, ASSET, &["GetEvents"], 1, false, |e, vm, a| {
+    let asset_type = owner!(e, "VisualEffectAsset");
+    on(vm, e, asset_type, &["GetEvents"], 1, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         let names = props::with_fields(e, id, |f, _| {
             let info = f
@@ -232,7 +234,7 @@ fn metadata(vm: &mut Runtime, e: &Shared) {
     on(
         vm,
         e,
-        ASSET,
+        asset_type,
         &["GetExposedProperties"],
         1,
         false,
@@ -255,6 +257,7 @@ fn metadata(vm: &mut Runtime, e: &Shared) {
                     }
                 }
                 records(info, "m_ExposedExpressions")
+                    .map(super::mapping)
                     .map(|row| {
                         let name = row
                             .string("nameId")
@@ -316,12 +319,12 @@ fn metadata(vm: &mut Runtime, e: &Shared) {
     on(
         vm,
         e,
-        "UnityEngine.VFX.VFXManager",
+        owner!(e, "VFXManager"),
         &["GetComponents"],
         0,
         true,
         |e, vm, _| {
-            let ty = e.managed_type(vm, FX)?;
+            let ty = e.managed_type(vm, owner!(e, "VisualEffect"))?;
             let mut values = vec![];
             {
                 let w = e.world()?;

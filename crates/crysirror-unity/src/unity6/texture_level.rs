@@ -36,9 +36,12 @@ pub(crate) fn mip_count(fields: &Fields) -> i64 {
 pub(crate) fn encoded_size(format: i32, w: u32, h: u32) -> Result<usize> {
     let (block, bytes) = match format {
         1 | 63 => (1, 1),
-        2 | 7 => (1, 2),
+        2 | 7 | 9 | 13 | 15 | 62 => (1, 2),
         3 => (1, 3),
-        4 | 5 | 14 => (1, 4),
+        4 | 5 | 14 | 16 | 18 | 72 => (1, 4),
+        73 => (1, 6),
+        17 | 19 | 74 => (1, 8),
+        20 => (1, 16),
         10 | 26 => (4, 8),
         11 | 12 | 24 | 25 | 27 => (4, 16),
         _ => bail!("unsupported Unity texture format {format}"),
@@ -50,6 +53,10 @@ pub(crate) fn encoded_size(format: i32, w: u32, h: u32) -> Result<usize> {
 
 impl TextureLevel {
     pub(crate) fn select(fields: &Fields, mip: u32) -> Result<Self> {
+        Self::select_image(fields, mip, 0)
+    }
+
+    pub(crate) fn select_image(fields: &Fields, mip: u32, image: u32) -> Result<Self> {
         let width = fields.int("m_Width").unwrap_or(0);
         let height = fields.int("m_Height").unwrap_or(0);
         ensure!(
@@ -65,6 +72,15 @@ impl TextureLevel {
         );
         let format = i32::try_from(fields.int("m_TextureFormat").unwrap_or(-1))?;
         let mut skip = 0u64;
+        if image != 0 {
+            ensure!(i64::from(image) < fields.int("m_ImageCount").unwrap_or(1), "invalid image index");
+            let mut stride = 0u64;
+            for i in 0..count {
+                stride += encoded_size(format, (width >> i).max(1), (height >> i).max(1))? as u64;
+            }
+            skip = stride.checked_mul(u64::from(image)).context("texture image offset overflow")?;
+            ensure!(skip <= 1 << 30, "texture image offset exceeds the payload limit");
+        }
         let (mut w, mut h) = (width, height);
         for _ in 0..mip {
             skip += encoded_size(format, w, h)? as u64;

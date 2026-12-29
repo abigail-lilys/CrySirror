@@ -131,7 +131,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         // shader, pass type and keywords before invoking this player hook.
         on(vm, e, "UnityEngine.ShaderVariantCollection+ShaderVariant", &["Internal_CheckVariant"], 3, true, |_, _, _| Ok(None));
     }
-    if e.unity_version == "2019.4.9f1" {
+    if e.since(2019, 1) && !e.since(2021, 2) {
         // KKS retail RVA 0x96afc0 loads the first int32 from the value
         // reference and jumps to 0x673780: unsigned (index - 256) <= 63.
         on(vm, e, "UnityEngine.Rendering.ShaderKeyword", &["IsKeywordLocal_Injected"], 1, true, |_, vm, a| {

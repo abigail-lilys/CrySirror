@@ -1,0 +1,21 @@
+--- a/src/backend/libc/fs/dir.rs
++++ b/src/backend/libc/fs/dir.rs
+@@ -78,4 +78,5 @@
+     }
+
++    #[cfg(not(any(target_os = "vita", target_os = "horizon")))]
+     /// Returns the file descriptor associated with the directory stream.
+     ///
+--- a/src/clockid.rs
++++ b/src/clockid.rs
+@@ -14,8 +14,8 @@
+ #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+ #[cfg_attr(
+-    not(any(target_os = "aix", target_os = "cygwin", target_os = "dragonfly")),
++    not(any(target_os = "aix", target_os = "cygwin", target_os = "dragonfly", all(target_os = "horizon", target_pointer_width = "64"))),
+     repr(i32)
+ )]
+-#[cfg_attr(any(target_os = "cygwin", target_os = "dragonfly"), repr(u64))]
++#[cfg_attr(any(target_os = "cygwin", target_os = "dragonfly", all(target_os = "horizon", target_pointer_width = "64")), repr(u64))]
+ #[cfg_attr(target_os = "aix", repr(i64))]
+ #[non_exhaustive]

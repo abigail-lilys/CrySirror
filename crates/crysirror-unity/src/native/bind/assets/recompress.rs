@@ -122,7 +122,7 @@ fn run(e: &Engine, input: &str, output: &str, lz4: bool, crc: u32) -> R<i32> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2018, 1) {
         return;
     }
     on(vm, e, "UnityEngine.AssetBundle", &["RecompressAssetBundleAsync_Internal_Injected"], 5, true, |e, vm, a| {

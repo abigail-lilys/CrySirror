@@ -6,7 +6,7 @@
 //! blocks). Static level previews can fall back to render geometry. The
 //! original game does not synthesize colliders for ordinary visual props
 //! whose art packages contain no native foreground collision. The
-//! queries are the viewer's, not Havok's (SATD-nd-retail-runtime). Spawned
+//! queries are the viewer's, not Havok's. Spawned
 //! art groups are movable bodies tested at their current transform; their
 //! edges move with them.
 use crate::collision::{self, Edge, Triangle};

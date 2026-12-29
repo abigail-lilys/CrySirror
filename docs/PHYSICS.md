@@ -3,8 +3,7 @@
 CrySirror uses **Rapier 3D 0.22.0** for rigid-body simulation. CrySirror owns
 scene declarations, lifecycle, scoped handles and APIs; Rapier owns collision
 detection, integration, contact and joint solving, CCD, sleeping and character
-sweeps. See [ADR 0045](adr/0045-rapier-shared-physics.md) for the exact backend,
-validation and [measured workload](physics-benchmark-results.json).
+sweeps. See [ADR 0045](adr/0045-rapier-shared-physics.md) for the exact backend.
 
 The shared physics service lives in Runtime. JSON-only projects run physics
 without a script, App, window, renderer or audio device. World's fixed-step
@@ -37,7 +36,7 @@ persistent forces/torques, position-kinematic targets and joint declarations.
 Entity identities in these declarations carry generations. Collider settings
 include density/total mass, restitution, damping, gravity scaling, enabled and
 sensor states, collision membership/filter bitmasks and translation/rotation
-locks. The generated [API reference](api/REFERENCE.md) gives fields and defaults.
+locks. The generated [api.json](api/api.json) gives fields and defaults.
 
 The same service is exposed to Rust, JS/TS and tools as `Physics` (global
 `physics`) and `PhysicsJoint` classes:

@@ -41,6 +41,9 @@ pub(crate) struct Indirect {
     pending: Option<Inputs>,
     current: Inputs,
     cycle: Cycle,
+    // Normalized dirty rectangles edit the emission input map; only
+    // its area average is needed by the single-bounce probe model.
+    terrain: BTreeMap<i32, Box<[Vec3; 16 * 16]>>,
 }
 impl Default for Indirect {
     fn default() -> Self {
@@ -53,6 +56,7 @@ impl Default for Indirect {
             pending: None,
             current: Inputs::default(),
             cycle: Cycle::default(),
+            terrain: BTreeMap::new(),
         }
     }
 }
@@ -90,10 +94,48 @@ impl Indirect {
         });
     }
     pub(crate) fn remove(&mut self, id: i32) {
+        self.terrain.remove(&id);
         self.current.sources.remove(&id);
         if let Some(next) = &mut self.pending {
             next.sources.remove(&id);
         }
+    }
+    pub(super) fn terrain_emission(
+        &mut self,
+        id: i32,
+        scene: i32,
+        origin: Vec3,
+        size: Vec3,
+        uv: [f32; 4],
+        emission: Vec3,
+    ) {
+        let [x, y, w, h] = uv;
+        if !uv.iter().all(|v| v.is_finite()) || w <= 0. || h <= 0. {
+            return;
+        }
+        let lo = |v: f32| (v.clamp(0., 1.) * 16.).floor() as usize;
+        let hi = |v: f32| (v.clamp(0., 1.) * 16.).ceil() as usize;
+        let (x0, x1, y0, y1) = (lo(x), hi(x + w), lo(y), hi(y + h));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let grid = self
+            .terrain
+            .entry(id)
+            .or_insert_with(|| Box::new([Vec3::ZERO; 256]));
+        for row in y0..y1 {
+            grid[row * 16 + x0..row * 16 + x1].fill(emission);
+        }
+        let color = grid.iter().copied().sum::<Vec3>() / 256.;
+        self.source(
+            id,
+            Source {
+                center: origin + size * 0.5,
+                area: size.x * size.z,
+                scene,
+                color,
+            },
+        );
     }
     fn source(&mut self, id: i32, new: Source) {
         if let Some(old) = self.current.sources.get(&id)
@@ -263,25 +305,65 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     // material inputs (UpdateGIMaterialsForRenderer) are applied when
     // issued, so no update is ever left scheduled; the async request is
     // retained.
-    on(vm, e, OWNER, &["get_asyncMaterialUpdates"], 0, true, |e, _, _| Ok(boolean(e.gfx()?.indirect.async_materials)));
-    on(vm, e, OWNER, &["set_asyncMaterialUpdates"], 1, true, |e, _, a| {
-        e.gfx()?.indirect.async_materials = bool_arg(&a[0])?;
-        Ok(None)
-    });
-    on(vm, e, OWNER, &["get_scheduledMaterialUpdatesCount"], 0, true, |_, _, _| Ok(Some(Value::I32(0))));
+    on(
+        vm,
+        e,
+        OWNER,
+        &["get_asyncMaterialUpdates"],
+        0,
+        true,
+        |e, _, _| Ok(boolean(e.gfx()?.indirect.async_materials)),
+    );
+    on(
+        vm,
+        e,
+        OWNER,
+        &["set_asyncMaterialUpdates"],
+        1,
+        true,
+        |e, _, a| {
+            e.gfx()?.indirect.async_materials = bool_arg(&a[0])?;
+            Ok(None)
+        },
+    );
+    on(
+        vm,
+        e,
+        OWNER,
+        &["get_scheduledMaterialUpdatesCount"],
+        0,
+        true,
+        |_, _, _| Ok(Some(Value::I32(0))),
+    );
     // 428DB0/4293F0: a field of the scene GI runtime block. Its copy
     // constructor (6ABAB0) leaves it zeroed and no initializer was found,
     // so it starts at 0.
-    on(vm, e, OWNER, &["get_materialUpdateTimeSlice"], 0, true, |e, _, _| Ok(Some(Value::I32(e.gfx()?.indirect.time_slice))));
-    on(vm, e, OWNER, &["set_materialUpdateTimeSlice"], 1, true, |e, _, a| {
-        let mut v = a[0].as_i32()?;
-        if v < 0 {
-            e.warn(format!("DynamicGI.materialUpdateTimeSlice needs to be non-negative, was set to {v}, clamped to 0."));
-            v = 0;
-        }
-        e.gfx()?.indirect.time_slice = v;
-        Ok(None)
-    });
+    on(
+        vm,
+        e,
+        OWNER,
+        &["get_materialUpdateTimeSlice"],
+        0,
+        true,
+        |e, _, _| Ok(Some(Value::I32(e.gfx()?.indirect.time_slice))),
+    );
+    on(
+        vm,
+        e,
+        OWNER,
+        &["set_materialUpdateTimeSlice"],
+        1,
+        true,
+        |e, _, a| {
+            let mut v = a[0].as_i32()?;
+            if v < 0 {
+                e.warn(format!("DynamicGI.materialUpdateTimeSlice needs to be non-negative, was set to {v}, clamped to 0."));
+                v = 0;
+            }
+            e.gfx()?.indirect.time_slice = v;
+            Ok(None)
+        },
+    );
     on(vm, e, OWNER, &["get_isConverged"], 0, true, |e, _, _| {
         Ok(boolean(e.gfx()?.indirect.pending.is_none()))
     });
@@ -333,14 +415,14 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         },
     );
-    on(
-        vm,
-        e,
-        "UnityEngine.RendererExtensions",
-        &["UpdateGIMaterialsForRenderer"],
-        1,
-        true,
-        |e, vm, a| {
+    for (owner, name) in [
+        (
+            "UnityEngine.RendererExtensions",
+            "UpdateGIMaterialsForRenderer",
+        ),
+        (OWNER, "UpdateMaterialsForRenderer"),
+    ] {
+        on(vm, e, owner, &[name], 1, true, |e, vm, a| {
             let id = e.world()?.id(&a[0])?;
             let mut sum = Vec3::ZERO;
             let mut n = 0;
@@ -353,8 +435,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             }
             source(e, vm, id, sum / n.max(1) as f32)?;
             Ok(None)
-        },
-    );
+        });
+    }
     on(
         vm,
         e,
@@ -364,6 +446,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         true,
         |e, _, _| {
             let mut g = e.gfx()?;
+            g.indirect.terrain.clear();
             g.indirect.current = Inputs::default();
             g.indirect.pending = None;
             Ok(None)

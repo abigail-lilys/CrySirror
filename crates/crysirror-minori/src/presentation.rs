@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// SATD-minori-ef-presentation: unbound events return an explicit error.
+// TODO: unbound events return an explicit error.
 use crate::message_action;
 #[path = "zoom_transition.rs"]
 mod zoom_transition;

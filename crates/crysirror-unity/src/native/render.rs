@@ -6,6 +6,7 @@
 //! `Mask` regions applied on the CPU, then the last IMGUI Repaint on top.
 //! Textures are referenced by instance id;
 //! the player uploads changed pixels before submitting the batch.
+pub(crate) mod alpha_pages;
 mod canvas_geometry;
 mod sprites;
 pub(crate) use sprites::rgba_color;
@@ -46,7 +47,7 @@ fn gl_parts(e: &Engine, screen: Vec2) -> R<Vec<DrawPart>> {
     let g = e.gfx()?;
     let viewport = if g.gl.viewport[2] > 0. && g.gl.viewport[3] > 0. { g.gl.viewport } else { [0., 0., screen.x, screen.y] };
     let mut parts = Vec::new();
-    for (mode, mvp, verts, texture) in &g.gl.primitives {
+    for (mode, mvp, verts, texture, blend) in &g.gl.primitives {
         let corner = |(p, color, uv): &(glam::Vec3, glam::Vec4, glam::Vec3)| {
             let c = *mvp * p.extend(1.0);
             let w = if c.w.abs() < 1e-12 { 1e-12 } else { c.w };
@@ -59,7 +60,7 @@ fn gl_parts(e: &Engine, screen: Vec2) -> R<Vec<DrawPart>> {
             7 => (0..verts.len() / 4).flat_map(|q| [[4 * q, 4 * q + 1, 4 * q + 2], [4 * q, 4 * q + 2, 4 * q + 3]]).collect(),
             _ => continue,
         };
-        let mut part = Part { program: None, depth_test: false, depth_write: false, vertices: Vec::new(), indices: Vec::new(), texture: None, blend: None, add: [0.0; 3], linear: true };
+        let mut part = Part { program: None, depth_test: false, depth_write: false, vertices: Vec::new(), indices: Vec::new(), texture: None, blend: *blend, add: [0.0; 3], linear: true };
         let mut geom = canvas_geometry::Geometry::new(&mut part, screen.y);
         for t in tris {
             geom.triangle(t.map(|i| corner(&verts[i])), None);
@@ -72,6 +73,8 @@ fn gl_parts(e: &Engine, screen: Vec2) -> R<Vec<DrawPart>> {
 }
 
 pub(crate) struct Group {
+    /// Screen-space camera canvases finish their camera before the next clear.
+    pub camera: Option<i32>,
     pub key: (i32, i32, i32, usize),
     pub parts: Vec<DrawPart>,
 }
@@ -239,7 +242,18 @@ impl Walk<'_> {
                 let go = w.owner(renderer).ok()?;
                 let tex = texture.and_then(|t| w.obj(t).ok().map(|o| o.name.clone())).unwrap_or_default();
                 let rt = w.transform_of(go).ok().and_then(|t| w.tr(t).ok()).map(|t| format!("{:?} pos={:?} scale={:?}", t.rect, t.position, t.scale)).unwrap_or_default();
-                Some(format!("{} tex={tex} color={:?} bounds={:?} rt={rt}", w.path(go), base.to_array(), bounds))
+                let source = texture.and_then(|t| match &w.obj(t).ok()?.kind {
+                    Kind::Asset(a) => a.fields.as_ref(),
+                    _ => None,
+                }).map(|f| (f.int("m_Width"), f.int("m_Height"), f.int("m_TextureFormat")));
+                let visible_triangles = part.indices.chunks_exact(3).filter(|tri| {
+                    let [a,b,c] = [0,1,2].map(|k| {
+                        let p = part.vertices[tri[k] as usize].position;
+                        Vec2::new(p[0], p[1])
+                    });
+                    (b-a).perp_dot(c-a) != 0.
+                }).count();
+                Some(format!("{} tex={tex} color={:?} bounds={:?} rt={rt} source={source:?} triangles={visible_triangles}/{} uv={:?}", w.path(go), base.to_array(), bounds, part.indices.len()/3, corners.first().map(|c|c.uv)))
             }).flatten();
             self.groups[group].parts.push(DrawPart { texture, part, label });
         }
@@ -280,8 +294,11 @@ impl Walk<'_> {
             if let Some(c) = nested
                 && canvas_num(self.e, c, "m_OverrideSorting", 0.0) != 0.0
             {
-                let key = self.sort_key(c)?;
-                self.groups.push(Group { key, parts: Vec::new() });
+                // overrideSorting changes the layer and order, but a nested
+                // canvas is still drawn in the render pass of its root.
+                let mut key = self.sort_key(c)?;
+                key.0 = self.groups[group].key.0;
+                self.groups.push(Group { camera: self.groups[group].camera, key, parts: Vec::new() });
                 let g = self.groups.len() - 1;
                 self.walk(g, child, alpha, clip)?;
             } else {
@@ -334,9 +351,14 @@ pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<Frame> {
     super::bind::srp::run(e,vm)?;
     // Runtime UIElements panels repaint after cameras (UIR draws).
     super::bind::uir::repaint_overlays(e, vm)?;
+    super::bind::graphics::render_events(e, vm)?;
     let mut clears = Vec::new();
     let mut skyboxes = Vec::new();
-    for (order, cam) in camera::cameras(e)?.into_iter().enumerate() {
+    let mut cameras = camera::cameras(e)?;
+    let automatic = cameras.len();
+    cameras.append(&mut e.gfx()?.gl.explicit_clears);
+    for (order, cam) in cameras.into_iter().enumerate() {
+        if order >= automatic && e.world()?.obj(cam).is_err() { continue; }
         let (fields, _) = props::component_fields(e, cam)?;
         if !screen_camera(&fields) {
             if fields.pptr("m_TargetTexture").is_some_and(|p| !p.is_null()) {
@@ -373,7 +395,7 @@ pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<Frame> {
             .filter_map(|id| {
                 let o = w.objects.get(&id)?;
                 let Kind::Component(c) = &o.kind else { return None };
-                if !c.enabled || !w.active_in_hierarchy(c.go) {
+                if !c.enabled || w.go(c.go).ok()?.scene == super::loader::ASSET_SCENE || !w.active_in_hierarchy(c.go) {
                     return None;
                 }
                 (root_canvas_go(&w, c.go) == Some(c.go)).then_some((id, c.go))
@@ -387,7 +409,12 @@ pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<Frame> {
             continue;
         }
         let key = walk.sort_key(canvas)?;
-        walk.groups.push(Group { key, parts: Vec::new() });
+        let camera = if key.0 == 0 {
+            props::object_id(walk.e, walk.vm, canvas, "m_Camera")?
+        } else {
+            None
+        };
+        walk.groups.push(Group { camera, key, parts: Vec::new() });
         let g = walk.groups.len() - 1;
         walk.walk(g, go, 1.0, None)?;
     }
@@ -399,14 +426,15 @@ pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<Frame> {
     // The last IMGUI Repaint draws above every canvas.
     let gui = super::bind::imgui::presented(e, screen)?;
     if !gui.is_empty() {
-        groups.push(Group { key: (2, 0, 0, usize::MAX), parts: gui });
+        groups.push(Group { camera: None, key: (2, 0, 0, usize::MAX), parts: gui });
     }
-    let immediate = gl_parts(e, screen)?;
+    let mut immediate = gl_parts(e, screen)?;
+    immediate.extend(super::bind::uir::parts(e, screen)?);
     if !immediate.is_empty() {
-        groups.push(Group { key: (0, i32::MIN, i32::MIN, usize::MAX), parts: immediate });
+        groups.push(Group { camera: None, key: (0, i32::MIN, i32::MIN, usize::MAX), parts: immediate });
     }
     let splash = super::bind::splash::draw(e, vm, screen)?;
-    if !splash.is_empty() { groups.push(Group { key: (3,0,0,usize::MAX), parts:splash }); }
+    if !splash.is_empty() { groups.push(Group { camera: None, key: (3,0,0,usize::MAX), parts:splash }); }
     // Immediate submissions last one frame.
     {
         // The mesh draw queue is consumed by the static world afterwards.
@@ -414,4 +442,72 @@ pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<Frame> {
         g.gl.primitives.clear();
     }
     Ok(Frame { size: screen, clears, groups, skyboxes })
+}
+
+#[test]
+#[ignore = "requires original Unity Core and UI modules"]
+fn original_nested_canvas_preserves_root_pass_and_own_sorting_order() -> anyhow::Result<()> {
+    use crate::managed::Value as Field;
+    use crate::native::{bind, session};
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let mut vm = Runtime::with_game_config(Default::default());
+    for module in [
+        "mscorlib", "netstandard", "UnityEngine.SharedInternalsModule",
+        "UnityEngine.ManagedKernelModule", "UnityEngine.ScriptingModule",
+        "UnityEngine.CoreModule", "UnityEngine.UIModule",
+    ] {
+        let file = dir.join(format!("{module}.dll"));
+        if file.is_file() {
+            vm.load_assembly(&std::fs::read(file)?)?;
+        }
+    }
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let e = session::empty_engine_for_target(&version, [320, 180], Some(24));
+    bind::install(&mut vm, &e);
+    let ty = e.managed_type(&vm, "UnityEngine.Canvas")?;
+    let root = bind::core::create_game_object(&e, &mut vm, None, "Root", false)?;
+    let child = bind::core::create_game_object(&e, &mut vm, None, "Overlay", false)?;
+    let canvas = bind::core::add_component(&e, &mut vm, root, &ty)?;
+    let nested = bind::core::add_component(&e, &mut vm, child, &ty)?;
+    {
+        let mut w = e.world()?;
+        let (parent, tr) = (w.transform_of(root)?, w.transform_of(child)?);
+        w.set_parent(tr, Some(parent), false)?;
+    }
+    for (parent_mode, child_mode, order) in [(0, 1, 100), (1, 0, -12)] {
+        props::update_fields(&e, canvas, |f| {
+            props::set_field(f, "m_RenderMode", Field::Int(parent_mode));
+        })?;
+        props::update_fields(&e, nested, |f| {
+            props::set_field(f, "m_RenderMode", Field::Int(child_mode));
+            props::set_field(f, "m_SortingOrder", Field::Int(order));
+            props::set_field(f, "m_OverrideSorting", Field::Int(1));
+        })?;
+        let mut walk = Walk { e: &e, vm: &mut vm, screen: Vec2::new(320., 180.), groups: vec![], seq: 0 };
+        let key = walk.sort_key(canvas)?;
+        walk.groups.push(Group { camera: Some(42), key, parts: Vec::new() });
+        walk.walk(0, root, 1., None)?;
+        assert_eq!(walk.groups.len(), 2);
+        assert_eq!(walk.groups[1].camera, Some(42));
+        let nested_key = walk.groups[1].key;
+        assert_eq!(nested_key.0, key.0);
+        assert_eq!(nested_key.2, order as i32);
+        assert_eq!(key < nested_key, order > 0);
+    }
+    let (parent, tr) = {
+        let mut w = e.world()?;
+        let scene = w.new_scene("UI", "UI.unity", 0);
+        w.set_scene_recursive(root, scene)?;
+        let parent = w.transform_of(root)?;
+        let tr = w.transform_of(child)?;
+        let Kind::Component(c) = &mut w.obj_mut(nested)?.kind else { unreachable!() };
+        c.enabled = false;
+        w.set_local_position(tr, Vec3::new(3., 4., 0.))?;
+        (parent, tr)
+    };
+    bind::ui::drive_root_canvases(&e, &mut vm)?;
+    let w = e.world()?;
+    assert_eq!(w.local_position(parent)?, Vec3::new(160., 90., 0.));
+    assert_eq!(w.local_position(tr)?, Vec3::new(3., 4., 0.));
+    Ok(())
 }

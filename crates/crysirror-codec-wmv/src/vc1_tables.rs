@@ -742,3 +742,19 @@ pub fn ac_tables() -> [Vc1AcTable; 8] {
         ),
     ]
 }
+
+/// Progressive P picture with MVTAB=0, explicit vector and no residual.
+pub fn inter_mv_escape_code() -> (u32, u8) {
+    (MVDATA_CODES[0][34], MVDATA_BITS[0][34])
+}
+
+/// Simple/Main progressive P pictures, MVTAB=0, one intra-coded macroblock.
+pub fn intra_mv_code(has_ac: bool) -> (u32, u8) {
+    let symbol = if has_ac { 72 } else { 35 };
+    (MVDATA_CODES[0][symbol], MVDATA_BITS[0][symbol])
+}
+
+/// Six coded-block flags in Y0..Y3, Cb, Cr order, CBPTAB=0.
+pub fn intra_cbp_code(pattern: usize) -> Option<(u32, u8)> {
+    Some((*CBPCY_CODES[0].get(pattern)?, *CBPCY_BITS[0].get(pattern)?))
+}

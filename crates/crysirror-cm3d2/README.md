@@ -88,8 +88,8 @@ and [standalone handlers](src/tjs/retail.rs) distinguish the two Unity
 profiles. The installation supplies the NEI tables, presets, Unity resources,
 fonts and audio. Character, activity and save controllers also supply live
 state to these methods. The player editor returns to the label supplied by the calling scenario.
-See the [behavior and coverage record](../../docs/validation/com3d2.md)
-and [remaining work](SATD.md#satd-com3d2-standalone).
+See the behavior and coverage record
+and [remaining work].
 
 The COM3D2 project client accepts an optional `linked_cm3d2` object for
 the original `FileSystemOld` sources. Its `archives` list contains separate
@@ -160,13 +160,12 @@ is embedded; the `.nei` table key is read from the installed DLL
   (`adapter.rs`).
 
 Unimplemented tags, scenes and functions fail visibly with their names. The
-outstanding scope is tracked in [SATD.md](SATD.md).
+outstanding scope is on the [wiki page](../../docs/wiki/engines/cm3d2.md#known-gaps).
 
 ## Validation
 
 Owner-corpus tests (`CM3D2_ROOT=<game> cargo test --release -p crysirror-cm3d2 -- --ignored`)
-convert all 427 models, 3058 animations and decrypt all 44 tables. Behaviour
-evidence is recorded in [docs/validation/cm3d2.md](../../docs/validation/cm3d2.md).
+convert all 427 models, 3058 animations and decrypt all 44 tables.
 
 
 ### Title and daily-menu controls (1.00)
@@ -183,4 +182,4 @@ On the daytime menu, select Schedule, click a roster slot to choose a character,
 then click the slot's daytime task to assign work. Right-click an occupied slot
 to request removal. Cancel preserves the assignment. The sole leader cannot be
 removed. Schedule OK returns to the daily menu. The verified day-2 route and
-graphics-setting limitations are in [the UI validation record](../../docs/validation/cm3d2.md).
+graphics-setting limitations are in the UI validation record.

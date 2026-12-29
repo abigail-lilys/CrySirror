@@ -60,7 +60,7 @@ fn key(vm: &Runtime, value: &Value) -> Result<[u32; 4]> {
             "Burst key must be a CoreModule Hash128".into(),
         ));
     }
-    let mut words = [None; 4];
+    let mut words = [0; 4];
     for (field, value) in &hash.fields {
         let decl = vm.assembly(field.assembly)?.field(field.token)?;
         let i = match decl.name.as_str() {
@@ -68,16 +68,23 @@ fn key(vm: &Runtime, value: &Value) -> Result<[u32; 4]> {
             "m_u32_1" => 1,
             "m_u32_2" => 2,
             "m_u32_3" => 3,
-            _ => continue,
+            // Two 64-bit halves since 2020.
+            half @ ("u64_0" | "u64_1") => {
+                let (bits, at) = (value.as_i64()? as u64, if half == "u64_0" { 0 } else { 2 });
+                words[at] = bits as u32;
+                words[at + 1] = (bits >> 32) as u32;
+                continue;
+            }
+            name => return Err(Error::InvalidProgram(format!("unknown Hash128 field {name}"))),
         };
-        words[i] = Some(value.as_i32()? as u32);
+        words[i] = value.as_i32()? as u32;
     }
-    // Unassigned fields of a CLI value type are zero.
-    Ok(words.map(|word| word.unwrap_or(0)))
+    Ok(words)
 }
 
 pub fn install(vm: &mut Runtime) {
-    let storage = Mutex::new(SharedStatics::default());
+    let storage = std::sync::Arc::new(Mutex::new(SharedStatics::default()));
+    let halves = storage.clone();
     vm.bind(
         MethodKey::new(
             SERVICE,
@@ -95,9 +102,57 @@ pub fn install(vm: &mut Runtime) {
         },
     );
 
+    // 6000.6 passes the two halves of the hash.
+    vm.bind(
+        MethodKey::new(
+            SERVICE,
+            "GetOrCreateSharedMemory",
+            &["System.Int64", "System.Int64", "System.UInt32", "System.UInt32"],
+            true,
+        ),
+        move |vm, args| {
+            let (low, high) = (args[0].as_i64()? as u64, args[1].as_i64()? as u64);
+            let key = [low as u32, (low >> 32) as u32, high as u32, (high >> 32) as u32];
+            let address = halves
+                .lock()
+                .map_err(|_| Error::Host("Burst shared-static lock poisoned".into()))?
+                .get(vm, key, args[2].as_i32()? as u32, args[3].as_i32()? as u32)?;
+            Ok(Some(Value::NativeInt(address as isize)))
+        },
+    );
+
+    // `BurstLike` statics carry an explicit key: a size differing from the
+    // first request is error 1 and a null address.
+    let statics = Mutex::new(HashMap::<i32, (i32, usize)>::new());
+    vm.bind(
+        MethodKey::new(
+            "Unity.Collections.LowLevel.Unsafe.BurstLike",
+            "StaticDataGetOrCreate",
+            &["System.Int32", "System.Int32", "System.Int32&"],
+            true,
+        ),
+        move |vm, args| {
+            let (key, size) = (args[0].as_i32()?, args[1].as_i32()?);
+            let mut statics = statics.lock().map_err(|_| Error::Host("Burst static data lock poisoned".into()))?;
+            let address = match statics.get(&key) {
+                Some(&(known, address)) if known == size => address,
+                Some(_) => 0,
+                None if size <= 0 => 0,
+                None => {
+                    let address = vm.allocate_domain_storage(size as usize, 16)?;
+                    statics.insert(key, (size, address));
+                    address
+                }
+            };
+            if let Value::ByRef(error) = &args[2] {
+                vm.write_byref(error, Value::I32(i32::from(address == 0)))?;
+            }
+            Ok(Some(Value::NativeInt(address as isize)))
+        },
+    );
+
     // The game CLR handles the Marshal round trip for all delegate
     // types. The original ManagedNativeLog static owns this callback.
-
 }
 
 #[cfg(test)]
@@ -115,13 +170,13 @@ mod tests {
         assert!(base != 0 && base % 4 == 0);
         let word = ManagedByRef::Native {
             address: base,
-            element: TypeHandle::builtin(8),
+            element: TypeHandle::builtin(8).into(),
             read_only: false,
         };
         vm.write_byref(&word, Value::I32(5150))?;
         let untouched = ManagedByRef::Native {
             address: base + 4,
-            element: TypeHandle::builtin(8),
+            element: TypeHandle::builtin(8).into(),
             read_only: false,
         };
         assert_eq!(vm.read_byref(&untouched)?, Value::I32(0));
@@ -206,7 +261,7 @@ mod tests {
                 .find(|t| assembly.field(*t).is_ok_and(|f| f.name == name))
                 .context("original static field")?;
             Ok(vm.read_byref(&ManagedByRef::Static(
-                crysirror_dotnet::clr::value::FieldHandle::new(id, token, ty),
+                crysirror_dotnet::clr::value::FieldHandle::new(id, token, ty).into(),
             ))?)
         };
         let expected = static_field(&vm, "Unity.Burst.BurstRuntime", "ManagedNativeLog")?;

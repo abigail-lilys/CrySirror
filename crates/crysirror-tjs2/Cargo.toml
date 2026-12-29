@@ -12,6 +12,7 @@ autobenches = false
 doctest = false
 
 [dependencies]
+base64 = "0.22"
 regex = "1"
 chrono = { version = "0.4.45", features = ["clock", "wasmbind"] }
 

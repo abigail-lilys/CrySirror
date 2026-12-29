@@ -379,6 +379,22 @@ fn decode_texture_source(
             width: image.width, height: image.height, rgba: Arc::new(image.rgba),
         });
     }
+    if source.format.as_deref().is_some_and(|format| format.eq_ignore_ascii_case("RGBA4444"))
+        && source.compress.as_deref().is_none_or(str::is_empty)
+    {
+        // 16-bit little-endian A4R4G4B4 (the D3D9 layout behind the PSB name,
+        // as RGBA8 is BGRA8 outside the big-endian specs); 4-bit channels
+        // widen by ×17.
+        let len = crysirror_image::rgba_len(source.width, source.height)?;
+        anyhow::ensure!(bytes.len() == len / 2, "RGBA4444 resource size differs from its dimensions");
+        let mut rgba = vec![0; len];
+        for (pixel, word) in rgba.chunks_exact_mut(4).zip(bytes.chunks_exact(2)) {
+            let v = u16::from_le_bytes([word[0], word[1]]);
+            let ch = |shift: u16| ((v >> shift) & 0xf) as u8 * 17;
+            pixel.copy_from_slice(&[ch(8), ch(4), ch(0), ch(12)]);
+        }
+        return Ok(EmoteDecodedTexture { width: source.width, height: source.height, rgba: Arc::new(rgba) });
+    }
     let width = source.width.max(1);
     let height = source.height.max(1);
     let bit_count = source.bit_count.unwrap_or(32);

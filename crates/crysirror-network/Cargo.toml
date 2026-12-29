@@ -9,7 +9,7 @@ rust-version.workspace = true
 default = ["smb", "nfs"]
 smb = ["dep:smb"]
 nfs = ["dep:nfs-rs", "dep:tokio", "dep:futures"]
-http = ["dep:reqwest"]
+http = ["dep:reqwest","dep:httparse"]
 
 [dependencies]
 anyhow.workspace = true
@@ -25,4 +25,5 @@ futures = { version = "0.3", optional = true }
 # reqwest/rustls (ring) and tokio have no Horizon/Vita backends. On console
 # targets the HTTP capability reports an explicit transport failure.
 [target.'cfg(not(any(target_os = "horizon", target_os = "vita")))'.dependencies]
+httparse = { version = "1.10", optional = true }
 reqwest = { version = "=0.12.28", optional = true, default-features = false, features = ["blocking", "rustls-tls"] }

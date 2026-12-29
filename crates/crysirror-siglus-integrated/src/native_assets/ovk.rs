@@ -39,7 +39,11 @@ impl OvkPack {
         if count == 0 {
             bail!("OVK: zero entries");
         }
-        let mut entries = Vec::with_capacity(count);
+        if (count as u64) > file_len.saturating_sub(4) / 16 {
+            bail!("OVK: entry table truncated");
+        }
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(count)?;
         for _ in 0..count {
             let mut buf = [0u8; 16];
             f.read_exact(&mut buf)?;
@@ -99,13 +103,13 @@ impl OvkPack {
     /// Decode an entry (expected to be Ogg/Vorbis) into interleaved PCM16.
     pub fn decode_entry_vorbis_pcm16(&self, idx: usize) -> Result<vorbis::Pcm16> {
         let s = self.open_entry_stream(idx)?;
-        vorbis::decode_ogg_vorbis_reader(s)
+        vorbis::decode_ovk_vorbis_reader(s, self.entries[idx].sample_count)
     }
 
     /// Decode an entry (expected to be Ogg/Vorbis) and return a WAV (PCM16) buffer.
     pub fn decode_entry_vorbis_wav(&self, idx: usize) -> Result<Vec<u8>> {
-        let s = self.open_entry_stream(idx)?;
-        vorbis::decode_ogg_vorbis_reader_to_wav(s)
+        let pcm = self.decode_entry_vorbis_pcm16(idx)?;
+        Ok(vorbis::pcm16_to_wav_bytes(&pcm))
     }
 }
 

@@ -3,7 +3,11 @@ use super::*;
 use std::path::PathBuf;
 
 fn installed_kks() -> Result<Live> {
-    let data = PathBuf::from(std::env::var_os("UNITY_KKS_DATA").context("UNITY_KKS_DATA")?);
+    installed_mono("UNITY_KKS_DATA")
+}
+
+fn installed_mono(variable: &'static str) -> Result<Live> {
+    let data = PathBuf::from(std::env::var_os(variable).context(variable)?);
     let scratch = PathBuf::from(std::env::var_os("UNITY_QA_STATE").context("UNITY_QA_STATE")?);
     let mut vfs =
         crysirror_runtime::vfs::DiskVfs::new(data.parent().context("game root")?, &scratch)?;
@@ -22,6 +26,38 @@ fn installed_kks() -> Result<Live> {
     };
     let boot = prepare(config, vfs.storage(client)?, Cancellation::default())?;
     Live::start(boot, 0)
+}
+
+// Play opens an additive tutorial. The original callback looks up the scene
+// after one yield, sets the requested page and wires the completion action.
+#[test]
+#[ignore = "requires UNITY_EC_DATA and an isolated UNITY_QA_STATE"]
+fn installed_ec_play_passes_parameters_to_additive_scene() -> Result<()> {
+    use crysirror_core::service::{InputFrame, buttons};
+    use crysirror_dotnet::clr::Value;
+    let mut live = installed_mono("UNITY_EC_DATA")?;
+    for n in 0..=315 {
+        let held = if n == 235 { buttons::MOUSE_LEFT } else { 0 };
+        let input = InputFrame { pointer_x: 437, pointer_y: 550, buttons_down: held, buttons_pressed: held };
+        live.session.as_ref().context("session")?.engine.input()?.receive(input, 720.);
+        live.update(n * 50).with_context(|| format!("Play update at frame {n}"))?;
+    }
+    let e = &live.session.as_ref().context("session")?.engine;
+    let mut vm = live.domain.lock()?;
+    let ty = e.managed_type(&vm, "Tutorial2D.Tutorial2D")?;
+    let object = {
+        let world = e.world()?;
+        world.objects.values().find(|o| o.ty == ty && matches!(&o.kind,
+            crate::native::world::Kind::Script(s) if s.started))
+            .context("no active tutorial after Play")?.wrapper.object()
+    };
+    for (getter, expected) in [("get_nowKind", 7), ("get_isAll", 0)] {
+        let method = vm.find_method_by_signature(&ty, getter, &[])?;
+        let actual = vm.invoke(method, &[Value::Object(object)])?;
+        ensure!(actual == Some(Value::I32(expected)), "{getter}: {actual:?}");
+    }
+    ensure!(!vm.get_field(object, "onEndFunc")?.is_null(), "missing tutorial completion callback");
+    Ok(())
 }
 
 #[test]
@@ -160,11 +196,29 @@ fn installed_kks_project_input_maps_return_and_horizontal_arrows() -> Result<()>
     Ok(())
 }
 
+fn kks_left_pointer(
+    e: &crate::native::Engine,
+    vm: &mut crysirror_dotnet::clr::Runtime,
+) -> Result<crysirror_dotnet::clr::Value> {
+    use crysirror_dotnet::clr::{TypeHandle, Value};
+    let system = e.managed_type(vm, "UnityEngine.EventSystems.EventSystem")?;
+    let current = vm.invoke_static(system.assembly, "UnityEngine.EventSystems.EventSystem", "get_current", &[])?
+        .context("EventSystem.current")?;
+    ensure!(!current.is_null(), "no original EventSystem.current");
+    let module = vm.get_field(current.as_object()?, "m_CurrentInputModule")?;
+    ensure!(!module.is_null(), "no current input module");
+    let base = e.managed_type(vm, "UnityEngine.EventSystems.PointerInputModule")?;
+    let get = vm.find_method_by_signature(&base, "GetLastPointerEventData", &[TypeHandle::builtin(8)])?;
+    let data = vm.invoke(get, &[module, Value::I32(-1)])?.context("mouse data")?;
+    ensure!(!data.is_null(), "no Unity left-pointer event");
+    Ok(data)
+}
+
 #[test]
 #[ignore = "UNITY_KKS_DATA and UNITY_QA_STATE point to the 2019.4 original title"]
 fn installed_kks_title_event_system_hits_visible_config_button() -> Result<()> {
     use crysirror_core::service::InputFrame;
-    use crysirror_dotnet::clr::{TypeHandle, Value};
+    use crysirror_dotnet::clr::Value;
     let mut live = installed_kks()?;
     // Drive the original scene loads, logo, title setup and fade. Use the
     // shipped EventSystem as the oracle for the hover target, not a host hit.
@@ -178,16 +232,7 @@ fn installed_kks_title_event_system_hits_visible_config_button() -> Result<()> {
     }
     let e = &live.session.as_ref().context("session")?.engine;
     let mut vm = live.domain.lock()?;
-    let system = e.managed_type(&vm, "UnityEngine.EventSystems.EventSystem")?;
-    let current = vm.invoke_static(system.assembly, "UnityEngine.EventSystems.EventSystem", "get_current", &[])?
-        .context("EventSystem.current")?;
-    ensure!(!current.is_null(), "no original EventSystem.current");
-    let module = vm.get_field(current.as_object()?, "m_CurrentInputModule")?;
-    ensure!(!module.is_null(), "no current input module");
-    let base = e.managed_type(&vm, "UnityEngine.EventSystems.PointerInputModule")?;
-    let get = vm.find_method_by_signature(&base, "GetLastPointerEventData", &[TypeHandle::builtin(8)])?;
-    let data = vm.invoke(get, &[module, Value::I32(-1)])?.context("mouse data")?;
-    ensure!(!data.is_null(), "no Unity left-pointer event");
+    let data = kks_left_pointer(e, &mut vm)?;
     let data_ty = e.managed_type(&vm, "UnityEngine.EventSystems.PointerEventData")?;
     let loc = vm.find_method_by_signature(&data_ty, "get_position", &[])?;
     let p = vm.invoke(loc, std::slice::from_ref(&data))?.context("pointer position")?;
@@ -233,6 +278,53 @@ fn installed_kks_title_event_system_hits_visible_config_button() -> Result<()> {
     ensure!(vm.invoke_static(config.assembly, "ConfigScene", "get_active", &[])? == Some(Value::I32(1)),
         "title button did not activate the original settings overlay");
     Ok(())
+}
+
+// SceneFadeCanvas disables the Canvas during initialization. On re-enable
+// the already active Graphics must register with the original GraphicRegistry.
+// Verify the actual press target and destruction after release, without sending
+// a synthetic Button.onClick or manually changing the Canvas.
+fn kks_dismiss_tutorial(x: i32, y: i32, button: &str) -> Result<()> {
+    use crysirror_core::service::{InputFrame, buttons};
+    let mut live = installed_kks()?;
+    for n in 0..=320 {
+        let held = if matches!(n, 146 | 270) { buttons::MOUSE_LEFT } else { 0 };
+        let (px, py) = if n < 265 { (640, 424) } else { (x, y) };
+        let input = if n < 140 {
+            InputFrame::default()
+        } else {
+            InputFrame { pointer_x: px, pointer_y: py, buttons_down: held, buttons_pressed: held }
+        };
+        live.session.as_ref().context("session")?.engine.input()?.receive(input, 720.);
+        live.update(n * 50).with_context(|| format!("{button} update at frame {n}"))?;
+        if n != 270 { continue; }
+        let e = &live.session.as_ref().context("session")?.engine;
+        let mut vm = live.domain.lock()?;
+        let data = kks_left_pointer(e, &mut vm)?;
+        let ty = e.managed_type(&vm, "UnityEngine.EventSystems.PointerEventData")?;
+        let press = vm.find_method_by_signature(&ty, "get_pointerPress", &[])?;
+        let target = vm.invoke(press, &[data])?.context("press target")?;
+        let world = e.world()?;
+        let path = world.try_id(&target).map(|id| world.path(id));
+        let expected = format!("TutorialDialog(Clone)/Panel/Image/{button}");
+        ensure!(path.as_ref() == Some(&expected), "expected {expected}, got {path:?}");
+    }
+    let world = live.session.as_ref().context("session")?.engine.world()?;
+    ensure!(!world.objects.values().any(|o| o.name == "TutorialDialog(Clone)"),
+        "tutorial still present after clicking {button}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires UNITY_KKS_DATA and an isolated UNITY_QA_STATE"]
+fn installed_kks_tutorial_ok() -> Result<()> {
+    kks_dismiss_tutorial(640, 447, "OK")
+}
+
+#[test]
+#[ignore = "requires UNITY_KKS_DATA and an isolated UNITY_QA_STATE"]
+fn installed_kks_tutorial_close() -> Result<()> {
+    kks_dismiss_tutorial(853, 226, "CloseButton")
 }
 
 #[test]

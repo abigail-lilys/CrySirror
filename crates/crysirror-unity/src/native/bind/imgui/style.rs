@@ -84,7 +84,7 @@ fn copy_style(e: &Engine, vm: &mut Runtime, source: isize) -> R<isize> {
     Ok(target)
 }
 
-fn destroy(e: &Engine, style: isize) -> R<()> {
+pub(crate) fn destroy(e: &Engine, style: isize) -> R<()> {
     let mut bags = e.bags()?;
     let mut removed = vec![style];
     bags.states.retain(|(owner, _), state| {
@@ -107,6 +107,20 @@ fn destroy(e: &Engine, style: isize) -> R<()> {
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     const STYLE: &str = "UnityEngine.GUIStyle";
     const STATE: &str = "UnityEngine.GUIStyleState";
+    // 4.5.5 RVA 35a3a0 marks the native style for pointer scanning.
+    // Setters already root new references. Include values imported before
+    // registration and each child style state until destroy() releases them.
+    on(vm,e,STYLE,&["RegisterObjectForAssetGarbageCollection"],0,false,|e,vm,a|{
+        let p=ptr(vm,&a[0])?;
+        let mut bags=e.bags()?;
+        let children:Vec<_>=bags.states.iter().filter_map(|(&(owner,_),&id)|(owner==p).then_some(id)).collect();
+        for ((id,_),(value,root)) in &mut bags.values {
+            if (*id==p||children.contains(id)) && root.is_none() && let Value::Object(o)=value {
+                *root=Some(vm.root(*o)?);
+            }
+        }
+        Ok(None)
+    });
     on(
         vm,
         e,
@@ -197,6 +211,14 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
+}
+
+pub(super) fn state_ptr(e: &Engine, style: isize, index: i32) -> R<isize> {
+    Child::State.get(e, style, index)
+}
+
+pub(super) fn offset_ptr(e: &Engine, style: isize, index: i32) -> R<isize> {
+    Child::Offset.get(e, style, index)
 }
 
 /// Serialized GUIStyleState fields, in GetStyleStatePtr index order, and the

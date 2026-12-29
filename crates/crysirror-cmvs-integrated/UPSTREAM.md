@@ -17,4 +17,4 @@ Mode: `integrated`.
 - Nintendo Switch (`switch-deko3d`) shares CrySirror's `gpu.c` `DkDevice` / `DkQueue` / `DkSwapchain` (`platform/switch/runtime/source/cmvs_gpu.c`) and loads CMVS DKSH shaders from `romfs:/shaders/cmvs_*.dksh`.
 - PlayStation Vita (`vita-gxm`) embeds the offline-compiled GXP shaders (`native/vita/shaders/scene_{v,f}.gxp`) and drives `vita2d`/GXM (`native/vita/gpu.c`) for the lifetime of the console session.
 
-When updating, compare the new upstream revision with the source records above and retain the CrySirror host boundaries. Update this file, `SOURCE.json`, and [docs/INTEGRATED_ENGINES.md](../../docs/INTEGRATED_ENGINES.md) together. Compilation and observed runtime behavior belong in [docs/validation/cmvs-integrated.md](../../docs/validation/cmvs-integrated.md), separately from the imported source revision.
+When updating, compare the new upstream revision with the source records above and retain the CrySirror host boundaries. Update this file, `SOURCE.json`, and [docs/INTEGRATED_ENGINES.md](../../docs/INTEGRATED_ENGINES.md) together.

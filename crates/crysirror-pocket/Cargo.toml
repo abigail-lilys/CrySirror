@@ -1,0 +1,20 @@
+[package]
+name = "crysirror-pocket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "PocketJS source and bytecode bundles and isolated overlay sessions for retained layers"
+
+[dependencies]
+anyhow = "1"
+boa_engine = "=0.21.1"
+boa_gc = "=0.21.1"
+serde_json.workspace = true
+pocketjs-core = "=0.17.0"
+pocket-runtime = "=0.17.0"
+pocket-package = "=0.17.0"
+pocket-raster = "=0.17.0"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+wasmi = { version = "=0.46.0", default-features = false, features = ["std", "prefer-btree-collections"] }

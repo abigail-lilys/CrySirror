@@ -26,7 +26,7 @@ pub(super) struct Run {
 impl Run {
     pub(super) fn prepare(
         owner: ClientId,
-        _machine: &Machine,
+        machine: &Machine,
         call: &ExternalCall,
         args: &[Argument],
         state: &FontState,
@@ -63,7 +63,8 @@ impl Run {
             "native portable font weight profile"
         );
 
-        let name = crysirror_resource::text_stream::decode_shift_jis(&state.name, 4096)?;
+        let page = machine.program.code_page;
+        let name = page.readable(&state.name);
         let sact = bridge
             .sact
             .as_ref()
@@ -107,15 +108,15 @@ impl Run {
         while byte < raw.len() {
             ensure!(cells.len() < 254, "native text composition graph budget");
             let lead = raw[byte];
-            let count = if (0x80..=0xa0).contains(&lead) || lead >= 0xe0 {
+            let count = if page.is_lead(lead) || page == Default::default() && matches!(lead, 0x80 | 0xa0 | 0xfd..) {
                 2
             } else {
                 1
             };
             let unit = raw
                 .get(byte..byte + count)
-                .context("native truncated CP932 text unit")?;
-            let text = crysirror_resource::text_stream::decode_shift_jis(unit, 8)?;
+                .context("native truncated text unit")?;
+            let text = page.text(unit, 8)?;
             let mut chars = text.chars();
             let ch = chars.next().context("native empty text unit")?;
             ensure!(

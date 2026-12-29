@@ -8,7 +8,7 @@
 //! `TVPDither32BitTo8Bit_c` (`visual/tvpgl.c`) at commit
 //! fd5c4baa6a2ef5978db1bd043634351f48667daf (krkrz, modified BSD licence),
 //! reimplemented here; no source is copied.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 
 /// Pixel storage of an encoded BMP.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +19,10 @@ pub enum BmpDepth {
     Bgr24,
     /// 8bpp rows indexing the fixed 6x7x6 palette through a 4x4 ordered dither.
     Dither252,
+    /// One bit per pixel, black and white.
+    Mono,
+    /// Four bits per pixel, Windows 16-colour palette.
+    Indexed16,
 }
 
 const BMP_HEADER_BYTES: u32 = 54;
@@ -105,6 +109,35 @@ pub fn dither252_row(rgba: &[u8], y: u32, out: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
+pub(super) const COLORS: [u32; 16] = [
+    0, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0, 0x808080, 0xff0000,
+    0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff,
+];
+
+pub(super) fn pack_row(src: &[u8], depth: BmpDepth, line: &mut [u8]) {
+    line.fill(0);
+    for (x, p) in src.chunks_exact(4).enumerate() {
+        let [r, g, b] = [i32::from(p[0]), i32::from(p[1]), i32::from(p[2])];
+        if depth == BmpDepth::Mono {
+            let white = 299 * r + 587 * g + 114 * b >= 127500;
+            line[x / 8] |= u8::from(white) << (7 - x % 8);
+        } else {
+            let index = COLORS
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, c)| {
+                    let [cb, cg, cr, _] = c.to_le_bytes();
+                    (r - i32::from(cr)).pow(2)
+                        + (g - i32::from(cg)).pow(2)
+                        + (b - i32::from(cb)).pow(2)
+                })
+                .unwrap()
+                .0 as u8;
+            line[x / 2] |= index << (4 - 4 * (x % 2));
+        }
+    }
+}
+
 /// Encode `rgba` (straight, row-major, top-down) as a bottom-up BI_RGB BMP.
 pub fn encode_bmp(width: u32, height: u32, rgba: &[u8], depth: BmpDepth) -> Result<Vec<u8>> {
     ensure!(width > 0 && height > 0, "BMP dimensions must be nonzero");
@@ -116,28 +149,26 @@ pub fn encode_bmp(width: u32, height: u32, rgba: &[u8], depth: BmpDepth) -> Resu
         rgba.len() as u64 == u64::from(width) * u64::from(height) * 4,
         "BMP source layout"
     );
-    let pixel_bytes: u32 = match depth {
-        BmpDepth::Bgra32 => 4,
-        BmpDepth::Bgr24 => 3,
-        BmpDepth::Dither252 => 1,
+    let bits: u32 = match depth {
+        BmpDepth::Bgra32 => 32,
+        BmpDepth::Bgr24 => 24,
+        BmpDepth::Dither252 => 8,
+        BmpDepth::Indexed16 => 4,
+        BmpDepth::Mono => 1,
     };
-    let pitch = ((width * pixel_bytes - 1) / 4 + 1) * 4;
-    let palette_bytes = if depth == BmpDepth::Dither252 {
-        1024
-    } else {
-        0
-    };
+    let pitch = (width * bits).div_ceil(32) * 4;
+    let palette_bytes = if bits <= 8 { 4 << bits } else { 0 };
     let offset = BMP_HEADER_BYTES + palette_bytes;
     let size = offset + pitch * height;
     let mut out = Vec::with_capacity(size as usize);
-    out.extend_from_slice(&header(
-        [width, height],
-        (pixel_bytes * 8) as u16,
-        offset,
-        size,
-        0,
-    ));
-    if depth == BmpDepth::Dither252 {
+    out.extend_from_slice(&header([width, height], bits as u16, offset, size, 0));
+    if depth == BmpDepth::Mono {
+        out.extend_from_slice(&[0, 0, 0, 0, 255, 255, 255, 0]);
+    } else if depth == BmpDepth::Indexed16 {
+        for color in COLORS {
+            out.extend_from_slice(&color.to_le_bytes());
+        }
+    } else if depth == BmpDepth::Dither252 {
         for entry in dither252_palette() {
             out.extend_from_slice(&entry);
         }
@@ -156,6 +187,9 @@ pub fn encode_bmp(width: u32, height: u32, rgba: &[u8], depth: BmpDepth) -> Resu
                 for (d, s) in line.chunks_exact_mut(3).zip(src.chunks_exact(4)) {
                     d.copy_from_slice(&[s[2], s[1], s[0]]);
                 }
+            }
+            BmpDepth::Mono | BmpDepth::Indexed16 => {
+                pack_row(src, depth, &mut line);
             }
             BmpDepth::Dither252 => dither252_row(src, y, &mut line[..width as usize])?,
         }
@@ -229,7 +263,10 @@ pub fn encode_box_average_bmp_with_rows(
         BoxSampleRows::HorizontalRatio => {
             ensure!(!extent.contains(&0), "empty thumbnail averaging box");
             let last = (u64::from(height - 1) * step[0]) >> 10;
-            ensure!(last + extent[1] as u64 <= u64::from(source[1]), "thumbnail sampling exceeds frame height");
+            ensure!(
+                last + extent[1] as u64 <= u64::from(source[1]),
+                "thumbnail sampling exceeds frame height"
+            );
             step[0]
         }
     };
@@ -292,7 +329,9 @@ mod tests {
         assert_eq!(&bmp[34..38], &24u32.to_le_bytes());
         assert_eq!(
             &bmp[54..],
-            [8, 26, 7, 10, 30, 27, 13, 36, 57, 0, 0, 0, 2, 6, 5, 4, 10, 25, 7, 16, 55, 0, 0, 0]
+            [
+                8, 26, 7, 10, 30, 27, 13, 36, 57, 0, 0, 0, 2, 6, 5, 4, 10, 25, 7, 16, 55, 0, 0, 0
+            ]
         );
 
         let black = encode_box_average_bmp([8, 5], &pixels, [3, 6], &|| Ok(())).unwrap();
@@ -300,12 +339,14 @@ mod tests {
         assert!(box_average_bmp_len([0, 2]).is_err());
         assert!(encode_box_average_bmp([8, 5], &pixels[..12], [3, 2], &|| Ok(())).is_err());
         let checks = std::cell::Cell::new(0);
-        assert!(encode_box_average_bmp([8, 5], &pixels, [3, 2], &|| {
-            checks.set(checks.get() + 1);
-            ensure!(checks.get() < 3, "cancelled");
-            Ok(())
-        })
-        .is_err());
+        assert!(
+            encode_box_average_bmp([8, 5], &pixels, [3, 2], &|| {
+                checks.set(checks.get() + 1);
+                ensure!(checks.get() < 3, "cancelled");
+                Ok(())
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -317,13 +358,25 @@ mod tests {
             }
         }
         let bmp = encode_box_average_bmp_with_rows(
-            [4, 8], &pixels, [2, 2], BoxSampleRows::HorizontalRatio, &|| Ok(()),
-        ).unwrap();
+            [4, 8],
+            &pixels,
+            [2, 2],
+            BoxSampleRows::HorizontalRatio,
+            &|| Ok(()),
+        )
+        .unwrap();
         // Rows average source y = 2..6 and 0..4 in bottom-up BMP order.
         assert_eq!([bmp[56], bmp[64]], [3, 1]);
-        assert!(encode_box_average_bmp_with_rows(
-            [8, 4], &pixels, [2, 2], BoxSampleRows::HorizontalRatio, &|| Ok(()),
-        ).is_err());
+        assert!(
+            encode_box_average_bmp_with_rows(
+                [8, 4],
+                &pixels,
+                [2, 2],
+                BoxSampleRows::HorizontalRatio,
+                &|| Ok(()),
+            )
+            .is_err()
+        );
     }
 
     #[test]

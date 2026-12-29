@@ -19,6 +19,7 @@ pub(crate) mod sorting_2017;
 pub(super) mod culling_2017;
 mod legacy3_coordinates;
 mod legacy_pick_55;
+pub(super) use legacy_pick_55::pick as legacy_pick;
 pub(crate) const CLASS_CAMERA: i32 = 20;
 const C: &str = "UnityEngine.Camera";
 
@@ -99,6 +100,14 @@ fn ray_from_screen(e: &Engine, vm: &mut Runtime, id: i32, v: &View, mut s: Vec2,
     Ok(None)
 }
 
+pub(super) fn main_id(e: &Engine) -> R<Option<i32>> {
+    let all = cameras(e)?;
+    let w = e.world()?;
+    Ok(all.into_iter().find(|&c| {
+        w.owner(c).ok().and_then(|g| w.go(g).ok()).is_some_and(|g| g.tag == "MainCamera")
+    }))
+}
+
 /// Cameras that render: enabled, on an active GameObject, in a scene.
 pub(crate) fn cameras(e: &Engine) -> R<Vec<i32>> {
     let w = e.world()?;
@@ -136,6 +145,16 @@ pub(crate) fn render_target(e: &Engine, vm: &mut Runtime, camera: i32) -> R<()> 
         return Ok(());
     };
     let pass = pass::Pass::begin(e, vm, camera, Some(target))?;
+    let flags = clear_target(e, vm, camera, target)?;
+    super::graphics::render_meshes_to_target(e, vm, camera, target, flags)?;
+    pass.finish(vm)?;
+    if super::rendertexture::auto_mips(e, target)? {
+        super::rendertexture::generate_mips(e, target)?;
+    }
+    Ok(())
+}
+
+fn clear_target(e: &Engine, vm: &mut Runtime, camera: i32, target: i32) -> R<i32> {
     let flags = props::get_num(e, camera, "m_ClearFlags", 1.)? as i32;
     if matches!(flags, 1 | 2) {
         let c = props::get_floats(e, camera, "m_BackGroundColor", &[0.19, 0.3, 0.47, 0.])?;
@@ -150,10 +169,20 @@ pub(crate) fn render_target(e: &Engine, vm: &mut Runtime, camera: i32) -> R<()> 
             "Camera.Render retained clear color for unsupported sky: {err:#}"
         ));
     }
-    super::graphics::render_meshes_to_target(e, vm, camera, target, flags)?;
-    pass.finish(vm)?;
-    if super::rendertexture::auto_mips(e, target)? {
-        super::rendertexture::generate_mips(e, target)?;
+    if matches!(flags, 1..=3) {
+        let mut graphics=e.gfx()?;
+        graphics.offscreen_depth.remove(&target);
+        graphics.offscreen_stencil.remove(&target);
+    }
+    Ok(flags)
+}
+
+pub(super) fn do_clear(e: &Engine, vm: &mut Runtime, camera: i32) -> R<()> {
+    let active = e.gfx()?.active_render_texture;
+    if let Some(target) = props::object_id(e, vm, camera, "m_TargetTexture")?.or(active) {
+        clear_target(e, vm, camera, target)?;
+    } else {
+        e.gfx()?.gl.explicit_clears.push(camera);
     }
     Ok(())
 }
@@ -275,8 +304,32 @@ impl View {
 
 #[path = "camera/remaining.rs"]
 mod remaining;
+pub(super) mod cubemap;
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
+    // Camera::GetHDRWarnings, 5.5.6f1 Win64 58d20: quality sample count
+    // first, then actual rendering path. No test of the HDR request bit.
+    if matches!(e.unity_version.as_str(), "5.2.5f1"|"5.3.8f2"|"5.4.6f3"|"5.5.6f1") {
+        on(vm, e, C, &["GetHDRWarnings"], 0, false, |e,vm,a| {
+            let id = e.world()?.id(&a[0])?;
+            let path = props::get_num(e, id, "m_RenderingPath", -1.)? as i32;
+            let aa = {
+                let settings = e.settings()?;
+                let active = &settings.quality.active;
+                let key = super::auto::path_for(super::quality::OWNER, "antiAliasing", active);
+                active.int(&key).unwrap_or_default()
+            };
+            let mut warnings = Vec::new();
+            if aa > 0 && matches!(path, -1 | 1) {
+                warnings.push(Value::Object(vm.string(concat!(
+                    "HDR and MultisampleAntiAliasing (in Forward Rendering Path) is not supported. ",
+                    "This camera will render without HDR buffers. Disable Antialiasing in the Quality settings if you want to use HDR."
+                ))?));
+            }
+            let ty = vm.builtin("System.String");
+            Ok(Some(Value::Object(vm.new_array(ty,warnings)?)))
+        });
+    }
     legacy_pick_55::install(vm, e);
     sorting_2017::install(vm, e);
     culling_2017::install(vm, e);
@@ -313,10 +366,8 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("cameraType", "crysirror.cameraType", P::Int(1)),
     ]);
     on(vm, e, C, &["get_main"], 0, true, |e, _, _| {
-        let all = cameras(e)?;
-        let w = e.world()?;
-        let main = all.into_iter().find(|&c| w.owner(c).ok().and_then(|g| w.go(g).ok()).is_some_and(|g| g.tag == "MainCamera"));
-        Ok(Some(w.wrapper_opt(main)))
+        let main = main_id(e)?;
+        Ok(Some(e.world()?.wrapper_opt(main)))
     });
     on(vm, e, C, &["get_current"], 0, true, |e, _, _| {
         let current=e.gfx()?.cameras.current;
@@ -527,7 +578,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         if super::srp::legacy2017::run_manual(e, vm, camera)? {
             return Ok(None);
         }
-        render_target(e, vm, camera)?;
+        super::srp::render_camera(e, vm, camera)?;
         Ok(None)
     });
     for (name, arity) in [("AddCommandBuffer", 2), ("AddCommandBufferImpl", 2), ("RemoveCommandBuffer", 2), ("RemoveCommandBufferImpl", 2), ("RemoveCommandBuffers", 1), ("RemoveAllCommandBuffers", 0), ("RenderWithShader", 2), ("SetReplacementShader", 2), ("ResetReplacementShader", 0), ("SetTargetBuffersImpl_Injected", 2), ("SetTargetBuffersMRTImpl_Injected", 2)] {
@@ -561,6 +612,38 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     modern_lens::install(vm, e);
     modern_oblique::install(vm, e);
     modern_frustum::install(vm, e);
+}
+
+/// The scene filter is independent of the 32-bit layer mask. Standalone
+fn override_scene_mask(f: &crate::managed::Fields) -> i64 {
+    // The property store nests dotted keys. Keep all 64 bits, including
+    // low-layer flags combined with bit 63, out of the f64 number accessor.
+    match props::field(f, "crysirror.overrideSceneCullingMask") {
+        Some(crate::managed::Value::Int(mask)) => *mask,
+        _ => 0,
+    }
+}
+
+/// Camera::GetSceneCullingMask uses override, then the selected scene, then
+/// camera type (2020.3 c9a6b0, 2021.3 a3b520, 2022.3 9dce70, 2023.2 938ab0).
+pub(crate) fn scene_mask(e: &Engine, f: &crate::managed::Fields) -> u64 {
+    let mask = override_scene_mask(f);
+    if mask != 0 {
+        return mask as u64;
+    }
+    if let Some(mask) = f.int("m_SceneCullingMask") {
+        return mask as u64;
+    }
+    if !e.since(2020, 1) {
+        return u64::MAX;
+    }
+    if props::num(props::field(f, "crysirror.scene")).unwrap_or(0.0) == 0.0
+        && props::num(props::field(f, "crysirror.cameraType")) == Some(2.0)
+    {
+        0x6000_0000_0000_0000
+    } else {
+        1 << 63
+    }
 }
 
 pub(crate) fn culling(f: &crate::managed::Fields, v: &View) -> Mat4 {
@@ -627,3 +710,46 @@ fn oblique_clips_at_tilted_plane_and_reset_keeps_other_fields() {
 #[cfg(test)]
 #[path = "camera/modern_tests.rs"]
 mod modern_tests;
+
+#[test]
+#[ignore = "UNITY_FRAMEWORK_DIR and UNITY_FRAMEWORK_VERSION, Linux Mono CoreModule"]
+fn original_scene_culling_mask_per_camera() -> anyhow::Result<()> {
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let mut vm = Runtime::with_game_config(Default::default());
+    let asm = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.CoreModule.dll"))?)?;
+    let e = crate::native::session::empty_engine_for_target(&version, [320, 240], Some(24));
+    crate::native::bind::install(&mut vm, &e);
+    let scene = e.world()?.new_scene("Cameras", "Cameras.unity", 0);
+    e.world()?.active_scene = scene;
+    let ty = vm.find_type(asm, C)?;
+    let mut make = |name| -> anyhow::Result<_> {
+        let go = crate::native::bind::core::create_game_object(&e, &mut vm, None, name, false)?;
+        let id = crate::native::bind::core::add_component(&e, &mut vm, go, &ty)?;
+        Ok((id, e.world()?.wrapper(id)?))
+    };
+    let (id, a) = make("scene")?;
+    let (_, b) = make("game")?;
+    let get = vm.find_method(asm, C, "get_sceneCullingMask", 0)?;
+    let raw = vm.find_method(asm, C, "get_overrideSceneCullingMask", 0)?;
+    let set = vm.find_method(asm, C, "set_overrideSceneCullingMask", 1)?;
+    let kind = vm.find_method(asm, C, "set_cameraType", 1)?;
+    let check = |vm: &mut Runtime, expected: i64| -> anyhow::Result<()> {
+        assert_eq!(vm.invoke(get.clone(), &[a.clone()])?, Some(Value::I64(expected)));
+        assert_eq!(vm.invoke(get.clone(), &[b.clone()])?, Some(Value::I64(i64::MIN)));
+        let (fields, _) = props::component_fields(&e, id)?;
+        assert_eq!(scene_mask(&e, &fields), expected as u64);
+        Ok(())
+    };
+    check(&mut vm, i64::MIN)?;
+    vm.invoke(kind.clone(), &[a.clone(), Value::I32(2)])?;
+    check(&mut vm, 0x6000_0000_0000_0000)?;
+    for value in [i64::MIN + 37, 1 << 55, 0] {
+        vm.invoke(set.clone(), &[a.clone(), Value::I64(value)])?;
+        assert_eq!(vm.invoke(raw.clone(), &[a.clone()])?, Some(Value::I64(value)));
+        check(&mut vm, if value == 0 { 0x6000_0000_0000_0000 } else { value })?;
+    }
+    vm.invoke(kind, &[a.clone(), Value::I32(1)])?;
+    check(&mut vm, i64::MIN)?;
+    Ok(())
+}

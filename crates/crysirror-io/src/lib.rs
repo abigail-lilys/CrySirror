@@ -3,6 +3,9 @@
 // License, v. 2.0. A copy is available at https://mozilla.org/MPL/2.0/.
 //! Shared capability read-at to standard cursor bridge, without codecs/devices.
 #![forbid(unsafe_code)]
+pub mod flv;
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+pub mod sqlite_image;
 use anyhow::Result;
 use crysirror_core::service::AssetReader;
 use std::{

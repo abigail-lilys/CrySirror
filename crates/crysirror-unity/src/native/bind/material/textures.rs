@@ -64,7 +64,8 @@ pub(crate) fn flip_rows(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-/// Encode bottom-up RGBA8 texels into an uncompressed 8-bit TextureFormat.
+/// Encode bottom-up RGBA8 texels into an uncompressed TextureFormat. Float
+/// formats hold what the decoded pixels do: values between zero and one.
 pub(crate) fn encode_texels(rgba: &[u8], format: i32) -> R<Vec<u8>> {
     let px = rgba.chunks_exact(4);
     Ok(match format {
@@ -73,7 +74,10 @@ pub(crate) fn encode_texels(rgba: &[u8], format: i32) -> R<Vec<u8>> {
         4 => rgba.to_vec(),
         5 => px.flat_map(|p| [p[3], p[0], p[1], p[2]]).collect(),
         14 => px.flat_map(|p| [p[2], p[1], p[0], p[3]]).collect(),
+        62 => px.flat_map(|p| [p[0], p[1]]).collect(),
         63 => px.map(|p| p[0]).collect(),
+        15..=17 => px.flat_map(|p| p[..1 << (format - 15)].iter().flat_map(|&c| half::f16::from_f32(f32::from(c) / 255.).to_le_bytes())).collect(),
+        18..=20 => px.flat_map(|p| p[..1 << (format - 18)].iter().flat_map(|&c| (f32::from(c) / 255.).to_le_bytes())).collect(),
         _ => return Err(host(format!("raw texture data for TextureFormat {format} cannot be re-encoded from decoded pixels"))),
     })
 }
@@ -261,7 +265,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let bytes = match pages::mapped(e,vm,id)? { Some(b) => b, None => raw_data(e,id)? };
         bytes_out(vm, bytes)
     });
-    on(vm, e, T2, &["GetRawImageDataSize"], 0, false, |e, _, a| {
+    on(vm, e, T2, &["GetRawImageDataSize", "GetDataSize"], 0, false, |e, _, a| {
         let id = e.world()?.id(&a[0])?;
         require_readable(e, id)?;
         let format = props::get_num(e, id, "m_TextureFormat", 4.)? as i32;
@@ -277,6 +281,11 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     for (name, pointer) in [("SetPixelDataImpl", true), ("SetPixelDataImplArray", false)] {
         on(vm, e, T2, &[name], 5, false, move |e, vm, a| super::pixel_data::set(e, vm, a, pointer));
     }
+    // 6000.4: the source is a span of bytes.
+    on(vm, e, T2, &["SetPixelDataImplSpan"], 5, false, |e, vm, a| {
+        let image = vm.span_image(&a[1])?;
+        super::pixel_data::set_image(e, a, image)
+    });
     // A compressed copy decodes to the same pixels here.
     on(vm, e, T2, &["INTERNAL_CALL_Compress"], 2, true, |_, _, _| Ok(None));
 

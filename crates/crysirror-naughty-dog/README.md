@@ -40,7 +40,7 @@ To start the Shambhala chapter from its original checkpoint, use a separate save
 ./target/release/crysirror play "$HOME/Downloads/game-Uncharted2" --start-task sham-vista-intro --data-dir "$HOME/Library/Caches/CrySirror/shambhala-test"
 ```
 
-The checkpoint loads `sham-vista`, its continue spawners and the `ss-sham` state scripts. The `script_run` example accepts `--list-tasks` to list checkpoint names from the installed disc. Chapter progression and known script diagnostics are recorded in [the checkpoint validation](../../docs/validation/uncharted2-script-actions-2026-12-09.md).
+The checkpoint loads `sham-vista`, its continue spawners and the `ss-sham` state scripts. The `script_run` example accepts `--list-tasks` to list checkpoint names from the installed disc. Chapter progression and known script diagnostics are recorded in the checkpoint validation.
 
 `crysirror play GAME_DIR` detects the installation and starts the `naughty-dog` adapter (`src/adapter.rs`) in task mode:
 
@@ -50,12 +50,12 @@ The checkpoint loads `sham-vista`, its continue spawners and the `ss-sham` state
 4. Every spawner with a `state-script` property runs as a process (`src/ss.rs`), and each frame advances these processes. Natives act on spawned entities, the screen fade, task state and process variables. Unimplemented natives return 0 and are listed in the session diagnostics.
 5. `task-subnode-complete`, finished movies and dismissed dialogs advance the task. Movies play through the shared MPEG decoder. For pausable campaign movies, Enter or Esc opens the pause menu. Use the arrow keys to select **Skip Movie** and press Enter or Space to confirm. Esc closes the menu and resumes playback. Controller START also resumes, and CROSS activates the selected row. Boot and skip-only clips use their own task flags. In the front end, Esc or C goes back one level. Esc at the root leaves the player open.
 
-On BCAS20097 the installed-game launcher mounts the original music, streams and English speech PSARCs. Task movies play their matching XVAG companions, including the unlocalized logo mix. The main menu reads its music-settings playlist and per-track gains from the DC modules. Scripted music stingers use the music bus. The [soundtrack validation](../../docs/validation/uncharted2.md#installed-disc-soundtrack) records playback and coverage.
+On BCAS20097 the installed-game launcher mounts the original music, streams and English speech PSARCs. Task movies play their matching XVAG companions, including the unlocalized logo mix. The main menu reads its music-settings playlist and per-track gains from the DC modules. Scripted music stingers use the music bus. The soundtrack validation records playback and coverage.
 
 Controls emulate a PS3 pad on the keyboard with RPCS3's default keyboard layout (`src/pad.rs`): left stick W/A/S/D, right stick Home/End/Delete/Page Down, d-pad arrows, square Z, circle C, triangle V, L1 Q, L2 R, L3 F, R1 E, R2 T, start Enter; the host key mask has no X or G, so cross is Space, select Tab and R3 B. In game: cross jumps (and confirms in menus), circle takes cover or drops from a hang (and goes back in menus), square strikes, triangle reloads, L1 aims, R1 fires, L2 throws a grenade, d-pad left/right picks a pistol or long gun. F1 toggles a free camera. `{"level": NAME}` without a task opens the free-camera level viewer (WASD/QE, arrows, Page Down/Up through `pak22.txt`).
 
 Rendering uses each material's colour map (by texture source name) and the levels' baked light probes, evaluated per vertex. The adapter also serves dialogue and supported Scream bank tones. Scream grain execution, native mixer snapshots and adaptive music transitions remain incomplete. Desktop headless testing from an empty profile has reached Flynn's flashback
 after the first train escape. That is a route-level result, not full chapter
 or visual/animation parity. Browser and console gameplay remain unverified.
-See the [chapter evidence](../../docs/validation/uncharted2-campaign-acceptance-2026-12-12.md)
-and [known runtime gaps](SATD.md).
+See the chapter evidence
+and [known runtime gaps].

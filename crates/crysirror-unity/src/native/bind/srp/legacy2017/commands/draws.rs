@@ -89,6 +89,39 @@ pub(super) fn record_map(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<
     queue(e, vm, a, states)
 }
 
+// Unity 5.6 places its cull handle, single pass and InputFilter inside
+// DrawRendererSettings. Snapshot them now, just as for the later ABI.
+pub(super) fn record56(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
+    super::valid(e, vm, &a[0])?;
+    let s = deref(vm, &a[1])?;
+    let cull_result = member(vm, &s, "_cullResults")?.as_native_int()?;
+    let filter = member(vm, &s, "inputFilter")?;
+    let pass = member(vm, &s, "shaderPassName")?;
+    let id = member(vm, &pass, "nameIndex")?.as_i32()?;
+    if member(vm, &member(vm, &s, "sorting")?, "flags")?.as_i32()? != 0
+        || member(vm, &s, "rendererConfiguration")?.as_i32()? != 0
+    {
+        return Err(host(
+            "unsupported Unity 5.6 draw sorting or per-object data",
+        ));
+    }
+    let mut g = e.gfx()?;
+    g.srp.legacy2017.cull(cull_result)?;
+    if id < 0 || id as usize >= g.property_names.len() {
+        return Err(host("invalid Unity 5.6 pass name"));
+    }
+    let request = Request {
+        cull_result,
+        passes: vec![g.property_name(id)],
+        states: vec![],
+        low: member(vm, &filter, "renderQueueMin")?.as_i32()?,
+        high: member(vm, &filter, "renderQueueMax")?.as_i32()?,
+        layer_mask: member(vm, &filter, "layerMask")?.as_i32()? as u32,
+    };
+    g.srp.legacy2017.pending.push(super::Pending::Draw(request));
+    Ok(None)
+}
+
 pub(super) fn record(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
     queue(e, vm, a, Vec::new())
 }
@@ -183,6 +216,8 @@ pub(super) fn play(e: &Engine, vm: &mut Runtime, request: Request) -> R<()> {
             g.gl.invert_culling,
         )
     };
+    let screen = e.unity_version.starts_with("5.6.") && target.is_none();
+    let mut accepted = Vec::new();
     let mut draws = Vec::new();
     for (id, layer) in rows {
         if request.layer_mask & layer == 0 || e.world()?.obj(id).is_err() {
@@ -213,6 +248,7 @@ pub(super) fn play(e: &Engine, vm: &mut Runtime, request: Request) -> R<()> {
         } else {
             Cull::CounterClockwise
         };
+        let mut included = 0;
         for (group, material_id) in materials.into_iter().enumerate() {
             let Some(material_id) = material_id else {
                 continue;
@@ -239,6 +275,10 @@ pub(super) fn play(e: &Engine, vm: &mut Runtime, request: Request) -> R<()> {
             {
                 continue;
             }
+            if screen {
+                included += 1;
+                continue;
+            }
             let color = authored.colors.get("_Color").copied().unwrap_or(Vec4::ONE);
             if !color.is_finite() || !world.is_finite() {
                 return Err(host("nonfinite Unity 2017 unlit draw"));
@@ -255,6 +295,18 @@ pub(super) fn play(e: &Engine, vm: &mut Runtime, request: Request) -> R<()> {
                 .unwrap_or_default();
             draws.push((m.clone(), group, world, cull, color, state));
         }
+        if included > 0 {
+            if included != m.submeshes.len() {
+                return Err(host("Unity 5.6 screen pass selects only part of a renderer"));
+            }
+            accepted.push(id);
+        }
+    }
+    if screen {
+        let mut g = e.gfx()?;
+        let cam = g.srp.camera.ok_or_else(||host("DrawRenderers without camera setup"))?;
+        g.srp.draws.order.entry(cam).or_default().extend(accepted);
+        return Ok(());
     }
     if draws.is_empty() {
         return Ok(());

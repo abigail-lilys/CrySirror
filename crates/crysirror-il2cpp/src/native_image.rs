@@ -2080,6 +2080,10 @@ impl Emitter<'_> {
                 self.instruction_span(start,d.pc)?;
                 continue;
             }
+            if d.i386.is_none() && self.compare_vector_length(&mut d)? {
+                self.instruction_span(start, d.pc)?;
+                return self.conditional_paths(d, result, branches, false);
+            }
             if d.i386.is_none()
                 && self
                     .vector_access(&mut d)

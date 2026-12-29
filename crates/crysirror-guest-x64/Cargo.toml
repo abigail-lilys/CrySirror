@@ -1,0 +1,29 @@
+[package]
+name = "crysirror-guest-x64"
+version = "0.1.0"
+edition.workspace = true
+license = "MPL-2.0"
+publish = false
+description = "Run an x86-64 Windows DLL in an emulated process"
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false }
+getrandom = "=0.3.4"
+icicle-vm = { git = "https://github.com/icicle-emu/icicle-emu", rev = "638508b72f480f9be6fe2e267ef09de8f1541f9a" }
+pcode = { git = "https://github.com/icicle-emu/icicle-emu", rev = "638508b72f480f9be6fe2e267ef09de8f1541f9a" }
+tempfile = "3.12"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+# Use the same patched module as icicle-jit. Its cache is opt-in per VM.
+cranelift-jit = { version = "=0.129.2", features = ["incremental-cache"] }
+lz4_flex = { version = "=0.11.6", default-features = false, features = ["safe-encode", "safe-decode"] }
+ring = "0.17"
+libc = "0.2"
+
+# Cranelift 0.129 hashes every function stencil through sha2 0.10.
+# On AArch64 the runtime-detected SHA2 backend requires this opt-in.
+[target.'cfg(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")))'.dependencies]
+sha2 = { version = "0.10.9", features = ["asm"] }
+
+[dev-dependencies]
+serde_json.workspace = true

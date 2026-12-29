@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Gameplay framework (ADR 0014): attributes, gameplay effects, hierarchical
+//! Gameplay framework: attributes, gameplay effects, hierarchical
 //! tags, abilities and cue events — the data model of a GAS-style system.
 //! Definitions live in the world; per-entity state is an entity component.
 //! Both are plain saved data and advance on the world's fixed step.

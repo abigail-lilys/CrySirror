@@ -88,7 +88,7 @@ fn replace(e: &Engine, vm: &mut Runtime, args: &[Value]) -> R<Option<Value>> {
 }
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     // 2019.4 keeps the request flag (+312, 3ACFA0) and patch entry (3ADBF0).
-    if !e.unity_version.starts_with("2018.2.") && e.unity_version != "2019.4.9f1" {
+    if !e.since(2018, 1) {
         return;
     }
     on(

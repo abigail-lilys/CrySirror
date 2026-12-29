@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. A copy is available at https://mozilla.org/MPL/2.0/.
 //! `VideoOverlay` over the shared engine media service (`MediaRequest`, the
-//! runtime's MPEG/ASF/OMV decoders). The facade keeps only native status and
+//! runtime's MPEG/ASF/AVI/OMV decoders). The facade keeps only native status and
 //! event naming:
 //!
 //! - `open` resolves the storage; `prepare` checks the container is one the
@@ -17,9 +17,7 @@
 //! - `pause` freezes the shared media clock (status `"pause"`), `play`
 //!   resumes it; `rewind` and `frame = n` seek the shared media (krkrz
 //!   VideoOvlImpl.cpp Pause/Rewind/SetFrame), keeping the current state.
-//!   `frame` reads the presented picture index. Segment loops and stop
-//!   frames need media transport the shared service does not offer and fail
-//!   visibly.
+//!   `frame` reads the presented picture index. Segment rewind posts perSegLoop.
 use crate::natives::*;
 use crysirror_core::{
     deferred_dispatch::DispatchPhase,
@@ -62,6 +60,8 @@ impl Status {
 pub(crate) struct Overlay {
     media: u32,
     asset: Option<String>,
+    streams: Option<usize>,
+    selected: usize,
     status: Status,
     texture: Option<String>,
     shown: bool,
@@ -77,6 +77,7 @@ enum Request {
     Resume(usize),
     /// Seek to a picture index.
     Seek(usize, i64),
+    Audio(usize, u32),
 }
 
 #[derive(Debug, Default)]
@@ -159,24 +160,55 @@ fn set_status_async(rt: &mut Rt, h: ObjectHandle, status: Status) -> Result<()> 
     post(rt, h, Some(status.name()), None)
 }
 
+/// KiriKiri movie quality selectors can ship a same-stem MPEG low-quality
+/// copy. Preserve the requested movie when the engine supports its audio.
+fn compatible_movie(storage: &crate::storage::Storage, name: &str, primary: &str) -> Option<String> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    if !extension.eq_ignore_ascii_case("wmv") {
+        return None;
+    }
+    let sibling = storage.resolve(&format!("{stem}_sd.mpg"))?;
+    let head = storage.read_prefix(&sibling, 4).ok()?;
+    if !head.starts_with(&[0, 0, 1, 0xba]) && !head.starts_with(&[0, 0, 1, 0xb3]) {
+        return None;
+    }
+    let header = storage.read_prefix(primary, 64 * 1024).ok()?;
+    let unsupported = crysirror_video::asf::has_unsupported_audio(
+        &mut std::io::Cursor::new(header),
+    ).ok()?;
+    unsupported.then_some(sibling)
+}
+
 fn open(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
     let h = this_of(rt, t, "VideoOverlay.open")?;
     let name = string(&a, 0, "VideoOverlay.open")?;
-    let path = rt
-        .host()
-        .storage()?
+    let storage = rt.host().storage()?;
+    let mut path = storage
         .resolve(&name)
         .ok_or_else(|| TjsError::runtime(format!("video storage absent: {name}")))?;
+    if let Some(sibling) = compatible_movie(storage, &name, &path) {
+        rt.host_mut().log.push(format!("VideoOverlay: unsupported ASF audio in {path}; using {sibling}"));
+        path = sibling;
+    }
     if active(overlay(rt, h, "VideoOverlay.open")?) {
         rt.host_mut().videos.requests.push_back(Request::Stop(h.0));
     }
-    overlay(rt, h, "VideoOverlay.open")?.asset = Some(path);
+    let o = overlay(rt, h, "VideoOverlay.open")?;
+    o.asset = Some(path);
+    o.streams = None;
+    o.selected = 0;
+    rt.set_object_member(h, "__frame", Variant::Integer(0));
     set_status(rt, h, Status::Stop)?;
     Ok(Variant::Void)
 }
 
+fn swf(asset:&str)->bool {
+    cfg!(all(feature="flash",not(target_arch="wasm32"))) && asset.to_ascii_lowercase().ends_with(".swf")
+}
+
 fn prepare(rt: &mut Rt, t: Option<ObjectHandle>, _: Vec<Variant>) -> Result<Variant> {
     let h = this_of(rt, t, "VideoOverlay.prepare")?;
+    // krkrz Prepare returns without posting a period event once the movie is closed.
     let Some(asset) = overlay(rt, h, "VideoOverlay.prepare")?.asset.clone() else {
         return Ok(Variant::Void);
     };
@@ -189,7 +221,15 @@ fn prepare(rt: &mut Rt, t: Option<ObjectHandle>, _: Vec<Variant>) -> Result<Vari
         .map_err(|e| TjsError::runtime(format!("{asset}: {e}")))?;
     const ASF: [u8; 4] = [0x30, 0x26, 0xb2, 0x75];
     let mpeg = head.starts_with(&[0, 0, 1, 0xba]) || head.starts_with(&[0, 0, 1, 0xb3]);
-    if !(head.starts_with(&ASF) || mpeg || head.starts_with(b"OggS")) {
+    if crysirror_video::avi::is_avi(&head) {
+        // Use the same track parser as the playback worker. A RIFF signature
+        // alone says nothing about whether its video codec is available.
+        let reader = rt.host().storage()?.movie_reader(&asset)
+            .map_err(|e| TjsError::runtime(format!("{asset}: {e}")))?;
+        crysirror_runtime::media::probe::probe_reader(ClientId(rt.host().client), reader)
+            .map_err(|e| TjsError::runtime(format!("VideoOverlay.prepare {asset}: {e}")))?;
+    } else if !(head.starts_with(&ASF) || mpeg || head.starts_with(b"OggS")
+        || (swf(&asset) && head.len()>=8 && matches!(&head[..3], b"FWS" | b"CWS" | b"ZWS"))) {
         return Err(unsupported(
             "VideoOverlay.prepare",
             "a shared decoder for this video container",
@@ -289,6 +329,36 @@ fn finalize(rt: &mut Rt, t: Option<ObjectHandle>, _: Vec<Variant>) -> Result<Var
     Ok(Variant::Void)
 }
 
+fn stream_count(rt: &mut Rt, h: ObjectHandle) -> Result<usize> {
+    let o = overlay(rt, h, "VideoOverlay")?;
+    let Some(path) = o.asset.clone() else { return Ok(0); };
+    if swf(&path) { return Ok(0); }
+    if let Some(n) = o.streams { return Ok(n); }
+    let storage = rt.host().storage()?;
+    let header = storage.read_prefix(&path, 16).map_err(|e| TjsError::runtime(e.to_string()))?;
+    let streams = if crysirror_video::avi::is_avi(&header) {
+        let reader = storage.movie_reader(&path).map_err(|e| TjsError::runtime(e.to_string()))?;
+        crysirror_runtime::media::probe::avi_audio_streams(reader)
+            .map_err(|e| TjsError::runtime(format!("VideoOverlay.open {path}: {e}")))?
+    } else { 1 };
+    overlay(rt, h, "VideoOverlay")?.streams = Some(streams);
+    Ok(streams)
+}
+
+fn select_audio(rt: &mut Rt, h: ObjectHandle, stream: i64) -> Result<()> {
+    if stream < 0 || stream >= stream_count(rt, h)? as i64 {
+        return Err(TjsError::runtime("VideoOverlay audio stream out of range"));
+    }
+    let o = overlay(rt, h, "VideoOverlay.selectAudioStream")?;
+    if o.selected != stream as usize {
+        o.selected = stream as usize;
+        if active(o) {
+            rt.host_mut().videos.requests.push_back(Request::Audio(h.0, stream as u32));
+        }
+    }
+    Ok(())
+}
+
 pub fn install(rt: &mut Rt) {
     let c = native_class(rt, "VideoOverlay", |rt, t, _| {
         let h = this_of(rt, t, "VideoOverlay")?;
@@ -329,6 +399,8 @@ pub fn install(rt: &mut Rt) {
                 Overlay {
                     media,
                     asset: None,
+                    streams: None,
+                    selected: 0,
                     status: Status::Unload,
                     texture: None,
                     shown: false,
@@ -354,23 +426,14 @@ pub fn install(rt: &mut Rt) {
             // (-1, -1) is "no segment loop" (what a save without one restores).
             ("setSegmentLoop", |rt, t, a| {
                 let h = this_of(rt, t, "VideoOverlay.setSegmentLoop")?;
-                if (int(&a, 0, -1)?, int(&a, 1, -1)?) != (-1, -1) {
-                    return Err(unsupported("VideoOverlay.setSegmentLoop", "shared media segment loops"));
-                }
-                rt.set_object_member(h, "segmentLoopStartFrame", Variant::Integer(-1));
-                rt.set_object_member(h, "segmentLoopEndFrame", Variant::Integer(-1));
+                let (start, end) = (int(&a, 0, -1)?, int(&a, 1, -1)?);
+                rt.set_object_member(h, "segmentLoopStartFrame", Variant::Integer(start));
+                rt.set_object_member(h, "segmentLoopEndFrame", Variant::Integer(end));
                 Ok(Variant::Void)
             }),
-            // The shared decoders play the container's first audio stream.
             ("selectAudioStream", |rt, t, a| {
                 let h = this_of(rt, t, "VideoOverlay.selectAudioStream")?;
-                let open = overlay(rt, h, "VideoOverlay.selectAudioStream")?.asset.is_some();
-                if !open || int(&a, 0, 0)? != 0 {
-                    return Err(unsupported(
-                        "VideoOverlay.selectAudioStream",
-                        "shared media audio stream selection",
-                    ));
-                }
+                select_audio(rt, h, int(&a, 0, 0)?)?;
                 Ok(Variant::Void)
             }),
             // Deferred dispatch targets: one queued event per post.
@@ -390,6 +453,7 @@ pub fn install(rt: &mut Rt) {
             }),
             ("onStatusChanged", |_, _, _| Ok(Variant::Void)),
             ("onPeriod", |_, _, _| Ok(Variant::Void)),
+            ("onCallbackCommand", |_, _, _| Ok(Variant::Void)),
         ],
     );
     // Geometry/mixing state is recorded and applied to the engine output.
@@ -420,21 +484,25 @@ pub fn install(rt: &mut Rt) {
             }),
         ],
     );
-    for (name, open_value, closed_value) in [
-        ("numberOfAudioStream", 1, 0),
-        ("enabledAudioStream", 0, -1),
-    ] {
-        rt.register_object_native_property(
-            c,
-            name,
-            move |rt: &mut Rt, t: Option<ObjectHandle>| {
-                let h = this_of(rt, t, "VideoOverlay")?;
-                let open = rt.host().videos.overlays.get(&h.0).is_some_and(|o| o.asset.is_some());
-                Ok(Variant::Integer(if open { open_value } else { closed_value }))
-            },
-            read_only,
-        );
-    }
+    rt.register_object_native_property(
+        c, "numberOfAudioStream",
+        |rt, t| {
+            let h = this_of(rt, t, "VideoOverlay")?;
+            Ok(Variant::Integer(stream_count(rt, h)? as i64))
+        }, read_only,
+    );
+    rt.register_object_native_property(
+        c, "enabledAudioStream",
+        |rt, t| {
+            let h = this_of(rt, t, "VideoOverlay")?;
+            let n = stream_count(rt, h)?;
+            Ok(Variant::Integer(if n > 0 { overlay(rt, h, "VideoOverlay")?.selected as i64 } else { -1 }))
+        },
+        |rt, t, v| {
+            let h = this_of(rt, t, "VideoOverlay")?;
+            select_audio(rt, h, v.to_integer()?)
+        },
+    );
     // Frame positioning is a shared media seek; reads give the presented
     // picture index (updated once per frame by `observe`).
     rt.register_object_native_property(
@@ -532,12 +600,20 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
                 let Some(o) = rt.host().videos.overlays.get(&id) else {
                     continue;
                 };
-                let (media, asset) = (o.media, o.asset.clone());
+                let (media, asset, selected) = (o.media, o.asset.clone(), o.selected);
                 let Some(asset) = asset else { continue };
                 let looping = rt.object_member(h, "loop").is_truthy();
                 let gain = (member_int(rt, h, "volume") as f32 / 100_000.).clamp(0., 1.);
                 let mode = member_int(rt, h, "mode");
                 rt.host_mut().log.push(format!("VideoOverlay play {asset} media={media} mode={mode}"));
+                #[cfg(all(feature="flash",not(target_arch="wasm32")))]
+                if swf(&asset) {
+                    let path=crysirror_core::path::VfsPath::new(crysirror_core::path::Mount::Asset,&asset)?;
+                    let session=crysirror_flash::InlineSwf::start(host.storage(client)?,path,true)?;
+                    let start=member_int(rt,h,"__frame");
+                    rt.host_mut().flash.start_overlay(h,session,looping,gain,start)?;
+                    continue;
+                }
                 let texture = host.media_request(
                     client,
                     MediaRequest::Play {
@@ -551,6 +627,9 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
                 if let Some(o) = rt.host_mut().videos.overlays.get_mut(&id) {
                     o.texture = Some(texture.relative().to_owned());
                 }
+                if selected != 0 {
+                    host.media_request(client, MediaRequest::SelectAudioStream { id: media, stream: selected as u32 })?;
+                }
                 // A frame set while stopped is where playback starts.
                 let start = member_int(rt, h, "__frame");
                 if start > 0 {
@@ -559,6 +638,8 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
                 present(rt, h)?;
             }
             Request::Pause(id) | Request::Resume(id) => {
+                #[cfg(all(feature="flash",not(target_arch="wasm32")))]
+                if rt.host_mut().flash.transport(ObjectHandle(id), None, Some(matches!(request, Request::Resume(_))))? { continue; }
                 let Some(media) = rt.host().videos.overlays.get(&id).map(|o| o.media) else {
                     continue;
                 };
@@ -569,7 +650,14 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
                 };
                 host.media_request(client, request)?;
             }
+            Request::Audio(id, stream) => {
+                if let Some(o) = rt.host().videos.overlays.get(&id) {
+                    host.media_request(client, MediaRequest::SelectAudioStream { id: o.media, stream })?;
+                }
+            }
             Request::Seek(id, frame) => {
+                #[cfg(all(feature="flash",not(target_arch="wasm32")))]
+                if rt.host_mut().flash.transport(ObjectHandle(id), Some(frame), None)? { continue; }
                 let Some(media) = rt.host().videos.overlays.get(&id).map(|o| o.media) else {
                     continue;
                 };
@@ -584,6 +672,14 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
                 host.media_request(client, MediaRequest::Seek { id: media, position_ms })?;
             }
             Request::Stop(id) => {
+                #[cfg(all(feature="flash",not(target_arch="wasm32")))]
+                if rt.host().flash.is_overlay(ObjectHandle(id)) {
+                    let state=rt.host_mut();
+                    state.flash.invalidate(ObjectHandle(id),&mut state.retired_images);
+                    if let Some(o)=state.videos.overlays.get_mut(&id){o.texture=None;}
+                    present(rt,ObjectHandle(id))?;
+                    continue;
+                }
                 let Some(media) = rt.host().videos.overlays.get(&id).map(|o| o.media) else {
                     continue;
                 };
@@ -607,20 +703,58 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
 
 /// Once per frame: playback that ended or failed becomes `"stop"`, and
 /// overlay geometry/visibility follows the script's members.
-pub fn observe(rt: &mut Rt, host: &dyn HostServices, client: ClientId) -> anyhow::Result<()> {
+pub fn observe(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyhow::Result<()> {
     let playing: Vec<(usize, u32)> = rt
         .host()
         .videos
         .overlays
         .iter()
-        .filter(|(_, o)| active(o) && o.texture.is_some())
+        .filter(|(_, o)| active(o) && (o.texture.is_some() || o.asset.as_deref().is_some_and(swf)))
         .map(|(id, o)| (*id, o.media))
         .collect();
     for (id, media) in playing {
         let h = ObjectHandle(id);
+        #[cfg(all(feature="flash",not(target_arch="wasm32")))]
+        if rt.host().flash.is_overlay(h) {
+            let visible=rt.object_member(h,"visible").is_truthy() && member_int(rt,h,"mode")!=1;
+            let input=visible.then_some(rt.host().input);
+            let mut rect=["left","top","width","height"].map(|key|member_int(rt,h,key));
+            if rect[2]<=0 || rect[3]<=0 { rect[2..].copy_from_slice(&rt.host().canvas.map(i64::from)); }
+            let gain=(member_int(rt,h,"volume") as f32/100_000.).clamp(0.,1.);
+            let looping=rt.object_member(h,"loop").is_truthy();
+            // FireCallbackCommand: always delivered synchronously.
+            for (command,arg) in rt.host_mut().flash.take_commands(h) {
+                rt.call_object_method(h,"onCallbackCommand",vec![Variant::String(command),Variant::String(arg)])
+                    .map_err(|e|anyhow::anyhow!("{e}"))?;
+            }
+            if let Some((texture,frame,ended))=rt.host_mut().flash.observe_overlay(h,input,rect,gain,looping)? {
+                let o=rt.host_mut().videos.overlays.get_mut(&id).unwrap();
+                o.texture=Some(texture);
+                let stop=ended && o.status==Status::Play;
+                rt.set_object_member(h,"__frame",Variant::Integer(frame));
+                present(rt,h)?;
+                if stop {
+                    rt.host_mut().videos.requests.push_back(Request::Stop(id));
+                    set_status_async(rt,h,Status::Stop).map_err(|e|anyhow::anyhow!("{e}"))?;
+                }
+            }
+            continue;
+        }
         let info = host.media_info(client, media).ok();
         if let Some(info) = info.filter(|i| i.frame_ms > 0 && i.published_frames > 0) {
             let frame = (info.position_ms / info.frame_ms) as i64;
+            let end = member_int(rt, h, "segmentLoopEndFrame");
+            if !info.paused && matches!(info.phase, MediaPhase::Playing | MediaPhase::Ended)
+                && end > 0 && frame >= end
+            {
+                let start = member_int(rt, h, "segmentLoopStartFrame").max(0);
+                host.media_request(client, MediaRequest::Seek {
+                    id: media, position_ms: (start as u64).saturating_mul(info.frame_ms),
+                })?;
+                rt.set_object_member(h, "__frame", Variant::Integer(start));
+                post(rt, h, None, Some(3)).map_err(|e| anyhow::anyhow!("{e}"))?;
+                continue;
+            }
             rt.set_object_member(h, "__frame", Variant::Integer(frame));
         }
         let phase = info.map(|i| i.phase);

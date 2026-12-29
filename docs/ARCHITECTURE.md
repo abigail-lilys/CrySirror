@@ -11,7 +11,7 @@ for documentation, output, lifecycle and platform requirements.
 
 Dated source/validation sections below describe their recorded profiles. Consult
 [the documentation index](README.md), [Engine Wiki](wiki/README.md) and dated
-[validation reports](validation/) when reviewing later implementation changes.
+validation reports when reviewing later implementation changes.
 
 ## Modules
 
@@ -73,7 +73,7 @@ store and scene description, not on original engine VM internals. The desktop
 frontend alone creates windows and surfaces.
 
 Offline native scene frontends translate title-specific formats into glTF/PNG
-and shared project data (ADR 0017). Generic bounded topology decoding lives in
+and shared project data. Generic bounded topology decoding lives in
 crysirror-asset::indices; DDS decoding lives in crysirror-image. Both are safe CPU
 code. Client systems can initialize `environment` data through the existing
 validated World command; project cameras and scene entities need no JS/TS boot
@@ -93,9 +93,7 @@ drives init/start/fixed/update/late-update callbacks through the engine App.
 Data-only projects need no script evaluation, while ClientSpec.systems owns
 dynamic World/Layer/UI declarations. Original native VMs remain independent.
 
-[ADR 0003](adr/0003-siglus-monorepo-and-rendering-capabilities.md) records the
-monorepo extraction, executed Siglus resource comparison, desktop platform scope,
-and compute/hardware ray tracing capability split. Shared runtime and renderer
+Shared runtime and renderer
 code dispatches through image services; it does not own G00 layout or VM policy.
 
 ## Canonical state
@@ -214,9 +212,8 @@ transmission and full path tracing are not implemented.
 Raster/compute remain independent selections and need no experimental RT opt-in.
 Selection is explicit in CLI/host state; a VM/save never stores device-specific
 handles. Native API eligibility, enabled device features, encoded commands and
-physically verified pixels are separate evidence. See ADR 0003 for the bounded
-compute prototype and ADR 0051 for native RT limits. Confirm device-specific
-results against the matching [validation report](validation/).
+physically verified pixels are separate evidence. See ADR 0051 for native RT
+limits.
 
 The legacy service text contract accepts simple-horizontal-v1 and an explicit
 unwrapped variant; synchronous immutable font measurement handles share those
@@ -585,7 +582,7 @@ an archive's own startup. This static path executes no EXE/DLL.
 
 Shared JSON document parsing/writing lives in Runtime; vector shape construction,
 affine Append math and bounds live in Image and its Runtime facade. json.dll and
-the solid-fill profile of layerExDraw.dll translate native values/lifetimes onto
+the layerExDraw-family plug-ins translate native values/lifetimes onto
 those APIs and shared image/atomic-write workers. Their presence does not mean
 all shipped native DLLs or every JSON/GDI convention is supported. Source pins,
 bounded native profiles and validation are recorded by ADR 0092/0093. Current

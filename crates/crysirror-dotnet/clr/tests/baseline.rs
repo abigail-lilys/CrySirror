@@ -230,7 +230,7 @@ fn original_managed_inventory() {
                 .env("CLR_INVENTORY_CHILD", pass)
                 .env("CRYSIRROR_CLR_LLVM_REPORT", "1")
                 .env_remove("CRYSIRROR_CLR_LLVM_EAGER")
-                .env_remove("CRYSIRROR_CLR_BASELINE")
+                .env("CRYSIRROR_CLR_BASELINE", "1")
                 .env("CRYSIRROR_CLR_LLVM_CACHE", &cache)
                 .output()
                 .unwrap();

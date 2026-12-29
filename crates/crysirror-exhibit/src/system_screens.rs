@@ -84,7 +84,7 @@ pub(super) fn service(code: i32) -> Action {
     match code {
         27 => Action::CancelSkip,
         28 => Action::CancelAuto,
-        // The portable host has no external-browser service (SATD).
+        // The portable host has no external-browser service.
         _ => Action::NativeMethodReturn,
     }
 }

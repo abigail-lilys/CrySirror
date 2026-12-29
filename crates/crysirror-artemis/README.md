@@ -51,31 +51,23 @@ name bytes are never reinterpreted or case-folded.
   `export_original_save`/`import_original_save` import/export the `BOWS` slot
   transactionally. The byte layout of the `saveg.dat` script-position frame
   words and an unrecognized container tail is not established, so the writer
-  leaves the frames empty and the reader reports tails verbatim
-  (`SATD-artemis-native-save`). Owner saves are never touched.
-- `snapshot`/`restore` serialise the adapter-owned non-Lua session state
-  (script cursors, variables, layers, tag records) under `ARTMSNAP` schema 1,
-  refuse by name before boot or outside a safepoint, and never carry the Lua
-  heap or host handles (`SATD-artemis-adapter-snapshot`).
+  leaves the frames empty and the reader reports tails verbatim. Owner saves are
+  never touched.
+- `snapshot`/`restore` serialise the adapter-owned non-Lua session state (script
+  cursors, variables, layers, tag records) under `ARTMSNAP` schema 1, refuse by
+  name before boot or outside a safepoint, and never carry the Lua heap or host
+  handles.
 - The accepted native surface has an unknown denominator: `macroadd`/`macrodel`
   and luabind register at run time. The static lower bound is 151 rowed native
-  tags (the contiguous 146-name table plus five of the six names the
-  constructor registers beside it; `lua` is parser-level and has no row), 44
-  static `CLua` bound methods and 5 off-table `e:` calls (223 rows = 151 tags +
-  49 methods + 23 `.ast` commands). Every non-handled row fails visibly with
-  file, label, item index and reason and is adjudicated to a terminal category
-  in `open-ledger.tsv` (M2 vocabulary).
-- `lyshader`, `httpget`/`httppost`, `purchase`, `trophy`, `openbrowser` and
-  `callShellExecute` are explicit policy refusals pinned in
-  `UNSUPPORTED_WHITELIST` (19 entries with policy class and rationale): no
-  socket and no external process is opened.
-- One sample entry (`pa/movie/ed.mp4`) is stored plaintext. The native
-  exception rule is not established, so that read fails visibly instead of
-  returning decrypted garbage.
+  tags (the contiguous 146-name table plus five of the six names the constructor
+  registers beside it; `lua` is parser-level and has no row), 44 static `CLua`
+  bound methods and 5 off-table `e:` calls (223 rows = 151 tags + 49 methods +
+  23 `.ast` commands). The native exception rule is not established, so that
+  read fails visibly instead of returning decrypted garbage.
 - Six names exist in both the native catalogue and `tags.*` (`goto`, `stop`,
   `jump`, `call`, `wait`, `trans`); the framework filter runs first for stream
   commands and a queued tag dispatches natively (`DUAL_PRECEDENCE` in
-  `host_map.rs`, recorded in `SATD.md`).
+  `host_map.rs`).
 
 ## Platform matrix
 
@@ -92,4 +84,4 @@ States follow the onboarding contract: `not connected`, `source implemented`,
 
 Behaviour evidence for this adapter so far is the synthetic boot and the
 read-only census; the real boot-to-first-wait probe is tracked separately and
-is not claimed here. See [validation](../../docs/validation/artemis.md).
+is not claimed here.

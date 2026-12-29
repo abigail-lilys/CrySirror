@@ -16,7 +16,7 @@ const MAX_LOCAL: usize = 64;
 // UnityPlayer initializes 0..33; the stock built-in shader archive registers
 // indices 34..37 before the first managed callback in the installed KKS build.
 // Exact index/type pairs verified in the shipped managed wrapper on Wine.
-const STARTUP: &[(&str,i32)] = &[
+pub(crate) const STARTUP: &[(&str,i32)] = &[
     ("SPOT", 2),
     ("DIRECTIONAL", 2),
     ("DIRECTIONAL_COOKIE", 2),

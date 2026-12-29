@@ -99,7 +99,7 @@ impl ActionMap {
         }
         // `MapInteractable`: maps without a list entry are locked, and the
         // list's open flag (last column) gates the rest.
-        // SATD-amanatsu-port: the open flag comes from `map_info`, not from
+        // TODO: the open flag comes from `map_info`, not from
         // save progress.
         for (&node, &id) in &buttons {
             let open = maps.iter().any(|m| m.id == id);
@@ -129,7 +129,7 @@ impl ActionMap {
                 } else if select.scene.nodes[node].name == "btnHeroin" {
                     return Action::OpenCharaSelect;
                 } else if Some(node) == self.next_zone {
-                    // SATD-amanatsu-port: with a map loaded behind the UI the
+                    // TODO: with a map loaded behind the UI the
                     // original reloads it in the new zone at once; here the
                     // next map choice loads it.
                     self.time_zone = (self.time_zone + 1) % 4;
@@ -141,7 +141,7 @@ impl ActionMap {
                 } else if Some(node) == self.title {
                     return Action::Scene(Request::ConfirmTitle);
                 } else {
-                    select.log.push(format!("SATD-amanatsu-port: MapSelectUI button {} not ported", select.scene.path(node)));
+                    select.log.push(format!("not ported: MapSelectUI button {} not ported", select.scene.path(node)));
                 }
                 Action::None
             }

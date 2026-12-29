@@ -53,7 +53,10 @@ graphics driver, not an engine integration; it has no onboarding mode.
   - The renderer picks `Rgba8Unorm` for the filtered pixels when `Rgba16Float`
     storage is unavailable. Each value is a byte average / 255, so U8x4 holds
     it exactly.
-  - Every other compute dispatch is refused and logged.
+  - The two ND spatial bloom kernels work directly on mapped buffers after
+    the pending scene completes. The payload preserves the original bit shift,
+    the 17 ordered taps, the paired-pixel vertical taps and final grading.
+  - Other compute dispatches are refused and logged.
 
 - **Hand-written programs**: lite rays (`ray_lite_v`/`ray_lite_f`) name
   their vertex inputs instead of using ATTRn/TEXCOORDn semantics. Their
@@ -84,7 +87,7 @@ graphics driver, not an engine integration; it has no onboarding mode.
 `Driver::renderable` and `Driver::compute` feed the adapter's format features.
 The renderer can then choose a supported format before it creates a texture:
 
-- Colour render targets: `RGBA8_UNORM`/`RGBA8_UNORM_SRGB`, plus
+- Colour render targets: `R8_UNORM`, `RG8_UNORM`, `RGBA8_UNORM`/`RGBA8_UNORM_SRGB`, plus
   `RGBA16_FLOAT` (F16x4), `RG32_FLOAT` and `R32_FLOAT` surfaces.
 - Blending: U8x4 targets only, because the shader patcher blends the UCHAR4
   output register only. For example, the puppet renderer therefore falls back
@@ -96,13 +99,24 @@ The renderer can then choose a supported format before it creates a texture:
   (8-aligned) width and then re-described. vita2d's size table counts F16x4
   and F32x2 as 4 bytes per pixel, so it would allocate half of each texture.
 
-## Refused visibly (logged once)
+## Effect bindings and limits
 
-Compute dispatches other than the box filter, constant blend factors,
-blending into float targets, RGBA32F render passes, mip levels above zero and
-array layers. A module with no native program is also refused:
-currently only the simple 3D mesh module (`mesh.wgsl`). Its draws are skipped
-and logged, not drawn wrongly.
+SMAA, depth of field, lines, fog patterns and heat/composite passes use
+the shared WGSL bindings. A D24 attachment owns its tiled allocation by
+image and layer. Sampling the attachment selects the view's base layer.
+A depth-only fragment pass uses a private R8 scene attachment.
+
+The reduced material profile supports the stock PBR and sun-mask modules.
+The driver selects a window of 32 joint matrices using the object palette
+offset and rejects larger joint indices. The screen-light pass reads the
+first four light records. Shadow sampling uses one cascade. The additive
+particle pass reads the alive-index stream and binds one record per instance.
+It supports atlas, radial, depth-fade and fog inputs. The desktop volume
+density modes and arbitrary material hooks require separate programs.
+
+The driver refuses other compute dispatches, constant blend factors,
+blending into float targets, RGBA32F render passes, colour texture arrays
+and draws with missing programs. Mipmapped images expose only level zero.
 
 ## Regenerating the shader index
 
@@ -125,9 +139,9 @@ The quad v2 hash includes the existing GXP variants and the separate
 continuous-mask and canvas-stencil fragments. GXM selects the mask
 variants from the draw flags and retains the sampling policy.
 
-`cook-vita` always adds the renderer's box filter and lite ray modules,
-because the renderer creates them only when a blurred transition or a
-compute ray-traced scene first runs.
+The cooker adds the canonical effect, spatial bloom, box filter, present,
+puppet, composite and lite ray modules even when a capture omits them.
+
 
 ## Self-test
 
@@ -141,4 +155,3 @@ also logs per-tile means of the ray image and saves it as
 `selftest-rays.png`. The desktop reference comes from
 `cargo run --release -p crysirror-console-player --example selftest_gpu -- OUT`.
 
-Validation evidence is kept separately under `docs/validation/`.

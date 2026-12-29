@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("krrlicht.dll");
+var w=new Window(),dev=new Irrlicht.SimpleDevice(w,128,128),m=dev.sceneManager;
+var files=["arm.x","arm-bin.x","arm.b3d"];
+for(var i=0;i<files.count;i++){
+ var mesh=m.getMesh(files[i]), node=m.addAnimatedMeshSceneNode(mesh);
+ if(mesh.getMeshType()!=10 || mesh.getFrameCount()!=10)throw "rig timing "+files[i];
+ var hand=node.getJointNode("hand"),root=node.getJointNode2(0);
+ if(root.getBoneName()!="root"||hand.getBoneIndex()!=1||hand.parent!=root||node.getXJointNode("hand")!=hand)throw "rig tree";
+ node.setAnimationSpeed(0);
+ node.setCurrentFrame(5);
+ node.animateJoints(true);
+ var box=node.getBoundingBox();
+ if(hand.position.x!=5||hand.scale.y!=2||box.minEdge.x!=7||box.maxEdge.y!=2)
+    throw "pose "+files[i]+" "+hand.position.x+" "+hand.scale.y+" "+box.minEdge.x+" "+box.maxEdge.y;
+ node.setJointMode(2);hand.position.x=9;
+ if(node.getBoundingBox().minEdge.x!=11)throw "manual skin";
+ var copy=m.addAnimatedMeshSceneNode(mesh);copy.setAnimationSpeed(0);copy.setCurrentFrame(0);copy.animateJoints(true);
+ if(copy.getJointNode("hand")==hand||copy.getBoundingBox().minEdge.x!=2)throw "instance isolation";
+ m.drawAll();m.clear();
+}
+Debug.message("classic-ok");

@@ -86,7 +86,7 @@
 //! than guessed:
 //!
 //! * the fingerprint is sixteen zero bytes because the project record itself is
-//!   not decoded (`SATD-srpgstudio-project-fields`); the reader compares against
+//!   not decoded; the reader compares against
 //!   the same sixteen bytes, so a native stream is refused rather than misread;
 //! * the save stamp is the host's monotonic millisecond clock in its first
 //!   eight bytes (`HostServices::now_ms`), because the shared host services
@@ -288,8 +288,8 @@ pub struct SaveHeader {
 
 impl SaveHeader {
     /// The project fingerprint this port knows: sixteen zero bytes, because the
-    /// project record's `+0x00..+0x0F` is not decoded
-    /// (`SATD-srpgstudio-project-fields`). Never a hash of anything else: a
+    /// project record's `+0x00..+0x0F` is not decoded.
+    /// Never a hash of anything else: a
     /// native stream is refused by the compare rather than accepted as this
     /// project's.
     pub const FINGERPRINT: [u8; 16] = [0; 16];
@@ -345,8 +345,7 @@ impl SaveHeader {
                 fingerprint == Self::FINGERPRINT,
                 "srpgstudio: the stream's project fingerprint ({fingerprint:02x?}) is not this \
                  project's ({:02x?}); the port's fingerprint is sixteen zero bytes because the \
-                 project record's +0x00..+0x0F is not decoded \
-                 (SATD-srpgstudio-project-fields), so a native stream is refused here rather than \
+                 project record's +0x00..+0x0F is not decoded, so a native stream is refused here rather than \
                  misread",
                 Self::FINGERPRINT
             );

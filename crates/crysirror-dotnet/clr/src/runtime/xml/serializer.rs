@@ -177,14 +177,14 @@ fn call_checked(vm: &mut Runtime, e: &ExternalMethod, args: &[Value]) -> VmResul
         let plan = metadata::plan(vm, &ty)?;
         // Publish only a completed mapping identity. Recreate its immutable
         // metadata plan per operation; no hidden global cache pins assemblies.
-        set(vm, &args[0], TYPE, Value::Token(RuntimeToken::Type(plan.nodes[plan.root.node].ty.clone())))?;
+        set(vm, &args[0], TYPE, Value::Token(RuntimeToken::Type((plan.nodes[plan.root.node].ty.clone()).into())))?;
         return Ok(None);
     }
     let Value::Token(RuntimeToken::Type(ty)) = get(vm, &args[0], TYPE)? else {
         return Err(mapping("XmlSerializer has not been initialized.").into());
     };
     let plan = metadata::plan(vm, &ty)?;
-    for node in &plan.nodes { vm.transient_roots.push(Value::Token(RuntimeToken::Type(node.ty.clone()))); }
+    for node in &plan.nodes { vm.transient_roots.push(Value::Token(RuntimeToken::Type(node.ty.clone().into()))); }
     if e.name == "Serialize" {
         let outcome = vm.with_exception_boundary(|vm| {
             endpoint(vm, &args[1], WRITER_IMPL)?;

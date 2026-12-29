@@ -519,11 +519,12 @@ fn requirements(assembly: &Assembly) -> Result<Vec<ApiRequirement>> {
                 | "System.Collections.Generic.HashSet`1"
                 | "System.Collections.Generic.SortedSet`1"
                 | "System.Collections.Generic.SortedDictionary`2"
+                | "System.Collections.Generic.SortedList`2"
                 | "System.Collections.Generic.LinkedList`1"
                 | "System.Collections.Generic.LinkedListNode`1"
                 | "System.Collections.Generic.PriorityQueue`2"
         ) {
-            Some(("generic-collections", "Selected Queue, Stack, bucket-based HashSet, AVL SortedSet/SortedDictionary, doubly linked LinkedList/Node and quaternary PriorityQueue contracts are implemented with traced storage, comparers and versioned enumeration. Selected concurrent, immutable and observable collection contracts are documented separately. Complete live range views, serialization, newer PriorityQueue overloads and the complete collection API surface are not implemented."))
+            Some(("generic-collections", "Selected Queue, Stack, bucket-based HashSet, AVL SortedSet/SortedDictionary/SortedList, doubly linked LinkedList/Node and quaternary PriorityQueue contracts are implemented with traced storage, comparers and versioned enumeration. Selected concurrent, immutable and observable collection contracts are documented separately. Complete live range views, serialization, newer PriorityQueue overloads and the complete collection API surface are not implemented."))
         } else if name.starts_with("System.Linq.") {
             Some((
                 "linq",

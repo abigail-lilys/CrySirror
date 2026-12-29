@@ -187,6 +187,17 @@ pub(super) fn noa(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {
                             encryption & !(0x80000010 | 0x40000000) == 0,
                             "unknown NOA encryption flags {encryption:08x}"
                         );
+                        // Plain NOA movies can exceed the decoded-object budget.
+                        // Return a bounded view, including only the logical bytes.
+                        if encryption == 0 {
+                            ensure!(size <= stored, "short NOA filedata");
+                            range(length(s)?, offset + 16, stored)?;
+                            rows.push(
+                                Row::raw(path, offset + 16, size)
+                                    .meta(serde_json::json!({"encryption":0})),
+                            );
+                            continue;
+                        }
                         let key = if encryption & 0x40000000 != 0 {
                             let alias = cx
                                 .parameters

@@ -577,7 +577,7 @@ pub(crate) fn tick(
         }
         let alpha = 1. - elapsed / shatter.duration;
         let [w, h] = shatter.size;
-        let mut part = crysirror_puppet::FramePart { id: "shards".into(), texture: 0, positions: Vec::new(), uvs: Vec::new(), indices: Vec::new(), colors: Vec::new(), blend: crysirror_puppet::PartBlend::Normal, masks: Vec::new(), screen: Vec::new(), invert_mask: false, visible: true };
+        let mut part = crysirror_puppet::FramePart { id: "shards".into(), texture: 0, positions: Vec::new(), uvs: Vec::new(), indices: Vec::new(), colors: Vec::new(), blend: crysirror_puppet::PartBlend::Normal, masks: Vec::new(), screen: Vec::new(), alpha_transfer: None, invert_mask: false, visible: true };
         for shard in &mut shatter.shards {
             let (sx, cx) = (shard.spin[0] * step).sin_cos();
             let (sy, cy) = (shard.spin[1] * step).sin_cos();
@@ -611,7 +611,7 @@ pub(crate) fn tick(
             host.submit_engine(client, 1, &serde_json::to_vec(&json!({"layers":[{"op":"remove","id":effect_layer(*task)?},{"op":"remove","id":mesh}]}))?)?;
             continue;
         }
-        let mut part = crysirror_puppet::FramePart { id: "sheet".into(), texture: 0, positions: Vec::new(), uvs: Vec::new(), indices: Vec::new(), colors: Vec::new(), blend: crysirror_puppet::PartBlend::Normal, masks: Vec::new(), screen: Vec::new(), invert_mask: false, visible: true };
+        let mut part = crysirror_puppet::FramePart { id: "sheet".into(), texture: 0, positions: Vec::new(), uvs: Vec::new(), indices: Vec::new(), colors: Vec::new(), blend: crysirror_puppet::PartBlend::Normal, masks: Vec::new(), screen: Vec::new(), alpha_transfer: None, invert_mask: false, visible: true };
         for (corners, uvs) in grid.triangles(elapsed / grid.duration) {
             let base = part.positions.len() as u32;
             part.positions.extend(corners);

@@ -30,25 +30,25 @@ target/release/crysirror-unity-assets scene GooBall.app/Contents/Data/level3 goo
 
 The scene import uses the highest mesh LOD and the available material
 textures. ShaderLab materials use the shared shader mapping, which may
-approximate the original. Unity 1.x game execution remains unsupported in
-`crysirror play`. See the [original-build validation](../../docs/validation/unity-1x-assets.md).
+approximate the original. This static importer is independent of the
+standalone Mono path below.
 
 The asset reader also handles the recursive formats observed in Unity 2.x
 and 3.x and the framed type trees used in Unity 6.6, 6.7 and 7.0 beta.
 UnityFS 9 archives use the per-block storage offsets recorded by the writer.
-See the [format and Mono validation](../../docs/validation/unity-serialized-generations.md).
+See the format and Mono validation.
 
 The static importer also loads the format-6 Island projects supplied with
 Unity 2.1.0f5, 2.5.1 and 2.6.1. For an Editor project use
 `crysirror-unity-assets scene "$project/Assets/Islands.unity" "$output" --asset-root "$project"`
 so the references can resolve through its `Assets` and `Library` directories.
-See the [Unity 2.x asset validation](../../docs/validation/unity-2x-assets-2026-12-20.md).
+See the Unity 2.x asset validation.
 
 The original Unity 3.2.0f4 and 3.3.0f4 Bootcamp projects use format-8
 geometry. Supply their project directory with `--asset-root` and the original
 Player's `unity default resources` with `--stock-resources`. See the
-[Bootcamp asset validation](../../docs/validation/unity-32-33-assets-2026-12-20.md).
-The [AngryBots asset validation](../../docs/validation/unity-34-35-assets-2026-12-20.md)
+Bootcamp asset validation.
+The AngryBots asset validation
 covers the original Unity 3.4.2f3 and 3.5.7f6 projects and stock resources.
 
 ## Standalone player bootstrap (adopt)
@@ -59,6 +59,91 @@ build managers, first level and scripting backend, and reads assets through
 the client storage capability. Select the executable if a directory contains
 multiple complete Unity players.
 
+For pre-versioned standalone builds select the macOS `.app` directory
+(`Contents/Data/mainData` and `Contents/Resources/UnityEngine.dll`) or a
+Windows executable with `mainData` and `Managed/UnityEngine.dll` in its
+data folder. The framework's module identity selects the ABI. Format 5 is
+paired with 1.2.2, 1.6.1 and 1.6.2, format 6 with 2.0.0, 2.1.0, 2.5.1 and
+2.6.1. The MonoManager identifies script modules by file and language key.
+The loaded assembly manifest supplies the type identity. The first scene
+shares `mainData` with the managers, and the next one uses `level0`.
+The original Web Player, editor projects and unrecognized framework builds
+are outside this boot path.
+
+In the 1.x ABI, class 150 is GooLattice. Its seven scalar settings,
+enabled state, up basis and local force accumulation are implemented.
+The force solver and mesh deformation remain unavailable. Later profiles
+retain their own mapping for PreloadData. Class 33 maps the old LodMesh
+reference to the shared MeshFilter path. Frame selection in animated
+textures accounts for the whole mip chain of preceding images.
+
+The format 5 tests exercise the original managed wrappers. Set
+`UNITY_FRAMEWORK_DIR` to the directory containing the original
+`UnityEngine.dll` and set `UNITY_FRAMEWORK_VERSION` to its matching version.
+Run the publisher test only for the 1.6.1 framework that declares it.
+
+```sh
+export UNITY_FRAMEWORK_BACKEND=mono UNITY_FRAMEWORK_TARGET=macos
+export UNITY_FRAMEWORK_OUT="$PWD/target/unity-bindings-$UNITY_FRAMEWORK_VERSION"
+cargo test --release -p crysirror-unity --features player --lib \
+  mono_inventory::standalone_framework -- --ignored
+for check in original_format5_components original_format5_graphics \
+  original_format5_mesh_and_web original_lattice_settings original_legacy_animation
+do
+  cargo test --release -p crysirror-unity --features player --lib "$check" -- --ignored
+done
+```
+
+The inventory records candidate callbacks per module identity and method
+token. The immediate GL path supports one texture stage and a subset of
+application blend pairs. Setting the texture environment color preserves
+state, but arbitrary fixed-function combiners are unavailable. Pixel light
+queries use enabled lights and bounds, without the original hardware ranking.
+Synchronous WWW.GetURL accepts scoped file URLs. Network transfers still
+require asynchronous WWW. Standalone LoadUnityWeb issues the player warning.
+
+The 1.6.1 GooBall extension uses `player::register_with_legacy_services` for
+per-client publisher services. Without an authorized provider, identity,
+registration and update-page requests fail explicitly and the version
+poll reports no available record. The harness tests dispatch with a test
+provider. It never opens a browser, registers a product or contacts a server.
+
+The [Unity 2–4 validation record](../../docs/validation/unity-2-4-mono-2026-12-24.md)
+lists 17 standalone Mono module identities with binding candidates for all
+36,505 internal calls. The legacy terrain renderers share height edits with
+terrain sampling, geometry and patch queries. Static shader parameter
+storage alone does not execute the original GPU programs.
+
+In 2.0.0, `AnimationClip.SetKey` submits the credential to the client's
+`LegacyServices::verify_curve_key`. Without verification, `SetCurve` logs
+an error and leaves the clip unchanged. `Caching.Authorize` forwards
+the original request to `LegacyServices::verify_cache_request`. Failure
+leaves the current cache unchanged. Verified namespaces use the same
+bounded, client-local in-memory cache. No publisher trust provider is
+installed by default.
+
+To exercise the local harness, provide a matching UnityEngine.dll and
+Mono's C# compiler. No Unity binaries are distributed. This example uses
+the 1.6.1 Mac profile. For Windows 2.5.1 use `--format 6` without `--mac`.
+
+```sh
+export UNITY_EARLY_BOOT="$PWD/target/early-unity-harness"
+python3 crates/crysirror-unity/tests/fixtures/early/build.py \
+  /path/to/UnityEngine.dll "$UNITY_EARLY_BOOT" --format 5 --mac
+cargo test --release -p crysirror-unity --features player --lib \
+  original_early_boot_and_script -- --ignored
+cargo test --release -p crysirror-launch --features unity-player --lib \
+  detect_pre_versioned_player -- --ignored
+```
+
+The harness supplies its own scenes and C# code. A successful run checks
+callback order, level replacement and return, coroutine ownership, camera
+clear commands and rejection of an unresolved script. It does not establish
+playability of a commercial game. The optional `UNITY_FRAMEWORK_WITH_CORELIB=1`
+inventory pass uses the matching `mscorlib.dll` beside the module for the
+compact 3.0/3.1 profiles. Compare its results separately from a framework-only
+scan.
+
 For Mono builds the adapter loads the game's own managed assemblies into the
 CrySirror Rust CLR. The build's startup lists determine the callback order.
 The first build scene provides active objects, script identities, execution
@@ -67,7 +152,16 @@ before dispatching `Awake`, `OnEnable`, `Start` and per-frame `Update`.
 Application identity comes from the installation and frame timing from the
 host. Both SceneUtility queries use the ordered paths in BuildSettings.
 Managed execution uses the game CLR profile with explicit Unity bindings.
-For Unity 2017.4 through 2019.4, see the [Mono player validation](../../docs/validation/unity-mono-2017-2019.md) for installed-game runs, original managed API checks and remaining coverage.
+For Unity 2017.4 through 2019.4, see the Mono player validation for installed-game runs, original managed API checks and remaining coverage.
+
+A handler is written once for an operation and registered through
+`native/bind/mod.rs`, which finds the declaration this framework really has:
+the verified 1.x relay (`early_wrappers.rs`), the by-reference or returning
+form of 2.x–2022 (`native_forms.rs`), or the generated managed wrapper of
+2023.1 and later (`generated_wrappers.rs`). Calls that were renamed or took
+other operands are arranged in `historical_calls/`, `historical_names.rs` and
+`modern_calls.rs`. A callee that cannot be identified stays unbound, and an
+unbound call fails with its name.
 
 ### Mono player native subsystems
 
@@ -80,7 +174,7 @@ implementations over CrySirror capabilities (`src/native/bind`):
   Transport polls deliver delayed events and broadcast discovery. The CLR
   invokes callbacks outside the transport lock. Local messages have no UDP
   headers. No host sockets, remote relay, TLS or native plug-ins are opened.
-  See the [LLAPI harness](../../docs/validation/unity-net-2026-12-13.md)
+  See the LLAPI harness
   for tested paths, unbound entries and limits.
 - `video.rs`: VideoPlayer/VideoClip. The clip's external resource (or a
   scoped `url`) is decoded by `crysirror-video`, advanced with game time ×
@@ -102,7 +196,7 @@ implementations over CrySirror capabilities (`src/native/bind`):
   default transitions and applies exposed parameter overrides. Source
   output follows group gain, pitch, mute and solo. AudioRenderer records
   stereo and optional group taps via the shared mixer. See the
-  [audio harnesses and limitations](../../docs/validation/unity-audio-provider-2026-12-13.md).
+  audio harnesses and limitations.
 - `terrain.rs`: Terrain/TerrainData heightmaps (16-bit samples over 32766),
   splat alphamaps from the alpha textures, detail layers, tree/prototype
   arrays, `SampleHeight` (two triangles per cell) and interpolated normals.
@@ -230,13 +324,19 @@ implementations over CrySirror capabilities (`src/native/bind`):
   Generation is synchronous. Installed test: `installed_kks_font_engine_*`
   (UNITY_KKS_DATA, UNITY_QA_STATE, CRYSIRROR_TEST_FONT).
 - `web.rs`: UnityWebRequest over guest `file:` URLs and the host HTTP
-  service. Download handlers: buffer, AssetBundle (CRC checked; cached
-  requests behave as uncached), Texture (PNG/JPEG decoded on request into a
+  service. Unity 5.2–5.6 uses instance handles and returns AsyncOperation.
+  Versioned HTTP AssetBundle GETs without custom headers share a per-player
+  LRU with WWW in those releases. It retains up to 64 validated encoded
+  bodies within 16 MiB, sharing the loader's backing. This limit excludes
+  in-flight requests, decoder scratch and live assets. Cache hits repeat
+  CRC checks. Other versions fetch on demand. No disk cache is written.
+  Download handlers include buffer, AssetBundle, Texture (PNG/JPEG decoded on request into a
   new Texture2D), AudioClip/`WWW` audio (decoded whole into a resident
   stereo clip), File (written to the guest save/cache mount on completion,
   optionally appended, removed on abort when asked) and Script (the
   handler's `ReceiveContentLength(Header)`/`ReceiveData`/`CompleteContent`
-  run once with the whole body). Upload handlers: raw and file. Certificate
+  run at completion, splitting delivery into chunks when a preallocated
+  buffer is supplied). Upload handlers include raw and file. Certificate
   handlers are stored, but TLS is validated by the host's HTTP service;
   redirects follow its policy; there is no shared cookie store; MovieTexture
   fails visibly. Installed test: `installed_texture_and_file_download_handlers`.
@@ -270,8 +370,8 @@ implementations over CrySirror capabilities (`src/native/bind`):
   providers, UIR, ray tracing (no device support), BatchRendererGroup,
   SpriteShape, TextNative, video audio tracks, bundle recompression and
   `Collider2D.CreateMesh` (lyon non-zero tessellation in place of the
-  player's Clipper/libtess2). See the [2019 completion
-  notes](../../docs/validation/unity-mono-legacy-bindings-2026-12-15.md#2019-completion-pass).
+  player's Clipper/libtess2). See the 2019 completion
+  notes.
 - `devices.rs`: absent devices behave as absent — gyroscope/compass
   disabled with identity/zero readings, location never enabled, no webcam
   devices (a WebCamTexture stays 16×16, `Play` fails visibly), `Ping`
@@ -364,7 +464,7 @@ implementations over CrySirror capabilities (`src/native/bind`):
   reversed GPU projection and GL.invertCulling. Offscreen rendering uses
   shared CPU clipping and sampling for opaque and cutout static meshes.
   Complex lit materials use a diagnosed base-color approximation. See the
-  [runtime checks and limitations](../../docs/validation/unity-camera-environment-2026-12-14.md).
+  runtime checks and limitations.
 - PBR and translated passes share the strongest active scene directional
   light, project color conversion and quality shadow switch. The world
   receives a mirrored ray direction and separate intensity. Forward shaders
@@ -378,7 +478,7 @@ implementations over CrySirror capabilities (`src/native/bind`):
   default for Mono 2017.4, 2018.2 and 2019.4. Set `CRYSIRROR_UNITY_PROGRAMS=0` for the PBR
   comparison path or `=1` to opt in on other profiles. The switch leaves
   the independent sky pass alone. Cloth and lightmap atlas receivers keep
-  their existing draw paths. See the [offscreen validation and limits](../../docs/validation/unity-sky-performance-2026-12-14.md).
+  their existing draw paths. See the offscreen validation and limits.
   Static program textures decode into staging buffers on demand. A
   shadow-only companion keeps the alpha source for masked materials
   without allocating a second copy of every lighting map.
@@ -406,7 +506,7 @@ implementations over CrySirror capabilities (`src/native/bind`):
   - SpeedTree reads four lanes of each serialized vertex UV channel.
     Active WindZone components drive the per-renderer Tree asset's
     strength curves and vertex shader constants. A zero wind quality
-    leaves the tree still. See [wind and post-processing validation](../../docs/validation/unity-wind-smaa-2026-12-13.md)
+    leaves the tree still. See wind and post-processing validation
     for the measured scope and simulation limits.
   - Skinned renderers deform before the vertex program, as Unity's
     skinning does: the package carries joints, weights and blend-shape
@@ -466,7 +566,7 @@ rendering, audio and save services. The format-8 path supports a subset
 of native object types, including cameras, stock static meshes, materials,
 text assets and inline PCM16 WAV or Ogg Vorbis clips.
 
-See [Unity 3.x standalone validation](../../docs/validation/unity-3x-standalone.md)
+See Unity 3.x standalone validation
 for fixture setup and the scope of the tested behavior.
 
 ## Unity 3.5 and 4.7 standalone player (serialized format 9)
@@ -475,26 +575,26 @@ The Windows x64 Mono profiles for **3.5.7f6** and the **4.7.2f1 development
 player** still start from `mainData`. Each profile supplies its own
 manager and stripped object layouts. Scene messages, typed component
 queries, keyboard input, camera clears and saved preferences travel through
-CrySirror's native session. See the [3.5 evidence](../../docs/validation/unity-35-win64-bootstrap-2026-12-20.md)
-and [4.7 evidence](../../docs/validation/unity-47-win64-bootstrap-2026-12-20.md)
+CrySirror's native session. See the 3.5 evidence
+and 4.7 evidence
 for the exact original managed modules and fixture scope.
 
 The 4.0.1f2, 4.1.5f1, 4.2.2f1 and 4.3.4f1 templates and the 4.5.5f1,
 4.6.9f1 and 4.7.2f1 development templates project rigid uncompressed stock
 meshes into the shared world renderer. The
-[stock geometry validation](../../docs/validation/unity-4-stock-geometry-2026-12-20.md)
+stock geometry validation
 records the serialized layouts, managed accessors and world submission.
 
 ## Unity 5.0 and 5.1 Win64 Mono player (serialized format 15)
 
 The original nondevelopment 5.0.4f1 and 5.1.5f1 Win64 Players store their
 first scene in `mainData` and later scenes in `level0`, `level1`, and so on.
-The [mainData startup validation](../../docs/validation/unity-50-51-main-data-2026-12-20.md)
+The mainData startup validation
 records the exact original framework and the tested scene, resources and callbacks.
 
 The verified original Unity 5.0–5.6 Win64 Mono profiles populate their rigid
 stock meshes from the separate format-15 or format-17 resource file. The
-[stock geometry validation](../../docs/validation/unity-5-stock-geometry-2026-12-20.md)
+stock geometry validation
 records the original accessors, model submission and desktop raster runs.
 
 ## Unity 5.6 player data (serialized format 17)
@@ -502,7 +602,7 @@ records the original accessors, model submission and desktop raster runs.
 The COM3D2 5.6.4p2 profile reads object tables with 64-bit path IDs and
 32-bit relative offsets, Texture2D level zero from embedded or sibling
 `.resS` data, material texture bindings, and uncompressed static mesh
-channels. The [COM3D2 startup validation](../../docs/validation/com3d2.md)
+channels. The COM3D2 startup validation
 uses these readers on the retail title scene.
 
 ## Unity 2019 serialized resources
@@ -517,7 +617,7 @@ record in format 19, 20 and 21 respectively. The files contain 72, 77 and
 containing the three extracted release directories. This evidence covers
 resource envelopes and object lookup.
 
-The [Win64 Mono startup tests](../../docs/validation/unity-191-192-2026-12-20.md)
+The Win64 Mono startup tests
 also run the original 2019.1 through 2019.3 managed wrappers through
 initialization, scene loading and scene unloading.
 
@@ -543,15 +643,15 @@ initialization, scene loading and scene unloading.
   processors) under Unity's serializer rules, for scripts no bundle carries.
 - `classes::resource_container_64`: `ResourceManager` with 64-bit path ids.
 
-The [Unity 7 format-28 asset tests](../../docs/validation/unity-7-builtin-textures-2026-12-20.md)
+The Unity 7 format-28 asset tests
 decode the stripped built-in textures from the original Linux CoreCLR
 Player support package through the shared image decoder.
 
-The [Mono line and trail tests](../../docs/validation/unity-mono-ribbon-2026-12-20.md)
+The Mono line and trail tests
 exercise explicit trail points, endpoint widths and colors, and shared CPU
 mesh baking on three original Linux standalone profiles.
 
-Owner-corpus evidence (甘夏ろけーしょん, Unity 6000.0.65f1):
+Owner-corpus evidence (Amanatsu Location, Unity 6000.0.65f1):
 `UNITY6_BUNDLES=<game> UNITY6_DATA=<game>/AmanatsuLocation_Data UNITY6_ASSEMBLIES=<cpp2il dummy dir> cargo test --release -p crysirror-unity --test unity6_bundles -- --ignored`.
 All 392 `lib/` bundles (358,891 objects) and the Addressables bundles decode
 byte-exactly; player files decode through the registry and generated trees
@@ -641,9 +741,16 @@ and `ResourceManager` have fixed readers).
 - `events.rs`: `UnityEvent` persistent calls (target, method, argument mode)
   for the consumer to invoke.
 
+- `GraphicsStateCollection` (`bind/graphics_state_collection.rs`, 6000.0–6000.7): CPU-side variant/state registry, trace/warmup queries and JSON save/load through client storage for both `Experimental.Rendering` and `Rendering` namespaces.
+- `BatchRendererGroup` (`bind/batch_renderer_group.rs`, 2019.4–6000.7): v1 instanced batches and 2022.2–6000.7 v2 mesh/material registration, draw-command batches, bounds and constant-buffer limit queries.
+- `RayTracing` (`bind/ray_tracing.rs`, 2019.3–6000.7): acceleration structure and shader validation/lifecycle across both `Experimental.Rendering` and `Rendering` namespaces (`supportsRayTracing` stays false).
+- `AudioRandomContainer` (`bind/audio/random_container.rs`, 2023.2–6000.7): `AudioSource.resource` / `generatorObject` clip and container playback with Sequential/Shuffle selection, `avoidRepeatingLast`, and volume/pitch randomization.
+- `ArticulationBody` (`bind/physics/body/articulation.rs`, 2020.1–6000.7): shared 6-axis link simulation plus analytical `GetDenseJacobian`, `GetJointGravityForces`, `GetDriveForces`, reduced-space queries and anchor matching.
+- `LowLevelPhysics2D` (`bind/physics2d/low_level.rs`, 6000.3+): handle-based 2D worlds, bodies, shapes, joints, Euler stepping, point overlap and raycasts.
+- `TextureMipmapLimitGroups` (`bind/release2023.rs`, 2022.2–6000.7): group creation/removal/listing and `QualitySettings` mipmap limit settings round-tripping.
+
 ## Unity 2017.4 procedural materials
 
 With the player feature, SubstanceArchive, ProceduralMaterial and
 ProceduralTexture use the workspace CPU evaluator. Generated textures
-share the regular material and texture registries. See the
-[scope and validation note](../../docs/validation/unity-substance-2017-2026-12-16.md).
+share the regular material and texture registries.

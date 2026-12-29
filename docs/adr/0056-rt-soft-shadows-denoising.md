@@ -1,6 +1,6 @@
 # 0056: Soft ray-traced sun shadows with temporal/spatial denoising
 
-Date: 2026-10-26. Status: implemented (Metal validated). Builds on ADR 0055.
+Status: accepted.
 
 ## Decision
 
@@ -28,11 +28,3 @@ Directional sun only. Reprojection uses the jittered prepass and nearest
 history texels; fast-moving casters lag by the history length (rejected
 only by the depth test). No variance guidance, no recurrent blur yet; local
 lights are the next step.
-
-## Evidence (Apple M5, Metal)
-
-- `pbr_hardware_soft_sun_shadows_have_penumbrae_and_converge`: sharp floor
-  shadow edges 211 → 146 pixels with a 4° disc (contact edges stay sharp),
-  frame-to-frame mean |ΔG| 0.008 after convergence, 32 denoised frames.
-- Sponza (local) with a 2° sun: soft floor shadow boundaries, no visible
-  noise after 20 frames (`target/verification/sponza-soft-compare.png`).

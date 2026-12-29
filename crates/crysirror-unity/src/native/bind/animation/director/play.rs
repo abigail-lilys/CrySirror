@@ -212,6 +212,9 @@ fn play(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
 }
 
 pub(in crate::native::bind::animation) fn frame(e: &Engine, vm: &mut Runtime) -> R<()> {
+    if crate::native::classes::early_component(&e.unity_version, 320).is_some() {
+        return Ok(()); // Evaluated by the pre-Timeline DirectorPlayer.
+    }
     let (ids, autoplay, disabled) = {
         let w = e.world()?;
         let mut state = e.animators()?;

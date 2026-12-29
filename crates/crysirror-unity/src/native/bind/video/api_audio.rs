@@ -74,6 +74,7 @@ pub(super) fn seek(e: &Engine, id: i32) -> R<()> {
         return Ok(());
     };
     stream.seek(stream.at(p.time))?;
+    provider::set_speed(e, stream.id, props::get_num(e, id, "m_PlaybackSpeed", 1.)? as f32)?;
     provider::flush(e, stream.id)
 }
 
@@ -93,6 +94,7 @@ pub(super) fn advance(e: &Engine, vm: &mut Runtime, id: i32, looped: bool) -> R<
         }
         (stream.id, end)
     };
+    provider::set_speed(e, key, props::get_num(e, id, "m_PlaybackSpeed", 1.)? as f32)?;
     let mut block = [[0.0; 2]; 2048];
     loop {
         let enabled = props::with_fields(e, id, |f, _| metadata::audible(f))?

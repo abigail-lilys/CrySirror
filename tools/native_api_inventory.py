@@ -181,6 +181,12 @@ def collect(path):
     registrations = []
     root = syntax(path)
 
+    def resolve(callback):
+        if callback.type != "identifier":
+            return callback
+        return next((n.child_by_field_name("body") for n in walk(root)
+                     if n.type == "function_item" and text(n.child_by_field_name("name")) == text(callback)), callback)
+
     def literal_names(node, depth=0):
         if node is None or depth > 5:
             return []
@@ -280,7 +286,7 @@ def collect(path):
             return
         if node.type == "call_expression":
             func = text(node.child_by_field_name("function"))
-            if re.search(r"register_(?:object|global)_native(?:_property|_with_arg_count)?$", func):
+            if re.search(r"register_(?:object|global)_native(?:_property(?:_with_access)?|_with_arg_count)?$", func):
                 if fn.startswith("register_"):
                     return  # The generic registration API is not a builtin.
                 args = node.child_by_field_name("arguments")
@@ -331,12 +337,21 @@ def collect(path):
                     receiver = "global" if global_call else text(children[0])
                     if not names:
                         names = ["{" + text(children[at]) + "}"]
-                    callback = children[-1]
-                    if callback.type == "identifier":
-                        callback = next((n.child_by_field_name("body") for n in walk(root)
-                                         if n.type == "function_item" and text(n.child_by_field_name("name")) == text(callback)), callback)
+                    callback = resolve(children[-1])
+                    state, gap = status({"body": callback})
+                    if "_native_property" in func and (
+                            (func.endswith("_with_access") and text(children[-3]).endswith("::ReadOnly"))
+                            or (state == "Unsupported" and "read-only" in gap.lower())):
+                        # The write guard is part of the contract. Inspect the getter instead.
+                        callback = resolve(children[-2])
+                        state, gap = status({"body": callback})
+                        if state == "Handled":
+                            gap = "Read-only"
                     for name in sorted(set(names)):
-                        registrations.append((receiver + "." + name, fn, node.start_point[0] + 1, callback))
+                        result = state, gap
+                        if state == "Partial" and len(names) > 1 and children[at].type == "identifier":
+                            result = status({"body": callback}, (text(children[at]), name))
+                        registrations.append((receiver + "." + name, fn, node.start_point[0] + 1, result))
         for child in node.named_children:
             visit(child, fn, contexts)
 
@@ -399,8 +414,58 @@ def calls(node):
     return ", ".join(found[:5]) or "Local state/value operations"
 
 
-def status(arm):
-    body = text(arm["body"])
+def in_property_setter(node):
+    while node.parent:
+        args = node.parent
+        if args.type == "arguments" and args.named_children[-1] == node:
+            func = text(args.parent.child_by_field_name("function"))
+            if func.endswith(("_native_property", "_native_property_with_access")):
+                return True
+        node = args
+    return False
+
+
+def registration_text(node, variable, name):
+    """Filter diagnostics only where the registered name decides the branch."""
+    if node.type == "match_expression" and text(node.child_by_field_name("value")) == variable:
+        for arm in node.child_by_field_name("body").named_children:
+            if arm.type != "match_arm":
+                continue
+            pattern = arm.child_by_field_name("pattern")
+            if not re.fullmatch(r'"[^"]*"(?:\s*\|\s*"[^"]*")*|_', text(pattern)):
+                break  # Unknown pattern or guard: keep all diagnostics.
+            if text(pattern) == "_" or name in atoms(pattern, False):
+                return registration_text(arm.child_by_field_name("value"), variable, name)
+    if node.type == "if_expression":
+        condition = text(node.child_by_field_name("condition"))
+        prefix = re.fullmatch(re.escape(variable) + r'\.starts_with\("([^"]*)"\)', condition)
+        if prefix:
+            branch = node.child_by_field_name("consequence" if name.startswith(prefix[1]) else "alternative")
+            return registration_text(branch, variable, name) if branch else ""
+    if node.type == "block":
+        parts = []
+        for stmt in node.named_children:
+            expr = stmt.named_children[0] if stmt.type == "expression_statement" else stmt
+            if expr.type == "if_expression":
+                cond = text(expr.child_by_field_name("condition"))
+                eq = re.fullmatch(re.escape(variable) + r'\s*==\s*"([^"]*)"', cond)
+                if eq and not expr.child_by_field_name("alternative"):
+                    if name != eq[1]:
+                        continue
+                    branch = expr.child_by_field_name("consequence")
+                    parts.append(registration_text(branch, variable, name))
+                    if re.match(r"\{\s*return\b", text(branch)):
+                        break
+                    continue
+            parts.append(registration_text(stmt, variable, name))
+        return " ".join(parts)
+    if not node.named_children or node.type in ("string_literal", "raw_string_literal", "macro_invocation"):
+        return text(node)
+    return " ".join(registration_text(child, variable, name) for child in node.named_children)
+
+
+def status(arm, registration=None):
+    body = registration_text(arm["body"], *registration) if registration else text(arm["body"])
     # A branch ending unconditionally in an error is a rejection even when
     # its error message does not use a particular English keyword.
     node = arm["body"]
@@ -1124,7 +1189,7 @@ def _srpgstudio_catalogue(inv, root_dir, allow_empty):
                 statically_str = _str_expr(args[3 + offset], consts)
                 inferred_str = _str_expr(args[4 + offset], consts)
                 status_name = _enum_variant(text(args[5 + offset]))
-                satd_str = _str_expr(args[6 + offset], consts)
+                gap_str = _str_expr(args[6 + offset], consts)
             else:
                 fields = _struct_fields(item)
                 name_str = prefix + _str_expr(fields.get("name"), consts)
@@ -1132,9 +1197,9 @@ def _srpgstudio_catalogue(inv, root_dir, allow_empty):
                 statically_str = _str_expr(fields.get("statically"), consts)
                 inferred_str = _str_expr(fields.get("inferred"), consts)
                 status_name = _enum_variant(text(fields.get("status")))
-                satd_str = _str_expr(fields.get("satd"), consts)
+                gap_str = _str_expr(fields.get("gap"), consts)
             state = status_map.get(status_name, status_name)
-            gap = "—" if state in ("Handled", "Original no-op") else (satd_str or "Open")
+            gap = "—" if state in ("Handled", "Original no-op") else (gap_str or "Open")
             inv.add(section, name_str, name_str, inferred_str or statically_str, state, gap,
                     host_api_path, item.start_point[0] + 1, cond)
 
@@ -1535,6 +1600,9 @@ def render(inv, root_dir=ROOT, out_dir=None, majiro=None):
                 arm = rule["arm"]
                 pattern = text(arm["pattern"])
                 state, gap = status(arm)
+                if (inv.engine == "krkr" and state == "Unsupported"
+                        and "read-only" in gap.lower() and in_property_setter(arm["body"])):
+                    state = "Handled"
                 if inv.engine == "cmvs" and state == "Partial":
                     state = "Open"
                 if r.get("declaration"):
@@ -1599,10 +1667,11 @@ def generate(root=ROOT, engines=None):
                         numeric = False
                     inv.route(section, record, numeric, at)
             if engine in ("krkr", "tjs2"):
-                for name, fn, line, node in regs:
+                for name, fn, line, (state, gap) in regs:
                     if "{" in name and path.name in ("surfaces.rs", "text_render_plugin.rs"):
                         continue  # Expanded from the declarative tables above.
-                    state, gap = status({"body": node})
+                    if path.name == "script_plugins.rs" and name in ("scripts.enableDebugJS", "scripts.processDebugJS"):
+                        state, gap = "Empty handler", "Compatibility call returns void. Boa has no V8 debug agent."
                     if re.search(r"\{[^}]+\}", name):
                         state, gap = "Parameterized", "Registration name supplied by the caller; inspect the linked registration function"
                     inv.add("Registered TJS native APIs / " + path.stem + " / " + fn, name, name,

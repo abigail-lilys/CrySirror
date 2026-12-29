@@ -144,7 +144,7 @@ fn queue_camera(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
         id
     };
     valid(e, vm, &a[0])?;
-    if a[2].as_i32()? != 0 {
+    if a.len()>2 && a[2].as_i32()? != 0 {
         return Err(host("2017 SRP stereo camera setup requires an XR backend"));
     }
     e.gfx()?.srp.legacy2017.pending.push(Pending::Camera(id));
@@ -266,6 +266,10 @@ fn draw_sky(e: &Engine, vm: &mut Runtime, cam: i32) -> R<()> {
     let Some(id) = skybox::camera_material(e, vm, cam)? else {
         return Ok(());
     };
+    if e.unity_version.starts_with("5.6.") && e.gfx()?.active_render_texture.is_none() {
+        e.gfx()?.srp.draws.sky.insert(cam);
+        return Ok(());
+    }
     let data = material::material(e, vm, id)?;
     let shader = data
         .shader
@@ -392,6 +396,15 @@ fn submit(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    if e.unity_version.starts_with("5.") {
+        on(vm,e,CTX,&["ExecuteCommandBuffer"],1,false,|e,vm,a|queue_buffer(e,vm,a,false));
+        on(vm,e,CTX,&["SetupCameraProperties"],1,false,queue_camera);
+        on(vm,e,CTX,&["DrawShadows"],1,false,queue_shadows);
+        on(vm,e,CTX,&["DrawSkybox"],1,false,queue_sky);
+        on(vm,e,CTX,&["Submit"],0,false,submit);
+        on(vm,e,CTX,&["DrawRenderers"],1,false,draws::record56);
+        return;
+    }
     // The installed RenderStateBlock/BlendState/DepthState constructors
     // reach this exact Bool overload in their original 2017 managed IL.
     // Keep other Convert overloads and the other engine versions unaffected.

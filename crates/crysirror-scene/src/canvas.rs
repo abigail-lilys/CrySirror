@@ -32,6 +32,15 @@ pub struct MaterializeRequest {
     pub size: [u32; 2],
     pub layers: Arc<Vec<LayerSpec>>,
 }
+
+fn references_compaction(nodes: &[CanvasNode], target: &Arc<Vec<LayerSpec>>) -> bool {
+    nodes.iter().any(|node| match node {
+        CanvasNode::Group { nodes, .. } => references_compaction(nodes, target),
+        CanvasNode::Draw { layer } => {
+            matches!(&layer.paint, Paint::Snapshot { layers, .. } if Arc::ptr_eq(layers, target))
+        }
+    })
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CanvasSurface {
@@ -177,6 +186,9 @@ pub enum CanvasCommand {
         /// (krkr `operateStretch`/`operateAffine` opacity); 255 by default.
         #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
         opacity: u8,
+        /// Blend against the isolated destination while preserving its alpha.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        atop: Option<AtopMode>,
     },
     /// Freeze a visible, static, normal-alpha Layer subtree as one snapshot draw.
     /// The renderer rasterizes it at its original size before later effects.
@@ -841,7 +853,9 @@ impl CanvasSystem {
                     replace,
                     clip: draw_clip,
                     opacity,
+                    atop,
                 } => {
+                    ensure!(!*replace || atop.is_none(), "cannot replace and preserve alpha together");
                     ensure!(
                         !*replace || *opacity == 255,
                         "canvas transform copy: replace is opaque"
@@ -901,6 +915,7 @@ impl CanvasSystem {
                     let quarter = (rotate / std::f32::consts::FRAC_PI_2).round()
                         * std::f32::consts::FRAC_PI_2;
                     let oblique = (rotate - quarter).abs() > 1e-4;
+                    ensure!(!oblique || *atop != Some(AtopMode::Copy), "oblique color replacement needs a coverage mask");
                     if *replace {
                         ensure!(
                             !oblique,
@@ -915,7 +930,7 @@ impl CanvasSystem {
                     let nodes = if oblique {
                         rotated_source_pages(&source, local, *matrix, bounds, [dst.width, dst.height])?
                     } else {
-                        clip_to_band(&source.nodes, local, false)
+                        clip_to_band_mode(&source.nodes, local, false, *atop == Some(AtopMode::Copy))
                     };
                     let group = CanvasNode::Group {
                         offset: [tx, ty],
@@ -927,7 +942,7 @@ impl CanvasSystem {
                     };
                     let group = with_opacity(group, *opacity, bounds, [dst.width, dst.height])?;
                     // The draw clip is destination-space: an outer plain group.
-                    dst.nodes.push(match draw_clip {
+                    let group = match draw_clip {
                         Some(_) => CanvasNode::Group {
                             offset: [0., 0.],
                             clip: bounds,
@@ -937,7 +952,15 @@ impl CanvasSystem {
                             scale: [1., 1.],
                         },
                         None => group,
-                    });
+                    };
+                    if let Some(mode) = atop {
+                        let full = [0., 0., dst.width as f32, dst.height as f32];
+                        if let Some(region) = intersect(bounds, full) {
+                            draw_atop(dst, region, group, *mode)?;
+                        }
+                    } else {
+                        dst.nodes.push(group);
+                    }
                 }
                 CanvasCommand::DrawSubtree{source,destination}=>{
                     next.rebuild(c,next_layers,&dirty_sources,&dirty_presentations)?;
@@ -1278,6 +1301,19 @@ impl CanvasSystem {
     pub fn materialize_requests(&self) -> Vec<MaterializeRequest> {
         self.materialize.values().cloned().collect()
     }
+    /// Clear requests superseded by a later write in the same host tick.
+    /// Copies still referring to the same generation keep the request alive.
+    pub fn live_materialize_requests(&mut self) -> Vec<MaterializeRequest> {
+        let clients = &self.clients;
+        self.materialize.retain(|(owner, _), request| {
+            clients.get(owner).is_some_and(|surfaces| {
+                surfaces.values().any(|surface| {
+                    references_compaction(&surface.nodes, &request.layers)
+                })
+            })
+        });
+        self.materialize_requests()
+    }
     /// Replace every draw of the frozen `layers` snapshot (in any surface of
     /// the client, including copies of it) with the published `asset` image
     /// of identical pixels, and refresh affected presentations.
@@ -1326,8 +1362,7 @@ impl CanvasSystem {
         let mut touched = BTreeSet::new();
         for id in ids {
             let hit = next.surface(c, id).is_some_and(|s| {
-                let mut probe = s.nodes.clone();
-                replace(&mut probe, &request.layers, asset)
+                references_compaction(&s.nodes, &request.layers)
             });
             if hit {
                 let s = next.get_mut(c, id)?;
@@ -1380,6 +1415,22 @@ impl CanvasSystem {
         }
     }
     fn rebuild(
+        &mut self,
+        c: ClientId,
+        layers: &mut LayerSystem,
+        dirty_sources: &BTreeSet<u32>,
+        dirty_presentations: &BTreeSet<u32>,
+    ) -> Result<()> {
+        if dirty_sources.is_empty() && dirty_presentations.is_empty() {
+            self.prune_missing_parents(c, layers);
+            return Ok(());
+        }
+        layers.rebuild_presentations(|layers| {
+            self.rebuild_presentations(c, layers, dirty_sources, dirty_presentations)
+        })
+    }
+
+    fn rebuild_presentations(
         &mut self,
         c: ClientId,
         layers: &mut LayerSystem,
@@ -1461,7 +1512,7 @@ impl CanvasSystem {
                     &mut commands,
                 )?;
                 layers
-                    .apply_batch(c, &commands)
+                    .apply_presentation_batch(c, &commands)
                     .context("paged isolated Canvas presentation")?;
                 self.presentations
                     .get_mut(&c.0)
@@ -1494,7 +1545,7 @@ impl CanvasSystem {
                     preserve_presentation_root(previous_root.as_ref(), draw, explicit_placement);
                 commands.push(LayerCommand::Put { layer: draw });
                 layers
-                    .apply_batch(c, &commands)
+                    .apply_presentation_batch(c, &commands)
                     .context("isolated canvas presentation")?;
                 self.presentations
                     .get_mut(&c.0)
@@ -1533,7 +1584,7 @@ impl CanvasSystem {
                 &mut ids,
                 &mut commands,
             )?;
-            layers.apply_batch(c, &commands).with_context(|| {
+            layers.apply_presentation_batch(c, &commands).with_context(|| {
                 fn stats(nodes: &[CanvasNode], depth: usize) -> (usize, usize) {
                     nodes.iter().fold((0, depth), |(n, d), node| match node {
                         CanvasNode::Group { nodes, .. } => {
@@ -2182,7 +2233,17 @@ fn snapshot_specs(
         if *next_id > 4096 { return false; }
         let id = *next_id;
         if let CanvasNode::Draw { layer } = node {
-            if let Some(inner) = region_snapshot(layer).filter(|_| inline_regions) {
+            if let Some(inner) = region_snapshot(layer).filter(|inner| {
+                inline_regions
+                    && (inner.iter().all(|child| child.blend == Blend::Normal)
+                        // A destination-dependent blend can be inlined only
+                        // while the target is still clear. In a later draw it
+                        // would read the outer canvas instead of its own alpha.
+                        || out.iter().all(|prior| {
+                            prior.blend == Blend::Normal
+                                && matches!(prior.paint, Paint::Solid { color } if color[3] == 0)
+                        }))
+            }) {
                 // Inline instead of nesting: remap ids, hang the frozen root
                 // under `parent`, clipped to the region it showed.
                 let mut map = std::collections::BTreeMap::new();
@@ -2253,6 +2314,50 @@ fn snapshot_specs(
 #[cfg(test)]
 mod region_snapshot_tests {
     use super::*;
+
+    #[test]
+    fn transformed_atop_isolates_only_the_destination_clip() {
+        let mut surfaces = CanvasSystem::default();
+        let mut layers = LayerSystem::default();
+        let client = ClientId(1);
+        let commands = [
+            CanvasCommand::Create { id: 1, width: 8, height: 8 },
+            CanvasCommand::Create { id: 2, width: 8, height: 8 },
+            CanvasCommand::Clear { id: 1, color: [255,0,0,128] },
+            CanvasCommand::Clear { id: 2, color: [0,0,255,64] },
+            CanvasCommand::TransformCopy {
+                source: 1, destination: 2, rect: [0.,0.,4.,4.],
+                matrix: [2.,0.,0.,2.,0.,0.], clip: Some([1.,2.,3.,4.]),
+                opacity: 128, replace: false, atop: Some(AtopMode::Normal),
+            },
+        ];
+        surfaces.apply_batch(client, &commands, &mut layers).unwrap();
+        let surface = surfaces.surface(client, 2).unwrap();
+        assert!(surface.nodes.iter().any(|node| matches!(node,
+            CanvasNode::Draw {layer} if layer.rect == [1.,2.,3.,4.] && matches!(layer.paint, Paint::Snapshot { .. })
+        )));
+    }
+
+    #[test]
+    fn keep_alpha_snapshot_stays_isolated_over_an_existing_draw() {
+        let rect = [0., 0., 10., 10.];
+        let solid = |color| CanvasNode::Draw { layer: spec(0, rect, Paint::Solid { color }) };
+        let mut recolor = spec(0, rect, Paint::Solid { color: [255; 4] });
+        recolor.blend = Blend::AtopCopy;
+        let (paint, uv) = region_paint(
+            &[solid([0, 0, 0, 100]), CanvasNode::Draw { layer: recolor }],
+            rect,
+        ).unwrap();
+        let mut isolated = spec(0, rect, paint);
+        isolated.uv = Some(uv);
+        let (paint, _) = region_paint(
+            &[solid([0, 0, 0, 255]), CanvasNode::Draw { layer: isolated }],
+            rect,
+        ).unwrap();
+        let Paint::Snapshot { layers, .. } = paint else { panic!("outer snapshot") };
+        assert!(layers.iter().any(|layer| matches!(layer.paint, Paint::Snapshot { .. })));
+        assert!(layers.iter().all(|layer| layer.blend == Blend::Normal));
+    }
     #[test]
     fn deep_copy_chain_preserves_the_intersection_and_translation() {
         let rect = [0., 0., 128., 8.];

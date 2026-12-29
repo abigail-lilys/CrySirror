@@ -19,6 +19,10 @@ pub struct Program {
     pub labels: BTreeMap<String, usize>,
     pub includes: Vec<String>,
     pub inline_includes: bool,
+    /// Source-order `(resume_pc, target)` sites for `@@@!` once-includes so
+    /// labels declared in fallthrough headers resume the includer after them.
+    #[serde(default)]
+    pub once_include_sites: Vec<(usize, String)>,
     ///Native label origin in its physical source file (zero based). Native
     ///saved positions are relative line plus a UTF16 command column.
     #[serde(default)]
@@ -27,7 +31,16 @@ pub struct Program {
     pub native_columns: BTreeMap<usize, [usize; 2]>,
 }
 pub fn decode_text(bytes: &[u8]) -> Result<String> {
-    ensure!(bytes.len() <= 16 * 1024 * 1024, "QLIE text size limit");
+    decode_with_patch(bytes, Default::default())
+}
+
+pub(crate) const TEXT_LIMIT: usize = 16 * 1024 * 1024;
+
+pub(crate) fn decode_with_patch(
+    bytes: &[u8],
+    patch: crysirror_translation::qlie::Patch,
+) -> Result<String> {
+    ensure!(bytes.len() <= TEXT_LIMIT, "QLIE text size limit");
     if let Some(mut rest) = bytes.strip_prefix(&[0xfe, 0xff]) {
         if rest.len() % 2 == 1 && rest.last() == Some(&0) {
             rest = &rest[..rest.len() - 1];
@@ -92,26 +105,7 @@ pub fn decode_text(bytes: &[u8]) -> Result<String> {
             return Ok(text.to_owned());
         }
     }
-    if let Some(mixed) = try_decode_mixed_sjis_gbk(bytes) {
-        return Ok(mixed);
-    }
-    let sjis = encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes);
-    let gbk = encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(bytes);
-    match (sjis, gbk) {
-        (Some(s), None) => Ok(s.into_owned()),
-        (None, Some(g)) => Ok(g.into_owned()),
-        (Some(s), Some(g)) => {
-            if score_gbk_bytes(bytes) > score_sjis_bytes(bytes) {
-                Ok(g.into_owned())
-            } else {
-                Ok(s.into_owned())
-            }
-        }
-        (None, None) => {
-            // Never replace undecodable bytes in executable script or resource names.
-            anyhow::bail!("QLIE text source is neither UTF-16, UTF-8, CP932, nor GBK")
-        }
-    }
+    patch.decode_legacy(bytes)
 }
 
 fn trim_trailing_nuls(mut bytes: &[u8]) -> &[u8] {
@@ -196,139 +190,6 @@ fn is_plausible_unmarked_utf8(text: &str) -> bool {
     high_cjk_or_wide > 0 && high_cjk_or_wide >= low_non_ascii
 }
 
-fn has_binary_control_bytes(bytes: &[u8]) -> bool {
-    bytes
-        .iter()
-        .any(|&b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c | 0x1a))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LineEncoding {
-    Ascii,
-    Sjis,
-    Gbk,
-}
-
-fn classify_sjis_gbk_line(line: &[u8]) -> Option<(LineEncoding, std::borrow::Cow<'_, str>, i64)> {
-    if line.is_ascii() {
-        return std::str::from_utf8(line)
-            .ok()
-            .map(|s| (LineEncoding::Ascii, std::borrow::Cow::Borrowed(s), 0));
-    }
-    let sjis = encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(line);
-    let gbk = encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(line);
-    match (sjis, gbk) {
-        (Some(s), None) => Some((LineEncoding::Sjis, s, i64::MAX)),
-        (None, Some(g)) => Some((LineEncoding::Gbk, g, i64::MAX)),
-        (Some(s), Some(g)) => {
-            let delta = score_sjis_bytes(line).saturating_sub(score_gbk_bytes(line));
-            if delta < 0 {
-                Some((LineEncoding::Gbk, g, delta.saturating_neg()))
-            } else {
-                Some((LineEncoding::Sjis, s, delta))
-            }
-        }
-        (None, None) => None,
-    }
-}
-
-/// Localized 8-bit QLIE scripts frequently preserve original CP932 bytes on
-/// directive/identifier lines while writing translated dialogue or captions in
-/// GBK/GB18030 within the same file. Whole-file GB18030 decoding succeeds on
-/// most CP932 pairs and turns internal identifiers into mojibake, breaking
-/// cross-file lookups against untouched CP932 system scripts. Decode strictly
-/// line-by-line (0x0A is never a CP932 or GB18030 trailing byte) only when
-/// every line is valid without replacement and both encodings appear strongly.
-fn try_decode_mixed_sjis_gbk(bytes: &[u8]) -> Option<String> {
-    const STRONG_MARGIN: i64 = 4;
-    if has_binary_control_bytes(bytes) || !bytes.contains(&b'\n') {
-        return None;
-    }
-    let mut has_strong_sjis = false;
-    let mut has_strong_gbk = false;
-    let mut decoded = String::with_capacity(bytes.len());
-    for line in bytes.split_inclusive(|&b| b == b'\n') {
-        let (enc, text, margin) = classify_sjis_gbk_line(line)?;
-        if margin >= STRONG_MARGIN {
-            match enc {
-                LineEncoding::Sjis => has_strong_sjis = true,
-                LineEncoding::Gbk => has_strong_gbk = true,
-                LineEncoding::Ascii => {}
-            }
-        }
-        decoded.push_str(&text);
-    }
-    (has_strong_sjis && has_strong_gbk).then_some(decoded)
-}
-
-fn score_sjis_bytes(bytes: &[u8]) -> i64 {
-    let mut score = 0i64;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b1 = bytes[i];
-        if b1 < 0x80 {
-            i += 1;
-        } else if (0xa1..=0xdf).contains(&b1) {
-            score -= 2;
-            i += 1;
-        } else if (matches!(b1, 0x81..=0x9f | 0xe0..=0xfc)) && i + 1 < bytes.len() {
-            let b2 = bytes[i + 1];
-            score += if b1 == 0x82 && (0x9f..=0xf1).contains(&b2) {
-                4
-            } else if b1 == 0x83 && (0x40..=0x96).contains(&b2) {
-                4
-            } else if b1 == 0x81 && (0x40..=0xac).contains(&b2) {
-                3
-            } else if b1 == 0x82 && (0x4f..=0x9a).contains(&b2) {
-                2
-            } else if (0x88..=0x97).contains(&b1) || (b1 == 0x98 && b2 <= 0x72) {
-                2
-            } else if (0x98..=0x9f).contains(&b1) || (0xe0..=0xea).contains(&b1) {
-                1
-            } else if b1 >= 0xed {
-                -1
-            } else {
-                1
-            };
-            i += 2;
-        } else {
-            score -= 4;
-            i += 1;
-        }
-    }
-    score
-}
-
-fn score_gbk_bytes(bytes: &[u8]) -> i64 {
-    let mut score = 0i64;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b1 = bytes[i];
-        if b1 < 0x80 {
-            i += 1;
-        } else if (0x81..=0xfe).contains(&b1) && i + 1 < bytes.len() {
-            let b2 = bytes[i + 1];
-            if b2 < 0x40 || b2 == 0x7f || b2 == 0xff {
-                score -= 4;
-            } else if (0xb0..=0xd7).contains(&b1) && (0xa1..=0xfe).contains(&b2) {
-                score += 3;
-            } else if (0xa1..=0xa3).contains(&b1) && (0xa1..=0xfe).contains(&b2) {
-                score += 3;
-            } else if (0xa4..=0xa5).contains(&b1) && (0xa1..=0xf6).contains(&b2) {
-                score += 2;
-            } else if (0xd8..=0xf7).contains(&b1) && (0xa1..=0xfe).contains(&b2) {
-                score += 2;
-            } else if (0xa6..=0xaf).contains(&b1) && (0xa1..=0xfe).contains(&b2) {
-                score += 1;
-            }
-            i += 2;
-        } else {
-            score -= 4;
-            i += 1;
-        }
-    }
-    score
-}
 /// Chinese repacks often transcode loose (non-packed) filenames from CP932
 /// bytes to GBK while packed scripts keep the original names, leaving movie
 /// and asset lookups facing a mojibake spelling. Returns the corresponding
@@ -501,6 +362,7 @@ impl Program {
             labels: BTreeMap::new(),
             includes: Vec::new(),
             inline_includes: false,
+            once_include_sites: Vec::new(),
             native_labels: BTreeMap::new(),
             native_columns: BTreeMap::new(),
         };
@@ -530,13 +392,15 @@ impl Program {
                 continue;
             }
             if let Some(include) = source.strip_prefix("@@@") {
-                p.includes
-                    .push(include.trim_start_matches('!').trim().to_owned());
-                if !include.starts_with('!') {
+                let target = include.trim_start_matches('!').trim().to_owned();
+                p.includes.push(target.clone());
+                if include.starts_with('!') {
+                    p.once_include_sites.push((p.code.len(), target));
+                } else {
                     p.inline_includes = true;
                     p.code.push(Instruction {
                         op: "include".into(),
-                        args: vec![include.trim().to_owned()],
+                        args: vec![target],
                         line: line + 1,
                         end: None,
                         alternate: None,
@@ -795,54 +659,10 @@ mod tests {
     }
 
     #[test]
-    fn decode_text_handles_mixed_cp932_and_gbk_lines() {
-        let sjis = |s: &str| {
-            let (raw, _, err) = encoding_rs::SHIFT_JIS.encode(s);
-            assert!(!err, "CP932 fixture failed for {s}");
-            raw.into_owned()
-        };
-        let gbk = |s: &str| {
-            let (raw, _, err) = encoding_rs::GB18030.encode(s);
-            assert!(!err, "GB18030 fixture failed for {s}");
-            raw.into_owned()
-        };
-
-        let mut raw = Vec::new();
-        raw.extend_from_slice(&sjis("@@@システム\\header.s\r\n"));
-        raw.extend_from_slice(&sjis("^bg0,背景画像,cut,,,\"Filter0=モノクロ\"\r\n"));
-        raw.extend_from_slice(&gbk("測試角色，「這是一段繁體與簡體混合的測試對話。」\r\n"));
-        raw.extend_from_slice(&sjis("^ispeed,\"背景1\",0\r\n"));
-        raw.extend_from_slice(&gbk("^select1,選擇第一個項目。,選擇第二個項目。\n"));
-        raw.extend_from_slice(&sjis("\\ans,\"大\""));
-
-        let expected = concat!(
-            "@@@システム\\header.s\r\n",
-            "^bg0,背景画像,cut,,,\"Filter0=モノクロ\"\r\n",
-            "測試角色，「這是一段繁體與簡體混合的測試對話。」\r\n",
-            "^ispeed,\"背景1\",0\r\n",
-            "^select1,選擇第一個項目。,選擇第二個項目。\n",
-            "\\ans,\"大\"",
-        );
-        assert_eq!(decode_text(&raw).unwrap(), expected);
-
-        // A file containing binary control bytes never enters mixed-line mode.
-        let mut with_ctrl = raw.clone();
-        with_ctrl.push(0x01);
-        assert!(try_decode_mixed_sjis_gbk(&with_ctrl).is_none());
-
-        // Single-encoding multi-line files stay on the uniform decoder path.
-        let pure_jp = sjis("@@@システム\\header.s\r\n^ispeed,\"背景1\",0\r\nテスト。\r\n");
-        assert!(try_decode_mixed_sjis_gbk(&pure_jp).is_none());
-        assert_eq!(
-            decode_text(&pure_jp).unwrap(),
-            "@@@システム\\header.s\r\n^ispeed,\"背景1\",0\r\nテスト。\r\n"
-        );
-        let pure_zh = gbk("第一行中文内容。\r\n第二行测试对话。\r\n");
-        assert!(try_decode_mixed_sjis_gbk(&pure_zh).is_none());
-        assert_eq!(
-            decode_text(&pure_zh).unwrap(),
-            "第一行中文内容。\r\n第二行测试对话。\r\n"
-        );
+    fn native_decoding_keeps_halfwidth_speaker_names() {
+        let text = "【ｱｲ】\r\nこんにちは。\r\n";
+        let (bytes, _, _) = encoding_rs::SHIFT_JIS.encode(text);
+        assert_eq!(decode_text(&bytes).unwrap(), text);
     }
 
     #[test]

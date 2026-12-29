@@ -3,6 +3,7 @@
 // Parsing, decoding, immutable pixels and publication are
 // shared services; no VM-private image/compositor algorithm exists here.
 mod window;
+use crate::code_page::CodePage;
 use crate::{
     adapter::{Bridge, Dispatch},
     assets::Class,
@@ -50,6 +51,11 @@ struct Published {
 }
 #[derive(Default)]
 pub(crate) struct NativeCg {
+    // xsystem4 video.c keeps these on the swap path, separate from both
+    // the scene and the raw, readable WindowSurface.
+    pub(crate) view_offset: [i32; 2],
+    pub(crate) clear_color: [u8; 3],
+    view_clear_visible: bool,
     pending: Option<Pending>,
     images: BTreeMap<i32, Published>,
     current_window: Option<Published>,
@@ -120,6 +126,8 @@ impl NativeCg {
                     Argument::String { .. },
                 ],
             ) => *number,
+            // Later engines name pictures; the library functions answer them.
+            (b"SP_SetCG", [Argument::Scalar { .. }, Argument::String { .. }]) => return Ok(None),
             _ => anyhow::bail!("native CG preclear argument ABI"),
         };
         Ok(Some(number))
@@ -344,7 +352,10 @@ impl NativeCg {
             return Ok(None);
         }
         ensure!(function.return_kind == 10, "System4 SACT CG return ABI");
-        let arguments = machine.hll_arguments(call)?;
+        let mut arguments = machine.hll_arguments(call)?;
+        if function.name != b"SP_SetCGFromFile" {
+            number_names(&mut arguments, machine.program.code_page, bridge.assets.as_deref())?;
+        }
         if self.pending.is_none() {
             let mut file_paths = None;
             let (operation, path) = match (function.name.as_slice(), arguments.as_slice()) {
@@ -416,9 +427,7 @@ impl NativeCg {
                         machine.complete_hll(call, HllReturn::Scalar(0))?;
                         return Ok(Some(Dispatch::Completed));
                     }
-                    let native = encoding_rs::SHIFT_JIS
-                        .decode_without_bom_handling_and_without_replacement(prefix)
-                        .context("System4 CG filename encoding")?;
+                    let native = machine.program.code_page.text(prefix, prefix.len()).context("System4 CG filename encoding")?;
                     let path = VfsPath::new(Mount::Asset, &native.replace('\\', "/"))?;
                     if let Some(files) = files {
                         let (mount, relative) = files.hll_path(bytes, Mount::Asset)?;
@@ -781,6 +790,20 @@ impl NativeCg {
         self.drain_retired(owner, host)?;
         Ok(())
     }
+}
+/// Later games name their pictures. From here on such a name is its number,
+/// and one that no archive holds is no picture.
+fn number_names(arguments: &mut [Argument], page: CodePage, assets: Option<&crate::assets::Assets>) -> Result<()> {
+    for argument in arguments {
+        let Argument::String { bytes, .. } = argument else {
+            continue;
+        };
+        let assets = assets.context("System4 original numbered assets absent")?;
+        let name = page.readable(bytes.split(|b| *b == 0).next().unwrap_or_default());
+        let bits = assets.number(Class::Cg, &name).unwrap_or(0);
+        *argument = Argument::Scalar { kind: 10, bits };
+    }
+    Ok(())
 }
 fn validate_sprite(bridge: &Bridge, number: i32) -> Result<()> {
     ensure!(

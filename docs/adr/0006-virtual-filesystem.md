@@ -1,6 +1,6 @@
 # ADR 0006: virtual filesystem providers and mount tables
 
-Status: implemented (partial) on 2026-10-24.
+Status: accepted.
 
 ## Requirement
 
@@ -29,15 +29,3 @@ The VFS contract itself does not decode native archives. Audited reusable
 archive parsers and providers now live in shared resource/format crates (ADRs
 0044/0065); native adapters retain archive selection and precedence policy.
 A generic decoder must not be kept private to a VM merely to get it running.
-
-## Evidence
-
-- `vfs::tests::provider_mounts_shadow_disk_per_client_only` (runtime).
-- `provider_tests::siglus_reads_its_scene_through_a_mounted_provider`: the
-  original Siglus SceneVm loaded its `.scn` from a memory mount, with no
-  file on disk.
-- Later capability read-at and provider-backed Assets/resource services replaced
-  the initial disk-only limitation. ADRs 0049/0052/0065 add bounded async reads,
-  imports, streamed cells and native decoding; remaining cook/upload/lifetime
-  work is tracked under ADR 0050. The original test receipts above remain scoped
-  to the mount-table decision.

@@ -307,6 +307,28 @@ fn unity6_transform_typed_traversal_and_pose() -> anyhow::Result<()> {
         get_vec(&mut vm, &child, "get_position")?,
         new_pos + Vec3::X + Vec3::Y,
     );
+    // A collapsed parent must not contaminate the sibling axes. Check both
+    // sides of the threshold and invalidate the matrix after each scale edit.
+    set_vec(&mut vm, &parent, "set_position", pp)?;
+    set_q(&mut vm, &parent, "set_localRotation", Quat::IDENTITY)?;
+    set_q(&mut vm, &child, "set_localRotation", Quat::IDENTITY)?;
+    set_vec(&mut vm, &child, "set_localScale", Vec3::ONE)?;
+    for (x, expected_x) in [(0., 0.), (5e-10, 0.), (2., 4.)] {
+        set_vec(&mut vm, &parent, "set_localScale", Vec3::new(x, -2., 4.))?;
+        let delta = Vec3::new(8., 10., 4.);
+        let wanted = Vec3::new(expected_x, -5., 1.);
+        set_vec(&mut vm, &child, "set_position", pp + delta)?;
+        near(get_vec(&mut vm, &child, "get_localPosition")?, wanted);
+        let point = e.layouts.new_vec3(&mut vm, pp + delta)?;
+        let point = call(&mut vm, "InverseTransformPoint", &[parent.clone(), point])?.unwrap();
+        near(e.layouts.vec3(&mut vm, &point)?, wanted);
+        let vector = e.layouts.new_vec3(&mut vm, delta)?;
+        let vector = call(&mut vm, "InverseTransformVector", &[child.clone(), vector])?.unwrap();
+        near(e.layouts.vec3(&mut vm, &vector)?, wanted);
+        let matrix = call(&mut vm, "get_worldToLocalMatrix", std::slice::from_ref(&child))?.unwrap();
+        near(e.layouts.mat4(&mut vm, &matrix)?.transform_point3(pp + delta), Vec3::ZERO);
+    }
+
     println!(
         "transform\t{version}\t20 original native paths; nested pose, matrices, subclass, six conversions and cache verified"
     );

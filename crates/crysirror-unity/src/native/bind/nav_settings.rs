@@ -13,7 +13,7 @@ pub(crate) mod test_hooks {
     use glam::Vec3;
     pub(crate) use super::builder::build_scene;
     pub(crate) fn replace_surface(e: &Engine, id: i32, surface: crate::navmesh::Surface) -> R<()> {
-        super::baked::install_built(e, id, surface, Vec3::ZERO, Vec3::splat(5.), 0.4)
+        super::baked::install_built(e, id, surface, Vec3::ZERO, Vec3::splat(5.), &crate::navmesh::build::Settings { radius: 0.5, height: 2., slope_degrees: 45., climb: 0.4, cell: 0.1, min_region_area: 0. })
     }
     pub(crate) fn project(e: &Engine, at: Vec3, radius: f32, agent: Option<i32>, areas: u32) -> R<Option<Vec3>> {
         super::baked::project(e, at, radius, agent, areas)
@@ -162,6 +162,9 @@ fn build_value(e: &Engine, vm: &mut Runtime, agent: Option<&Fields>) -> R<Value>
             "m_OverrideTileSize" => "manualTileSize",
             "m_TileSize" => "tileSize",
             "m_AccuratePlacement" => "accuratePlacement",
+            "m_BuildHeightMesh" => "buildHeightMesh",
+            "m_MaxJobWorkers" => "maxJobWorkers",
+            "m_PreserveTilesOutsideBounds" => "preserveTilesOutsideBounds",
             "m_Debug" => "debug",
             _ => return Err(host(format!("unknown NavMeshBuildSettings field {name}"))),
         };
@@ -205,6 +208,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(Some(Value::I32(i.map_or(-1, |i| i as i32))))
         },
     );
+    on(vm, e, NAV, &["GetAreaNames"], 0, true, |e, vm, _| {
+        let names: Vec<String> = data(e)?.areas.iter().map(|(name, _)| name.clone()).filter(|n| !n.is_empty()).collect();
+        let ty = vm.builtin("System.String");
+        let mut values = Vec::with_capacity(names.len());
+        for name in &names {
+            values.push(e.string(vm, name)?.unwrap_or(Value::Null));
+        }
+        Ok(Some(Value::Object(vm.new_array(ty, values)?)))
+    });
     for (owner, static_) in [(NAV, true), (AGENT, false)] {
         on(
             vm,

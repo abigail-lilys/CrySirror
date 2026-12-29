@@ -83,7 +83,7 @@ impl NativeDialog {
             }
             let raw = machine.heap.string(machine.stack_value(0)?)?;
             let raw = raw.split(|b| *b == 0).next().unwrap();
-            let message = crysirror_resource::text_stream::decode_shift_jis(raw, 16384)?;
+            let message = machine.program.code_page.text(raw, 16384)?;
             ensure!(message.len() <= 16384, "System4 modal text budget");
             let sact = bridge
                 .sact

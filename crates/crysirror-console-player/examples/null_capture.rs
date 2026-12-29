@@ -16,6 +16,7 @@ fn main() -> anyhow::Result<()> {
     let font = args.next().map(PathBuf::from);
     let gpu = Gpu::new(Arc::new(Null::default()), Arc::new(Capture::new(out.join("shaders"))));
     let mut session = crysirror_console_player::adopted::Adopted::open(&game, &out.join("state"), font, gpu)?;
+    session.prewarm_layer_pipelines();
     println!("engine {}", session.engine);
     let mut previous = 0;
     for frame in 0..frames {

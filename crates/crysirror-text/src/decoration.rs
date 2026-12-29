@@ -37,6 +37,19 @@ pub fn rotate_bounds(b: [i32; 4], degrees: f64) -> [i32; 4] {
     ]
 }
 impl TextSystem {
+    /// Keep the backing and its storage reservation live throughout each visit.
+    /// Enumeration snapshots the client scope and calls out without a catalogue lock.
+    pub fn visit_outlines(&self, visit: &mut dyn FnMut(&str, &[u8], u32) -> bool) -> Result<()> {
+        for alias in self.font_aliases()? {
+            if self.precomputed_face(&alias)?.is_none() {
+                let (bytes, index) = self.font_source(&alias)?;
+                if !visit(&alias, &bytes, index) {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn font_catalog(&self) -> Result<Vec<crysirror_core::service::FontCatalogFace>> {
         let mut entries = Vec::new();
         for alias in self.font_aliases()? {

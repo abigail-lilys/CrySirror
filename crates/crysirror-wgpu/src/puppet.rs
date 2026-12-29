@@ -12,6 +12,7 @@ use crate::puppet_backdrop::{Backdrop, Region};
 use bytemuck::{Pod, Zeroable};
 use crysirror_puppet::{PartBlend, PuppetFrame};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use wgpu::util::DeviceExt;
 
 /// Premultiplied part accumulation. Half float where the GPU can render to
@@ -37,6 +38,7 @@ struct Vertex {
     uv: [f32; 2],
     color: [f32; 4],
     screen: [f32; 3],
+    alpha_transfer: [f32; 2],
 }
 
 #[repr(C)]
@@ -73,14 +75,48 @@ struct LayerOutput {
     bind: wgpu::BindGroup,
 }
 
-pub struct PuppetRenderer {
-    parts: HashMap<(PartBlend, ClipMode, bool), wgpu::RenderPipeline>,
-    mask: wgpu::RenderPipeline,
-    coverage_writer: wgpu::RenderPipeline,
-    resolve: [wgpu::RenderPipeline; 2],
-    /// Resolves layers into `premul`-format outputs.
-    resolve_layer: [wgpu::RenderPipeline; 2],
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Pipeline {
+    Part(PartBlend, ClipMode, bool),
+    Mask,
+    Coverage,
+    Resolve { layer: bool, stored: bool },
+}
+
+// Fixed, finite set. Per-instance Cubism modes and pixelation parameters
+// must go through pipeline_blend before indexing it.
+fn variants() -> impl Iterator<Item = Pipeline> {
+    let blends = [
+        PartBlend::Normal, PartBlend::Add, PartBlend::Subtract, PartBlend::Multiply,
+        PartBlend::Screen, PartBlend::Darken, PartBlend::ColorDodge, PartBlend::Overlay,
+        PartBlend::HardLight, PIXELATE_PIPELINE, CUBISM_PIPELINE,
+    ];
+    let clips = [ClipMode::None, ClipMode::Inside, ClipMode::Outside,
+        ClipMode::Coverage, ClipMode::InverseCoverage];
+    blends.into_iter().flat_map(move |blend| {
+        clips.into_iter().flat_map(move |clip| {
+            [false, true].map(|stored| Pipeline::Part(blend, clip, stored))
+        })
+    }).chain([Pipeline::Mask, Pipeline::Coverage])
+      .chain([false, true].into_iter().flat_map(|layer| {
+          [false, true].map(|stored| Pipeline::Resolve { layer, stored })
+      }))
+}
+
+pub(super) struct PuppetPipelines {
+    device: wgpu::Device,
+    shader: OnceLock<wgpu::ShaderModule>,
+    layout: wgpu::PipelineLayout,
+    backdrop_layout: wgpu::PipelineLayout,
+    covered_backdrop_layout: wgpu::PipelineLayout,
+    output: wgpu::TextureFormat,
     premul: wgpu::TextureFormat,
+    slots: OnceLock<HashMap<Pipeline, OnceLock<wgpu::RenderPipeline>>>,
+    timings: crysirror_tasks::profile::Profiler,
+}
+
+pub struct PuppetRenderer {
+    pipelines: std::sync::Arc<PuppetPipelines>,
     targets: HashMap<String, Target>,
     /// Per layer depth (1-based, index `depth − 1`).
     layer_outputs: Vec<LayerOutput>,
@@ -118,12 +154,12 @@ fn blend_state(b: PartBlend) -> Option<wgpu::BlendState> {
     })
 }
 
-impl PuppetRenderer {
-    pub fn new(d: &wgpu::Device, texture_layout: &wgpu::BindGroupLayout, output: wgpu::TextureFormat, premul: wgpu::TextureFormat) -> Self {
-        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("puppet"),
-            source: wgpu::ShaderSource::Wgsl(crysirror_shaders::wgsl::PUPPET.into()),
-        });
+impl PuppetPipelines {
+    pub fn new(
+        d: &wgpu::Device, texture_layout: &wgpu::BindGroupLayout,
+        output: wgpu::TextureFormat, premul: wgpu::TextureFormat,
+        timings: crysirror_tasks::profile::Profiler,
+    ) -> Self {
         let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("puppet"),
             bind_group_layouts: &[Some(texture_layout)],
@@ -139,6 +175,38 @@ impl PuppetRenderer {
             bind_group_layouts: &[Some(texture_layout), Some(texture_layout), Some(texture_layout)],
             immediate_size: 0,
         });
+        Self {
+            device: d.clone(), shader: OnceLock::new(), slots: OnceLock::new(),
+            layout, backdrop_layout, covered_backdrop_layout, output, premul, timings,
+        }
+    }
+
+    pub(super) fn prewarm(&self) {
+        for key in variants() {
+            self.get(key);
+        }
+    }
+
+    fn get(&self, key: Pipeline) -> &wgpu::RenderPipeline {
+        let slots = self.slots.get_or_init(|| {
+            variants().map(|key| (key, OnceLock::new())).collect()
+        });
+        slots[&key].get_or_init(|| {
+            let _span = self.timings.span(0, "puppet.first_use");
+            self.create(key)
+        })
+    }
+
+    fn create(&self, key: Pipeline) -> wgpu::RenderPipeline {
+        let d = &self.device;
+        let premul = self.premul;
+        let shader = self.shader.get_or_init(|| {
+            let _span = self.timings.span(0, "puppet.shader_module");
+            d.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("puppet"),
+                source: wgpu::ShaderSource::Wgsl(crysirror_shaders::wgsl::PUPPET.into()),
+            })
+        });
         let region_origin = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<BackdropInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -147,7 +215,7 @@ impl PuppetRenderer {
         let vertex = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 7 => Float32x3],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 7 => Float32x3, 8 => Float32x2],
         };
         let face = |compare, pass_op| wgpu::StencilFaceState { compare, fail_op: wgpu::StencilOperation::Keep, depth_fail_op: wgpu::StencilOperation::Keep, pass_op };
         let depth = |compare, pass_op| wgpu::DepthStencilState {
@@ -162,12 +230,12 @@ impl PuppetRenderer {
             let buffered = [Some(vertex.clone()), Some(region_origin.clone())];
             let covered = matches!(mask, ClipMode::Coverage | ClipMode::InverseCoverage);
             let (vs, fs, layout, buffers) = match (mode, covered) {
-                (Some(b), true) if b.reads_destination() => ("vs_backdrop", "fs_destination_covered", &covered_backdrop_layout, buffered.as_slice()),
-                (Some(b), false) if b.reads_destination() => ("vs_backdrop", "fs_destination", &backdrop_layout, buffered.as_slice()),
-                (Some(_), true) => ("vs_part", "fs_covered", &backdrop_layout, plain.as_slice()),
-                (Some(_), false) => ("vs_part", "fs_part", &layout, plain.as_slice()),
-                (None, true) => ("vs_part", "fs_coverage", &layout, plain.as_slice()),
-                (None, false) => ("vs_part", "fs_mask", &layout, plain.as_slice()),
+                (Some(b), true) if b.reads_destination() => ("vs_backdrop", "fs_destination_covered", &self.covered_backdrop_layout, buffered.as_slice()),
+                (Some(b), false) if b.reads_destination() => ("vs_backdrop", "fs_destination", &self.backdrop_layout, buffered.as_slice()),
+                (Some(_), true) => ("vs_part", "fs_covered", &self.backdrop_layout, plain.as_slice()),
+                (Some(_), false) => ("vs_part", "fs_part", &self.layout, plain.as_slice()),
+                (None, true) => ("vs_part", "fs_coverage", &self.layout, plain.as_slice()),
+                (None, false) => ("vs_part", "fs_mask", &self.layout, plain.as_slice()),
             };
             let destination_effect = match mode {
                 Some(PartBlend::ColorDodge) => 1.,
@@ -180,8 +248,8 @@ impl PuppetRenderer {
             d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { cache: None,
                 label: Some(label),
                 layout: Some(layout),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), buffers, compilation_options: Default::default() },
-                fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), targets: &[Some(target)], compilation_options: wgpu::PipelineCompilationOptions { constants: &[
+                vertex: wgpu::VertexState { module: shader, entry_point: Some(vs), buffers, compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState { module: shader, entry_point: Some(fs), targets: &[Some(target)], compilation_options: wgpu::PipelineCompilationOptions { constants: &[
                     ("stored_channels", f64::from(stored)),
                     ("saturate_source", f64::from(stored && mode == Some(PartBlend::Normal))),
                     ("invert_coverage", f64::from(mask == ClipMode::InverseCoverage)),
@@ -193,49 +261,49 @@ impl PuppetRenderer {
                 multiview_mask: None,
             })
         };
-        let mut parts = HashMap::new();
-        for b in [PartBlend::Normal, PartBlend::Add, PartBlend::Subtract, PartBlend::Multiply, PartBlend::Screen, PartBlend::Darken, PartBlend::ColorDodge, PartBlend::Overlay, PartBlend::HardLight, PIXELATE_PIPELINE, CUBISM_PIPELINE] {
-            for (s, compare) in [
-                (ClipMode::None, wgpu::CompareFunction::Always),
-                (ClipMode::Inside, wgpu::CompareFunction::Equal),
-                (ClipMode::Outside, wgpu::CompareFunction::NotEqual),
-                (ClipMode::Coverage, wgpu::CompareFunction::Always),
-                (ClipMode::InverseCoverage, wgpu::CompareFunction::Always),
-            ] {
-                let target = wgpu::ColorTargetState { format: premul, blend: blend_state(b), write_mask: wgpu::ColorWrites::ALL };
-                for stored in [false, true] {
-                    parts.insert((b, s, stored), pipeline("puppet part", stored, Some(b), s, target.clone(), Some(depth(compare, wgpu::StencilOperation::Keep))));
-                }
+        match key {
+            Pipeline::Part(blend, clip, stored) => {
+                let compare = match clip {
+                    ClipMode::Inside => wgpu::CompareFunction::Equal,
+                    ClipMode::Outside => wgpu::CompareFunction::NotEqual,
+                    _ => wgpu::CompareFunction::Always,
+                };
+                pipeline("puppet part", stored, Some(blend), clip,
+                    wgpu::ColorTargetState { format: premul, blend: blend_state(blend), write_mask: wgpu::ColorWrites::ALL },
+                    Some(depth(compare, wgpu::StencilOperation::Keep)))
+            }
+            Pipeline::Mask => pipeline(
+                "puppet mask", false, None, ClipMode::None,
+                wgpu::ColorTargetState { format: premul, blend: None, write_mask: wgpu::ColorWrites::empty() },
+                Some(depth(wgpu::CompareFunction::Always, wgpu::StencilOperation::Replace)),
+            ),
+            Pipeline::Coverage => pipeline("puppet alpha coverage", false, None, ClipMode::Coverage,
+                wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R8Unorm,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::RED,
+                }, None),
+            Pipeline::Resolve { layer, stored } => {
+                let format = if layer { premul } else { self.output };
+                d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { cache: None,
+                    label: Some("puppet resolve"),
+                    layout: Some(&self.layout),
+                    vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_full"), buffers: &[], compilation_options: Default::default() },
+                    fragment: Some(wgpu::FragmentState { module: shader, entry_point: Some("fs_unpremultiply"), targets: &[Some(format.into())], compilation_options: wgpu::PipelineCompilationOptions { constants: &[("stored_channels", f64::from(stored))], ..Default::default() } }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                })
             }
         }
-        let mask = pipeline(
-            "puppet mask",
-            false,
-            None,
-            ClipMode::None,
-            wgpu::ColorTargetState { format: premul, blend: None, write_mask: wgpu::ColorWrites::empty() },
-            Some(depth(wgpu::CompareFunction::Always, wgpu::StencilOperation::Replace)),
-        );
-        let coverage_writer = pipeline("puppet alpha coverage", false, None, ClipMode::Coverage,
-            wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::R8Unorm,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::RED,
-            }, None);
-        let resolve_to = |format: wgpu::TextureFormat| [false, true].map(|stored| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor { cache: None,
-            label: Some("puppet resolve"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_full"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_unpremultiply"), targets: &[Some(format.into())], compilation_options: wgpu::PipelineCompilationOptions { constants: &[("stored_channels", f64::from(stored))], ..Default::default() } }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-        }));
-        let resolve = resolve_to(output);
-        let resolve_layer = resolve_to(premul);
+    }
+}
+
+impl PuppetRenderer {
+    pub(super) fn new(pipelines: std::sync::Arc<PuppetPipelines>) -> Self {
         Self {
-            parts, mask, coverage_writer, resolve, resolve_layer, premul,
+            pipelines,
             targets: HashMap::new(), layer_outputs: Vec::new(), backdrop: None, coverage: None,
         }
     }
@@ -292,7 +360,7 @@ impl PuppetRenderer {
         anyhow::ensure!(depth <= crysirror_puppet::MAX_LAYER_DEPTH, "puppet layer nesting limit");
         // Depths grow one at a time from the frame's own (0).
         if self.layer_outputs.get(depth - 1).is_none_or(|o| o.size != size) {
-            let view = Self::layer_view(d, self.premul, size);
+            let view = Self::layer_view(d, self.pipelines.premul, size);
             let bind = Self::bind_view(d, texture_layout, sampler, &view);
             let output = LayerOutput { size, view, bind };
             if depth > self.layer_outputs.len() {
@@ -343,7 +411,7 @@ impl PuppetRenderer {
         bind: &dyn Fn(u32) -> Option<&'a wgpu::BindGroup>,
         output: &wgpu::TextureView,
     ) -> anyhow::Result<()> {
-        let premul_format = self.premul;
+        let premul_format = self.pipelines.premul;
         let target_key = if depth == 0 { key.to_owned() } else { format!("{key}#{depth}") };
         // Owned while drawing: nested layers borrow the renderer mutably.
         let target = match self.targets.remove(&target_key) {
@@ -396,7 +464,7 @@ impl PuppetRenderer {
         target: &Target,
     ) -> anyhow::Result<()> {
         let stored_channels = frame.is_some_and(|frame| frame.stored_rgb);
-        let premul_format = self.premul;
+        let premul_format = self.pipelines.premul;
         let textures = frame.map_or(0, |f| f.textures.len());
         let layer_of = |texture: u32| (texture as usize).checked_sub(textures);
         // Fit the puppet canvas into the target.
@@ -437,6 +505,7 @@ impl PuppetRenderer {
                         // A layer is sampled where the fragment lies.
                         uv: if layer { [tx, ty] } else { p.uvs[i] },
                         color: p.colors[i],
+                        alpha_transfer: p.alpha_transfer.unwrap_or([1., 0.]),
                         screen: p.screen.get(i).copied().unwrap_or_default(),
                     });
                 }
@@ -512,7 +581,7 @@ impl PuppetRenderer {
                     depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
                 });
                 if let (Some(vb), Some(ib)) = (&vb, &ib) {
-                    pass.set_pipeline(&self.coverage_writer);
+                    pass.set_pipeline(self.pipelines.get(Pipeline::Coverage));
                     pass.set_vertex_buffer(0, vb.slice(..));
                     pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                     for &source in &p.masks {
@@ -603,7 +672,7 @@ impl PuppetRenderer {
                     }
                     reference += 1;
                     pass.set_stencil_reference(reference);
-                    pass.set_pipeline(&self.mask);
+                    pass.set_pipeline(self.pipelines.get(Pipeline::Mask));
                     for m in &p.masks {
                         let mp = &parts[*m];
                         let Some(mt) = bind(mp.texture) else { anyhow::bail!("puppet mask texture {} not loaded", mp.texture) };
@@ -612,7 +681,7 @@ impl PuppetRenderer {
                     }
                     if p.invert_mask { ClipMode::Outside } else { ClipMode::Inside }
                 };
-                pass.set_pipeline(&self.parts[&(pipeline_blend(p.blend), mode, stored_channels)]);
+                pass.set_pipeline(self.pipelines.get(Pipeline::Part(pipeline_blend(p.blend), mode, stored_channels)));
                 pass.set_bind_group(0, tex, &[]);
                 if p.blend.reads_destination() {
                     pass.set_bind_group(1, &self.backdrop.as_ref().unwrap().bind, &[]);
@@ -642,8 +711,7 @@ impl PuppetRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            let resolve = if depth == 0 { &self.resolve } else { &self.resolve_layer };
-            pass.set_pipeline(&resolve[usize::from(stored_channels)]);
+            pass.set_pipeline(self.pipelines.get(Pipeline::Resolve { layer: depth != 0, stored: stored_channels }));
             pass.set_bind_group(0, &target.premul_bind, &[]);
             pass.draw(0..3, 0..1);
         }

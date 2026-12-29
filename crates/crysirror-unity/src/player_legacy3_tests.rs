@@ -29,6 +29,14 @@ impl Fixture {
     }
 }
 impl ClientStorage for Fixture {
+    fn open_read(&self, path: &VfsPath) -> crysirror_core::Result<Arc<dyn AssetReader>> {
+        if path.mount() == Mount::Asset {
+            self.open_asset(path)
+        } else {
+            Err(Error::Unsupported("capability read stream"))
+        }
+    }
+
     fn read(&self, path: &VfsPath) -> crysirror_core::Result<Vec<u8>> {
         if path.mount() == Mount::Save {
             return self
@@ -154,6 +162,66 @@ fn original_early5_boots_main_data_with_wide_pointers() -> Result<()> {
     assert!(files.files.iter().all(|entry| entry.name != "globalgamemanagers"));
     eprintln!("{}: original Mono CIL, exact wide mainData/level0, 13 lifecycle markers and camera clears", session.engine.unity_version);
     Ok(())
+}
+
+#[test]
+#[ignore = "set UNITY_32_33_BOOT to a 3.2.0f4 or 3.3.0f4 Win32 fixture"]
+fn original_32_or_33_language_redirect_requires_matched_player() -> Result<()> {
+    use crysirror_dotnet::clr::Runtime;
+    let dir = PathBuf::from(env::var("UNITY_32_33_BOOT")?).join("Fixture_Data/Managed");
+    let mut vm = Runtime::with_game_config(Default::default());
+    let load = |vm: &mut Runtime, name: &str| -> Result<usize> {
+        Ok(vm.load_assembly(&fs::read(dir.join(format!("{name}.dll")))?)?)
+    };
+    let core = load(&mut vm, "mscorlib")?;
+    vm.select_core_library_types(core, &[])?;
+    let system = load(&mut vm, "System")?;
+    vm.select_managed_framework_assembly(system)?;
+    let mut refs = Vec::new();
+    for name in ["Boo.Lang", "UnityScript.Lang"] {
+        let requester = load(&mut vm, name)?;
+        for r in &vm.assembly(requester)?.references {
+            let identity = r.identity()?;
+            if identity.version == [2, 0, 5, 0] {
+                assert!(vm.resolve_assembly_reference(requester, r.token).is_err());
+                refs.push((requester, r.token, identity));
+            }
+        }
+    }
+    assert_eq!(refs.len(), 3);
+    load(&mut vm, "UnityEngine")?;
+    for (requester, token, requested) in refs {
+        assert!(vm.resolve_assembly_identity(&requested).is_err());
+        let binding = vm.resolve_assembly_reference(requester, token)?;
+        assert_eq!(binding.requested(), &requested);
+        assert_eq!(binding.effective().name, requested.name);
+        assert_eq!(binding.effective().version, [2, 0, 0, 0]);
+        if requested.name == "system" {
+            assert_eq!(binding.assembly_id(), Some(system));
+        } else {
+            assert!(binding.is_intrinsic());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "set UNITY_32_33_BOOT to a 3.2.0f4 or 3.3.0f4 Win32 fixture"]
+fn original_32_or_33_boots_authored_player() -> Result<()> {
+    let root = PathBuf::from(env::var_os("UNITY_32_33_BOOT").context("UNITY_32_33_BOOT")?);
+    let storage = Fixture::storage(&root);
+    let engine = storage.open_asset(&VfsPath::new(Mount::Asset, "Fixture_Data/Managed/UnityEngine.dll")?)?;
+    let main = storage.open_asset(&VfsPath::new(Mount::Asset, "Fixture_Data/mainData")?)?;
+    let version = SerializedFile::open(main.clone())?.unity_version;
+    assert!(matches!(version.as_str(), UNITY_32 | UNITY_33));
+    assert_eq!(probe_historical_standalone(engine.clone(), main.clone())?, Some([320, 240]));
+    assert_eq!(probe_unity3_win32(engine, main)?, Some([320, 240]));
+    let config = Config {
+        data_dir: "Fixture_Data".into(),
+        canvas: None,
+        backend: Backend::Mono,
+    };
+    verify_authored_scene_boot(root, config, Some(&version))
 }
 
 #[test]
@@ -880,8 +948,8 @@ fn original_compact3_mesh_public_cube() -> Result<()> {
 fn original_compact3_scene_emits_stock_cube_geometry() -> Result<()> {
     let (root, config) = fixture()?;
     let authored = Fixture::storage(&root);
-    let live = Live::start(prepare(config, authored, Cancellation::default())?, 0)?;
-    let session = live.session.as_ref().context("native session")?;
+    let mut live = Live::start(prepare(config, authored, Cancellation::default())?, 0)?;
+    let session = live.session.as_mut().context("native session")?;
     let mut vm = live.domain.lock()?;
     let e = &session.engine;
     let frame = render::frame(e, &mut vm)?;
@@ -916,8 +984,241 @@ fn original_compact3_scene_emits_stock_cube_geometry() -> Result<()> {
         "{}: scene MeshRenderer references real original Cube / Default-Diffuse / Diffuse",
         e.unity_version
     );
+    if matches!(e.unity_version.as_str(), UNITY_32 | UNITY_33) {
+        assert_stock_cube_upload(session, &mut vm)?;
+    }
     Ok(())
 }
 
 #[path = "player_legacy3_audio_cursor_tests.rs"]
 mod audio_cursor;
+
+#[test]
+#[ignore = "set UNITY_EARLY_BOOT to a generated format 5 or 6 Mono harness"]
+fn original_early_boot_and_script() -> Result<()> {
+    use crysirror_dotnet::clr::Value;
+    let dir = PathBuf::from(env::var("UNITY_EARLY_BOOT")?);
+    let storage = Fixture::storage(&dir);
+    let (data, dll) = if dir.join("Contents").exists() {
+        ("Contents/Data", "Contents/Resources/UnityEngine.dll")
+    } else {
+        ("Early_Data", "Early_Data/Managed/UnityEngine.dll")
+    };
+    let engine = storage.open_asset(&VfsPath::new(Mount::Asset, dll)?)?;
+    let main = storage.open_asset(&VfsPath::new(Mount::Asset, &format!("{data}/mainData"))?)?;
+    assert_eq!(probe_historical_standalone(engine, main)?, Some([512, 384]));
+    let config = Config {
+        data_dir: data.into(),
+        canvas: None,
+        backend: Backend::Mono,
+    };
+    let pixels = [253, 12, 70, 255, 1, 19, 155, 100];
+    storage.overrides.lock().unwrap().insert(
+        "pixels.png".into(),
+        crysirror_image::encode_png_pixels(2, 1, &pixels)?,
+    );
+    let mut live = Live::start(prepare(config, storage, Cancellation::default())?, 0)?;
+    let s = live.session.as_mut().context("native")?;
+    let mut vm = live.domain.lock()?;
+    let id = vm
+        .assemblies()
+        .find(|(_, a)| a.name == "EarlyCallbacks")
+        .context("script assembly")?
+        .0;
+    let trace = |vm: &mut crysirror_dotnet::clr::Runtime| -> Result<i32> {
+        Ok(vm
+            .invoke_static(id, "FirstScript", "Snapshot", &[])?
+            .context("trace")?
+            .as_i32()?)
+    };
+    assert_eq!(trace(&mut vm)?, 12);
+    s.update(&mut vm, 20)?;
+    assert_eq!(trace(&mut vm)?, 1234);
+    s.update(&mut vm, 40)?;
+    assert_eq!(trace(&mut vm)?, 12344);
+    let read = |vm: &mut crysirror_dotnet::clr::Runtime, name: &str| -> Result<i32> {
+        Ok(vm
+            .invoke_static(id, "FirstScript", name, &[])?
+            .context("script return")?
+            .as_i32()?)
+    };
+    assert_eq!(
+        read(&mut vm, "Platform")?,
+        if data == "Contents/Data" { 1 } else { 2 }
+    );
+    for (now, request, from, to) in [(60, "Next", 0, 1), (80, "Back", 1, 0)] {
+        vm.invoke_static(id, "FirstScript", request, &[])?;
+        assert_eq!(read(&mut vm, "Current")?, from);
+        s.update(&mut vm, now)?;
+        assert_eq!(read(&mut vm, "Current")?, to);
+        assert_eq!(read(&mut vm, "Loaded")?, to);
+        assert_eq!(trace(&mut vm)?, 1234);
+        assert!(s.engine.ops.lock().unwrap().0.is_empty());
+        let expected = if to == 1 {
+            [0, 255, 0, 255]
+        } else {
+            [0, 0, 255, 255]
+        };
+        assert_eq!(
+            render::frame(&s.engine, &mut vm)?.clears,
+            vec![(0, [0., 0., 512., 384.], expected)]
+        );
+    }
+    let engine = vm
+        .assemblies()
+        .find(|(_, a)| a.name == "UnityEngine")
+        .unwrap()
+        .0;
+    if vm.find_type(engine, "UnityEngine.UnityWebStream").is_ok() {
+        for (index, expected) in [(0, 1), (1, 1), (-1, 0), (2, 0)] {
+            for (method, value) in [
+                ("CanLevelBeLoaded", Value::I32(expected)),
+                ("GetProgressForLevel", Value::F32(expected as f32)),
+            ] {
+                assert_eq!(
+                    vm.invoke_static(
+                        engine,
+                        "UnityEngine.UnityWebStream",
+                        method,
+                        &[Value::I32(index)]
+                    )?,
+                    Some(value)
+                );
+            }
+        }
+    }
+    let other = vm
+        .invoke_static(id, "FirstScript", "Begin", &[])?
+        .context("Coroutine")?;
+    assert_eq!(read(&mut vm, "Ticks")?, 0);
+    if s.engine.unity_version.starts_with("1.") {
+        let wrapper = other.as_object()?;
+        assert_ne!(vm.get_field(wrapper, "ptr")?, Value::NativeInt(0));
+        vm.invoke_static(
+            engine,
+            "UnityEngine.Coroutine",
+            "Internal_ReleaseCoroutine",
+            &[other],
+        )?;
+        assert_eq!(vm.get_field(wrapper, "ptr")?, Value::NativeInt(0));
+    }
+    s.update(&mut vm, 100)?;
+    assert_eq!(read(&mut vm, "Ticks")?, 1);
+    assert!(s.engine.schedule()?.coroutines.is_empty());
+    if s.engine.unity_version.starts_with("1.") {
+        let www = "UnityEngine.WWW";
+        let input = Value::Object(vm.string("a+b c/%/日")?);
+        let encoded = vm
+            .invoke_static(engine, www, "EscapeURL", &[input])?
+            .unwrap();
+        assert_eq!(
+            crate::native::text(&vm, &encoded)?,
+            "a%2bb+c%2f%25%2f%e6%97%a5"
+        );
+        let decoded = vm
+            .invoke_static(engine, www, "UnEscapeURL", &[encoded])?
+            .unwrap();
+        assert_eq!(crate::native::text(&vm, &decoded)?, "a+b c/%/日");
+        let ty = vm.find_type(engine, www)?;
+        let obj = vm.new_object(&ty)?;
+        let _request = vm.root(obj)?;
+        let url = Value::Object(vm.string("file:///C:/game/pixels.png")?);
+        let ctor = vm.find_method(engine, www, ".ctor", 1)?;
+        let request = Value::Object(obj);
+        vm.invoke(ctor, &[request.clone(), url])?;
+        let done = vm.find_method(engine, www, "get_isDone", 0)?;
+        let pool = crysirror_tasks::TaskPool::new("early-www", 1, 1)?;
+        let start = std::time::Instant::now();
+        while vm
+            .invoke(done.clone(), std::slice::from_ref(&request))?
+            .unwrap()
+            .as_i32()?
+            == 0
+        {
+            crate::native::bind::web::poll(
+                &s.engine,
+                &mut vm,
+                &mut |_| panic!("unexpected HTTP"),
+                &pool,
+            )?;
+            ensure!(start.elapsed().as_secs() < 4, "WWW timer");
+            std::thread::yield_now();
+        }
+        let get = vm.find_method(engine, www, "get_texture", 0)?;
+        let tex = vm
+            .invoke(get, std::slice::from_ref(&request))?
+            .context("texture")?;
+        let tid = s.engine.world()?.id(&tex)?;
+        let ty = vm.runtime_type(&tex)?;
+        assert_eq!(
+            vm.type_name(&ty)?,
+            if s.engine.unity_version == "1.2.2" {
+                "UnityEngine.FileTexture"
+            } else {
+                "UnityEngine.Texture2D"
+            }
+        );
+        let www_ty = vm.find_type(engine, www)?;
+        let load = vm.find_method_by_signature(&www_ty, "LoadImageIntoTexture", &[ty])?;
+        let rev = s.engine.gfx()?.textures[&tid].revision;
+        vm.invoke(load, &[request, tex])?;
+        let g = s.engine.gfx()?;
+        let image = &g.textures[&tid];
+        assert_ne!(image.revision, rev);
+        assert_eq!((image.width, image.height), (2, 1));
+        assert_eq!(&image.rgba[..], &pixels);
+    }
+    drop(vm);
+    // A missing script cannot become an apparently successful empty scene.
+    let broken = Fixture::storage(&dir);
+    let name = format!("{data}/mainData");
+    let mut data_bytes = fs::read(dir.join(&name))?;
+    let index = data_bytes.windows(6).rposition(|w| w == b"CSharp").unwrap();
+    data_bytes[index..index + 6].copy_from_slice(b"Absent");
+    broken.overrides.lock().unwrap().insert(name, data_bytes);
+    let bad = Config {
+        data_dir: data.into(),
+        canvas: None,
+        backend: Backend::Mono,
+    };
+    let result = Live::start(prepare(bad, broken, Cancellation::default())?, 0);
+    let err = result.err().context("missing script accepted")?;
+    assert!(format!("{err:#}").contains("Absent!FirstScript"), "{err:#}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "set UNITY_EARLY_APP to an original .app for metadata inspection only"]
+fn original_early_mac_managers() -> Result<()> {
+    let app = PathBuf::from(env::var("UNITY_EARLY_APP")?);
+    let storage = Fixture::storage(&app);
+    let read = |name: &str| storage.open_asset(&VfsPath::new(Mount::Asset, name)?);
+    let engine = read("Contents/Resources/UnityEngine.dll")?;
+    let main = read("Contents/Data/mainData")?;
+    assert_eq!(
+        probe_historical_standalone(engine, main.clone())?,
+        Some([1024, 768])
+    );
+    let config = Config {
+        data_dir: "Contents/Data".into(),
+        canvas: None,
+        backend: Backend::Mono,
+    };
+    let file = SerializedFile::open(main)?;
+    let loaded = super::super::legacy12::prepare(
+        &config,
+        storage.as_ref(),
+        &Cancellation::default(),
+        &file,
+    )?;
+    assert_eq!(loaded.identity.unity_version, "1.6.1");
+    assert_eq!(loaded.scenes.len(), 70);
+    assert_eq!(loaded.scenes[0], "Assets/Levels/gameloader.unity");
+    assert!(
+        loaded
+            .vm
+            .assemblies()
+            .any(|(_, a)| loaded.aliases.get("CSharp") == Some(&a.name))
+    );
+    Ok(())
+}

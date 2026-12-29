@@ -32,8 +32,8 @@ of parser/resource recognition.
 
 Source: [VM module routing](../../crates/crysirror-reallive/src/vm/modules/mod.rs),
 [adapter routing](../../crates/crysirror-reallive/src/adapter/commands.rs),
-[source audit](../reallive-source-audit.json).
-Validation: [native UI audit](../validation/native-ui-audit.md).
+[source audit](../../crates/crysirror-reallive/audit/reallive-source-audit.json).
+Validation: native UI audit.
 
 <!-- BEGIN GENERATED DISPATCH TABLES -->
 
@@ -1820,7 +1820,7 @@ Module routing uses `(modtype, module)` IDs. Command tables keep opcode/overload
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / RealLiveVm::boot
+### Adapter.rs / RealLiveVm::boot
 
 ```rust
 fn boot(&mut self, h: &mut dyn HostServices) -> Result<()>
@@ -1838,7 +1838,7 @@ fn boot(&mut self, h: &mut dyn HostServices) -> Result<()>
 | `self.load_cg_table(&name)` | `Err(e) if format!("{e:#}").contains("not found")` | Local state/value operations | Empty handler: Original no-op status not established | [334](../../crates/crysirror-reallive/src/adapter.rs#L334) |
 | `self.load_cg_table(&name)` | `Err(e)` | Local state/value operations | Unsupported: Unconditional rejection | [335](../../crates/crysirror-reallive/src/adapter.rs#L335) |
 
-### adapter/commands.rs / RealLiveVm::command
+### Adapter/commands.rs / RealLiveVm::command
 
 ```rust
 fn command(
@@ -1858,7 +1858,7 @@ fn command(
 | `(c.op.modtype, c.op.module)` | `(1, 10) if c.op.opcode == 100` | self.text | Handled | [71](../../crates/crysirror-reallive/src/adapter/commands.rs#L71) |
 | `(c.op.modtype, c.op.module)` | `_` | Local state/value operations | Unsupported: unsupported native syscall {} | [79](../../crates/crysirror-reallive/src/adapter/commands.rs#L79) |
 
-### adapter/commands.rs / RealLiveVm::dll
+### Adapter/commands.rs / RealLiveVm::dll
 
 ```rust
 fn dll(&mut self, m: &mut Machine, c: &Command) -> Result<()>
@@ -1868,7 +1868,7 @@ fn dll(&mut self, m: &mut Machine, c: &Command) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `c.op.opcode` | `_` | Local state/value operations | Unsupported: unsupported native DLL operation {} | [1837](../../crates/crysirror-reallive/src/adapter/commands.rs#L1837) |
 
-### adapter/commands.rs / RealLiveVm::finish_pause
+### Adapter/commands.rs / RealLiveVm::finish_pause
 
 ```rust
 fn finish_pause(
@@ -1888,7 +1888,7 @@ fn finish_pause(
 | `condition` | `matches!(kind, 17 \| 207)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1076](../../crates/crysirror-reallive/src/adapter/commands.rs#L1076) |
 | `condition` | `kind != 207` | self.pen.keys, self.clear_window | Handled | [1085](../../crates/crysirror-reallive/src/adapter/commands.rs#L1085) |
 
-### adapter/commands.rs / RealLiveVm::graphics
+### Adapter/commands.rs / RealLiveVm::graphics
 
 ```rust
 fn graphics(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -1911,7 +1911,7 @@ fn graphics(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -
 | `condition; under op=200 \| 201` | `op == 201` | Local state/value operations | Handled | [565](../../crates/crysirror-reallive/src/adapter/commands.rs#L565) |
 | `op` | `_` | self.graphics_extended | Partial: unsupported native graphics operation {} | [601](../../crates/crysirror-reallive/src/adapter/commands.rs#L601) |
 
-### adapter/commands.rs / RealLiveVm::haikei
+### Adapter/commands.rs / RealLiveVm::haikei
 
 ```rust
 fn haikei(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -1924,7 +1924,7 @@ fn haikei(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> 
 | `condition; under op=10 \| 11 \| 20 \| 21 \| 101` | `matches!(op, 11 \| 21)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1529](../../crates/crysirror-reallive/src/adapter/commands.rs#L1529) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported native background operation {} | [1538](../../crates/crysirror-reallive/src/adapter/commands.rs#L1538) |
 
-### adapter/commands.rs / RealLiveVm::message
+### Adapter/commands.rs / RealLiveVm::message
 
 ```rust
 fn message(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -1935,7 +1935,7 @@ fn message(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) ->
 | `condition; under c.op.opcode=201 \| 3 \| 202` | `c.op.opcode == 201 \|\| pen[0] > 0` | Local state/value operations | Handled | [956](../../crates/crysirror-reallive/src/adapter/commands.rs#L956) |
 | `c.op.opcode` | `_` | self.message_extended | Partial: unsupported native message operation {} | [961](../../crates/crysirror-reallive/src/adapter/commands.rs#L961) |
 
-### adapter/commands.rs / RealLiveVm::movie
+### Adapter/commands.rs / RealLiveVm::movie
 
 ```rust
 fn movie(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -1946,7 +1946,7 @@ fn movie(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> R
 | `condition; under c.op.opcode=0 \| 1 \| 2 \| 20` | `matches!(c.op.opcode, 1 \| 20)` | Local state/value operations | Handled | [640](../../crates/crysirror-reallive/src/adapter/commands.rs#L640) |
 | `c.op.opcode` | `_` | Local state/value operations | Unsupported: unsupported native movie operation | [658](../../crates/crysirror-reallive/src/adapter/commands.rs#L658) |
 
-### adapter/commands.rs / RealLiveVm::name_entry
+### Adapter/commands.rs / RealLiveVm::name_entry
 
 ```rust
 fn name_entry(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -1956,7 +1956,7 @@ fn name_entry(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command)
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(c.op.opcode, 1302 \| 1312)` | Local state/value operations | Handled | [1098](../../crates/crysirror-reallive/src/adapter/commands.rs#L1098) |
 
-### adapter/commands.rs / RealLiveVm::sound
+### Adapter/commands.rs / RealLiveVm::sound
 
 ```rust
 fn sound(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -1987,7 +1987,7 @@ fn sound(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> R
 | `(module, op)` | `(20, 9 \| 10)` | h.submit_audio | Handled | [847](../../crates/crysirror-reallive/src/adapter/commands.rs#L847) |
 | `(module, op)` | `_` | Local state/value operations | Unsupported: unsupported native audio operation {} | [850](../../crates/crysirror-reallive/src/adapter/commands.rs#L850) |
 
-### adapter/commands.rs / RealLiveVm::system
+### Adapter/commands.rs / RealLiveVm::system
 
 ```rust
 fn system(
@@ -2006,7 +2006,7 @@ fn system(
 | `condition; under c.op.opcode=1211 \| 1212 \| 1213` | `c.op.opcode == 1212` | Local state/value operations | Handled | [194](../../crates/crysirror-reallive/src/adapter/commands.rs#L194) |
 | `c.op.opcode` | `_` | Local state/value operations | Unsupported: unsupported native system operation {} | [202](../../crates/crysirror-reallive/src/adapter/commands.rs#L202) |
 
-### adapter/extended.rs / RealLiveVm::begin_bgm
+### Adapter/extended.rs / RealLiveVm::begin_bgm
 
 ```rust
 fn begin_bgm(
@@ -2024,7 +2024,7 @@ fn begin_bgm(
 | --- | --- | --- | --- | --- |
 | `condition` | `strings.get(1).or(strings.first()).is_some_and(\|s\| s.eq_ignore_ascii_case(&name))` | Local state/value operations | Handled | [220](../../crates/crysirror-reallive/src/adapter/extended.rs#L220) |
 
-### adapter/extended.rs / RealLiveVm::event_loop_extended
+### Adapter/extended.rs / RealLiveVm::event_loop_extended
 
 ```rust
 fn event_loop_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<Next>
@@ -2038,7 +2038,7 @@ fn event_loop_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: 
 | `condition; under opcode=1204 \| 1205` | `opcode == 1205` | self.ext.ccom_hidden_objects.insert | Handled | [1425](../../crates/crysirror-reallive/src/adapter/extended.rs#L1425) |
 | `opcode` | `_` | Local state/value operations | Unsupported: unsupported native event-loop operation {} | [1440](../../crates/crysirror-reallive/src/adapter/extended.rs#L1440) |
 
-### adapter/extended.rs / RealLiveVm::finish_pan
+### Adapter/extended.rs / RealLiveVm::finish_pan
 
 ```rust
 fn finish_pan(&mut self, h: &mut dyn HostServices, pan: &Pan) -> Result<()>
@@ -2048,7 +2048,7 @@ fn finish_pan(&mut self, h: &mut dyn HostServices, pan: &Pan) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `pan.kind != 406` | self.canvas | Handled | [1712](../../crates/crysirror-reallive/src/adapter/extended.rs#L1712) |
 
-### adapter/extended.rs / RealLiveVm::flash
+### Adapter/extended.rs / RealLiveVm::flash
 
 ```rust
 fn flash(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -2062,7 +2062,7 @@ fn flash(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> R
 | `opcode % 10` | `1` | Local state/value operations | Handled | [735](../../crates/crysirror-reallive/src/adapter/extended.rs#L735) |
 | `opcode % 10` | `_` | i32::from | Handled | [736](../../crates/crysirror-reallive/src/adapter/extended.rs#L736) |
 
-### adapter/extended.rs / RealLiveVm::g00_buffers
+### Adapter/extended.rs / RealLiveVm::g00_buffers
 
 ```rust
 fn g00_buffers(&mut self, m: &mut Machine, c: &Command) -> Result<()>
@@ -2072,7 +2072,7 @@ fn g00_buffers(&mut self, m: &mut Machine, c: &Command) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `c.op.opcode` | `_` | Local state/value operations | Unsupported: unsupported native g00 buffer operation {} | [784](../../crates/crysirror-reallive/src/adapter/extended.rs#L784) |
 
-### adapter/extended.rs / RealLiveVm::graphics_extended
+### Adapter/extended.rs / RealLiveVm::graphics_extended
 
 ```rust
 fn graphics_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command, op: u16, rec: bool) -> Result<bool>
@@ -2085,7 +2085,7 @@ fn graphics_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &C
 | `condition; under op=406..=408` | `op != 406` | self.canvas | Handled | [1641](../../crates/crysirror-reallive/src/adapter/extended.rs#L1641) |
 | `op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1655](../../crates/crysirror-reallive/src/adapter/extended.rs#L1655) |
 
-### adapter/extended.rs / RealLiveVm::message_extended
+### Adapter/extended.rs / RealLiveVm::message_extended
 
 ```rust
 fn message_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<bool>
@@ -2104,7 +2104,7 @@ fn message_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Co
 | `c.op.opcode` | `120 if Machine::param_count(c) == 0` | self.pen.get, self.ext.ruby_start.insert | Handled | [950](../../crates/crysirror-reallive/src/adapter/extended.rs#L950) |
 | `c.op.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1054](../../crates/crysirror-reallive/src/adapter/extended.rs#L1054) |
 
-### adapter/extended.rs / RealLiveVm::os
+### Adapter/extended.rs / RealLiveVm::os
 
 ```rust
 fn os(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -2114,7 +2114,7 @@ fn os(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Resu
 | --- | --- | --- | --- | --- |
 | `c.op.opcode` | `_` | Local state/value operations | Unsupported: unsupported native os operation {} | [827](../../crates/crysirror-reallive/src/adapter/extended.rs#L827) |
 
-### adapter/extended.rs / RealLiveVm::save_query
+### Adapter/extended.rs / RealLiveVm::save_query
 
 ```rust
 fn save_query(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<bool>
@@ -2127,7 +2127,7 @@ fn save_query(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command)
 | `(crate::vm::save::any_slot_header(m, &mut store, slot), opcode); under opcode=1400..=1408` | `(None, _)` | Local state/value operations | Handled | [1827](../../crates/crysirror-reallive/src/adapter/extended.rs#L1827) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1844](../../crates/crysirror-reallive/src/adapter/extended.rs#L1844) |
 
-### adapter/extended.rs / RealLiveVm::shake
+### Adapter/extended.rs / RealLiveVm::shake
 
 ```rust
 fn shake(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -2142,7 +2142,7 @@ fn shake(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> R
 | `sub` | `300` | Local state/value operations | Handled | [1500](../../crates/crysirror-reallive/src/adapter/extended.rs#L1500) |
 | `sub` | `other` | Local state/value operations | Partial: unsupported native shake operation {} | [1504](../../crates/crysirror-reallive/src/adapter/extended.rs#L1504) |
 
-### adapter/extended.rs / RealLiveVm::sound_extended
+### Adapter/extended.rs / RealLiveVm::sound_extended
 
 ```rust
 fn sound_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<bool>
@@ -2166,7 +2166,7 @@ fn sound_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Comm
 | `condition; under (c.op.module, op)=(23, 13 \| 14)` | `op == 13` | Local state/value operations | Handled | [542](../../crates/crysirror-reallive/src/adapter/extended.rs#L542) |
 | `(c.op.module, op)` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [571](../../crates/crysirror-reallive/src/adapter/extended.rs#L571) |
 
-### adapter/extended.rs / RealLiveVm::step_pan
+### Adapter/extended.rs / RealLiveVm::step_pan
 
 ```rust
 fn step_pan(&mut self, h: &mut dyn HostServices, pan: &Pan, now: u64, fast: bool) -> Result<bool>
@@ -2177,7 +2177,7 @@ fn step_pan(&mut self, h: &mut dyn HostServices, pan: &Pan, now: u64, fast: bool
 | `condition` | `pan.kind == 406` | f64::from, self.canvas | Handled | [1668](../../crates/crysirror-reallive/src/adapter/extended.rs#L1668) |
 | `condition` | `pan.kind == 407` | Local state/value operations | Handled | [1692](../../crates/crysirror-reallive/src/adapter/extended.rs#L1692) |
 
-### adapter/extended.rs / RealLiveVm::system_extended
+### Adapter/extended.rs / RealLiveVm::system_extended
 
 ```rust
 fn system_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<Option<Next>>
@@ -2193,7 +2193,7 @@ fn system_extended(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Com
 | `condition; under opcode=1201..=1203` | `opcode != 1203` | self.stop_channel | Handled | [1266](../../crates/crysirror-reallive/src/adapter/extended.rs#L1266) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1279](../../crates/crysirror-reallive/src/adapter/extended.rs#L1279) |
 
-### adapter/extended.rs / RealLiveVm::text_input
+### Adapter/extended.rs / RealLiveVm::text_input
 
 ```rust
 fn text_input(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<()>
@@ -2203,7 +2203,7 @@ fn text_input(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command)
 | --- | --- | --- | --- | --- |
 | `c.op.opcode` | `_` | Local state/value operations | Unsupported: unsupported native text input operation {} | [1346](../../crates/crysirror-reallive/src/adapter/extended.rs#L1346) |
 
-### adapter/objects.rs / ObjectAssets::gan
+### Adapter/objects.rs / ObjectAssets::gan
 
 ```rust
 fn gan(&self, name: &str) -> Result<Vec<u8>>
@@ -2213,7 +2213,7 @@ fn gan(&self, name: &str) -> Result<Vec<u8>>
 | --- | --- | --- | --- | --- |
 | `condition` | `name.to_ascii_lowercase().ends_with(".gan")` | Local state/value operations | Handled | [65](../../crates/crysirror-reallive/src/adapter/objects.rs#L65) |
 
-### adapter/selection.rs / RealLiveVm::frame_geometry
+### Adapter/selection.rs / RealLiveVm::frame_geometry
 
 ```rust
 fn frame_geometry(&self, m: &Machine, window: u32, content: Option<[i32; 2]>) -> Result<FrameGeometry>
@@ -2223,7 +2223,7 @@ fn frame_geometry(&self, m: &Machine, window: u32, content: Option<[i32; 2]>) ->
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind, Some(3 \| 4))` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [178](../../crates/crysirror-reallive/src/adapter/selection.rs#L178) |
 
-### adapter/selection.rs / RealLiveVm::poll_selection
+### Adapter/selection.rs / RealLiveVm::poll_selection
 
 ```rust
 fn poll_selection(&mut self, m: &mut Machine, h: &mut dyn HostServices, input: InputFrame, s: &mut Selection) -> Result<bool>
@@ -2233,7 +2233,7 @@ fn poll_selection(&mut self, m: &mut Machine, h: &mut dyn HostServices, input: I
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(event.kind.as_str(), "activate" \| "click")` | Local state/value operations | Handled | [608](../../crates/crysirror-reallive/src/adapter/selection.rs#L608) |
 
-### adapter/selection.rs / RealLiveVm::selection
+### Adapter/selection.rs / RealLiveVm::selection
 
 ```rust
 fn selection(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) -> Result<Next>
@@ -2243,7 +2243,7 @@ fn selection(&mut self, m: &mut Machine, h: &mut dyn HostServices, c: &Command) 
 | --- | --- | --- | --- | --- |
 | `c.op.opcode` | `_` | self.window_selection | Handled | [300](../../crates/crysirror-reallive/src/adapter/selection.rs#L300) |
 
-### adapter/window_buttons.rs / RealLiveVm::tick_window_buttons
+### Adapter/window_buttons.rs / RealLiveVm::tick_window_buttons
 
 ```rust
 fn tick_window_buttons(
@@ -2258,7 +2258,7 @@ fn tick_window_buttons(
 | --- | --- | --- | --- | --- |
 | `condition; under kind=Kind::Voice` | `id >= 0` | self.play_koe | Handled | [380](../../crates/crysirror-reallive/src/adapter/window_buttons.rs#L380) |
 
-### adapter/window_buttons.rs / RealLiveVm::window_button_specs
+### Adapter/window_buttons.rs / RealLiveVm::window_button_specs
 
 ```rust
 fn window_button_specs(&self, m: &Machine) -> Result<Vec<(u32, Kind, Value, Value)>>
@@ -2269,7 +2269,7 @@ fn window_button_specs(&self, m: &Machine) -> Result<Vec<(u32, Kind, Value, Valu
 | `condition` | `matches!(kind, Kind::Extra(_))` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [173](../../crates/crysirror-reallive/src/adapter/window_buttons.rs#L173) |
 | `condition` | `m.gameexe.int(&global).unwrap_or(1) == 0 \|\| m.gameexe.int(&format!("{prefix}{name}_USE")) == Some(0)` | Local state/value operations | Handled | [178](../../crates/crysirror-reallive/src/adapter/window_buttons.rs#L178) |
 
-### resources.rs / Resources::find
+### Resources.rs / Resources::find
 
 ```rust
 fn find(&mut self, exe: &Gameexe, kind: &str, name: &str) -> Result<String>
@@ -2285,7 +2285,7 @@ fn find(&mut self, exe: &Gameexe, kind: &str, name: &str) -> Result<String>
 | `kind` | `_` | Local state/value operations | Unsupported: unknown resource kind | [114](../../crates/crysirror-reallive/src/resources.rs#L114) |
 | `condition` | `name.rsplit('/').next().unwrap_or("").contains('.')` | Local state/value operations | Handled | [129](../../crates/crysirror-reallive/src/resources.rs#L129) |
 
-### vm/bytecode.rs / flow_kind
+### Vm/bytecode.rs / flow_kind
 
 ```rust
 fn flow_kind(module: u8, opcode: u16) -> Option<Flow>
@@ -2301,7 +2301,7 @@ fn flow_kind(module: u8, opcode: u16) -> Option<Flow>
 | `(module, opcode)` | `(2, 0..=3 \| 16)` | Local state/value operations | Handled | [284](../../crates/crysirror-reallive/src/vm/bytecode.rs#L284) |
 | `(module, opcode)` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [285](../../crates/crysirror-reallive/src/vm/bytecode.rs#L285) |
 
-### vm/bytecode.rs / Reader<'_>::command
+### Vm/bytecode.rs / Reader<'_>::command
 
 ```rust
 fn command(&mut self) -> Result<Element>
@@ -2311,7 +2311,7 @@ fn command(&mut self) -> Result<Element>
 | --- | --- | --- | --- | --- |
 | `condition` | `op.modtype == 0` | Local state/value operations | Handled | [399](../../crates/crysirror-reallive/src/vm/bytecode.rs#L399) |
 
-### vm/clock.rs / FrameKind::from_opcode
+### Vm/clock.rs / FrameKind::from_opcode
 
 ```rust
 fn from_opcode(opcode: u16) -> Self
@@ -2325,7 +2325,7 @@ fn from_opcode(opcode: u16) -> Self
 | `opcode % 10` | `4` | Local state/value operations | Handled | [21](../../crates/crysirror-reallive/src/vm/clock.rs#L21) |
 | `opcode % 10` | `_` | Local state/value operations | Handled | [22](../../crates/crysirror-reallive/src/vm/clock.rs#L22) |
 
-### vm/machine.rs / Machine::apply_memory_initializers
+### Vm/machine.rs / Machine::apply_memory_initializers
 
 ```rust
 fn apply_memory_initializers(&mut self, local: bool) -> ()
@@ -2335,7 +2335,7 @@ fn apply_memory_initializers(&mut self, local: bool) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(letters) = key.strip_prefix(if local { "LOCALNAME." } else { "NAME." })` | Memory::name_index, self.memory.set_name | Handled | [229](../../crates/crysirror-reallive/src/vm/machine.rs#L229) |
 
-### vm/machine.rs / Machine::eval_int
+### Vm/machine.rs / Machine::eval_int
 
 ```rust
 fn eval_int(&mut self, expression: &Expr) -> Result<i32>
@@ -2345,7 +2345,7 @@ fn eval_int(&mut self, expression: &Expr) -> Result<i32>
 | --- | --- | --- | --- | --- |
 | `condition; under expression=Expr::Unary(operation, operand)` | `*operation == 0x01` | Local state/value operations | Handled | [721](../../crates/crysirror-reallive/src/vm/machine.rs#L721) |
 
-### vm/machine.rs / Machine::new
+### Vm/machine.rs / Machine::new
 
 ```rust
 fn new(archive: Rc<Archive>, gameexe: Rc<Gameexe>) -> Result<Self>
@@ -2355,7 +2355,7 @@ fn new(archive: Rc<Archive>, gameexe: Rc<Gameexe>) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `let (Some(slot), Some(name)) = (entry.key_number(1), entry.str(0))` | Local state/value operations | Handled | [204](../../crates/crysirror-reallive/src/vm/machine.rs#L204) |
 
-### vm/modules/jmp.rs / dispatch
+### Vm/modules/jmp.rs / dispatch
 
 ```rust
 fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2369,7 +2369,7 @@ fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
 | `condition; under (op.opcode, op.overload)=(102 \| 103, _)` | `op.opcode == 103` | Local state/value operations | Handled | [185](../../crates/crysirror-reallive/src/vm/modules/jmp.rs#L185) |
 | `(op.opcode, op.overload)` | `_` | Local state/value operations | Handled | [202](../../crates/crysirror-reallive/src/vm/modules/jmp.rs#L202) |
 
-### vm/modules/mem.rs / dispatch
+### Vm/modules/mem.rs / dispatch
 
 ```rust
 fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2380,7 +2380,7 @@ fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
 | `condition; under (op.opcode, op.overload)=(210 \| 211, _)` | `command.params.len() > 2` | Local state/value operations | Handled | [144](../../crates/crysirror-reallive/src/vm/modules/mem.rs#L144) |
 | `(op.opcode, op.overload)` | `_` | Local state/value operations | Handled | [163](../../crates/crysirror-reallive/src/vm/modules/mem.rs#L163) |
 
-### vm/modules/mod.rs / dispatch
+### Vm/modules/mod.rs / dispatch
 
 ```rust
 fn dispatch(machine: &mut Machine, command: &Command) -> anyhow::Result<Next>
@@ -2394,7 +2394,7 @@ fn dispatch(machine: &mut Machine, command: &Command) -> anyhow::Result<Next>
 | `(command.op.modtype, command.op.module)` | `(1 \| 2, 71 \| 72) if matches!(command.op.opcode,1000..=1004\|1300\|1400) && machine.sys.gfx.loader.as_ref().is_some_and(\|l\|l.owner_image_preparation())` | Local state/value operations | Handled | [21](../../crates/crysirror-reallive/src/vm/modules/mod.rs#L21) |
 | `(command.op.modtype, command.op.module)` | `_` | Local state/value operations | Handled | [37](../../crates/crysirror-reallive/src/vm/modules/mod.rs#L37) |
 
-### vm/modules/obj.rs / add_or_stop
+### Vm/modules/obj.rs / add_or_stop
 
 ```rust
 fn add_or_stop(machine: &mut Machine, command: &Command, t: &Targets) -> Result<Next>
@@ -2404,7 +2404,7 @@ fn add_or_stop(machine: &mut Machine, command: &Command, t: &Targets) -> Result<
 | --- | --- | --- | --- | --- |
 | `condition` | `(1200..=1216).contains(&opcode)` | i32::from | Handled | [680](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L680) |
 
-### vm/modules/obj.rs / animation
+### Vm/modules/obj.rs / animation
 
 ```rust
 fn animation(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2429,7 +2429,7 @@ fn animation(machine: &mut Machine, command: &Command) -> Result<Next>
 | `opcode % 1000; under opcode=_` | `_` | Local state/value operations | Handled | [1135](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L1135) |
 | `opcode` | `_` | Box::new | Handled | [1127](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L1127) |
 
-### vm/modules/obj.rs / creation
+### Vm/modules/obj.rs / creation
 
 ```rust
 fn creation(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2440,7 +2440,7 @@ fn creation(machine: &mut Machine, command: &Command) -> Result<Next>
 | `command.op.opcode; under command.op.opcode=1000..=1002 \| 1300 \| 1400` | `_` | Local state/value operations | Handled | [912](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L912) |
 | `command.op.opcode` | `_` | Local state/value operations | Handled | [976](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L976) |
 
-### vm/modules/obj.rs / creation_image_name
+### Vm/modules/obj.rs / creation_image_name
 
 ```rust
 fn creation_image_name(machine:&mut Machine,command:&Command) -> Result<Option<String>>
@@ -2450,7 +2450,7 @@ fn creation_image_name(machine:&mut Machine,command:&Command) -> Result<Option<S
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(command.op.opcode,1000..=1004\|1300\|1400)` | Local state/value operations | Handled | [898](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L898) |
 
-### vm/modules/obj.rs / getters
+### Vm/modules/obj.rs / getters
 
 ```rust
 fn getters(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2463,7 +2463,7 @@ fn getters(machine: &mut Machine, command: &Command) -> Result<Next>
 | `condition; under command.op.opcode=1005 \| 1022 \| 1035 \| 1070 \| 1072 \| 1023 \| 1034 \| 1071` | `matches!(command.op.opcode, 1023 \| 1034 \| 1071)` | Local state/value operations | Handled | [1215](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L1215) |
 | `command.op.opcode` | `_` | Local state/value operations | Handled | [1336](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L1336) |
 
-### vm/modules/obj.rs / management
+### Vm/modules/obj.rs / management
 
 ```rust
 fn management(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2485,7 +2485,7 @@ fn management(machine: &mut Machine, command: &Command) -> Result<Next>
 | `opcode; under opcode=0 \| 1 \| 4 \| 5 \| 10..=13 \| 100 \| 101 \| 110..=113` | `_` | Local state/value operations | Handled | [1483](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L1483) |
 | `opcode` | `_` | Local state/value operations | Handled | [1488](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L1488) |
 
-### vm/modules/obj.rs / object_event
+### Vm/modules/obj.rs / object_event
 
 ```rust
 fn object_event(machine: &mut Machine, t: &Targets, opcode: u16, v: &[i32]) -> Result<()>
@@ -2497,7 +2497,7 @@ fn object_event(machine: &mut Machine, t: &Targets, opcode: u16, v: &[i32]) -> R
 | `opcode` | `_ if flash` | Local state/value operations | Handled | [795](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L795) |
 | `opcode` | `_` | Local state/value operations | Handled | [796](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L796) |
 
-### vm/modules/obj.rs / properties
+### Vm/modules/obj.rs / properties
 
 ```rust
 fn properties(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2514,7 +2514,7 @@ fn properties(machine: &mut Machine, command: &Command) -> Result<Next>
 | `command.op.opcode` | `1070 \| 1071 if v.is_empty()` | Local state/value operations | Handled | [665](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L665) |
 | `command.op.opcode` | `_` | Local state/value operations | Handled | [670](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L670) |
 
-### vm/modules/obj.rs / property_function
+### Vm/modules/obj.rs / property_function
 
 ```rust
 fn property_function(machine: &mut Machine, command: &Command, t: &Targets) -> Result<bool>
@@ -2532,7 +2532,7 @@ fn property_function(machine: &mut Machine, command: &Command, t: &Targets) -> R
 | `kind` | `4 \| 5` | Box::new | Handled | [446](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L446) |
 | `kind` | `_` | Local state/value operations | Handled | [452](../../crates/crysirror-reallive/src/vm/modules/obj.rs#L452) |
 
-### vm/modules/sel.rs / dispatch
+### Vm/modules/sel.rs / dispatch
 
 ```rust
 fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2542,7 +2542,7 @@ fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
 | --- | --- | --- | --- | --- |
 | `command.op.opcode` | `_` | Local state/value operations | Handled | [70](../../crates/crysirror-reallive/src/vm/modules/sel.rs#L70) |
 
-### vm/modules/str.rs / dispatch
+### Vm/modules/str.rs / dispatch
 
 ```rust
 fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2558,7 +2558,7 @@ fn dispatch(machine: &mut Machine, command: &Command) -> Result<Next>
 | `condition; under (op.opcode, op.overload)=(40 \| 41, _)` | `command.op.opcode == 40` | Local state/value operations | Handled | [272](../../crates/crysirror-reallive/src/vm/modules/str.rs#L272) |
 | `(op.opcode, op.overload)` | `_` | Local state/value operations | Handled | [302](../../crates/crysirror-reallive/src/vm/modules/str.rs#L302) |
 
-### vm/modules/sys.rs / dispatch
+### Vm/modules/sys.rs / dispatch
 
 ```rust
 fn dispatch(machine: &mut Machine, command: &Command) -> Result<Option<Next>>
@@ -2572,7 +2572,7 @@ fn dispatch(machine: &mut Machine, command: &Command) -> Result<Option<Next>>
 | `condition; under op.opcode=1211 \| 1212` | `op.opcode == 1211` | Local state/value operations | Handled | [279](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L279) |
 | `op.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [355](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L355) |
 
-### vm/modules/sys.rs / frame_layer
+### Vm/modules/sys.rs / frame_layer
 
 ```rust
 fn frame_layer(opcode: u16) -> usize
@@ -2582,7 +2582,7 @@ fn frame_layer(opcode: u16) -> usize
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(opcode, 520..=534 \| 620..=634)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [361](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L361) |
 
-### vm/modules/sys.rs / interpolate
+### Vm/modules/sys.rs / interpolate
 
 ```rust
 fn interpolate(start: i32, current: i32, end: i32, amount: i32, mode: i32) -> i32
@@ -2596,7 +2596,7 @@ fn interpolate(start: i32, current: i32, end: i32, amount: i32, mode: i32) -> i3
 | `mode` | `4` | Local state/value operations | Handled | [384](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L384) |
 | `mode` | `_` | Local state/value operations | Handled | [385](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L385) |
 
-### vm/modules/sys.rs / settings_op
+### Vm/modules/sys.rs / settings_op
 
 ```rust
 fn settings_op(machine: &mut Machine, command: &Command) -> Result<Next>
@@ -2612,7 +2612,7 @@ fn settings_op(machine: &mut Machine, command: &Command) -> Result<Next>
 | `kind` | `1 \| 2` | usize::from, i32::from | Handled | [599](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L599) |
 | `kind` | `_` | usize::from | Handled | [622](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L622) |
 
-### vm/modules/sys.rs / timetable2
+### Vm/modules/sys.rs / timetable2
 
 ```rust
 fn timetable2(machine: &mut Machine, command: &Command, lengths: bool) -> Result<i32>
@@ -2632,7 +2632,7 @@ fn timetable2(machine: &mut Machine, command: &Command, lengths: bool) -> Result
 | `kind` | `55` | Local state/value operations | Handled | [762](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L762) |
 | `kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [769](../../crates/crysirror-reallive/src/vm/modules/sys.rs#L769) |
 
-### vm/modules/sys_max.rs / cg_query
+### Vm/modules/sys_max.rs / cg_query
 
 ```rust
 fn cg_query(machine: &mut Machine, command: &Command) -> Result<()>
@@ -2645,7 +2645,7 @@ fn cg_query(machine: &mut Machine, command: &Command) -> Result<()>
 | `cg_flag(machine, &name); under command.op.opcode=opcode` | `Some(flag)` | i32::from | Handled | [473](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L473) |
 | `command.op.opcode` | `opcode` | i32::from | Handled | [468](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L468) |
 
-### vm/modules/sys_max.rs / cg_table
+### Vm/modules/sys_max.rs / cg_table
 
 ```rust
 fn cg_table(machine: &mut Machine, command: &Command) -> Result<()>
@@ -2661,7 +2661,7 @@ fn cg_table(machine: &mut Machine, command: &Command) -> Result<()>
 | `kind; under opcode=_` | `_` | Local state/value operations | Handled | [606](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L606) |
 | `opcode` | `_` | Local state/value operations | Handled | [593](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L593) |
 
-### vm/modules/sys_max.rs / dispatch
+### Vm/modules/sys_max.rs / dispatch
 
 ```rust
 fn dispatch(machine: &mut Machine, command: &Command) -> Result<Option<Next>>
@@ -2676,7 +2676,7 @@ fn dispatch(machine: &mut Machine, command: &Command) -> Result<Option<Next>>
 | `condition; under opcode=1304 \| 1305 \| 1314 \| 1315` | `opcode % 10 == 4` | Local state/value operations | Handled | [310](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L310) |
 | `opcode` | `_` | Local state/value operations | Handled | [347](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L347) |
 
-### vm/modules/sys_max.rs / event_loop
+### Vm/modules/sys_max.rs / event_loop
 
 ```rust
 fn event_loop(machine: &mut Machine, command: &Command) -> Result<Option<Next>>
@@ -2687,7 +2687,7 @@ fn event_loop(machine: &mut Machine, command: &Command) -> Result<Option<Next>>
 | `opcode; under opcode=320 \| 324 \| 326` | `_` | Local state/value operations | Handled | [707](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L707) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [788](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L788) |
 
-### vm/modules/sys_max.rs / strip_extension
+### Vm/modules/sys_max.rs / strip_extension
 
 ```rust
 fn strip_extension(name: &str) -> &str
@@ -2698,7 +2698,7 @@ fn strip_extension(name: &str) -> &str
 | `name.rfind('.')` | `Some(dot) if name.len() - dot <= 4` | Local state/value operations | Handled | [395](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L395) |
 | `name.rfind('.')` | `_` | Local state/value operations | Handled | [396](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L396) |
 
-### vm/modules/sys_max.rs / system_default
+### Vm/modules/sys_max.rs / system_default
 
 ```rust
 fn system_default(machine: &Machine, opcode: u16) -> i32
@@ -2708,7 +2708,7 @@ fn system_default(machine: &Machine, opcode: u16) -> i32
 | --- | --- | --- | --- | --- |
 | `opcode` | `_` | Local state/value operations | Handled | [378](../../crates/crysirror-reallive/src/vm/modules/sys_max.rs#L378) |
 
-### vm/nls.rs / Nls::from_rldev
+### Vm/nls.rs / Nls::from_rldev
 
 ```rust
 fn from_rldev(code: u8) -> Option<Nls>
@@ -2722,7 +2722,7 @@ fn from_rldev(code: u8) -> Option<Nls>
 | `code` | `3` | Local state/value operations | Handled | [69](../../crates/crysirror-reallive/src/vm/nls.rs#L69) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [70](../../crates/crysirror-reallive/src/vm/nls.rs#L70) |
 
-### vm/nls.rs / Nls::from_str
+### Vm/nls.rs / Nls::from_str
 
 ```rust
 fn from_str(text: &str) -> anyhow::Result<Self>
@@ -2738,7 +2738,7 @@ fn from_str(text: &str) -> anyhow::Result<Self>
 | `key.as_str()` | `"korean" \| "cp949" \| "euckr" \| "ko"` | Local state/value operations | Handled | [164](../../crates/crysirror-reallive/src/vm/nls.rs#L164) |
 | `key.as_str()` | `_` | Local state/value operations | Handled | [165](../../crates/crysirror-reallive/src/vm/nls.rs#L165) |
 
-### vm/opcodes.rs / name
+### Vm/opcodes.rs / name
 
 ```rust
 fn name(op: Opcode) -> Option<&'static str>
@@ -2749,7 +2749,7 @@ fn name(op: Opcode) -> Option<&'static str>
 | `(op.modtype, op.module)` | `(0, 5 \| 6)` | Local state/value operations | Handled | [105](../../crates/crysirror-reallive/src/vm/opcodes.rs#L105) |
 | `(op.modtype, op.module)` | `(_, module)` | Local state/value operations | Handled | [106](../../crates/crysirror-reallive/src/vm/opcodes.rs#L106) |
 
-### vm/save.rs / load_global
+### Vm/save.rs / load_global
 
 ```rust
 fn load_global(machine: &mut Machine, store: &mut dyn Store) -> Result<()>
@@ -2763,7 +2763,7 @@ fn load_global(machine: &mut Machine, store: &mut dyn Store) -> Result<()>
 | `name.as_str()` | `"settings"` | crate::vm::settings_io::read | Handled | [257](../../crates/crysirror-reallive/src/vm/save.rs#L257) |
 | `name.as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [258](../../crates/crysirror-reallive/src/vm/save.rs#L258) |
 
-### vm/save.rs / read_header
+### Vm/save.rs / read_header
 
 ```rust
 fn read_header(bytes: &[u8]) -> Result<SaveHeader>
@@ -2773,7 +2773,7 @@ fn read_header(bytes: &[u8]) -> Result<SaveHeader>
 | --- | --- | --- | --- | --- |
 | `condition` | `name == "header"` | Reader::new | Handled | [141](../../crates/crysirror-reallive/src/vm/save.rs#L141) |
 
-### vm/save.rs / sys_query
+### Vm/save.rs / sys_query
 
 ```rust
 fn sys_query(machine: &mut Machine, store: &mut dyn Store, command: &Command) -> Result<()>

@@ -10,7 +10,7 @@
 //! Eye look (`EyeLookCalc` → `CmpEyeLookMaterial`) moves the iris
 //! texture of `cf_O_hitomi_L`/`_R` toward a target.
 //!
-//! SATD-amanatsu-port: highlights, lip sync and pattern blend transitions
+//! TODO: highlights, lip sync and pattern blend transitions
 //! are not applied; the eyes/mouth openness is the `OpenMax` value.
 use crate::unity::Unity;
 use anyhow::Result;
@@ -136,7 +136,7 @@ mod tests {
 /// transforms (relative to the angle data object) interpolated by the
 /// heroine's height (`CalcLower` S→M below 0.5, `CalcUpper` M→L above),
 /// as (position, rotation) in the angle data's space.
-/// SATD-amanatsu-port: `isFront`/`isReturn`, the reset angles, FOV limits
+/// TODO: `isFront`/`isReturn`, the reset angles, FOV limits
 /// and the camera's user control are not applied.
 pub fn command_camera(scene: &Scene6, id: i64, height: f32) -> Option<(glam::Vec3, glam::Quat)> {
     use crysirror_unity::world6::world_matrix;

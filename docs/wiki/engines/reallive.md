@@ -6,7 +6,7 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| [AIR Standard Edition](https://vndb.org/v36) | [Story](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md#L3306) | The installed Standard Edition advanced through story scripts. |
+| [AIR](https://vndb.org/v36) (Standard Edition) | [Story](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md#L3306) | The installed Standard Edition advanced through story scripts. |
 
 <!-- vndb:begin -->
 

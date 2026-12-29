@@ -422,7 +422,7 @@ pub(super) fn at(vm: &mut Runtime, mut root: Value, mut index: i32) -> VmResult<
 pub(super) fn address(vm: &mut Runtime, node: &Value, value: bool) -> Result<Value> {
     Ok(Value::ByRef(ManagedByRef::Field {
         object: node.as_object()?,
-        field: field(&vm.value_type(node)?, if value { VALUE } else { ITEM }),
+        field: (field(&vm.value_type(node)?, if value { VALUE } else { ITEM })).into(),
     }))
 }
 pub(super) fn call(

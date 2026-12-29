@@ -1,5 +1,6 @@
 //! Opt-in Darwin arm64 experiment for CIL comparison-and-select leaves.
-//! Game domains also precompile supported DLL methods with LLVM by default.
+//! Every native tier needs its own environment variable; without one, all
+//! methods run in the interpreter.
 pub(super) mod baseline;
 mod llvm;
 mod lower;
@@ -183,6 +184,19 @@ impl SelectKernel {
         };
         Some((value, (result >> 32) as u16))
     }
+}
+
+/// The private compiler cache selected by `CRYSIRROR_CLR_LLVM_CACHE`: `0`
+/// keeps no cache, `1` or no value selects the per-user location, and an
+/// absolute path relocates it. Never fall back to the current directory,
+/// which may be a guest installation.
+fn cache_root(value: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    match value {
+        Some(value) if value == "0" => None,
+        Some(value) if value != "1" => Some(std::path::PathBuf::from(value)),
+        _ => Some(std::env::home_dir()?.join("Library/Caches/CrySirror/llvm-v1")),
+    }
+    .filter(|root| root.is_absolute())
 }
 
 pub(super) struct Cache {

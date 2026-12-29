@@ -1,5 +1,5 @@
 //! minori PAZ banks backed by the requesting client's archive and executable readers.
-// SATD-minori-paz-verification: retail reference reads are tracked by the adapter.
+// TODO: retail reference reads are tracked by the adapter.
 mod native;
 mod profiles;
 use crate::common::{Cursor, bytes, length};

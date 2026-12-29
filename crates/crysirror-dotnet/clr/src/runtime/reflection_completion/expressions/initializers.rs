@@ -42,7 +42,7 @@ impl Runtime {
             let RuntimeToken::Field(field) = self.reflected_token(&value)? else { return Err(invalid("initializer field identity").into()); };
             let definition = self.assembly(field.assembly)?.field(field.token)?.clone();
             let ty = self.resolve_sig(field.assembly, &definition.ty, &field.owner.generic_args, &[])?;
-            return Ok(Member { value, owner: field.owner.clone(), ty, field: Some(field), property: None, is_static: definition.flags & 0x10 != 0 });
+            return Ok(Member { value, owner: field.owner.clone(), ty, field: Some(std::sync::Arc::unwrap_or_clone(field)), property: None, is_static: definition.flags & 0x10 != 0 });
         }
         let property_type = self.builtin_type("System.Reflection.PropertyInfo");
         if self.assignable(&value, &property_type)? {
@@ -193,7 +193,7 @@ impl Runtime {
                 let methods = self.reflect_methods(&owner, super::super::super::builtins::ReflectionFlags(4 | 16 | 32), Some("Add"))?;
                 let mut matches = Vec::new();
                 for method in methods {
-                    let value = Value::Object(self.reflection_object(RuntimeToken::Method(method))?);
+                    let value = Value::Object(self.reflection_object(RuntimeToken::Method(method.into()))?);
                     let (_, _, parameters, _, instance) = self.expr_method_shape(&value, "addMethod", false)?;
                     if instance && parameters.len() == 1 && self.expr_reference_assignable(&parameters[0], &actual)? { matches.push(value); }
                 }
@@ -300,8 +300,8 @@ impl Runtime {
         let field = member.field.clone().ok_or_else(|| invalid("initializer field required"))?;
         if member.is_static { return self.static_field_address(&field).map_err(Into::into); }
         match receiver {
-            Value::Object(object) => Ok(ManagedByRef::Field { object: *object, field }),
-            Value::ByRef(parent) => Ok(ManagedByRef::StructField { parent: Box::new(parent.clone()), field }),
+            Value::Object(object) => Ok(ManagedByRef::Field { object: *object, field: field.into() }),
+            Value::ByRef(parent) => Ok(ManagedByRef::StructField { parent: Box::new(parent.clone()), field: field.into() }),
             Value::Null => Err(managed("System.NullReferenceException", "null initializer member").into()),
             _ => Err(invalid("initializer receiver").into()),
         }
@@ -371,7 +371,7 @@ impl Runtime {
     fn expr_init_reduce_part(&mut self, object: Value, values: Vec<Value>, list: bool, keep: bool, depth: usize) -> VmResult<Value> {
         self.expr_depth(depth)?;
         let ty = self.expr_type(&object, "expression")?;
-        let type_object = Value::Object(self.reflection_object(RuntimeToken::Type(ty.clone()))?);
+        let type_object = Value::Object(self.reflection_object(RuntimeToken::Type(ty.clone().into()))?);
         self.transient_roots.push(type_object.clone());
         let variable = self.expr_parameter(&type_object, Value::Null, true)?;
         self.transient_roots.push(variable.clone());

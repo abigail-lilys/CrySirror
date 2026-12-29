@@ -43,6 +43,9 @@ fn select(core: &Assembly) -> Result<HashString> {
     if !method.exception_clauses.is_empty() {
         return Err(unknown());
     }
+    if let [0x02, 0x28, t0, t1, t2, t3, 0x2a] = method.code[..] {
+        return select_forwarded(core, owner.token, u32::from_le_bytes([t0, t1, t2, t3]));
+    }
     let (pointer, call, length) = match method.code.len() {
         85 => (3, 10, None),    // alternating 33*x XOR char, ending at the first zero
         89 => (5, 7, Some(18)), // 31*x + char, includes embedded zeros
@@ -119,6 +122,42 @@ fn select(core: &Assembly) -> Result<HashString> {
         ] => Ok(length_31),
         _ => Err(unknown()),
     }
+}
+
+/// `GetLegacyNonRandomizedHashCode` with `_firstChar`'s token cleared.
+const FORWARDED_SHA1: [u8; 20] = [
+    0x12, 0x4b, 0x07, 0x48, 0xc8, 0x4f, 0xd2, 0x63, 0xce, 0xb1,
+    0xef, 0xd8, 0x56, 0x05, 0xeb, 0x18, 0xdb, 0x17, 0xb4, 0x83,
+];
+
+/// Class libraries from .NET Standard 2.1 on forward `GetHashCode` to the
+/// same alternating hash under its own name.
+fn select_forwarded(core: &Assembly, string: u32, token: u32) -> Result<HashString> {
+    let callee = core.method(token)?;
+    if callee.owner != string
+        || callee.name != "GetLegacyNonRandomizedHashCode"
+        || callee.signature != signature(true, vec![], TypeSig::I4)
+    {
+        return Err(unknown());
+    }
+    let body = callee.body.as_ref().ok_or_else(unknown)?;
+    if !body.exception_clauses.is_empty() || body.code.len() != 72 {
+        return Err(unknown());
+    }
+    let mut il = body.code.clone();
+    let field = core.field(u32::from_le_bytes([il[2], il[3], il[4], il[5]]))?;
+    if field.owner != string || field.name != "_firstChar" || field.ty != TypeSig::Char {
+        return Err(unknown());
+    }
+    il[2..6].fill(0);
+    if !matches!(il[8], 0xd3 | 0xe0) {
+        return Err(unknown());
+    }
+    il[8] = 0xd3;
+    if strong_name_sha1(&[&il])? != FORWARDED_SHA1 {
+        return Err(unknown());
+    }
+    Ok(nul_terminated_33)
 }
 
 pub(super) fn hash(vm: &mut Runtime, text: &[u16]) -> Result<i32> {

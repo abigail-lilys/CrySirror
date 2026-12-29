@@ -30,7 +30,7 @@ through shared glyph layers. The shared Media path also plays the
 idle-title OP. In-memory scene checkpoints cover supported main-script
 transfers and explicit chapter capture. Further route coverage, original
 gameplay save files and complete scene restoration remain open.
-The [Amatsutsumi sample record](../../docs/validation/cmvs-amatsutsumi.md)
+The Amatsutsumi sample record
 contains the first installation's behavior evidence for this profile.
 
 `Pc20211007X64` identifies the CMVS Windows build dated 2021-10-07. Its CPZ7
@@ -38,14 +38,14 @@ archives open through the shared format registry, using the four words each
 `0x2268..=0x226e` registration passes from `start.ps3`. KUNADO reaches its
 title, load screen and story opening under this profile. Unconnected selectors
 stop with a visible error, as tracked in
-[SATD-cmvs-20211007-profile](SATD.md#satd-cmvs-20211007-profile).
+[20211007 profile].
 
 `Pc20221105X64` identifies the Windows x64 build dated 2022-11-05
 (Hapymaher RE, PE stamp `0x6365776c`). It uses the CPZ5 SW4 layout and the
 scheme in the installation's `cmvs.profile.json`; the profile keeps the
 secret words in the scoped key provider and never in logs or package data.
 The title, load menu and story opening run under this profile. See the
-[Hapymaher validation record](../../docs/validation/cmvs-hapymaher.md).
+Hapymaher validation record.
 The CPZ5 reader is shared as `purple-software/cpz5-cmvs`, so a profile file
 selects it without executable table extraction.
 
@@ -54,7 +54,7 @@ selects it without executable table extraction.
 `Pc20070119X86` starts the installed `start.ps2` and reads PS2A scripts,
 images and other members from CPZ3 archives. The Primitive Link disc edition
 reaches its original disc-check interface. See the
-[installed-game validation](../../docs/validation/cmvs-20070119.md).
+installed-game validation.
 
 ## CVNS
 
@@ -68,6 +68,5 @@ CSP slot headers for the original save/load menus and plays CMV3 movies with
 their indexed Vorbis soundtrack. Numbered CSP1 slots store the checkpoint,
 optional thumbnail and embedded main script. A fresh player can rebuild the
 saved scene and resume execution at the recorded instruction.
-[CVNS validation](../../docs/validation/cvns-20040515.md) records the scope
-of the current profile. [CVNS SATD](SATD.md#satd-cvns-20040515-profile)
-tracks the remaining ABI and resource variants.
+The remaining ABI and resource variants are listed on the
+[wiki page](../../docs/wiki/engines/cmvs.md#known-gaps).

@@ -686,7 +686,7 @@ fn bishop_machine_reboot_reaches_same_boot_state() {
     assert_eq!(ended, VmYield::Halted);
 }
 
-/// Only `bishop-bsx-3.3` opens; every other container fails by name, both at the
+/// Only the supported profiles open; every other container fails by name, both at the
 /// container entry point and through a machine boot.
 #[test]
 fn bishop_unsupported_bsx_profile_fails() {
@@ -694,11 +694,15 @@ fn bishop_unsupported_bsx_profile_fails() {
         .expect("the supported profile opens");
     assert_eq!(pack.profile, PROFILE);
     assert_eq!(pack.chunk(CODE_CHUNK), Some(&[][..]));
+    for (version, id) in [(b"3.1", "bishop-bsx-3.1"), (b"3.2", "bishop-bsx-3.2")] {
+        let pack = open_script_pack(&build_program(version, &[], &[])).expect("an older profile");
+        assert_eq!(pack.profile, id);
+    }
 
-    let error = open_script_pack(&build_program(b"3.2", &[], &[]))
+    let error = open_script_pack(&build_program(b"3.0", &[], &[]))
         .expect_err("an unclassified BSXScript version is refused");
     let text = error_text(&error);
-    assert!(text.contains("unsupported BSXScript profile 3.2"), "{text}");
+    assert!(text.contains("unsupported BSXScript profile 3.0"), "{text}");
 
     let error = open_script_pack(b"BSA-not-a-script-pack")
         .expect_err("a foreign container is refused");
@@ -707,14 +711,70 @@ fn bishop_unsupported_bsx_profile_fails() {
         "{error:#}"
     );
 
-    let (mut machine, mut host) = machine_with_pack(BOOT, build_program(b"3.2", &[], &[]));
+    let (mut machine, mut host) = machine_with_pack(BOOT, build_program(b"3.0", &[], &[]));
     let text = error_text(
         &machine
             .step(&mut host, InputFrame::default(), 4_096)
-            .expect_err("the machine refuses a 3.2 pack"),
+            .expect_err("the machine refuses a 3.0 pack"),
     );
-    assert!(text.contains("unsupported BSXScript profile 3.2"), "{text}");
+    assert!(text.contains("unsupported BSXScript profile 3.0"), "{text}");
     assert!(text.contains(SCRIPT_PACK), "{text}");
+}
+
+/// An install without `embed.bsa` (the 2014 to 2020 programs have no Lua) boots
+/// straight into its container.
+#[test]
+fn bishop_boots_without_a_lua_boot_volume() {
+    let pack = build_program(b"3.1", &marker(0), &[("boot", 0)]);
+    let mut host = FixtureHost::new(&[(SCRIPT_PACK, pack)]);
+    let mut config = config();
+    config.archives = vec!["data/define.bsa".to_owned()];
+    let mut machine = Machine::new(CLIENT, config).expect("the config needs no boot volume");
+    machine
+        .step(&mut host, InputFrame::default(), 4_096)
+        .expect("the container opens without boot.lua");
+    assert!(machine.boot_chain().is_empty());
+    let ended = machine
+        .step(&mut host, InputFrame::default(), 4_096)
+        .expect("the program runs");
+    assert_eq!(ended, VmYield::Halted);
+    assert_eq!(machine.current_label(), Some(0));
+}
+
+#[test]
+fn bishop_bsx31_alias_table_starts_at_header_end_when_0x20_is_variable_count() {
+    let mut pack = build_program_with_tables(
+        b"3.1",
+        &marker(0),
+        &[("boot", 0)],
+        &[],
+        &["#day", "#time", "#select_type"],
+    );
+    // Header @0x20 holds the variable count (3 < 0xA8); the alias table itself
+    // begins directly after the 14 descriptors at HEADER_END (0xA8).
+    put(3, &mut pack, 0x20);
+    put(1, &mut pack, 0x28);
+    let alias_at = crysirror_bishop::script::HEADER_END;
+    pack[alias_at..alias_at + 2].copy_from_slice(&1000u16.to_le_bytes());
+    pack[alias_at + 2..alias_at + 4].copy_from_slice(&0x0103u16.to_le_bytes());
+    put(2, &mut pack, alias_at + 4);
+
+    let program = BsxProgram::open(&pack).expect("BSXScript 3.1 with @0x20 < 0xA8 opens");
+    assert_eq!(program.profile(), "bishop-bsx-3.1");
+    let alias = program.alias(1000).expect("alias id 1000 decoded at 0xA8");
+    assert_eq!(alias.kind, 0x0103);
+    assert_eq!(alias.slot, 2);
+}
+
+#[test]
+fn bishop_is_background_object_accepts_four_and_five_digit_forms() {
+    assert!(crysirror_bishop::image::is_background_object("bg04001ab"));
+    assert!(crysirror_bishop::image::is_background_object("bg01001bb"));
+    assert!(crysirror_bishop::image::is_background_object("bg0100b"));
+    assert!(crysirror_bishop::image::is_background_object("bg0302a"));
+    assert!(!crysirror_bishop::image::is_background_object("bg010b"));
+    assert!(!crysirror_bishop::image::is_background_object("bg01001"));
+    assert!(!crysirror_bishop::image::is_background_object("ch0100b"));
 }
 
 // ---- record machine fixtures (design §02.10.5) -----------------------------
@@ -2724,18 +2784,18 @@ fn bishop_opcode_catalog_grades_all_dispatch_ranges() {
 /// The catalogue's ❓ shapes stay named refusals rather than guesses: a `0x00`
 /// placeholder record (in-place redispatch, no observed effect model) and a
 /// `0x52` record with the VM data-segment sub-form both fail with the program
-/// counter, the opcode/sub-form and the SATD key, and the catalogue pins the
+/// counter, the opcode/sub-form and the gap, and the catalogue pins the
 /// same values as open.
 #[test]
 fn bishop_opcode_undecoded_effect_fails_by_name() {
     // 0x00: the loop-top placeholder. The refusal names the opcode, the pc and
-    // the SATD key; the catalogue carries the same value as an open shape.
+    // the gap; the catalogue carries the same value as an open shape.
     let text = refused(&program(&[ins(0x00, 0, 0, [NIL, NIL, NIL])]));
     assert!(text.contains("pc 0x0"), "{text}");
     assert!(text.contains("opcode 0x00"), "{text}");
     assert!(text.contains("no observed effect model"), "{text}");
     assert!(text.contains("design §02.10.5"), "{text}");
-    assert!(text.contains("SATD-bishop-opcodes"), "{text}");
+    assert!(text.contains("opcodes"), "{text}");
     let entry = OPCODE_CATALOG
         .iter()
         .find(|entry| entry.op == 0x00)
@@ -2753,7 +2813,7 @@ fn bishop_opcode_undecoded_effect_fails_by_name() {
 
     // 0x52 with args byte 1 = 0x49: the handler's VM data-segment sub-form,
     // whose fs: base is undetermined. The refusal names the sub-form and the
-    // SATD key before any slot resolution.
+    // gap before any slot resolution.
     let record = ins(
         0x52,
         0,
@@ -2766,7 +2826,7 @@ fn bishop_opcode_undecoded_effect_fails_by_name() {
     assert!(text.contains("args 0x00004900"), "{text}");
     assert!(text.contains("data segment"), "{text}");
     assert!(text.contains("design §02.10.5"), "{text}");
-    assert!(text.contains("SATD-bishop-opcodes"), "{text}");
+    assert!(text.contains("opcodes"), "{text}");
     let entry = OPCODE_CATALOG
         .iter()
         .find(|entry| entry.op == 0x52)
@@ -2896,7 +2956,7 @@ fn bishop_rewritten_units_reach_title_frame() {
     // The title frame: one shared text visual, the frame the host presents
     // after the boot script completes. This is a fixture-driven title path: the
     // retail title composition sits in the `data/bsxx.dat` bytecode whose
-    // operand semantics are undecoded (`SATD-bishop-bsx-semantics`), so no
+    // operand semantics are undecoded, so no
     // retail frame is claimed.
     assert_title_frame(&host.commands);
     assert_eq!(machine.units().info_text(), Some("TITLE"));
@@ -2997,18 +3057,10 @@ fn bishop_rewritten_units_reach_title_frame() {
 
 /// Anchor (α⁻): every hole of the rewritten units is a named refusal — an
 /// unknown unit name, an unknown entry, a declared `Open` entry, a wrong
-/// parameter and an undecodable/empty UTF-16LE body — and each names its SATD
-/// key instead of returning nil or drawing a blank panel.
+/// parameter and an undecodable/empty UTF-16LE body — and each names its gap
+/// instead of returning nil or drawing a blank panel.
 #[test]
 fn bishop_rewritten_units_unknown_entry_fails_by_name() {
-    const SATD: &str = include_str!("../SATD.md");
-    for key in [
-        "SATD-bishop-unit-entries",
-        "SATD-bishop-unit-parameters",
-        "SATD-bishop-unit-input",
-    ] {
-        assert!(SATD.contains(&format!("## {key}")), "SATD.md lacks `{key}`");
-    }
 
     // Unknown unit name: case-sensitive verbatim match, the refusal lists the
     // six names and the registry key.
@@ -3021,7 +3073,7 @@ fn bishop_rewritten_units_unknown_entry_fails_by_name() {
     assert!(text.contains("`scrollbar`"), "{text}");
     assert!(text.contains("six rewritten units"), "{text}");
     assert!(text.contains("ScrollBar"), "{text}");
-    assert!(text.contains("SATD-bishop-script-registry"), "{text}");
+    assert!(text.contains("script registry"), "{text}");
     assert!(machine.units().loaded().is_empty(), "nothing registers");
 
     // Unknown entry name: the metatable `__index` fails with the unit, the
@@ -3037,7 +3089,7 @@ fn bishop_rewritten_units_unknown_entry_fails_by_name() {
     );
     assert!(text.contains("`ScrollBar` has no entry `no_such_entry`"), "{text}");
     assert!(text.contains("show, place, set_range, scroll, offset"), "{text}");
-    assert!(text.contains("SATD-bishop-unit-entries"), "{text}");
+    assert!(text.contains("unit entries"), "{text}");
     assert_eq!(machine.units().loaded(), vec!["ScrollBar"], "the load itself succeeded");
 
     // A declared but unimplemented entry fails as `Open` with its purpose.
@@ -3050,7 +3102,7 @@ fn bishop_rewritten_units_unknown_entry_fails_by_name() {
     );
     assert!(text.contains("`territory` entry `enter` is Open"), "{text}");
     assert!(text.contains("not reached by the minimal path"), "{text}");
-    assert!(text.contains("SATD-bishop-unit-entries"), "{text}");
+    assert!(text.contains("unit entries"), "{text}");
 
     // A wrong parameter type is named before the window is shown.
     let (mut machine, mut host) =
@@ -3062,7 +3114,7 @@ fn bishop_rewritten_units_unknown_entry_fails_by_name() {
     );
     assert!(text.contains("`CHInfoWindow` entry `show`"), "{text}");
     assert!(text.contains("parameter `text`"), "{text}");
-    assert!(text.contains("SATD-bishop-unit-parameters"), "{text}");
+    assert!(text.contains("unit parameters"), "{text}");
     assert!(!machine.units().info_visible(), "the window is not shown");
     assert!(host.commands.is_empty(), "no frame is submitted");
 
@@ -3076,7 +3128,7 @@ fn bishop_rewritten_units_unknown_entry_fails_by_name() {
     );
     assert!(text.contains("odd text bytes"), "{text}");
     assert!(text.contains("UTF-16LE"), "{text}");
-    assert!(text.contains("SATD-bishop-unit-parameters"), "{text}");
+    assert!(text.contains("unit parameters"), "{text}");
 
     let (mut machine, mut host) =
         machine_with(r#"LoadExScript( "CHInfoWindow" ).show( string.char(), 0 );"#, &[]);
@@ -3087,7 +3139,7 @@ fn bishop_rewritten_units_unknown_entry_fails_by_name() {
     );
     assert!(text.contains("empty text"), "{text}");
     assert!(text.contains("blank window"), "{text}");
-    assert!(text.contains("SATD-bishop-unit-parameters"), "{text}");
+    assert!(text.contains("unit parameters"), "{text}");
     assert!(!machine.units().info_visible());
 }
 
@@ -3539,8 +3591,8 @@ fn retail_boot_body() -> Vec<u8> {
 }
 
 /// Anchor: the retail boot body executes its five commands under the declared
-/// mapping — `0x1E` starts the named object's mounted timeline, `0x27`/`0x35`
-/// wait on its frame clock — then falls through `boot_end` into the `title`
+/// mapping — `0x1E` starts the named object's mounted timeline, `0x27` commits
+/// and goes on, `0x35` waits — then falls through `boot_end` into the `title`
 /// body and stops at the `0x37` named form:
 /// `bishop_bsx_boot_reaches=title:0xf47:0x37`.
 #[test]
@@ -3586,14 +3638,15 @@ fn bishop_bsx_boot_reaches_title() {
     host.now = NOW + 16;
 
     // Tick 1: marker, mov, guard, the two argument movs and 0x1e at 0xdcc
-    // start the black playback; 0x27 at 0xdf1 yields its 5-frame wait.
+    // start the black playback; 0x27(1, 5) at 0xdf1 starts a half-second
+    // transition and ends the tick without holding the script.
     assert_eq!(
         machine
             .step(&mut host, InputFrame::default(), 4_096)
             .expect("the first command block runs"),
-        VmYield::WaitUntil(NOW + 16 + 5 * 33)
+        VmYield::WaitUntil(host.now + 16)
     );
-    assert_eq!(machine.pc(), 0xdf2, "the wait is consumed once (pc past it)");
+    assert_eq!(machine.pc(), 0xdf2, "the commit is consumed once (pc past it)");
     assert_eq!(machine.current_label(), Some(0), "the guard stays in boot");
     assert_eq!(machine.script_engine(), Some(ScriptValue::Integer(-1)));
     let playback = machine.eyecatch().expect("0x1e started the black track");
@@ -3602,64 +3655,69 @@ fn bishop_bsx_boot_reaches_title() {
     assert_eq!(playback.frame(), 0);
     assert_eq!(playback.opacity(), Some(0));
     assert_eq!(playback.pos(), Some((512, 384)));
-    let wait = machine.last_wait().expect("0x27 recorded its wait");
-    assert_eq!((wait.op, wait.mode, wait.frames), (0x27, 1, 5));
-    assert_eq!(wait.until_ms, NOW + 16 + 5 * 33);
+    let commit = machine.last_timed().expect("0x27 recorded its transition");
+    assert_eq!((commit.op, commit.mode, commit.tenths), (0x27, 1, 5));
+    assert_eq!(commit.until_ms, host.now + 500);
 
-    // Tick 2 (deadline reached): the black playback is on frame 5, then
-    // 0x1e(warning, 1) replaces it and 0x27(26, 20) waits 20 frames.
-    host.now = NOW + 16 + 5 * 33;
+    // Tick 2, one frame later: 0x1e(warning, 1) replaces the playback and
+    // 0x27(26, 20) starts a two-second transition.
+    host.now += 16;
     assert_eq!(
         machine
             .step(&mut host, InputFrame::default(), 4_096)
-            .expect("the second wait yields"),
-        VmYield::WaitUntil(NOW + 16 + 5 * 33 + 20 * 33)
+            .expect("the second commit yields"),
+        VmYield::WaitUntil(host.now + 16)
     );
     assert_eq!(machine.pc(), 0xe3c);
     let playback = machine.eyecatch().expect("0x1e started the warning track");
     assert_eq!((playback.object(), playback.mode()), ("warning", 1));
-    assert_eq!(playback.frame(), 0);
+    let commit = machine.last_timed().expect("0x27 recorded its transition");
+    assert_eq!(commit.until_ms, host.now + 2_000);
 
-    // Tick 3: 0x35(0, 150) waits exactly the black timeline's 150 frames.
-    host.now += 20 * 33;
+    // Tick 3: 0x35(0, 150) holds the script for 15 seconds, polled per frame.
+    host.now += 16;
+    let start = host.now;
     assert_eq!(
         machine
             .step(&mut host, InputFrame::default(), 4_096)
             .expect("the 0x35 wait yields"),
-        VmYield::WaitUntil(NOW + 16 + 5 * 33 + 20 * 33 + 150 * 33)
+        VmYield::WaitUntil(start + 16)
     );
     assert_eq!(machine.pc(), 0xe61);
-    let playback = machine.eyecatch().expect("the warning track still plays");
-    assert_eq!(playback.frame(), 20, "the tick advanced it 20 frames");
-    let wait = machine.last_wait().expect("0x35 recorded its wait");
-    assert_eq!((wait.op, wait.mode, wait.frames), (0x35, 0, 150));
-
-    // Tick 4: the wait completed; 0x1e(black, 1) restarts black and
-    // 0x27(1, 10) waits 10 frames.
-    host.now += 150 * 33;
+    let wait = machine.last_timed().expect("0x35 recorded its wait");
+    assert_eq!((wait.op, wait.mode, wait.tenths), (0x35, 0, 150));
+    assert_eq!(wait.until_ms, start + 15_000);
+    host.now = start + 14_999;
     assert_eq!(
         machine
             .step(&mut host, InputFrame::default(), 4_096)
-            .expect("the black restart and its wait"),
-        VmYield::WaitUntil(host.now + 10 * 33)
+            .expect("the wait still holds"),
+        VmYield::WaitUntil(start + 15_000)
     );
+    assert_eq!(machine.pc(), 0xe61, "the script stays held");
+
+    // Tick 4: the wait completed; 0x1e(black, 1) restarts black and
+    // 0x27(1, 10) commits.
+    host.now = start + 15_000;
+    machine
+        .step(&mut host, InputFrame::default(), 4_096)
+        .expect("the black restart and its commit");
     assert_eq!(machine.pc(), 0xeab);
     let playback = machine.eyecatch().expect("black restarted");
     assert_eq!((playback.object(), playback.frame()), ("black", 0));
 
     // Tick 5: boot_end's 0x1e(black, 1) restarts black again and 0x27(0, 0)
-    // yields a zero-frame wait (the deadline is the current tick).
-    host.now += 10 * 33;
-    assert_eq!(
-        machine
-            .step(&mut host, InputFrame::default(), 4_096)
-            .expect("the boot_end wait yields"),
-        VmYield::WaitUntil(host.now)
-    );
+    // is a cut.
+    host.now += 16;
+    machine
+        .step(&mut host, InputFrame::default(), 4_096)
+        .expect("the boot_end commit yields");
     assert_eq!(machine.pc(), 0xefa);
     assert_eq!(machine.current_label(), Some(1), "boot_end executed");
-    let wait = machine.last_wait().expect("the boot_end wait");
-    assert_eq!((wait.op, wait.mode, wait.frames), (0x27, 0, 0));
+    let commit = machine.last_timed().expect("the boot_end commit");
+    assert_eq!((commit.op, commit.mode, commit.tenths), (0x27, 0, 0));
+    assert_eq!(commit.until_ms, host.now);
+    host.now += 16;
 
     // Tick 6 (refrozen by 02.10g, design §02.10.8.1): the title body's four
     // movs execute and the entry-body `0x37` hands off — the machine suspends
@@ -3704,6 +3762,53 @@ fn bishop_bsx_boot_reaches_title() {
         machine.program().unwrap().code()[machine.pc()]
     );
     assert_eq!(reached, "bishop_bsx_boot_reaches=title:0xf47:0x37");
+}
+
+/// `0x35` ends on a click, waits for the running transition in mode 2, and is
+/// refused for the modes that need engine state the machine does not model.
+#[test]
+fn bishop_bsx_wait_modes() {
+    let timed = |code: &mut Vec<u8>, op: u8, first: u32, tenths: u32| {
+        code.extend(mov18(4, 1, 0, first));
+        code.extend(mov18(4, 2, 0, tenths));
+        code.push(op);
+    };
+    let mut code = marker(0);
+    timed(&mut code, 0x35, 1, 50);
+    let clicked = code.len();
+    timed(&mut code, 0x27, 1, 5);
+    timed(&mut code, 0x35, 2, 1);
+    timed(&mut code, 0x35, 3, 0);
+    let refused = code.len() - 1;
+    let pack = build_program(b"3.3", &code, &[("boot", 0)]);
+    let (mut machine, mut host) = machine_with_pack(BOOT, pack);
+    let step = |machine: &mut Machine, host: &mut FixtureHost, buttons_pressed| {
+        machine.step(
+            host,
+            InputFrame {
+                buttons_pressed,
+                ..Default::default()
+            },
+            4_096,
+        )
+    };
+    step(&mut machine, &mut host, 0).expect("boot opens the program");
+    step(&mut machine, &mut host, 0).expect("the timed wait starts");
+    host.now += 16;
+    step(&mut machine, &mut host, 0).expect("the timed wait holds");
+    assert_eq!(machine.pc(), clicked);
+    // A click ends it; the commit after it starts a 500 ms transition.
+    step(&mut machine, &mut host, buttons::MOUSE_LEFT).expect("the click ends the wait");
+    let end = host.now + 500;
+    assert_eq!(machine.last_timed().map(|timed| timed.until_ms), Some(end));
+    host.now += 16;
+    step(&mut machine, &mut host, 0).expect("mode 2 waits for the transition");
+    let wait = machine.last_timed().expect("the wait is recorded");
+    assert_eq!((wait.op, wait.mode, wait.until_ms), (0x35, 2, end));
+    host.now = end;
+    let text = error_text(&step(&mut machine, &mut host, 0).expect_err("mode 3 is refused"));
+    assert!(text.contains("0x35 wait mode 3"), "{text}");
+    assert_eq!(machine.pc(), refused);
 }
 
 /// The declared mapping's negative edges: the playback samples the track on
@@ -3802,7 +3907,7 @@ fn bishop_bsx_eyecatch_sampling_and_named_edges() {
     assert!(text.contains("pc 0x5"), "{text}");
     assert!(text.contains("argument register 1"), "{text}");
     assert!(text.contains("before any 0x12 mov wrote it"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     assert_eq!(machine.pc(), 5, "a refused instruction does not advance");
 }
 
@@ -3933,7 +4038,7 @@ fn bishop_bsx_mov_operand_misuse_fails_by_name() {
         );
         assert!(text.contains("0x12 mov"), "{expected}: {text}");
         assert!(text.contains(expected), "{expected}: {text}");
-        assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+        assert!(text.contains("BSX semantics"), "{text}");
         assert_eq!(machine.pc(), 5, "a refused mov does not advance");
     }
 }
@@ -3986,17 +4091,15 @@ fn bishop_bsx_symbol_tables_decode() {
 /// Anchor (α⁻): every unproven bytecode family is a named refusal — the
 /// remaining 18-byte operators, the compact engine-command family, the
 /// conditional jump forms, the select-end form and the list form — naming the
-/// opcode, its code offset and the SATD key instead of guessing an effect.
+/// opcode, its code offset and the gap instead of guessing an effect.
 #[test]
 fn bishop_bsx_unproven_operator_fails_by_name() {
-    const SATD: &str = include_str!("../SATD.md");
-    assert!(SATD.contains("## SATD-bishop-bsx-semantics"));
 
     let text = refused_bytecode(program(&[marker(0), operator_18(0x0C)]));
     assert!(text.contains("opcode 0x0c"), "{text}");
     assert!(text.contains("pc 0x5"), "{text}");
     assert!(text.contains("18-byte operator family"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 
     let mut flow = marker(0);
     flow.push(0x1F);
@@ -4005,20 +4108,20 @@ fn bishop_bsx_unproven_operator_fails_by_name() {
     assert!(text.contains("pc 0x5"), "{text}");
     assert!(text.contains("engine-command"), "{text}");
     assert!(text.contains("4 argument register(s)"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 
     // 0x39 is a command form with no sample site: the refusal says so instead
     // of claiming an arity.
     let text = refused_bytecode(program(&[marker(0), vec![0x39]]));
     assert!(text.contains("opcode 0x39"), "{text}");
     assert!(text.contains("no sample site"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 
     let text = refused_bytecode(program(&[marker(0), operand(0x34, 0xFFFF_FFFF)]));
     assert!(text.contains("opcode 0x34"), "{text}");
     assert!(text.contains("select-end form"), "{text}");
     assert!(text.contains("Game-scene execution policy"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 
     let mut list = marker(0);
     list.push(0x3E);
@@ -4028,7 +4131,7 @@ fn bishop_bsx_unproven_operator_fails_by_name() {
     let text = refused_bytecode(list);
     assert!(text.contains("opcode 0x3e"), "{text}");
     assert!(text.contains("2 items"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 
     // The conditional jump forms stay refused until the 18-byte operator
     // family that produces their condition is decoded.
@@ -4036,7 +4139,7 @@ fn bishop_bsx_unproven_operator_fails_by_name() {
     assert!(text.contains("opcode 0x06"), "{text}");
     assert!(text.contains("false jump"), "{text}");
     assert!(text.contains("18-byte operator"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     let text = refused_bytecode(program(&[marker(0), operand(0x05, 0)]));
     assert!(text.contains("opcode 0x05"), "{text}");
     assert!(text.contains("true jump"), "{text}");
@@ -4097,7 +4200,7 @@ fn bishop_bsx_return_without_call_fails_by_name() {
     assert!(text.contains("opcode 0x0a") || text.contains("0x0A return"), "{text}");
     assert!(text.contains("no matching 0x09 call frame"), "{text}");
     assert!(text.contains("pc 0x5"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 }
 
 /// Anchor (α⁺): the unconditional jump `0x04` moves to its boundary-validated
@@ -4210,7 +4313,7 @@ fn entry_bodies_program() -> Vec<u8> {
 /// §02.10.8.1): `title` suspends the machine at the site, `opening` records a
 /// named skip and resumes past the one-byte command, `staffroll`/`map_main`
 /// record a named `Open` and stay suspended, and a `0x37` in a non-entry label
-/// keeps the named refusal (`SATD-bishop-entry-rewrite`).
+/// keeps the named refusal.
 #[test]
 fn bishop_entry_bodies_hand_off_by_label() {
     let labels = [
@@ -4280,7 +4383,7 @@ fn bishop_entry_bodies_hand_off_by_label() {
     let diagnostic = scenes.diagnostics().join("\n");
     assert!(diagnostic.contains("op.mpg"), "{diagnostic}");
     assert!(diagnostic.contains("measured continuation"), "{diagnostic}");
-    assert!(diagnostic.contains("SATD-bishop-entry-rewrite"), "{diagnostic}");
+    assert!(diagnostic.contains("entry rewrite"), "{diagnostic}");
     assert!(!machine.suspended(), "the opening handoff resumes the machine");
     assert_eq!(machine.pc(), 0x3a, "the pc advanced past the one-byte site");
     assert_eq!(
@@ -4324,7 +4427,7 @@ fn bishop_entry_bodies_hand_off_by_label() {
     );
     assert!(text.contains("opcode 0x37"), "{text}");
     assert!(text.contains("engine-command"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     assert!(!machine.suspended());
 }
 
@@ -4334,8 +4437,7 @@ fn bishop_entry_bodies_hand_off_by_label() {
 /// handoff records the post-site pc. Confirming the title command on the title menu resumes
 /// there, runs the `opening` body's first command, meets its own `op` movie
 /// handoff (a named skip in the rewrite), follows `0x03 goto prologue`, and
-/// reaches the first `0x1d` line and its input wait
-/// (`SATD-bishop-entry-rewrite`).
+/// reaches the first `0x1d` line and its input wait.
 #[test]
 fn bishop_bsxx_title_handoff_starts_the_scene_body() {
     let mut code = marker(0);
@@ -4478,7 +4580,7 @@ fn bishop_bsxx_title_handoff_starts_the_scene_body() {
 }
 
 /// Negative: a `0x37` entry-body site whose staged name is unknown fails by
-/// name and records no handoff (`SATD-bishop-entry-rewrite`). A name id
+/// name and records no handoff. A name id
 /// outside the descriptor 2/3 table is already refused by the `0x12` mov that
 /// stages it; a valid descriptor name outside the four measured scene names is
 /// refused by the handoff itself.
@@ -4504,7 +4606,7 @@ fn bishop_bsxx_title_handoff_rejects_an_unknown_scene_name() {
     );
     assert!(text.contains("0x12 mov source names object 7"), "{text}");
     assert!(text.contains("outside the 1-entry descriptor 2/3 table"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     assert!(!machine.suspended(), "no handoff is recorded");
     assert!(machine.take_entry_handoff().is_none());
 
@@ -4532,7 +4634,7 @@ fn bishop_bsxx_title_handoff_rejects_an_unknown_scene_name() {
         "{text}"
     );
     assert!(text.contains("`title`, `op`, `staffroll` or `custom map`"), "{text}");
-    assert!(text.contains("SATD-bishop-entry-rewrite"), "{text}");
+    assert!(text.contains("entry rewrite"), "{text}");
     assert!(!machine.suspended(), "no handoff is recorded");
     assert!(machine.take_entry_handoff().is_none());
 }
@@ -4540,7 +4642,7 @@ fn bishop_bsxx_title_handoff_rejects_an_unknown_scene_name() {
 /// Anchor (negative): `map_main`'s entry body is `Open` in the minimal
 /// rewrite — the handoff is recorded by name, the machine stays suspended at
 /// the site (⊘ resume into the 18-byte operator and branch that follow) and a
-/// second take reports no handoff (`SATD-bishop-entry-rewrite`).
+/// second take reports no handoff.
 #[test]
 fn bishop_map_main_entry_is_open() {
     let mut code = marker(0);
@@ -4586,7 +4688,7 @@ fn bishop_map_main_entry_is_open() {
     let diagnostic = scenes.diagnostics().join("\n");
     assert!(diagnostic.contains("map_main"), "{diagnostic}");
     assert!(diagnostic.contains("Open"), "{diagnostic}");
-    assert!(diagnostic.contains("SATD-bishop-entry-rewrite"), "{diagnostic}");
+    assert!(diagnostic.contains("entry rewrite"), "{diagnostic}");
     assert!(
         machine
             .step(&mut host, InputFrame::default(), 8)
@@ -4623,7 +4725,7 @@ fn body_opcodes(program: &BsxProgram, body: crysirror_bishop::script::LabelBody)
 /// sites of the whole program sit in 43 story `*_select` bodies, and the
 /// 2,010-entry table names no `config`/`save`/`backlog`/`auto`/`skip`/`menu`
 /// label. The three resets run through the machine on the way to the handoff,
-/// which is the true-VM half of the title (`SATD-bishop-title-scene`).
+/// which is the true-VM half of the title.
 #[test]
 fn bishop_bsxx_title_menu_is_not_script_provided() {
     let Some(root) = retail_game_root() else {
@@ -4772,7 +4874,7 @@ fn bishop_bsxx_title_menu_is_not_script_provided() {
 /// never silently covered by the rewritten menu. A `0x1d` line in the body
 /// stops the handoff by name; a `0x33` option site stops the machine earlier,
 /// at the site, because the select family needs the Game-scene execution
-/// policy the title scene does not turn on (`SATD-bishop-title-scene`).
+/// policy the title scene does not turn on.
 #[test]
 fn bishop_bsxx_title_menu_script_surface_stops_by_name() {
     // A `0x1d` line inside the title body: the handoff refuses the body.
@@ -4824,7 +4926,7 @@ fn bishop_bsxx_title_menu_script_surface_stops_by_name() {
     assert!(text.contains("0 0x33 select-option site(s)"), "{text}");
     assert!(text.contains("1 0x1d display-message site(s)"), "{text}");
     assert!(text.contains("would mask it"), "{text}");
-    assert!(text.contains("SATD-bishop-title-scene"), "{text}");
+    assert!(text.contains("title scene"), "{text}");
     assert_eq!(
         scenes.scene(),
         &Scene::Boot,
@@ -4864,7 +4966,7 @@ fn bishop_bsxx_title_menu_script_surface_stops_by_name() {
             .expect_err("0x33 outside the Game policy keeps the named stop"),
     );
     assert!(text.contains(&format!("pc 0x{option_site:x}")), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     assert!(
         machine.take_entry_handoff().is_none(),
         "no handoff is recorded for a refused body"
@@ -4876,8 +4978,7 @@ fn bishop_bsxx_title_menu_script_surface_stops_by_name() {
 /// The display-message form waits for input (handler 0x44A825 → host command
 /// 3, 0x40F428); a confirm clears the wait and the next instruction executes in
 /// the same tick, which is the next line when the program carries a run of
-/// them. A frame with no input keeps the line and the pc
-/// (`SATD-bishop-game-scene`).
+/// them. A frame with no input keeps the line and the pc.
 #[test]
 fn bishop_bsxx_message_advance_steps_one_line_per_confirm() {
     let mut code = marker(0);
@@ -4981,8 +5082,8 @@ fn bishop_bsxx_message_advance_steps_one_line_per_confirm() {
 
 /// The named negatives the title menu rests on: a body the label table does
 /// not carry has no measurement, and the machine's named entry seam names the
-/// same absence. `SATD-bishop-title-scene` on the body side,
-/// `SATD-bishop-subset-arrival` on the entry side.
+/// same absence. `title scene` on the body side,
+/// `subset arrival` on the entry side.
 #[test]
 fn bishop_bsxx_absent_title_labels_fail_by_name() {
     let mut code = marker(0);
@@ -4998,7 +5099,7 @@ fn bishop_bsxx_absent_title_labels_fail_by_name() {
                 .expect_err("an absent label has no body"),
         );
         assert!(text.contains(&format!("has no label `{absent}`")), "{text}");
-        assert!(text.contains("SATD-bishop-title-scene"), "{text}");
+        assert!(text.contains("title scene"), "{text}");
     }
     let (mut machine, mut host) = machine_with_pack(BOOT, pack);
     machine
@@ -5011,7 +5112,7 @@ fn bishop_bsxx_absent_title_labels_fail_by_name() {
                 .expect_err("an absent label is not an entry"),
         );
         assert!(text.contains(&format!("has no entry label `{absent}`")), "{text}");
-        assert!(text.contains("SATD-bishop-subset-arrival"), "{text}");
+        assert!(text.contains("subset arrival"), "{text}");
     }
 }
 
@@ -5057,7 +5158,7 @@ fn graphics_bsa() -> Vec<u8> {
 /// Anchor: the six readable `Graphics.bsa` items map onto the menu (item order
 /// = archive index order, captions = the adapter string table) and only 开始 is
 /// implemented; the background reaches the screen through the shared
-/// `Visual::Sprite` after publication (`SATD-bishop-title-scene`).
+/// `Visual::Sprite` after publication.
 #[test]
 fn bishop_title_menu_maps_readable_items_to_scenes() {
     // The item set is the readable title entries, in the retail index order.
@@ -5180,7 +5281,7 @@ fn bishop_title_menu_maps_readable_items_to_scenes() {
 /// Anchor (07.4): all six readable title items are active. 设置 opens the
 /// adapter's settings overlay and commits its file on close, 博物馆 shows the
 /// measured counters and numbered CG slots, 开场 reports its event and 退出
-/// reports `Quit` (`SATD-bishop-title-scene`).
+/// reports `Quit`.
 #[test]
 fn bishop_title_menu_items_are_all_reachable() {
     let mut host = FixtureHost::new(&[(GRAPHICS_ARCHIVE, graphics_bsa())]);
@@ -5587,8 +5688,7 @@ fn bishop_title_config_panel_and_animation_advance_shared_layers() {
 
 /// Anchor: every text layer the rewrite draws names the crate's host face, and
 /// the recording host applies the same `SceneState` the device does — so the
-/// `font: ""` frame r2 refused (`invalid: text style`) is red offline
-/// (`SATD-bishop-text-face`).
+/// `font: ""` frame r2 refused (`invalid: text style`) is red offline.
 #[test]
 fn bishop_text_layers_name_the_host_face() {
     let mut host = FixtureHost::new(&[(GRAPHICS_ARCHIVE, graphics_bsa())]);
@@ -5658,7 +5758,7 @@ fn bishop_text_layers_name_the_host_face() {
 /// Anchor: 开始 enters the Game scene at `prologue`; the machine runs the
 /// implemented operations up to `main`'s `0x1B`, which becomes a visible
 /// `Blocked` diagnostic through the shared text surface — the session stays
-/// alive (design §02.10.8.2, `SATD-bishop-title-scene`).
+/// alive (design §02.10.8.2).
 #[test]
 fn bishop_title_start_enters_game_scene() {
     // boot → title (handoff); prologue calls init_variable/init_position and
@@ -5779,7 +5879,7 @@ fn bishop_title_start_enters_game_scene() {
         Scene::Blocked { message } => {
             assert!(message.contains("opcode 0x39"), "{message}");
             assert!(message.contains("pc 0x"), "{message}");
-            assert!(message.contains("SATD-bishop-bsx-semantics"), "{message}");
+            assert!(message.contains("BSX semantics"), "{message}");
         }
         other => panic!("expected Blocked, got {other:?}"),
     }
@@ -5829,13 +5929,13 @@ fn bishop_title_start_enters_game_scene() {
     );
 }
 
-// ---- 02.10c: the game text and the 0x1b unary form (SATD-bishop-game-scene) --
+// ---- 02.10c: the game text and the 0x1b unary form --
 
 /// Anchor: `0x1d` is executed. The message-pool line reaches the shared text
 /// surface as `Visual::Text`, the machine waits for input and a confirm or a
 /// direction advances to the next line; the 12-byte `0x1b` after the lines keeps
-/// its named stop and names its measured operand (`SATD-bishop-game-scene`,
-/// `SATD-bishop-bsx-semantics`).
+/// its named stop and names its measured operand (`game scene`,
+/// `BSX semantics`).
 #[test]
 fn bishop_message_line_reaches_shared_text() {
     let mut code = marker(0);
@@ -5873,7 +5973,7 @@ fn bishop_message_line_reaches_shared_text() {
     assert_eq!(
         machine.begin_declared_game_text().expect_err("a second start is refused").to_string(),
         "Bishop declared game text already started; the retail flow selection stays undecoded, \
-         so a restart would need a new decision (SATD-bishop-game-scene)"
+         so a restart would need a new decision"
     );
 
     // The first line: the pool text goes onto the shared surface and the machine
@@ -5975,7 +6075,7 @@ fn bishop_message_line_reaches_shared_text() {
         .expect_err("the 0x39 form keeps the named stop");
     let text = format!("{error:#}");
     assert!(text.contains("opcode 0x39"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     assert_eq!(
         machine.script_variable(1),
         Some(ScriptValue::Integer(2)),
@@ -5997,8 +6097,7 @@ fn bishop_message_line_reaches_shared_text() {
 /// 开始 enters `prologue` unchanged; the prologue path stops at `main`'s `0x1b`
 /// and becomes `Blocked`; confirming that stop starts the declared game text at
 /// the program's first `0x1d` site and draws the message-pool line through the
-/// shared text surface, with confirm/direction/cancel advancing the line
-/// (`SATD-bishop-game-scene`).
+/// shared text surface, with confirm/direction/cancel advancing the line.
 #[test]
 fn bishop_game_scene_first_line_reaches_shared_text() {
     let mut code = marker(0);
@@ -6256,7 +6355,7 @@ fn bishop_message_outside_pool_fails_by_name() {
         "{text}"
     );
     assert!(text.contains("bishop:bsxx.dat#msg:5"), "{text}");
-    assert!(text.contains("SATD-bishop-game-scene"), "{text}");
+    assert!(text.contains("game scene"), "{text}");
 }
 
 /// Positive regression: `0x1D` variant `>= 1` resolves its speaker index via
@@ -6332,7 +6431,7 @@ fn bishop_speaker_name_resolves_from_descriptor_10_11() {
 
 /// Negative regression: a `0x1D` speaker index that is in bounds of descriptor
 /// 2/3 (3 entries) but outside descriptor 10/11 (2 entries) must fail by name
-/// citing `SATD-bishop-game-scene` and `descriptor 10/11`.
+/// citing `game scene` and `descriptor 10/11`.
 #[test]
 fn bishop_speaker_outside_descriptor_10_11_fails_by_name() {
     let mut code = marker(0);
@@ -6365,10 +6464,10 @@ fn bishop_speaker_outside_descriptor_10_11_fails_by_name() {
         "{text}"
     );
     assert!(text.contains("descriptor 10/11"), "{text}");
-    assert!(text.contains("SATD-bishop-game-scene"), "{text}");
+    assert!(text.contains("game scene"), "{text}");
 }
 
-// ---- 02.10.9: the Game-scene execution rewrite (SATD-bishop-game-execution) --
+// ---- 02.10.9: the Game-scene execution rewrite --
 
 /// One 18-byte comparison form with the runtime operand layout
 /// (`bsx-runtime-opcodes.tsv`): destTemp 0 at +2, first operand kind 0x103
@@ -6460,7 +6559,7 @@ fn execution_arc_program() -> Vec<u8> {
 /// `0x1B` timer, the declared comparisons select `morning`, the scene's two
 /// pool lines reach the shared text surface, and the flow returns into the
 /// loop and advances the timer again. Every definition records one note per
-/// site (`SATD-bishop-game-execution`).
+/// site.
 #[test]
 fn bishop_game_execution_advances_the_main_loop() {
     let pack = execution_arc_program();
@@ -6546,7 +6645,7 @@ fn bishop_game_execution_advances_the_main_loop() {
         "the comparison table use is recorded: {notes:?}"
     );
     assert!(
-        notes.iter().all(|note| note.contains("SATD-bishop-game-execution")),
+        notes.iter().all(|note| note.contains("game execution")),
         "{notes:?}"
     );
 }
@@ -6609,7 +6708,7 @@ fn bishop_game_execution_defines_unread_operators() {
     assert_eq!(count("compact command 0x26"), 2, "one note per site: {notes:?}");
     assert_eq!(count("compact command 0x37"), 1, "{notes:?}");
     assert!(
-        notes.iter().all(|note| note.contains("SATD-bishop-game-execution")),
+        notes.iter().all(|note| note.contains("game execution")),
         "{notes:?}"
     );
 }
@@ -6938,7 +7037,7 @@ fn bishop_game_execution_division_edges_fail_by_name() {
     );
     assert!(text.contains("operator 0x18 divides 6 by zero"), "{text}");
     assert!(text.contains("#DE"), "{text}");
-    assert!(text.contains("SATD-bishop-game-execution"), "{text}");
+    assert!(text.contains("game execution"), "{text}");
 
     // i32::MIN / -1 overflows the quotient form.
     let mut code = marker(0);
@@ -6958,7 +7057,7 @@ fn bishop_game_execution_division_edges_fail_by_name() {
             .expect_err("the overflowing quotient is refused"),
     );
     assert!(text.contains("operator 0x18 overflows 32-bit `idiv`"), "{text}");
-    assert!(text.contains("SATD-bishop-game-execution"), "{text}");
+    assert!(text.contains("game execution"), "{text}");
 
     // The remainder form has the same #DE trap.
     let mut code = marker(0);
@@ -6978,7 +7077,7 @@ fn bishop_game_execution_division_edges_fail_by_name() {
             .expect_err("the overflowing remainder is refused"),
     );
     assert!(text.contains("operator 0x19 overflows 32-bit `idiv`"), "{text}");
-    assert!(text.contains("SATD-bishop-game-execution"), "{text}");
+    assert!(text.contains("game execution"), "{text}");
 }
 
 
@@ -7021,7 +7120,7 @@ fn bishop_game_execution_unknown_operator_fails_by_name() {
     );
     assert!(text.contains("opcode 0x39"), "{text}");
     assert!(text.contains("stub host command"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 
     // A conditional jump reads temp[0]; with no executed writer the cell is
     // unset, and the rewrite refuses it instead of reading zero.
@@ -7041,7 +7140,7 @@ fn bishop_game_execution_unknown_operator_fails_by_name() {
             .expect_err("a jump over an unwritten temp[0] is refused"),
     );
     assert!(text.contains("false jump 0x06 reads temp[0]"), "{text}");
-    assert!(text.contains("SATD-bishop-game-execution"), "{text}");
+    assert!(text.contains("game execution"), "{text}");
 
     // 0x1C was the 02.10.9 definition's refusal; the runtime step-down
     // handler makes it execute now.
@@ -7092,7 +7191,7 @@ fn bishop_game_execution_unknown_operator_fails_by_name() {
             .expect_err("the zero-operand 0x33 site is refused"),
     );
     assert!(text.contains("0x33 reads argument register 1"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 
     // Without the policy the 0x1B keeps the 02.10c named stop: the table is a
     // Game-scene boundary, not a global VM change.
@@ -7109,7 +7208,7 @@ fn bishop_game_execution_unknown_operator_fails_by_name() {
             .expect_err("the strict VM keeps the 0x1b refusal"),
     );
     assert!(text.contains("opcode 0x1b"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     assert!(!machine.game_execution());
 }
 
@@ -7182,8 +7281,6 @@ fn bishop_game_execution_true_jump_consumes_the_condition() {
 /// value is claimed for it).
 #[test]
 fn bishop_game_execution_variable_file_starts_from_the_measured_state() {
-    const SATD: &str = include_str!("../SATD.md");
-    assert!(SATD.contains("## SATD-bishop-variable-init"));
     // boot marker; `#time == 1` (writes temp[0] = 0); false jump over the
     // first `#day` comparison; `0x1b #idea` (0 -> 1); `#day == -1`.
     let mut code = marker(0);
@@ -7313,8 +7410,6 @@ fn select_program() -> Vec<u8> {
 /// value at 0x44B41D; the sample alias table resolves 1000 → 4).
 #[test]
 fn bishop_game_execution_select_menu_branches() {
-    const SATD: &str = include_str!("../SATD.md");
-    assert!(SATD.contains("## SATD-bishop-select-family"));
     let pack = select_program();
     let (mut machine, mut host) = machine_with_pack(BOOT, pack.clone());
     machine
@@ -7430,6 +7525,84 @@ fn bishop_game_execution_select_menu_branches() {
     assert_eq!(machine.script_variable(2), Some(ScriptValue::Integer(20)));
 }
 
+/// The other two `0x33` forms: argument 1 = -1 takes the value from argument 2,
+/// and 0 or more makes the second operand a label the pick jumps to without
+/// writing a variable.
+#[test]
+fn bishop_select_option_modes_follow_the_engine() {
+    let mut code = marker(0);
+    code.extend(mov18(4, 1, 0, u32::MAX));
+    code.extend(mov18(4, 2, 0, 7));
+    code.extend(select_option(0, 1, 0));
+    code.extend(mov18(4, 1, 0, 0));
+    code.extend(select_option(1, 1, 1));
+    code.extend(select_end());
+    let after = code.len();
+    code.extend(mov18(3, 2, 0, 10));
+    code.push(0x00);
+    let target = code.len();
+    code.extend(marker(1));
+    code.extend(mov18(3, 2, 0, 20));
+    let mut pack = build_program_with_messages(
+        b"3.3",
+        &code,
+        &[("boot", 0), ("target", target as u32)],
+        &[],
+        &["#day", "#time", "#result", "#select_value", "#select_type"],
+        &[],
+        &["value", "jump"],
+    );
+    pack[0x28..0x2C].copy_from_slice(&1u32.to_le_bytes());
+    pack[0xA8..0xAA].copy_from_slice(&1000u16.to_le_bytes());
+    pack[0xAA..0xAC].copy_from_slice(&0x0103u16.to_le_bytes());
+    pack[0xAC..0xB0].copy_from_slice(&4u32.to_le_bytes());
+
+    let menu = || {
+        let (mut machine, mut host) = machine_with_pack(BOOT, pack.clone());
+        machine
+            .step(&mut host, InputFrame::default(), 100_000)
+            .expect("the boot script runs");
+        machine
+            .begin_game_execution()
+            .expect("the Game-scene execution policy starts after boot");
+        machine
+            .step(&mut host, InputFrame::default(), 1_000)
+            .expect("the menu waits");
+        assert!(machine.choice_wait());
+        (machine, host)
+    };
+    let press = |machine: &mut Machine, host: &mut FixtureHost, buttons_pressed, budget| {
+        machine
+            .step(
+                host,
+                InputFrame {
+                    buttons_pressed,
+                    ..Default::default()
+                },
+                budget,
+            )
+            .expect("the input is taken")
+    };
+
+    let (mut machine, mut host) = menu();
+    assert_eq!(machine.choices()[0].value, 7, "argument 2, not the operand");
+    assert_eq!(machine.choices()[1].jump, Some(target as u32));
+    press(&mut machine, &mut host, buttons::ENTER, 1);
+    assert_eq!(machine.script_variable(4), Some(ScriptValue::Integer(7)));
+    assert_eq!(machine.pc(), after + 18, "the script goes on after the menu");
+
+    let (mut machine, mut host) = menu();
+    press(&mut machine, &mut host, buttons::DOWN, 1_000);
+    press(&mut machine, &mut host, buttons::ENTER, 1_000);
+    assert_eq!(machine.current_label(), Some(1), "the pick jumped to its label");
+    assert_eq!(machine.script_variable(2), Some(ScriptValue::Integer(20)));
+    assert_eq!(
+        machine.script_variable(4),
+        Some(ScriptValue::Integer(0)),
+        "a jump writes no selection"
+    );
+}
+
 /// FNV-1a over the line's UTF-8 bytes: retail dialogue stays out of the
 /// repository while the pin keeps the exact content.
 fn line_digest(text: &str) -> u64 {
@@ -7475,7 +7648,7 @@ fn select_cells_program() -> Vec<u8> {
 /// Anchor (07.4): the pick writes the engine's alias cell (`#select_type`,
 /// variable 4) and the declared adapter cells `#select_value` (the picked
 /// value) and `#result` (the picked row's zero-based index), all in the
-/// machine's script-variable store (`SATD-bishop-select-family`).
+/// machine's script-variable store.
 #[test]
 fn bishop_select_menu_writes_select_value_and_result() {
     let pack = select_cells_program();
@@ -7895,7 +8068,7 @@ fn bishop_retail_game_flow_crosses_a_scene() {
 /// The installed copy the read-only retail probes may read.
 ///
 /// `PC2A_BISHOP_GAME` is the gate the OpenSpec 02.12 leaf names; the earlier
-/// validation notes carry `BISHOP_CENSUS_GAME` for the same directory, so both
+/// census used `BISHOP_CENSUS_GAME` for the same directory, so both
 /// names reach the same copy and neither is guessed. A probe skips (named in
 /// its skip line) when neither is set; the game root is never written.
 fn retail_game_root() -> Option<std::path::PathBuf> {
@@ -8429,8 +8602,8 @@ fn bishop_bsxx_retail_probe_title_path_reaches_the_first_message() {
 /// the same tick, so exactly one new line appears per confirm; the run then
 /// crosses the audio command (a visible miss on this fixture: no audio volume
 /// is declared, so it records and advances) and the frame waits to the next
-/// line at 0x37ca4 (pool entry 9) (`SATD-bishop-game-scene`,
-/// `SATD-bishop-audio`).
+/// line at 0x37ca4 (pool entry 9) (`game scene`,
+/// `audio`).
 #[test]
 fn bishop_bsxx_message_advance_walks_the_measured_run() {
     let Some(root) = retail_game_root() else {
@@ -8572,7 +8745,7 @@ fn bishop_bsxx_script_end_records_and_halts() {
                 && note.contains("0x449f80")
                 && note.contains("0x44b280")
                 && note.contains("strict face")
-                && note.contains("SATD-bishop-bsx-semantics")
+                && note.contains("BSX semantics")
         }),
         "{:?}",
         machine.execution_notes()
@@ -8610,7 +8783,7 @@ fn bishop_bsxx_game_script_end_restarts_at_boot() {
     code.extend(mov18(3, 0, 0, 42)); // #day = 42, after the reset
     code.extend(mov18(4, 1, 0, 0));
     code.extend(mov18(4, 2, 0, 0));
-    code.push(0x27); // zero-frame wait: the reset tick yields here
+    code.push(0x27); // a cut: the reset tick yields here
     let after_wait = code.len();
     let labels = [("scene", scene as u32), ("boot", boot as u32)];
     let pack = build_program_with_tables(b"3.3", &code, &labels, &["title"], &["#day", "#time"]);
@@ -8637,8 +8810,8 @@ fn bishop_bsxx_game_script_end_restarts_at_boot() {
         .expect("the script end resets and the boot body runs");
     assert_eq!(
         yielded,
-        VmYield::WaitUntil(host.now),
-        "the boot body's zero-frame wait ends the tick"
+        VmYield::WaitUntil(host.now + 16),
+        "the boot body's commit ends the tick"
     );
     let record = machine.script_end().expect("the end site is recorded");
     assert_eq!(record.label, "scene");
@@ -8647,7 +8820,7 @@ fn bishop_bsxx_game_script_end_restarts_at_boot() {
     assert_eq!(
         machine.pc(),
         after_wait,
-        "the tick ran through the boot wait"
+        "the tick ran through the boot commit"
     );
     assert_eq!(machine.current_label(), Some(1), "the boot marker ran");
     assert_eq!(
@@ -8667,7 +8840,7 @@ fn bishop_bsxx_game_script_end_restarts_at_boot() {
             .any(|note| note.contains("resumes at label `boot`")
                 && note.contains("0x449f80")
                 && note.contains("0x44b280")
-                && note.contains("SATD-bishop-bsx-semantics")),
+                && note.contains("BSX semantics")),
         "{:?}",
         machine.execution_notes()
     );
@@ -8703,7 +8876,7 @@ fn bishop_bsxx_game_script_end_resumes_into_named_refusal() {
     let text = format!("{error:#}");
     assert!(text.contains(&format!("pc 0x{stub:x}")), "{text}");
     assert!(text.contains("opcode 0x39"), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
     let record = machine.script_end().expect("the end site stays recorded");
     assert_eq!(record.pc as usize, end);
     assert!(!machine.halted(), "a named refusal does not halt silently");
@@ -8836,7 +9009,7 @@ fn bishop_bsxx_replay_command_records_operand_and_advances() {
     assert!(text.contains("opcode 0x36"), "{text}");
     assert!(text.contains("replay host command"), "{text}");
     assert!(text.contains(&format!("pc 0x{replay:x}")), "{text}");
-    assert!(text.contains("SATD-bishop-bsx-semantics"), "{text}");
+    assert!(text.contains("BSX semantics"), "{text}");
 }
 
 /// The runtime Fetch bounds its dispatch table at 0x41 (`cmp ecx, 0x41; ja`
@@ -8913,7 +9086,7 @@ fn bishop_retail_first_message_is_message_pool_entry_zero() {
     // destination field at every site, and `main`'s head is the Game scene's
     // wall. The step effect is recovered from the runtime interpreter (handler
     // 0x44A513, design §02.10.9.6); outside the Game-scene execution policy the
-    // form still keeps its named stop (`SATD-bishop-game-scene`).
+    // form still keeps its named stop.
     let mut family = std::collections::BTreeMap::new();
     for instruction in program.instructions() {
         if matches!(instruction.op, 0x1A..=0x1C | 0x3D) {
@@ -9086,7 +9259,7 @@ fn bishop_rewritten_save_round_trip_restores_variables_and_position() {
     assert!(vm2.machine().game_execution(), "the Game policy travels with the save");
     // The restored point is live: the next step executes `end`'s marker and
     // the 0x00 reset, resumes at `boot` and reaches `title`'s 0x37 handoff —
-    // the same continuation the saved machine runs (`SATD-bishop-bsx-semantics`).
+    // the same continuation the saved machine runs.
     vm2.step(&mut host2, InputFrame::default(), 100)
         .expect("the restored point crosses the script end");
     assert_eq!(vm2.scenes().scene(), &Scene::Title);
@@ -9151,7 +9324,7 @@ fn bishop_title_load_item_lists_and_loads_the_first_slot() {
         .expect("the listing is visible")
         .to_owned();
     assert!(diagnostic.contains("no000"), "{diagnostic}");
-    assert!(diagnostic.contains("SATD-bishop-save"), "{diagnostic}");
+    assert!(diagnostic.contains("save"), "{diagnostic}");
     assert_eq!(vm.scenes().menu().pending_load(), Some(0));
     assert_eq!(vm.scenes().scene(), &Scene::Title, "listing does not load");
     assert!(
@@ -9218,7 +9391,7 @@ fn bishop_rewritten_save_absent_is_named() {
         .expect("the absence is visible")
         .to_owned();
     assert!(diagnostic.contains("no rewritten save"), "{diagnostic}");
-    assert!(diagnostic.contains("SATD-bishop-save"), "{diagnostic}");
+    assert!(diagnostic.contains("save"), "{diagnostic}");
     assert_eq!(vm.scenes().menu().pending_load(), None);
     assert_eq!(vm.scenes().scene(), &Scene::Title);
 
@@ -9228,7 +9401,7 @@ fn bishop_rewritten_save_absent_is_named() {
             .expect_err("a missing slot must fail by name")
     );
     assert!(error.contains("holds no save"), "{error}");
-    assert!(error.contains("SATD-bishop-save"), "{error}");
+    assert!(error.contains("save"), "{error}");
     assert_eq!(vm.scenes().scene(), &Scene::Title, "no state was applied");
 }
 
@@ -9294,7 +9467,7 @@ fn bishop_rewritten_save_corrupt_is_refused_by_name() {
         );
         assert!(error.contains("Bishop rewritten save"), "{name}: {error}");
         assert!(error.contains(expected), "{name}: {error}");
-        assert!(error.contains("SATD-bishop-save"), "{name}: {error}");
+        assert!(error.contains("save"), "{name}: {error}");
         assert_eq!(vm.scenes().scene(), &scene, "{name}: no scene change");
         assert_eq!(vm.machine().pc(), pc, "{name}: no pc change");
         assert_eq!(vm.machine().current_label(), label, "{name}: no label change");
@@ -9327,7 +9500,7 @@ fn bishop_rewritten_save_script_binding_maps_to_store() {
             .expect_err("a boot script without the helper cannot save")
     );
     assert!(error.contains("defines no `StoreCommonData`"), "{error}");
-    assert!(error.contains("SATD-bishop-save"), "{error}");
+    assert!(error.contains("save"), "{error}");
 
     // (b) The binding records a boot-time OutputData; the first post-boot tick
     // consumes it and refuses it by name (there is no Game session yet), so
@@ -9349,7 +9522,7 @@ fn bishop_rewritten_save_script_binding_maps_to_store() {
             .expect_err("a boot-time save has no Game session")
     );
     assert!(error.contains("Game scene only"), "{error}");
-    assert!(error.contains("SATD-bishop-save"), "{error}");
+    assert!(error.contains("save"), "{error}");
 
     // (c) A non-slot first argument is refused at the binding, not guessed.
     let table_slot_boot = format!("{BOOT}\nOutputData( {{}}, CommonData );\n");
@@ -9369,7 +9542,7 @@ fn bishop_rewritten_save_script_binding_maps_to_store() {
             .expect_err("a table slot is not a slot name")
     );
     assert!(error.contains("slot argument is table"), "{error}");
-    assert!(error.contains("SATD-bishop-save"), "{error}");
+    assert!(error.contains("save"), "{error}");
 }
 
 // ---- in-game save entry and playable Game arc (07.2/07.3) ------------------
@@ -9530,7 +9703,7 @@ fn bishop_in_game_save_keys_round_trip_the_session() {
         .expect("the corrupt slot is a visible named diagnostic")
         .to_owned();
     assert!(error.contains("envelope"), "{error}");
-    assert!(error.contains("SATD-bishop-save"), "{error}");
+    assert!(error.contains("save"), "{error}");
 }
 
 /// A synthetic playable arc: `main` displays a line, steps the timer, compares

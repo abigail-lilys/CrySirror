@@ -13,8 +13,8 @@
 //! transitions by the bound wipe kind, quad filters per primitive run by the
 //! bound LayerFilter record (`d.z` distortion, `c.w` flags). The one compute
 //! entry the 2D renderer uses (the separable box filter) runs as its native
-//! fragment lowering. Unsupported features (other compute, constant blend
-//! factors, blending into float targets, mipmaps/array layers) are refused
+//! fragment lowering. Packed spatial bloom runs on mapped buffers. Other
+//! compute, constant blend factors, float blending and colour arrays are refused
 //! visibly and logged once.
 use crysirror_wgpu_deko3d::driver::{fmt, vt, Driver, Id, Pipeline, Sampler, View, STAGE_COMPUTE, STAGE_FRAGMENT, STAGE_VERTEX};
 use serde_json::Value;
@@ -215,11 +215,8 @@ struct Image {
     stride: usize,
     data: *mut u8,
     render: bool,
-    /// Depth/stencil images live inside their color target's vita2d surface.
     depth: bool,
-    /// A colour target's depth/stencil surface, allocated by the first pass
-    /// that binds depth (most 2D canvases never do).
-    has_depth: bool,
+    layers: u32,
 }
 
 fn texture_format(format: u32) -> Option<(SceGxmTextureFormat, usize)> {
@@ -242,6 +239,8 @@ fn texture_format(format: u32) -> Option<(SceGxmTextureFormat, usize)> {
 /// render target format.
 fn color_target(format: u32) -> Option<(SceGxmColorFormat, SceGxmOutputRegisterFormat, SceGxmOutputRegisterSize)> {
     Some(match format {
+        fmt::R8_UNORM => (SCE_GXM_COLOR_FORMAT_U8_R, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT),
+        fmt::RG8_UNORM => (SCE_GXM_COLOR_FORMAT_U8U8_GR, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT),
         fmt::RGBA8_UNORM | fmt::RGBA8_UNORM_SRGB | fmt::RGBA32_FLOAT => (SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT),
         fmt::RGBA16_FLOAT => (SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR, SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4, SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT),
         fmt::RG32_FLOAT => (SCE_GXM_COLOR_FORMAT_F32F32_GR, SCE_GXM_OUTPUT_REGISTER_FORMAT_FLOAT2, SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT),
@@ -276,6 +275,8 @@ fn is_srgb(format: u32) -> bool {
 #[derive(Clone)]
 struct Member {
     name: String,
+    vectors: usize,
+    floating: bool,
     offset: usize,
     bytes: usize,
 }
@@ -302,7 +303,7 @@ struct Variant {
 struct Shader {
     name: String,
     unavailable: bool,
-    /// A compute entry with a native fragment lowering (`box_filter`).
+    /// Native compute replacement (box passes or CPU spatial bloom).
     lowering: Option<String>,
     /// Hand-written native programs name their vertex inputs instead of
     /// using ATTRn/TEXCOORDn semantics: (location, parameter name).
@@ -329,9 +330,14 @@ fn parse_shader(code: &[u8]) -> Result<Shader, String> {
                 name: m["name"].as_str().unwrap_or("").to_string(),
                 offset: m["offset"].as_u64().unwrap_or(0) as usize,
                 bytes: 4 * m["components"].as_u64().unwrap_or(4) as usize,
+                vectors: m["vectors"].as_u64().unwrap_or(1) as usize,
+                floating: m["float"] == true,
             })
             .collect();
-        let record = members.iter().map(|m| m.offset + 16).max().unwrap_or(16).div_ceil(16) * 16;
+        if members.iter().any(|m| !(1..=4096).contains(&m.vectors) || !(4..=16).contains(&m.bytes) || m.offset > 1 << 20) {
+            return Err(format!("{name}: invalid uniform layout"));
+        }
+        let record = members.iter().map(|m| m.offset + m.vectors * 16).max().unwrap_or(16).div_ceil(16) * 16;
         blocks.push(BlockMeta { name: b["name"].as_str().unwrap_or("").to_string(), storage: b["storage"] == true, members, record });
     }
     let mut variants = Vec::new();
@@ -356,7 +362,7 @@ fn parse_shader(code: &[u8]) -> Result<Shader, String> {
             registered: None,
         });
     }
-    if variants.is_empty() {
+    if variants.is_empty() && !matches!(gxm["lowering"].as_str(), Some("nd_horizontal" | "nd_vertical")) {
         return Err(format!("{name}: no GXP variant"));
     }
     let lowering = gxm["lowering"].as_str().map(str::to_string);
@@ -380,6 +386,8 @@ struct Inner {
     mems: HashMap<Id, Mem>,
     small: SmallPool,
     images: HashMap<Id, Image>,
+    depths: HashMap<(Id,u32), Box<Depth>>,
+    active_depth: Option<(Id,u32)>,
     image_slots: HashMap<u32, View>,
     sampler_slots: HashMap<u32, Sampler>,
     shaders: HashMap<Id, Shader>,
@@ -447,6 +455,8 @@ impl Gxm {
             mems: HashMap::new(),
             small: SmallPool::default(),
             images: HashMap::new(),
+            depths: HashMap::new(),
+            active_depth: None,
             image_slots: HashMap::new(),
             sampler_slots: HashMap::new(),
             shaders: HashMap::new(),
@@ -521,6 +531,7 @@ impl Drop for Gxm {
                 vita2d_free_texture(tex);
             }
         }
+        inner.depths.clear();
         inner.mems.clear();
         inner.retired_mems.clear();
         unsafe { vita2d_fini() };
@@ -569,37 +580,40 @@ unsafe fn init_render_target(tex: *mut Vita2dTexture, w: u32, h: u32, stride_pix
     }
 }
 
-/// S8D24 tiled depth/stencil surface for a render target, as vita2d's own
-/// render-target helper creates it; its memblock is freed with the texture.
-unsafe fn init_depth_surface(tex: *mut Vita2dTexture, w: u32, h: u32) -> bool {
-    unsafe {
+/// The same tiled D24 allocation backs attachment writes and later sampled
+/// reads, even when the colour target changes between passes. The driver
+/// waits for pending scenes before retiring the owning image.
+struct Depth {
+    memory: Block,
+    surface: SceGxmDepthStencilSurface,
+    texture: SceGxmTexture,
+}
+
+impl Depth {
+    fn new([w, h]: [u32; 2]) -> Option<Box<Self>> {
         let stride = w.next_multiple_of(SCE_GXM_TILE_SIZEX);
         let rows = h.next_multiple_of(SCE_GXM_TILE_SIZEY);
-        let size = (4 * stride * rows).next_multiple_of(256 * 1024) as SceSize;
-        let mut uid = sceKernelAllocMemBlock(c"crysirror-gxm-depth".as_ptr(), SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, size, std::ptr::null_mut());
-        if uid < 0 {
-            let size = (4 * stride * rows).next_multiple_of(4096) as SceSize;
-            uid = sceKernelAllocMemBlock(c"crysirror-gxm-depth".as_ptr(), SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, size, std::ptr::null_mut());
+        let memory = Block::new((4 * stride * rows) as usize)?;
+        unsafe {
+            let mut surface = std::mem::zeroed();
+            let mut texture = std::mem::zeroed();
+            let data = memory.base.cast();
+            if sceGxmDepthStencilSurfaceInit(
+                &mut surface,
+                SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24,
+                SCE_GXM_DEPTH_STENCIL_SURFACE_TILED,
+                stride,
+                data,
+                std::ptr::null_mut(),
+            ) < 0
+                || sceGxmTextureInitTiled(&mut texture, data, SCE_GXM_TEXTURE_FORMAT_X8U24_SD, w, h, 0) < 0
+            {
+                return None;
+            }
+            sceGxmDepthStencilSurfaceSetForceStoreMode(&mut surface, SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED);
+            sceGxmDepthStencilSurfaceSetBackgroundDepth(&mut surface, 1.);
+            Some(Box::new(Self { memory, surface, texture }))
         }
-        if uid < 0 {
-            return false;
-        }
-        let mut data = std::ptr::null_mut();
-        if sceKernelGetMemBlockBase(uid, &mut data) < 0
-            || sceGxmMapMemory(data, (4 * stride * rows).next_multiple_of(4096) as SceSize, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE) < 0
-        {
-            sceKernelFreeMemBlock(uid);
-            return false;
-        }
-        let base = tex.cast::<u8>();
-        let surface = base.add(VITA2D_DEPTH_SURFACE).cast::<SceGxmDepthStencilSurface>();
-        if sceGxmDepthStencilSurfaceInit(surface, SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24, SCE_GXM_DEPTH_STENCIL_SURFACE_TILED, stride, data, std::ptr::null_mut()) < 0 {
-            sceGxmUnmapMemory(data);
-            sceKernelFreeMemBlock(uid);
-            return false;
-        }
-        base.add(VITA2D_DEPTH_UID).cast::<SceUID>().write(uid);
-        true
     }
 }
 
@@ -651,7 +665,7 @@ impl Inner {
     fn image_create(&mut self, format: u32, w: u32, h: u32, mips: u32, flags: u32) -> Id {
         if is_depth(format) {
             let id = self.id();
-            self.images.insert(id, Image { tex: std::ptr::null_mut(), pair: std::ptr::null_mut(), size: [w, h], format, bpp: 0, stride: 0, data: std::ptr::null_mut(), render: true, depth: true, has_depth: false });
+            self.images.insert(id, Image { tex: std::ptr::null_mut(), pair: std::ptr::null_mut(), size: [w, h], format, bpp: 0, stride: 0, data: std::ptr::null_mut(), render: true, depth: true, layers: 1 });
             return id;
         }
         let Some((gxm_format, bpp)) = texture_format(format) else {
@@ -683,7 +697,7 @@ impl Inner {
             }
         }
         let id = self.id();
-        self.images.insert(id, Image { tex, pair, size: [w, h], format, bpp, stride, data, render, depth: false, has_depth: false });
+        self.images.insert(id, Image { tex, pair, size: [w, h], format, bpp, stride, data, render, depth: false, layers: 1 });
         id
     }
     /// One zeroed vita2d texture; a render target also gets its colour
@@ -755,7 +769,10 @@ impl Inner {
             let surface = base.add(VITA2D_COLOR_SURFACE).cast::<SceGxmColorSurface>();
             vita2d_pool_reset();
             let target = base.add(VITA2D_RENDER_TARGET).cast::<*mut SceGxmRenderTarget>().read();
-            let depth_surface = if depth { base.add(VITA2D_DEPTH_SURFACE).cast::<SceGxmDepthStencilSurface>() as *const _ } else { std::ptr::null() };
+            let depth_surface = if depth {
+                let Some(d) = self.active_depth.and_then(|key| self.depths.get(&key)) else {return false};
+                &d.surface as *const _
+            } else { std::ptr::null() };
             let rc = sceGxmBeginScene(
                 self.ctx,
                 SCE_GXM_SCENE_FRAGMENT_SET_DEPENDENCY | SCE_GXM_SCENE_VERTEX_WAIT_FOR_DEPENDENCY,
@@ -991,9 +1008,11 @@ impl Inner {
     fn gxm_texture(&self, image_slot: u32, sampler_slot: u32) -> Option<(SceGxmTexture, [u32; 2])> {
         let view = self.image_slots.get(&image_slot)?;
         let image = self.images.get(&view.image)?;
-        if image.tex.is_null() {
-            return None;
+        if image.depth {
+            let depth = self.depths.get(&(view.image,view.layer))?;
+            return Some((depth.texture, image.size));
         }
+        if image.tex.is_null() {return None;}
         let mut t = unsafe { (*image.tex).gxm_tex };
         let format = if view.format != 0 { view.format } else { image.format };
         let s = self.sampler_slots.get(&sampler_slot).copied().unwrap_or_default();
@@ -1020,8 +1039,42 @@ impl Inner {
         for m in &block.members {
             // Hand-written programs declare bare uniforms (empty block name).
             let name = if block.name.is_empty() { m.name.clone() } else { format!("{}.{}", block.name, m.name) };
-            let param = self.parameter(program, &name);
-            if param.is_null() || m.offset + m.bytes > available {
+            let mut param = self.parameter(program, &name);
+            if param.is_null() && m.vectors > 1 {
+                param = self.parameter(program, &format!("{name}[0]"));
+            }
+            if param.is_null() || m.offset + (m.vectors - 1) * 16 + m.bytes > available {
+                continue;
+            }
+            if m.vectors > 1 {
+                // The patcher may trim unused trailing elements. Limit writes
+                // to its reflected parameter and skip std140 column padding.
+                let lanes = m.bytes / 4;
+                let capacity = unsafe {
+                    sceGxmProgramParameterGetComponentCount(param)
+                        .saturating_mul(sceGxmProgramParameterGetArraySize(param))
+                } as usize;
+                let count = (m.vectors * lanes).min(capacity);
+                if m.floating {
+                    for first in (0..count).step_by(lanes) {
+                        let n = (count - first).min(lanes);
+                        let mut values = [0f32; 4];
+                        // The source extent above covers every 16-byte column
+                        // and the initialized destination holds at least n lanes.
+                        let status = unsafe {
+                            std::ptr::copy_nonoverlapping(source.add(m.offset + first / lanes * 16), values.as_mut_ptr().cast::<u8>(), n * 4);
+                            sceGxmSetUniformDataF(buffer.cast(), param, first as u32, n as u32, values.as_ptr())
+                        };
+                        if status < 0 {
+                            log_once(&format!("GXM Canvas uniform {name}: {status:#x}"));
+                            break;
+                        }
+                    }
+                } else if lanes == 4 && count > 0 {
+                    // Integer arrays are widened to ivec4; both strides are 16.
+                    let index = unsafe { sceGxmProgramParameterGetResourceIndex(param) } as usize;
+                    unsafe { std::ptr::copy_nonoverlapping(source.add(m.offset), buffer.add(index * 4), count * 4) };
+                }
                 continue;
             }
             let index = unsafe { sceGxmProgramParameterGetResourceIndex(param) } as usize;
@@ -1085,6 +1138,40 @@ impl Inner {
             }
         })
     }
+    /// The renderer supplies location 4 as Uint16x4. Refuse an oversized
+    /// palette draw before dynamic indexing can reach outside JointBank.
+    fn joints_fit(&self, first: u32, count: u32, base: i32, indexed: bool, capacity: usize) -> bool {
+        let p = &self.pipeline;
+        let Some(a) = p.attribs[..p.attrib_count as usize].iter().find(|a| a.location == 4) else {
+            return false;
+        };
+        if a.ty != vt::UINT || a.bits != 16 || a.components != 4 {
+            return false;
+        }
+        let b = self.vertex[a.buffer as usize];
+        let stride = p.strides[a.buffer as usize] as usize;
+        let Some(end) = first.checked_add(count) else { return false };
+        (first..end).all(|i| {
+            let v = if indexed {
+                let Some(v) = self.read_index(i).and_then(|v| v.checked_add_signed(base)) else {
+                    return false;
+                };
+                v
+            } else {
+                i
+            };
+            let Some(offset) = (v as usize).checked_mul(stride).and_then(|n| n.checked_add(a.offset as usize)) else {
+                return false;
+            };
+            if b.gpu == 0 || offset.saturating_add(8) > b.size as usize {
+                return false;
+            }
+            // The attribute range above covers all four component reads.
+            let joints = unsafe { (b.gpu as usize as *const u8).add(offset).cast::<[u16; 4]>().read_unaligned() };
+            joints.into_iter().all(|j| (j as usize) < capacity)
+        })
+    }
+
     /// Draw `count` vertices/indices starting at `first`, split into runs that
     /// share one native program variant.
     fn issue(&mut self, prim: u32, count: u32, instances: u32, first: u32, base_vertex: i32, first_instance: u32, indexed: bool) {
@@ -1103,6 +1190,13 @@ impl Inner {
         };
         if vs.unavailable || fs.unavailable {
             log_once(&format!("draw refused: no native GXM program for {} / {}", vs.name, fs.name));
+            return;
+        }
+        if vs.blocks.iter().any(|b| b.name=="particle") {
+            let Some(end)=first_instance.checked_add(instances) else {return};
+            for instance in first_instance..end {
+                self.draw_range(prim,first,count,1,base_vertex,instance,indexed,0,None);
+            }
             return;
         }
         let filtered = fs.variants[0].distortion.is_some();
@@ -1305,6 +1399,84 @@ impl Inner {
             }
             for slot in blocks {
                 let Some(meta) = metas.get(slot) else { continue };
+                // The Vita lowering adds this block after WGSL reflection.
+                // Supply the radial, convolution and wipe bounds locally.
+                if meta.name == "cg_loop_limits" {
+                    let param = self.parameter(program, &meta.name);
+                    if !param.is_null() {
+                        // The generated Cg declares an int4. Like write_block,
+                        // copy the integer bits at the reflected word offset.
+                        let limits = [10u32, 3, 3, 16];
+                        let index = unsafe { sceGxmProgramParameterGetResourceIndex(param) } as usize;
+                        let lanes = unsafe { sceGxmProgramParameterGetComponentCount(param) } as usize;
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                limits.as_ptr().cast::<u8>(),
+                                buffer.cast::<u8>().add(index * 4),
+                                lanes.min(limits.len()) * 4,
+                            );
+                        }
+                    }
+                    continue;
+                }
+                if meta.storage && matches!(meta.name.as_str(), "particle" | "palettes" | "lights") {
+                    let Some(b) = self.storage[stage as usize].get(&(slot as u32)).copied().filter(|b| b.gpu != 0) else {
+                        log_once("GXM draw missing a storage record");
+                        return;
+                    };
+                    let offset = match meta.name.as_str() {
+                        "particle" => {
+                            let Some(alive) = self.storage[stage as usize].get(&(metas.len() as u32)) else {
+                                return;
+                            };
+                            if alive.gpu == 0 || first_instance >= alive.size / 4 {
+                                log_once("GXM particle index out of bounds");
+                                return;
+                            }
+                            let i = unsafe { (alive.gpu as usize as *const u32).add(first_instance as usize).read_unaligned() };
+                            (i as usize).checked_mul(meta.record)
+                        }
+                        "palettes" => {
+                            let Some(obj) = metas.iter().position(|m| m.name == "object") else {
+                                return;
+                            };
+                            let Some(skin) = metas[obj].members.iter().find(|m| m.name == "skin") else {
+                                return;
+                            };
+                            let Some(bound) = self.uniforms[stage as usize].get(&(obj as u32)) else {
+                                return;
+                            };
+                            if bound.gpu == 0 || skin.offset + 4 > bound.size as usize {
+                                return;
+                            }
+                            let base = unsafe { (bound.gpu as usize as *const u8).add(skin.offset).cast::<u32>().read_unaligned() };
+                            (base as usize).checked_mul(64)
+                        }
+                        _ => Some(0),
+                    };
+                    let Some(start) = offset.filter(|&v| v < b.size as usize) else {
+                        log_once("GXM storage offset out of bounds");
+                        return;
+                    };
+                    let available = b.size as usize - start;
+                    if meta.name == "palettes" && !self.joints_fit(first, count, base_vertex, indexed, available.min(meta.record) / 64) {
+                        log_once("GXM joint index outside the bound palette window");
+                        return;
+                    }
+                    let src = unsafe { (b.gpu as usize as *const u8).add(start) };
+                    if available >= meta.record {
+                        self.write_block(buffer.cast(), program, meta, src, meta.record);
+                    } else if meta.name != "particle" {
+                        // A short palette/light list must not expose bytes from the previous draw.
+                        let mut padded = vec![0u8; meta.record];
+                        unsafe { std::ptr::copy_nonoverlapping(src, padded.as_mut_ptr(), available) };
+                        self.write_block(buffer.cast(), program, meta, padded.as_ptr(), meta.record);
+                    } else {
+                        log_once("short GXM particle record");
+                        return;
+                    }
+                    continue;
+                }
                 if meta.storage {
                     if let Some((record_slot, rec)) = record.filter(|(s, _)| *s == slot && stage == STAGE_FRAGMENT) {
                         let _ = record_slot;
@@ -1404,9 +1576,13 @@ impl Inner {
     fn clear_float(&mut self, rgba: [f32; 4]) {
         let Some(id) = self.target else { return };
         let Some((tex, size, stride, data)) = self.images.get(&id).map(|i| (i.tex, i.size, i.stride, i.data)) else { return };
-        let has_depth = self.images[&id].has_depth;
+        let has_depth = self.active_depth.is_some();
         let mut texel = Vec::with_capacity(8);
         match self.target_format {
+            fmt::R8_UNORM | fmt::RG8_UNORM => {
+                let channels = if self.target_format == fmt::R8_UNORM {1} else {2};
+                texel.extend(rgba[..channels].iter().map(|v| (v.clamp(0.,1.)*255.).round() as u8));
+            }
             fmt::RGBA16_FLOAT => rgba.iter().for_each(|v| texel.extend(f16_bits(*v).to_le_bytes())),
             fmt::RG32_FLOAT => rgba[..2].iter().for_each(|v| texel.extend(v.to_le_bytes())),
             fmt::R32_FLOAT => texel.extend(rgba[0].to_le_bytes()),
@@ -1459,22 +1635,55 @@ impl Inner {
         self.fullscreen = Some((id, program, vp));
         Some((vp, program))
     }
+    fn spatial_bloom(&mut self, vertical: bool, groups: [u32; 3]) -> Result<(), &'static str> {
+        let stage = STAGE_COMPUTE as usize;
+        let params = *self.uniforms[stage].get(&0).ok_or("missing bloom parameters")?;
+        let input = *self.storage[stage].get(&1).ok_or("missing bloom source")?;
+        let output = *self.storage[stage].get(&2).ok_or("missing bloom destination")?;
+        let start = |b: Bound| {
+            usize::try_from(b.gpu)
+                .ok()
+                .filter(|v| *v != 0 && *v % 4 == 0 && b.size <= isize::MAX as u32 && v.checked_add(b.size as usize).is_some())
+        };
+        let (Some(src), Some(dst), Some(cfg)) = (start(input), start(output), start(params)) else {
+            return Err("invalid bloom buffer");
+        };
+        if params.size < 80 || (src < dst + output.size as usize && dst < src + input.size as usize) {
+            return Err("invalid or overlapping bloom bindings");
+        }
+        self.sync();
+        // Bound buffers are live GPU-mapped allocations under the driver
+        // lock. Wait for prior draws, copy config, then borrow disjoint spans.
+        unsafe {
+            let params = (cfg as *const [u32; 20]).read();
+            let input = std::slice::from_raw_parts(src as *const u16, input.size as usize / 2);
+            let output = std::slice::from_raw_parts_mut(dst as *mut u16, output.size as usize / 2);
+            crate::spatial::run(&params, input, output, vertical, groups)
+        }
+    }
+
     /// The bound compute entry through its native fragment lowering. Only
     /// the separable box filter has one (`crysirror-shader-tools psv`).
     /// The horizontal dispatch renders its exact 16-bit sums (RGBA32F on
     /// desktop) as two U8x4 passes of high/low bytes (`extra.y` 0 = RG,
     /// 1 = BA); the vertical dispatch reads both halves and writes the exact
     /// integer average into the output format.
-    fn dispatch_lowered(&mut self) {
+    fn dispatch_lowered(&mut self, groups: [u32; 3]) {
         let Some(shader) = self.shaders.get(&self.compute) else {
             log_once("compute dispatch without a compute program");
             return;
         };
+        if let Some(axis @ ("nd_horizontal" | "nd_vertical")) = shader.lowering.as_deref() {
+            if let Err(err) = self.spatial_bloom(axis == "nd_vertical", groups) {
+                log_once(err);
+            }
+            return;
+        }
         if shader.unavailable || shader.lowering.as_deref() != Some("box_filter") {
             log_once(&format!("compute dispatch refused: {} has no GXM fragment lowering", shader.name));
             return;
         }
-        let Some(meta) = shader.blocks.first().cloned() else { return };
+        if shader.blocks.is_empty() { return; }
         let Some(params) = self.uniforms[STAGE_COMPUTE as usize].get(&0).copied().filter(|b| b.gpu != 0 && b.size >= 48) else {
             log_once("box filter dispatch without its parameters");
             return;
@@ -1633,7 +1842,8 @@ impl Inner {
     }
     /// Resident GPU memory by owner, for allocation-failure reports.
     fn budget(&self) -> String {
-        let live: usize = self.images.values().map(|i| i.stride * i.size[1] as usize).sum();
+        let live = self.images.values().map(|i| i.stride * i.size[1] as usize).sum::<usize>()
+            + self.depths.values().map(|d| d.memory.size).sum::<usize>();
         let mut sizes: Vec<String> = self.images.values().filter(|i| !i.depth).map(|i| format!("{}x{}", i.size[0], i.size[1])).collect();
         sizes.sort();
         let own: usize = self.mems.values().map(|m| if let Mem::Own(b) = m { b.size } else { 0 }).sum();
@@ -1720,6 +1930,13 @@ impl Driver for Gxm {
     }
     fn mem_invalidate(&self, _: Id, _: u64, _: u64) {}
     fn image_create(&self, format: u32, ty: u32, w: u32, h: u32, d: u32, mips: u32, samples: u32, flags: u32) -> Id {
+        if is_depth(format) && (w==0 || h==0 || w>4096 || h>4096) {return 0;}
+        if is_depth(format) && ty==crysirror_wgpu_deko3d::driver::ty::D2_ARRAY && samples==1 {
+            let mut s=self.0.lock().unwrap();
+            let id=s.image_create(format,w,h,mips,flags);
+            if let Some(image)=s.images.get_mut(&id) {image.layers=d;}
+            return id;
+        }
         if ty != crysirror_wgpu_deko3d::driver::ty::D2 || d > 1 || samples > 1 {
             log_once(&format!("texture type {ty} depth {d} samples {samples} is not available on GXM"));
             return 0;
@@ -1744,6 +1961,11 @@ impl Driver for Gxm {
     }
     fn image_destroy(&self, id: Id) {
         let mut s = self.0.lock().unwrap();
+        if s.images.get(&id).is_some_and(|i| i.depth) {
+            s.sync();
+            s.depths.retain(|(image,_),_| *image!=id);
+            if s.active_depth.is_some_and(|key| key.0==id) {s.active_depth=None;}
+        }
         if let Some(image) = s.images.remove(&id) {
             let frame = s.frame;
             for tex in [image.tex, image.pair] {
@@ -1790,31 +2012,55 @@ impl Driver for Gxm {
     fn targets(&self, colors: &[View], depth: Option<&View>) {
         let mut s = self.0.lock().unwrap();
         s.end_scene();
-        let Some(view) = colors.first() else {
-            log_once("depth-only passes are not available on GXM");
-            s.target = None;
-            return;
-        };
+        s.target = None;
+        s.active_depth = None;
+        let Some(view) = colors.first().or(depth) else { return };
         let Some(image) = s.images.get(&view.image) else { return };
+        let size = image.size;
+        // A fragment that writes only DEPTH still needs a GXM scene.
+        // Keep a private single-channel colour attachment for that image.
+        if colors.is_empty() && image.depth && image.tex.is_null() {
+            let Some((tex, stride, data)) = s.surface(SCE_GXM_TEXTURE_FORMAT_U8_1RRR, fmt::R8_UNORM, size[0], size[1], 1, true) else {
+                return;
+            };
+            let scratch = s.images.get_mut(&view.image).unwrap();
+            scratch.tex = tex;
+            scratch.data = data;
+            scratch.stride = stride;
+        }
+        let image = &s.images[&view.image];
         if !image.render || image.tex.is_null() {
             log_once("render pass target is not a GXM render target");
-            s.target = None;
             return;
         }
         let tex = image.tex;
-        let size = image.size;
-        let mut has_depth = image.has_depth;
-        let format = if view.format != 0 { view.format } else { image.format };
-        if depth.is_some() && !has_depth {
-            has_depth = unsafe { init_depth_surface(tex, size[0], size[1]) };
-            if has_depth {
-                if let Some(image) = s.images.get_mut(&view.image) {
-                    image.has_depth = true;
-                }
-            } else {
-                log(&format!("gxm: depth/stencil surface {}x{} allocation failed; {}", size[0], size[1], s.budget()));
+        let format = if colors.is_empty() {
+            fmt::R8_UNORM
+        } else if view.format != 0 {
+            view.format
+        } else {
+            image.format
+        };
+        if let Some(z) = depth {
+            let key = (z.image, z.layer);
+            if !s
+                .images
+                .get(&z.image)
+                .is_some_and(|i| i.depth && z.layer < i.layers && i.size == size)
+            {
+                log_once("invalid GXM depth layer or extent");
+                return;
             }
+            if let std::collections::hash_map::Entry::Vacant(e) = s.depths.entry(key) {
+                let Some(new) = Depth::new(size) else {
+                    log_once("could not allocate GXM depth attachment");
+                    return;
+                };
+                e.insert(new);
+            }
+            s.active_depth = Some(key);
         }
+        let has_depth = depth.is_some();
         if !s.images[&view.image].pair.is_null() {
             log_once("RGBA32F render passes are not available on GXM (two RG32F halves)");
             s.target = None;
@@ -1822,7 +2068,14 @@ impl Driver for Gxm {
         }
         unsafe {
             let surface = tex.cast::<u8>().add(VITA2D_COLOR_SURFACE).cast::<SceGxmColorSurface>();
-            sceGxmColorSurfaceSetGammaMode(surface, if is_srgb(format) { SCE_GXM_COLOR_SURFACE_GAMMA_BGR } else { SCE_GXM_COLOR_SURFACE_GAMMA_NONE });
+            sceGxmColorSurfaceSetGammaMode(
+                surface,
+                if is_srgb(format) {
+                    SCE_GXM_COLOR_SURFACE_GAMMA_BGR
+                } else {
+                    SCE_GXM_COLOR_SURFACE_GAMMA_NONE
+                },
+            );
         }
         if !s.begin_scene(tex, has_depth) {
             s.target = None;
@@ -1835,6 +2088,7 @@ impl Driver for Gxm {
         s.viewport = [0.0, 0.0, size[0] as f32, size[1] as f32, 0.0, 1.0];
         s.scissor = [0, 0, size[0], size[1]];
     }
+
     fn clear_color(&self, _index: u32, rgba: [f32; 4]) {
         let mut s = self.0.lock().unwrap();
         if !s.in_scene {
@@ -1924,10 +2178,8 @@ impl Driver for Gxm {
             s.issue(prim, words[0], words[1], words[2], 0, words[3], false);
         }
     }
-    fn dispatch(&self, _: u32, _: u32, _: u32) {
-        // Every lowered entry covers its whole output; the group counts only
-        // tile the original compute version.
-        self.0.lock().unwrap().dispatch_lowered();
+    fn dispatch(&self, x: u32, y: u32, z: u32) {
+        self.0.lock().unwrap().dispatch_lowered([x,y,z]);
     }
     fn dispatch_indirect(&self, _: u64) {
         log_once("compute dispatch is not available on GXM");

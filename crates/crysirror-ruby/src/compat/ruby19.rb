@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: MPL-2.0
 # Ruby 1.9 encodings: UTF-8 strings by default, binary strings marked by the VM, and any
 # other encoding name kept with the string.
 

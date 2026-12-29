@@ -357,7 +357,7 @@ impl Game {
                 // no callback.
                 if self.active == crate::scenes::Active::SingleEffect {
                     crate::wf::set_active(self, "UI Root/Main/MVPEffect", true)?;
-                    // SATD-cm3d2-rendering: the MVP sprite's Animator clip and
+                    // TODO: the MVP sprite's Animator clip and
                     // the PKamihubuki particle system are not played.
                     if self.bg.as_ref().is_some_and(|b| b.0 == "Salon") {
                         self.add_prefab_bg(opener, "Particle/PKamihubuki", "PKamihubuki", "", [0., 3.5, 0.], [0.; 3])?;
@@ -558,7 +558,7 @@ impl Game {
             let n = p.flag("__ランキング日数");
             p.generic_flag.insert("__ランキング日数".into(), n + 1);
         }
-        // SATD-cm3d2-game-logic: ScheduleAPI.DayStartManage.
+        // TODO: ScheduleAPI.DayStartManage.
         Ok(())
     }
 

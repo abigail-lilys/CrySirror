@@ -688,7 +688,7 @@ impl Maid {
                 }
                 "end" => break,
                 // Editor/catalogue metadata and attach points (handled with
-                // their consumers; SATD-cm3d2-game-logic for the rest).
+                // their consumers for the rest).
                 _ => {}
             }
         }

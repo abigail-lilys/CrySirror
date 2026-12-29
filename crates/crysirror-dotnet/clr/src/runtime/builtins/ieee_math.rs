@@ -117,11 +117,29 @@ macro_rules! operations {
                 ) as $uint),
                 "CopySign" => x.copysign(y()?),
                 "FusedMultiplyAdd" => x.mul_add(y()?, args[2].$get()?),
-                "MinMagnitude" | "MaxMagnitude" => {
+                "DegreesToRadians" => x * (std::f64::consts::PI as $ty) / 180.0,
+                "RadiansToDegrees" => x * 180.0 / (std::f64::consts::PI as $ty),
+                "Lerp" => {
+                    let amount = args[2].$get()?;
+                    x * (1.0 - amount) + y()? * amount
+                }
+                "MinMagnitude" | "MaxMagnitude" | "MinNumber" | "MaxNumber"
+                | "MinMagnitudeNumber" | "MaxMagnitudeNumber" => {
                     let y = y()?;
-                    let (a, b) = (x.abs(), y.abs());
-                    let min = name == "MinMagnitude";
-                    if x.is_nan()
+                    let (a, b) = if name.contains("Magnitude") {
+                        (x.abs(), y.abs())
+                    } else {
+                        (x, y)
+                    };
+                    let min = name.starts_with("Min");
+                    // *Number prefers the non-NaN operand, preserving the
+                    // left payload if both are NaN. Ties use the sign bit.
+                    let prefer_left = if name.ends_with("Number") {
+                        y.is_nan()
+                    } else {
+                        x.is_nan()
+                    };
+                    if prefer_left
                         || (if min { a < b } else { a > b })
                         || (a == b && x.is_sign_negative() == min)
                     {
@@ -138,6 +156,41 @@ macro_rules! operations {
 }
 operations!(single, f32, u32, as_f32, F32, 23, 8);
 operations!(double, f64, u64, as_f64, F64, 52, 11);
+
+pub(super) fn scalar(
+    name: &str,
+    sig: &MethodSig,
+    args: &[Value],
+    single_width: bool,
+) -> Result<Option<Value>> {
+    let t = if single_width {
+        TypeSig::R4
+    } else {
+        TypeSig::R8
+    };
+    let exact = match (name, sig.params.as_slice()) {
+        ("DegreesToRadians" | "RadiansToDegrees", [a]) => *a == t,
+        ("MinNumber" | "MaxNumber" | "MinMagnitudeNumber" | "MaxMagnitudeNumber", [a, b]) => {
+            *a == t && a == b
+        }
+        ("Lerp", [a, b, c]) => *a == t && a == b && b == c,
+        ("Ieee754Remainder", _) => return call("IEEERemainder", sig, args, single_width),
+        (
+            "BitIncrement" | "BitDecrement" | "ILogB" | "ScaleB" | "CopySign" | "MinMagnitude"
+            | "MaxMagnitude" | "FusedMultiplyAdd",
+            _,
+        ) => return call(name, sig, args, single_width),
+        _ => false,
+    };
+    if !exact || sig.return_type != t {
+        return Ok(None);
+    }
+    if single_width {
+        single(name, args[0].as_f32()?, args)
+    } else {
+        double(name, args[0].as_f64()?, args)
+    }
+}
 
 pub(super) fn call(
     name: &str,

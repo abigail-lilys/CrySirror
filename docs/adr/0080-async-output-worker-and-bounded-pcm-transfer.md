@@ -1,7 +1,6 @@
 # ADR 0080: asynchronous output worker and bounded PCM transfer
 
-Date: 2026-10-27. Status: implemented bounded profile.
-Follows ADR 0050 and 0079; actual results are recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Research and dependency choice
 
@@ -16,7 +15,7 @@ WMV dependency requires CPAL 0.15/alsa-sys 0.3, while 0.18 requires the conflict
 alsa-sys 0.4 native links identity. This is not a successful latest-version
 upgrade. The implemented backend pins the already-locked CPAL 0.15.3, with
 Crossbeam 0.3.14. Their actual source revisions/file hashes are recorded in
-[audio-output-source-audit.json](../audio-output-source-audit.json). Updating the
+[audio-output-source-audit.json](../../crates/crysirror-audio/audit/audio-output-source-audit.json). Updating the
 video/optional compatibility dependency graph is separate work.
 
 ## Reusable host boundary
@@ -102,7 +101,7 @@ failure. Audio.rendering remains final DSP readiness, not hardware readiness.
 Reflective Audio signatures, native opcodes/save layouts and logical audio waits
 are unchanged; device pointer/state never enters project or VM serialization.
 
-## Recovering output across device changes (2026-12-11)
+## Recovering output across device changes
 
 Explicit sessions (`with_backend`) keep the contract above: the first lost
 stream or open error fails them, and `retry` remains the host's decision.
@@ -146,27 +145,3 @@ that CPAL does not register. Desktop hosts keep the explicit contract.
 between the owner's closed check and its phase store must keep the Closed phase
 it already published; a plain store left the receipt reporting Closing after
 `closed` became true.
-
-## Validation and remaining scope
-
-Device-free tests use independent sample oracles and genuinely gated backend
-opening/destruction, not a registered factory alone. They verify ownership,
-readiness, bounded overflow, rate/channel conversion, pause/reset, retained
-failure, panic, retry generations, control mutex independence and desktop gates.
-Recovery adds a lost stream reopened inside one session, retried opens with
-growing delays, outage audio discarded rather than replayed, a close that
-interrupts the reopen wait, duplicate disconnections coalescing, and terminal
-errors staying terminal. The optional output_probe example performs a
-silent-level real device lifecycle check; actual platform/callback results must
-be recorded separately.
-
-Final engine DSP still follows simulation frames. This change does not establish
-an independent audio render clock, timestamped command scheduling, cross-mixer
-sidechains, latency tuning, high-quality device resampling or default-device
-switch monitoring. Device-loss recovery is limited to the Android default above;
-explicit failure/retry is available everywhere. Windows/Linux source support is
-not runtime validation; the local macOS probe cannot establish hardware
-portability, listening quality or throughput. Recovery likewise has device-free
-evidence only: Android route behavior on hardware is not yet validated. A short
-intentional burst pads its exhausted input with silence; its underrun counter
-is not a streaming performance benchmark.

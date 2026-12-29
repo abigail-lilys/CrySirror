@@ -13,6 +13,11 @@ mod runner;
 mod runner_classes;
 mod runner_metadata;
 mod runner_tables;
+
+/// An empty `Hashtable`.
+pub(super) fn object_table(vm: &mut Runtime) -> Result<Value> {
+    runner_tables::from_entries(vm, Vec::new())
+}
 mod spans;
 #[cfg(test)]
 mod tests;

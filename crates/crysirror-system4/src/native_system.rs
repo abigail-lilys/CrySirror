@@ -74,9 +74,8 @@ impl NativeSystem {
         }
     }
     pub(crate) fn configure(&mut self, bootstrap: &Bootstrap) -> Result<()> {
-        let (encoded, _, bad) = encoding_rs::SHIFT_JIS.encode(&bootstrap.game_name);
-        ensure!(!bad, "System4 game name CP932 binding");
-        self.game_name = Some(encoded.into_owned());
+        let encoded = bootstrap.code_page.encode(&bootstrap.game_name);
+        self.game_name = Some(encoded.context("System4 game name in the game's encoding")?);
         Ok(())
     }
     pub(crate) fn has_pending(&self) -> bool {
@@ -104,7 +103,7 @@ impl NativeSystem {
             let slots = m.validate_system_owned_strings(call, 1)?;
             if self.pending.is_none() {
                 let raw = m.heap.string(slots[0])?;
-                let url = crysirror_resource::text_stream::decode_shift_jis(
+                let url = m.program.code_page.text(
                     raw.split(|b| *b == 0).next().unwrap(),
                     8192,
                 )?;

@@ -107,12 +107,11 @@ impl Machine {
                             self.call(function, -1, Return::Address(instruction.next))?;
                             return Ok(true);
                         }
-                        Some(_) => {
+                        Some(_) | None => {
                             // Original Sys42VM returns before popping the
                             // string when its OJMP index is negative. SJUMP
                             // subsequently consumes that original string.
                         }
-                        None => bail!("System4 scenario ABI without SLBL/OJMP metadata is unsupported; no guessed preallocated page"),
                     }
                 }
             }
@@ -124,17 +123,14 @@ impl Machine {
                         self.program.instruction(address)?;
                         ScenarioDestination::Address(address)
                     } else {
-                        ensure!(
-                            self.program.object_jump.is_some(),
-                            "System4 scenario ABI without SLBL/OJMP metadata is unsupported"
-                        );
                         let name = self.heap.string(operand)?;
                         let function = self
                             .native_function_name(&name)
                             .context("System4 invalid native scenario function")?;
                         let f = &self.program.functions[function];
                         ensure!(
-                            f.is_label,
+                            // Labels are not marked outside these versions.
+                            f.is_label || !(2..7).contains(&self.program.version),
                             "System4 native scenario target is not a label function"
                         );
                         ensure!(

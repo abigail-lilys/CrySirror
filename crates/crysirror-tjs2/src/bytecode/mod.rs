@@ -2,6 +2,7 @@ use crate::error::{Result, TjsError};
 use crate::runtime::Variant;
 
 mod disasm;
+mod encode;
 mod instruction;
 mod parse;
 mod verify;
@@ -151,8 +152,9 @@ pub(crate) fn max_positive_register<'a>(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(i32)]
 pub enum BytecodeContextType {
-    TopLevel,
+    TopLevel = 0,
     Function,
     ExprFunction,
     Property,
@@ -269,8 +271,9 @@ impl DataSlot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(i16)]
 pub enum DataSlotType {
-    Unknown,
+    Unknown = -1,
     Void,
     Object,
     InterObject,

@@ -9,7 +9,7 @@
 //! original effect needs a platform capability CrySirror lacks fail visibly.
 use crate::natives::{
     Rt, focused_layer, has_member, layer_node_enabled, methods, need_int, object_arg, properties,
-    read_only, set_focus, this_of, unsupported,
+    read_only, set_focus, this_of,
 };
 use crysirror_tjs2::{
     Result, TjsError,

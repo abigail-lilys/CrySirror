@@ -9,10 +9,12 @@ use crysirror_resource::{
 use std::{io::Read, sync::Arc};
 
 mod a;
+mod afa3;
 mod b;
 mod c;
 mod d;
 mod e;
+pub use e::decode_cotopha_context;
 mod f;
 mod g;
 mod h;
@@ -109,6 +111,8 @@ impl ArchiveFormat for Legacy {
         let archive = finish(self.id, source, context, rows)?;
         Ok(if encrypted_malie {
             e::malie::wrap(archive, context)
+        } else if matches!(self.id, "yuris/ypf" | "yuris/ypf-exe") {
+            b::ypf_names(archive)
         } else {
             archive
         })

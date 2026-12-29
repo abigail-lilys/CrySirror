@@ -244,7 +244,7 @@ impl Catalog {
     /// also applies the voice master volume in S9 (get_voice_master_volume
     /// stores 0x8100 when the register holds no master yet). The
     /// positional correction of entered characters (correctVoice) is not
-    /// applied (SATD-exhibit-voice).
+    /// applied.
     pub fn voice_levels_2011(&self, id: u8, regs: &mut Registers, late: bool) -> Result<Option<[i32; 2]>> {
         let Some(actor) = self.definitions.get(&id) else { return Ok(None) };
         ensure!(actor.profile == Profile::Midori2011, "unsupported ExHibit v1 character in a 2011 say");

@@ -2,7 +2,7 @@
 //! Sample an authored mip chain using texture gradients at a pixel center.
 use crate::{ImageSurface, color::srgb8_to_linear};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wrap {
     Repeat,
     Clamp,
@@ -19,6 +19,9 @@ pub enum Filter {
 pub struct Sampler<'a> {
     levels: &'a [ImageSurface],
     pub wrap: [Wrap; 2],
+    /// Optional clamp-to-border texel in the same linear space as the result.
+    /// Filtering mixes edge and border taps independently.
+    pub border: Option<[f32; 4]>,
     pub filter: Filter,
     pub bias: f32,
     pub srgb: bool,
@@ -34,6 +37,7 @@ impl<'a> Sampler<'a> {
         Ok(Self {
             levels,
             wrap: [Wrap::Repeat; 2],
+            border: None,
             filter: Filter::Bilinear,
             bias: 0.,
             srgb: false,
@@ -64,6 +68,11 @@ impl<'a> Sampler<'a> {
     fn at(&self, level: usize, uv: [f32; 2]) -> [f32; 4] {
         let image = &self.levels[level];
         let texel = |x: i32, y: i32| {
+            if let Some(border) = self.border
+                && (x < 0 || y < 0 || x as u32 >= image.width || y as u32 >= image.height)
+            {
+                return border;
+            }
             let x = wrapped_index(x, image.width, self.wrap[0]);
             let y = wrapped_index(y, image.height, self.wrap[1]);
             let y = if self.bottom_up {
@@ -162,6 +171,25 @@ pub fn reduce_rgba8(w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
     #[test]
+    fn border_contributes_only_to_outside_taps() {
+        let levels = [ImageSurface {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 255, 0, 255],
+        }];
+        let mut sampler = Sampler::new(&levels).unwrap();
+        let red = [1., 0., 0., 1.];
+        sampler.border = Some(red);
+        let at = |uv| sampler.sample(uv, [0.; 2], [0.; 2]);
+        assert_eq!(at([0.5, 0.5]), [0., 1., 0., 1.]);
+        assert_eq!(at([0., 0.5]), [0.5, 0.5, 0., 1.]);
+        assert_eq!(at([1., 1.]), [0.75, 0.25, 0., 1.]);
+        assert_eq!(at([-1., 0.5]), red);
+        sampler.filter = Filter::Point;
+        assert_eq!(sampler.sample([1., 0.5], [0.; 2], [0.; 2]), red);
+    }
+
+    #[test]
     fn gradients_select_the_authored_level_and_filter_in_linear_light() {
         let levels = [
             ImageSurface {
@@ -180,6 +208,7 @@ mod tests {
         let sampler = Sampler {
             levels: &levels,
             wrap: [Wrap::Repeat, Wrap::Clamp],
+            border: None,
             filter: Filter::Bilinear,
             bias: 0.,
             srgb: true,

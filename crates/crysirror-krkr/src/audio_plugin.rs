@@ -9,6 +9,7 @@ pub(crate) fn link(rt: &mut Rt, name: &str) -> Result<()> {
         "kropus.dll" | "wuopus.dll" => "opus",
         "wuvorbis.dll" => "vorbis",
         "wumsadp.dll" => "ms-adpcm",
+        "wutcwf.dll" => "tcwf",
         _ => return Err(TjsError::runtime("unknown native audio codec module")),
     };
     if !rt.host().audio_codecs.contains(codec) {
@@ -17,17 +18,37 @@ pub(crate) fn link(rt: &mut Rt, name: &str) -> Result<()> {
             "required shared audio decoder is unavailable",
         ));
     }
-    if let Some(arguments) = rt.global_member("__crysirror_arguments").object_handle() {
-        let options: &[&str] = if codec == "opus" {
-            &["-opus_gain", "-opus_pcm_format"]
-        } else if codec == "vorbis" {
-            &["-vorbis_gain", "-vorbis_rg", "-vorbis_pcm_format"]
-        } else { &[] };
-        for option in options {
-            if !matches!(rt.object_member(arguments, option), Variant::Void) {
-                return Err(unsupported("native audio codec option", option));
+    use crysirror_core::service::{ReplayGainMode, VorbisOutput};
+    let args = rt.global_member("__crysirror_arguments").object_handle();
+    let arg = |k| {
+        args.map(|h| rt.object_member(h, k))
+            .unwrap_or(Variant::Void)
+    };
+    let mut policy = rt.host().audio_decode;
+    match codec {
+        "vorbis" => {
+            let replay_gain = match arg("-vorbis_rg").to_tjs_string()?.as_str() {
+                "none" | "no" => ReplayGainMode::Off,
+                "album" => ReplayGainMode::Album,
+                _ => ReplayGainMode::Track,
+            };
+            let gain_db = arg("-vorbis_gain").to_real()? as f32;
+            if !gain_db.is_finite() {
+                return Err(TjsError::runtime("invalid Vorbis gain"));
             }
+            policy.vorbis = Some(VorbisOutput {
+                gain_db,
+                replay_gain,
+                pcm16: arg("-vorbis_pcm_format").to_tjs_string()? != "f32",
+            });
         }
+        "opus" => {
+            // ce192414 OpusMainUnit.cpp reads -opus_gain for diagnostics only.
+            let _db = arg("-opus_gain").to_real()?;
+            policy.opus_pcm16 = arg("-opus_pcm_format").to_tjs_string()? != "f32";
+        }
+        _ => {}
     }
+    rt.host_mut().audio_decode = policy;
     Ok(())
 }

@@ -27,6 +27,7 @@ pub fn pack_rows(texture: &str, size: [u32; 2], offsets: &[i32]) -> Result<Puppe
         indices: Vec::new(),
         masks: Vec::new(),
         blend: PartBlend::Normal,
+        alpha_transfer: None,
         invert_mask: false,
         visible: true,
     };

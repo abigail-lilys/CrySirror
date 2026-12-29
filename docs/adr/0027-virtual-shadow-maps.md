@@ -1,7 +1,6 @@
-# 0027: Virtual shadow maps for the sun (step 1)
+# 0027: Virtual shadow maps for the sun
 
-Date: 2026-10-25. Status: implemented and locally validated for the
-directional sun. Local lights keep the ADR 0018 atlas tiles.
+Status: accepted.
 
 ## Context
 
@@ -61,31 +60,6 @@ and mirrored in `tools/engine_schema.py`.
   because those frames are unshadowed. Captures render at least 3 frames
   with VSM.
 
-## Validation (2026-10-25, Apple M5 / Metal)
-
-- Unit (`vsm.rs`):
-  - Toroidal slot round trip for negative and positive pages.
-  - The cache renders only new pages and invalidates on geometry change.
-  - LRU eviction never evicts pages needed this frame, and drops are counted.
-  - Table slots and decoded requests agree; out-of-window pages are absent.
-  - The page projection maps the page square and depth range to NDC.
-- GPU `virtual_shadow_maps_shadow_beyond_cascade_range_and_cache_pages`:
-  ground and a 3 m box, sun from (0.6, −1, 0), camera about 31 m away,
-  cascades limited to 10 m.
-  - VSM: the ground behind the box (+X) is below half the lit ground.
-  - Cascades: no shadow at that distance.
-  - A second capture renders 0 pages, keeps the same resident count and
-    produces a byte-identical image.
-  - Captures: `dist/vsm-test.png`, `dist/vsm-csm-test.png`.
-- The full explicit GPU suite passes after the atlas and binding-12 layout
-  change; local point/spot shadows are unchanged.
-- Real content: Ashen Vow castle `close` view (texel 0.01, 12 levels)
-  requests 55 pages with 57 resident and 0 dropped.
-  - Against the cascade render: 1.3% of pixels differ by more than 8/255 with
-    auto exposure off, and 0.84% with it on.
-  - Before the exposure fix the difference was 99.6%: the first frame had no
-    pages yet and seeded a too-bright exposure.
-
 ## Gaps (next steps)
 
 - GPU-side allocation (no readback wait) and per-page caster culling on the
@@ -96,7 +70,7 @@ and mirrored in `tools/engine_schema.py`.
 - Frame-time and memory measurements. The atlas is now 8192×4096 Depth32
   (128 MiB).
 
-## Static/dynamic split (2026-10-25)
+## Static/dynamic split
 
 - **Identity.** Each draw has a stable key (instance key mixed with the
   node and primitive index).

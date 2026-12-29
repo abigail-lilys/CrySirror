@@ -37,7 +37,7 @@ fn filters_angle(outside: bool, raw_lo: f32, raw_hi: f32, angle: f32) -> bool {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2018, 1) {
         return;
     }
     for (name, vector) in [

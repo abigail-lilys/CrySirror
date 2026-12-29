@@ -1,6 +1,6 @@
 # ADR 0094: Isolated retained-layer subtree crossfades
 
-Status: implemented bounded isolated subtree transitions; immutable-capture limits remain explicit.
+Status: accepted.
 
 ## Decision
 
@@ -42,13 +42,6 @@ Native reference: krkrz commit
 `visual/LayerIntf.cpp` (`StartTransition`, `InternalStopTransition`,
 `StopTransition`, `onTransitionCompleted`). The implementation is a semantic
 adapter, not a hosted copy of the upstream renderer.
-
-## Verification
-
-Independent scene-state, native completion and explicit GPU pixel tests accompany
-this change. Execution results and the actual game-kr progression are recorded
-separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) and the local verification handoff; authored tests and
-successful compilation alone do not establish rendered or whole-game support.
 
 ## Frozen retained snapshots
 

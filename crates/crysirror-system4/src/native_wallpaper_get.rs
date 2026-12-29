@@ -102,7 +102,7 @@ impl NativeWallpaperGet {
                 .require_owner(owner)?;
             let size = sact.canvas;
             let images = host.image_metadata(owner)?;
-            let input = scene.apply_backdrop(owner, size, cg.sprite_input(owner, -1, bridge)?)?;
+            let input = scene.apply_backdrop(owner, size, cg.sprite_input(owner, -1, bridge)?, cg.clear_color)?;
             let job = images.begin_process(input, b"[]".as_slice().into())?;
             self.pending = Some(Pending {
                 call: call.clone(),

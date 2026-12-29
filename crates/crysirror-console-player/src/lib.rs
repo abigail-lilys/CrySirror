@@ -7,9 +7,14 @@
 //! through a single ABI. Integrated runtimes draw with their own native console
 //! renderers; adopted engines go through the shared CrySirror runtime.
 pub mod adopted;
+mod adopted_pcm;
+#[cfg(any(target_os = "horizon",target_os = "vita",test))]
+mod controller;
 #[cfg(any(target_os = "horizon", test))]
 mod switch_pad;
 pub mod games;
+#[cfg(any(console_launcher, console_runner, test))]
+mod images;
 pub mod launcher;
 pub mod script;
 pub mod selftest;

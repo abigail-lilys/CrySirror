@@ -10,7 +10,9 @@ use crysirror_dotnet::clr::{
 };
 
 pub(crate) enum Wait {
-    Frame,
+    // Frame that yielded. StartCoroutine runs immediately, even when called
+    // from Update, before this frame's coroutine queue has been collected.
+    Frame(i32),
     Seconds { until: f64, scaled: bool },
     EndOfFrame,
     Fixed,
@@ -22,6 +24,7 @@ pub(crate) struct Coroutine {
     pub id: u64,
     pub owner: i32,
     pub enumerator: RootedObject,
+    pub method: Option<String>,
     pub handle: Option<RootedObject>,
     pub wait: Wait,
     pub done: bool,
@@ -316,7 +319,10 @@ pub(crate) fn run_starts(engine: &Engine, vm: &mut Runtime) -> R<()> {
                     let enumerator = if legacy {
                         legacy_start::enumerator(engine, vm, result)?
                     } else {
-                        Some(result)
+                        // A boxed async result can carry a source and token
+                        // without being an IEnumerator. Only step iterators.
+                        let ty = vm.runtime_type(&Value::Object(result))?;
+                        find_method(vm, &ty, &["MoveNext"])?.map(|_| result)
                     };
                     if let Some(iter) = enumerator {
                         start_coroutine(engine, vm, id, iter)?;
@@ -452,6 +458,10 @@ fn step(engine: &Engine, vm: &mut Runtime, e: ObjectRef) -> R<Option<Option<Valu
 }
 
 pub(crate) fn start_coroutine(engine: &Engine, vm: &mut Runtime, owner: i32, e: ObjectRef) -> R<u64> {
+    start_named_coroutine(engine, vm, owner, e, None)
+}
+
+pub(crate) fn start_named_coroutine(engine: &Engine, vm: &mut Runtime, owner: i32, e: ObjectRef, method: Option<String>) -> R<u64> {
     let id = {
         let mut s = engine.schedule()?;
         let id = s.next_coroutine;
@@ -459,12 +469,14 @@ pub(crate) fn start_coroutine(engine: &Engine, vm: &mut Runtime, owner: i32, e: 
         id
     };
     let rooted = vm.root(e)?;
+    let frame = engine.clock()?.frame;
     engine.schedule()?.coroutines.push(Coroutine {
         id,
         owner,
         enumerator: rooted,
+        method,
         handle: None,
-        wait: Wait::Frame,
+        wait: Wait::Frame(frame),
         done: false,
     });
     resume(engine, vm, id)?;
@@ -472,7 +484,7 @@ pub(crate) fn start_coroutine(engine: &Engine, vm: &mut Runtime, owner: i32, e: 
 }
 
 fn wait_for(engine: &Engine, vm: &mut Runtime, owner: i32, v: Option<Value>) -> R<Wait> {
-    let Some(Value::Object(o)) = v else { return Ok(Wait::Frame) };
+    let Some(Value::Object(o)) = v else { return Ok(Wait::Frame(engine.clock()?.frame)) };
     let ty = vm.runtime_type(&Value::Object(o))?;
     let name = vm.type_name(&ty)?;
     let clock = engine.clock()?;
@@ -493,20 +505,21 @@ fn wait_for(engine: &Engine, vm: &mut Runtime, owner: i32, v: Option<Value>) -> 
             .iter()
             .find(|c| c.handle.as_ref().is_some_and(|h| h.object() == o))
             .map(|c| c.id);
-        return Ok(child.map_or(Wait::Frame, Wait::Child));
+        return Ok(child.map_or(Wait::Frame(clock.frame), Wait::Child));
     }
     if !ty.is_builtin() && engine.derives(vm, &ty, "UnityEngine.CustomYieldInstruction")? {
         return Ok(Wait::Custom(vm.root(o)?));
     }
-    if !ty.is_builtin() && engine.derives(vm, &ty, "UnityEngine.AsyncOperation")? {
+    // WWW became a CustomYieldInstruction in 5.3; it was awaited before that.
+    if !ty.is_builtin() && (engine.derives(vm, &ty, "UnityEngine.AsyncOperation")? || engine.derives(vm, &ty, "UnityEngine.WWW")?) {
         return Ok(Wait::Custom(vm.root(o)?));
     }
     if !ty.is_builtin() && find_method(vm, &ty, &["MoveNext"])?.is_some() {
         let child = start_coroutine(engine, vm, owner, o)?;
         let done = engine.schedule()?.coroutines.iter().find(|c| c.id == child).is_none_or(|c| c.done);
-        return Ok(if done { Wait::Frame } else { Wait::Child(child) });
+        return Ok(if done { Wait::Frame(clock.frame) } else { Wait::Child(child) });
     }
-    Ok(Wait::Frame)
+    Ok(Wait::Frame(clock.frame))
 }
 
 fn resume(engine: &Engine, vm: &mut Runtime, id: u64) -> R<()> {
@@ -574,7 +587,7 @@ pub(crate) fn run_coroutines(engine: &Engine, vm: &mut Runtime, phase: Coroutine
                 continue;
             }
             match &c.wait {
-                Wait::Frame => phase == CoroutinePhase::Update,
+                Wait::Frame(yielded) => phase == CoroutinePhase::Update && *yielded != clock.frame,
                 Wait::EndOfFrame => phase == CoroutinePhase::End,
                 Wait::Fixed => phase == CoroutinePhase::Fixed,
                 Wait::Seconds { until, scaled } => {
@@ -601,6 +614,18 @@ pub(crate) fn run_coroutines(engine: &Engine, vm: &mut Runtime, phase: Coroutine
         resume(engine, vm, id)?;
     }
     engine.schedule()?.coroutines.retain(|c| !c.done);
+    super::bind::tasks::phase(engine, vm, phase)
+}
+
+// The managed Coroutine owns its handle, not the lifetime of the
+// scheduled enumerator. A finalizer can run inside another IL2CPP export.
+pub(crate) fn release_coroutine_handle(engine: &Engine, token: isize) -> R<()> {
+    if token > 0 {
+        let id = token as u64 - 1;
+        if let Some(c) = engine.schedule()?.coroutines.iter_mut().find(|c| c.id == id) {
+            c.handle = None;
+        }
+    }
     Ok(())
 }
 
@@ -639,6 +664,19 @@ pub(crate) fn run_invokes(engine: &Engine, vm: &mut Runtime) -> R<()> {
     Ok(())
 }
 
+/// `MonoBehaviour.destroyCancellationToken` of a script that created one.
+fn raise_cancellation(engine: &Engine, vm: &mut Runtime, s: i32) -> R<()> {
+    if !engine.cancellation.lock().map_err(|_| host("cancellation lock"))?.remove(&s) {
+        return Ok(());
+    }
+    const BEHAVIOUR: &str = "UnityEngine.MonoBehaviour";
+    let this = engine.world()?.wrapper(s)?;
+    let ty = engine.managed_type(vm, BEHAVIOUR)?;
+    let method = vm.find_method(ty.assembly, BEHAVIOUR, "RaiseCancellation", 0)?;
+    vm.invoke(method, &[this])?;
+    Ok(())
+}
+
 fn destroy_script(engine: &Engine, vm: &mut Runtime, s: i32) -> R<()> {
     let Some((_, _, awoken, enable_called)) = script_state(engine, s)? else { return Ok(()) };
     set_script(engine, s, |x| x.destroying = true)?;
@@ -649,6 +687,7 @@ fn destroy_script(engine: &Engine, vm: &mut Runtime, s: i32) -> R<()> {
     if awoken {
         send(engine, vm, s, "OnDestroy")?;
     }
+    raise_cancellation(engine, vm, s)?;
     stop_coroutines(engine, s, None)?;
     engine.schedule()?.invokes.retain(|i| i.owner != s);
     Ok(())
@@ -787,6 +826,15 @@ fn release_hierarchy(engine: &Engine, vm: &mut Runtime, id: i32, explicit: bool)
             engine.gfx()?.sprites.remove(vm, t)?;
             engine.gfx()?.registered_atlases.retain(|&a|a!=t);
             engine.gfx()?.pages.remove(vm, t)?;
+            if o.class == super::bind::ui::CLASS_CANVAS_RENDERER {
+                let mut gfx = engine.gfx()?;
+                if let Some(view) = gfx.renderers.remove(&t).and_then(|r| r.mesh_view)
+                    && let Some(mesh) = w.forget(vm, view)?
+                {
+                    gfx.forget_asset(view, mesh.class);
+                }
+                gfx.canvas_depths.remove(&t);
+            }
             engine.gfx()?.forget_asset(t, o.class);
             match o.class {
                 super::bind::camera::CLASS_CAMERA if super::bind::camera::sorting_2017::active(engine) => {
@@ -796,10 +844,18 @@ fn release_hierarchy(engine: &Engine, vm: &mut Runtime, id: i32, explicit: bool)
                     gfx.cameras.culling_2017.remove(t);
                 }
                 super::bind::sprite_shape::CLASS => {engine.gfx()?.shapes.remove(&t);}
-                198 => super::bind::particles::forget(engine, t)?,
+                super::bind::tilemap::CLASS_TILEMAP => engine.gfx()?.tilemaps.forget(t),
+                198 | 330 => super::bind::particles::forget(engine, t)?,
+                81 => { engine.audio()?.listener_velocity.remove(&t); }
                 240 | 241 => { engine.audio()?.forget_mixer(t); }
                 super::bind::audio::CLASS_AUDIO_CLIP => { engine.audio()?.forget_clip(t); }
-                super::bind::audio::CLASS_AUDIO_SOURCE => { engine.audio()?.voices.remove(&t); }
+                super::bind::audio::CLASS_AUDIO_SOURCE => {
+                    engine.audio()?.voices.remove(&t);
+                    super::bind::audio::random_container::forget(engine, t, super::bind::audio::CLASS_AUDIO_SOURCE)?;
+                }
+                class @ (super::bind::audio::random_container::CLASS_ARC | super::bind::audio::random_container::CLASS_ELEM) => {
+                    super::bind::audio::random_container::forget(engine, t, class)?;
+                }
                 _ => {}
             }
         }
@@ -858,47 +914,61 @@ pub(crate) fn will_render_canvases(engine: &Engine, vm: &mut Runtime) -> R<()> {
 /// One player frame after the clock was advanced.
 pub(crate) fn frame(engine: &Engine, vm: &mut Runtime) -> R<()> {
     let _scope = engine.scope();
+    super::bind::physics2d::low_level::watchers::automatic(engine, vm, 1)?;
     super::bind::readback::frame(engine, vm)?;
     super::bind::audio::activate_sources(engine, vm)?;
+    super::bind::tilemap::present::frame(engine, vm)?;
     if super::bind::playerloop::run(engine, vm)? {
         super::bind::imgui::on_gui(engine, vm)?;
         run_coroutines(engine, vm, CoroutinePhase::End)?;
         run_destroys(engine, vm)?;
+        super::bind::object_dispatcher::frame(engine)?;
         coroutine_report(engine, vm)?;
         return Ok(());
     }
     run_starts(engine, vm)?;
     super::bind::legacy_network::frame(engine, vm)?;
     super::clock::fixed_updates(engine, || {
+        super::bind::physics2d::low_level::run_phase(engine, vm, super::bind::physics2d::low_level::Phase::BeforeFixedScripts)?;
         super::bind::runtime::native_events::phase(engine, vm, 2)?;
         broadcast(engine, vm, "FixedUpdate")?;
+        super::bind::playables::system_stage(engine, vm, 0)?;
         super::bind::animation::fixed_frame(engine, vm)?;
         super::bind::physics::body::fixed(engine, vm)?;
-        super::bind::physics2d::fixed(engine)?;
+        super::bind::physics2d::low_level::run_phase(engine, vm, super::bind::physics2d::low_level::Phase::Fixed)?;
+        super::bind::physics2d::fixed(engine, vm)?;
+        super::bind::playables::system_stage(engine, vm, 1)?;
         run_coroutines(engine, vm, CoroutinePhase::Fixed)?;
         super::bind::runtime::native_events::legacy_end_phase(engine, vm, 8)
     })?;
+    super::bind::physics2d::low_level::run_phase(engine, vm, super::bind::physics2d::low_level::Phase::Update)?;
     super::bind::runtime::native_events::phase(engine, vm, 1)?;
     broadcast(engine, vm, "Update")?;
+    super::bind::playables::system_stage(engine, vm, 2)?;
     run_invokes(engine, vm)?;
     run_coroutines(engine, vm, CoroutinePhase::Update)?;
     run_starts(engine, vm)?;
+    super::bind::physics2d::low_level::run_phase(engine, vm, super::bind::physics2d::low_level::Phase::Late)?;
     super::bind::nav_settings::agent_frame(engine, engine.clock()?.delta)?;
-    super::bind::playables::frame(engine)?;
+    super::bind::playables::frame(engine, vm)?;
     super::bind::indirect::frame(engine)?;
     super::bind::video::frame(engine, vm)?;
     super::bind::vfx::spawner::frame(engine, vm)?;
     super::bind::culling::frame(engine, vm)?;
     super::bind::animation::frame(engine, vm)?;
     super::bind::animation::stream::frame(engine, vm)?;
+    super::bind::playables::system_stage(engine, vm, 4)?;
     broadcast(engine, vm, "LateUpdate")?;
     super::bind::runtime::native_events::legacy_end_phase(engine, vm, 16)?;
+    super::bind::playables::system_stage(engine, vm, 5)?;
+    super::bind::particles::collision::frame(engine, vm)?;
     super::bind::cloth::frame(engine, vm)?;
     super::bind::runtime::native_events::phase(engine, vm, 4)?;
     will_render_canvases(engine, vm)?;
     super::bind::imgui::on_gui(engine, vm)?;
     run_coroutines(engine, vm, CoroutinePhase::End)?;
     run_destroys(engine, vm)?;
+    super::bind::object_dispatcher::frame(engine)?;
     coroutine_report(engine, vm)?;
     Ok(())
 }
@@ -917,7 +987,7 @@ pub(crate) fn coroutine_report(engine: &Engine, vm: &mut Runtime) -> R<()> {
         .filter(|c| !c.done)
         .map(|c| {
             let wait = match &c.wait {
-                Wait::Frame => "frame".to_owned(),
+                Wait::Frame(_) => "frame".to_owned(),
                 Wait::Seconds { until, scaled } => format!("seconds until {until:.2} scaled={scaled}"),
                 Wait::EndOfFrame => "end of frame".into(),
                 Wait::Fixed => "fixed".into(),

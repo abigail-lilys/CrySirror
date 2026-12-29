@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! CVNS 2004-05-15 x86 syscall routes recovered from the original dispatcher.
-//! Unreviewed routes are tracked by SATD-cvns-20040515-profile.
+//! Unreviewed routes are tracked by 20040515 profile.
 
 /// Pending CVNS selectors without a reviewed CMVS counterpart are kept in this
 /// separate command space, so `0x2000 + command` reads `0x2800 + selector`.

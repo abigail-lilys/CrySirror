@@ -403,6 +403,8 @@ fn app_domain(
             domain_events::loaded_assemblies(vm).map(Some),
         ("add_AssemblyLoad" | "remove_AssemblyLoad", ["System.AssemblyLoadEventHandler"], "System.Void") =>
             domain_events::subscribe(vm, e, args),
+        // The one local domain is never unloaded while guest code runs.
+        ("add_DomainUnload" | "remove_DomainUnload" | "add_ProcessExit" | "remove_ProcessExit", ["System.EventHandler"], "System.Void") => Ok(None),
         ("get_Id", [], "System.Int32") => Ok(Some(Value::I32(1))),
         ("IsDefaultAppDomain", [], "System.Boolean") => Ok(Some(Value::I32(1))),
         ("IsFinalizingForUnload", [], "System.Boolean") => Ok(Some(Value::I32(0))),

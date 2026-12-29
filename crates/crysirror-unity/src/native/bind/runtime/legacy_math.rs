@@ -15,17 +15,19 @@ fn legacy_target(
     inputs: &[&str],
 ) -> Option<String> {
     let family = version.rsplit_once('.')?.0;
-    let by_ref = match family {
-        "1.6" | "2.6" => false,
-        "3.5" | "4.7" | "5.0" | "5.1" | "5.2" => true,
+    // Verify the actual declaring class, argument passing and return type
+    // below. In 3.x and 4.x the public CIL passes structs by reference.
+    let major = family.split_once('.')?.0;
+    let by_ref = match major {
+        "1" | "2" => false,
+        "3" | "4" => true,
+        "5" if matches!(family, "5.0" | "5.1" | "5.2") => true,
         _ => return None,
     };
-    let name = match (family, method) {
-        ("1.6", _) => format!("Internal_{method}Custom"),
-        ("2.6", _) | (_, "Ortho" | "Perspective") => method.to_owned(),
-        ("3.5" | "4.7" | "5.0" | "5.1", "SlerpUnclamped") => {
-            "INTERNAL_CALL_UnclampedSlerp".to_owned()
-        }
+    let name = match (major, method) {
+        ("1", _) => format!("Internal_{method}Custom"),
+        ("2", _) | (_, "Ortho" | "Perspective") => method.to_owned(),
+        (_, "SlerpUnclamped") if family != "5.2" => "INTERNAL_CALL_UnclampedSlerp".into(),
         _ => format!("INTERNAL_CALL_{method}"),
     };
     let (id, asm) = vm.assemblies().find(|(_, a)| a.name == "UnityEngine")?;
@@ -33,7 +35,9 @@ fn legacy_target(
     let m = asm.method(handle.token).ok()?;
     let sig = &m.signature;
     let value_type = |ty: &TypeSig, expected: &str| matches!(ty, TypeSig::ValueType(t) if asm.type_name(*t).is_ok_and(|n| n == expected));
-    if m.body.is_some()
+    if asm.type_name(m.owner).ok()? != owner
+        || sig.params.len() != inputs.len()
+        || m.body.is_some()
         || m.flags & 0x0410 != 0x10
         || m.impl_flags & 0x1000 == 0
         || m.impl_flags & 3 == 3
@@ -60,6 +64,30 @@ fn legacy_target(
     Some(name)
 }
 
+pub(super) fn direct_result<const N: usize>(
+    vm: &mut Runtime,
+    e: &Shared,
+    owner: &'static str,
+    method: &str,
+    inputs: &[&str],
+    compute: impl Fn(&Engine, &mut Runtime, &[Value]) -> R<[f32; N]> + Clone + Send + Sync + 'static,
+) {
+    if let Some(name) = legacy_target(vm, &e.unity_version, owner, method, inputs) {
+        on(
+            vm,
+            e,
+            owner,
+            &[&name],
+            inputs.len(),
+            true,
+            move |e, vm, a| {
+                let components = compute(e, vm, a)?;
+                e.layouts.make(vm, owner, &components).map(Some)
+            },
+        );
+    }
+}
+
 pub(super) fn value_result<const N: usize>(
     vm: &mut Runtime,
     e: &Shared,
@@ -72,13 +100,8 @@ pub(super) fn value_result<const N: usize>(
     if let Some(method) = names
         .first()
         .and_then(|name| name.strip_suffix("_Injected"))
-        && let Some(name) = legacy_target(vm, &e.unity_version, owner, method, inputs)
     {
-        let op = compute.clone();
-        on(vm, e, owner, &[&name], n, true, move |e, vm, a| {
-            let components = op(e, vm, a)?;
-            e.layouts.make(vm, owner, &components).map(Some)
-        });
+        direct_result(vm, e, owner, method, inputs, compute.clone());
     }
     on(vm, e, owner, names, n + 1, true, move |e, vm, a| {
         let components = compute(e, vm, a)?;
@@ -88,7 +111,7 @@ pub(super) fn value_result<const N: usize>(
 }
 
 #[test]
-#[ignore = "set UNITY_FRAMEWORK_DIR and UNITY_FRAMEWORK_VERSION to an original 1.6–5.5 Mono profile"]
+#[ignore = "set UNITY_FRAMEWORK_DIR and UNITY_FRAMEWORK_VERSION to an original 1.2–5.6 Mono profile"]
 fn original_math_queries() -> anyhow::Result<()> {
     use glam::{Mat4, Quat, Vec3};
     use std::{env, fs, path::PathBuf};
@@ -96,8 +119,12 @@ fn original_math_queries() -> anyhow::Result<()> {
     const M: &str = "UnityEngine.Matrix4x4";
     let mut vm = Runtime::with_game_config(Default::default());
     let path = PathBuf::from(env::var("UNITY_FRAMEWORK_DIR")?).join("UnityEngine.dll");
-    let id = vm.load_assembly(&fs::read(path)?)?;
+    let id = vm.load_assembly(&fs::read(&path)?)?;
     let version = env::var("UNITY_FRAMEWORK_VERSION")?;
+    if matches!(version.as_str(), "3.0.0f5" | "3.1.0f4") {
+        let corlib = vm.load_assembly(&fs::read(path.with_file_name("mscorlib.dll"))?)?;
+        vm.select_core_library_types(corlib, &[])?;
+    }
     let e = crate::native::session::empty_engine(&version, [800, 450]);
     crate::native::bind::install(&mut vm, &e);
     let call =
@@ -118,7 +145,17 @@ fn original_math_queries() -> anyhow::Result<()> {
         axis(&mut vm, Vec3::Z)?,
     );
     let identity = e.layouts.make(&mut vm, Q, &[0., 0., 0., 1.])?;
-    let rotation = call(&mut vm, Q, "AngleAxis", &[Value::F32(90.), y.clone()])?;
+    let rotation = if version == "1.2.2" {
+        assert!(vm.find_method(id, Q, "AngleAxis", 2).is_err());
+        call(
+            &mut vm,
+            Q,
+            "AxisAngle",
+            &[y.clone(), Value::F32(std::f32::consts::FRAC_PI_2)],
+        )?
+    } else {
+        call(&mut vm, Q, "AngleAxis", &[Value::F32(90.), y.clone()])?
+    };
     let rot = |vm: &mut Runtime, v: &Value| -> anyhow::Result<Quat> { Ok(e.layouts.quat(vm, v)?) };
     assert!((rot(&mut vm, &rotation)? * Vec3::Z).abs_diff_eq(Vec3::X, 1e-5));
     for (name, args) in [

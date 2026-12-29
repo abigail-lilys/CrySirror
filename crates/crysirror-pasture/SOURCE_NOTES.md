@@ -50,4 +50,4 @@ recorded in the native reference.
 Static analysis alone establishes the code sites and the constants. It does not
 establish that the ported arithmetic reproduces the original program's observed
 behaviour: that comparison would require running the original, which this change
-does not do (see [`docs/validation/pasture.md`](../../docs/validation/pasture.md)).
+does not do.

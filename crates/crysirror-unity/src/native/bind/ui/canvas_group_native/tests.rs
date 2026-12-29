@@ -170,3 +170,77 @@ fn unity_mono_canvas_group_profile_owned_hierarchy_and_negatives() -> anyhow::Re
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires original player CoreModule and UIModule"]
+fn original_canvas_group_fade_endpoints() -> anyhow::Result<()> {
+    use crate::native::{bind, session};
+    let dir = PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let mut vm = Runtime::with_game_config(Default::default());
+    for name in [
+        "mscorlib",
+        "netstandard",
+        "UnityEngine.SharedInternalsModule",
+        "UnityEngine.CoreModule",
+    ] {
+        let file = dir.join(format!("{name}.dll"));
+        if file.exists() {
+            vm.load_assembly(&std::fs::read(file)?)?;
+        }
+    }
+    let ui = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.UIModule.dll"))?)?;
+    let e = session::empty_engine(&version, [320, 180]);
+    bind::install(&mut vm, &e);
+    let scene = e.world()?.new_scene("Fade", "Fade.unity", 0);
+    e.world()?.active_scene = scene;
+    let owner = vm.find_type(ui, OWNER)?;
+    let mut group = |name| -> anyhow::Result<_> {
+        let go = bind::core::create_game_object(&e, &mut vm, None, name, true)?;
+        let id = bind::core::add_component(&e, &mut vm, go, &owner)?;
+        let wrapper = e.world()?.wrapper(id)?;
+        Ok((go, wrapper))
+    };
+    let (parent, p) = group("Parent")?;
+    let (child, c) = group("Highlight")?;
+    {
+        let mut w = e.world()?;
+        let (a, b) = (w.transform_of(parent)?, w.transform_of(child)?);
+        w.set_parent(b, Some(a), false)?;
+    }
+    let get = vm.find_method(ui, OWNER, "get_alpha", 0)?;
+    let set = vm.find_method(ui, OWNER, "set_alpha", 1)?;
+    // A managed fade can leave a double on the evaluation stack before
+    // calling the Single setter. Exercise first use and the cached binding.
+    for raw in [0.1_f64, 0.875, -0.25, 1.5] {
+        vm.invoke(set.clone(), &[c.clone(), Value::F64(raw)])?;
+        assert_eq!(
+            vm.invoke(get.clone(), std::slice::from_ref(&c))?,
+            Some(Value::F32((raw as f32).clamp(0., 1.)))
+        );
+    }
+    vm.invoke(set.clone(), &[c.clone(), Value::F32(0.0)])?;
+    for (raw, expected) in [
+        (f32::NEG_INFINITY, 0.0),
+        (-0.1, 0.0),
+        (f32::INFINITY, 1.0),
+        (1.2, 1.0),
+        (0.625, 0.625),
+        (f32::NAN, 0.625),
+    ] {
+        vm.invoke(set.clone(), &[p.clone(), Value::F32(raw)])?;
+        assert_eq!(
+            vm.invoke(get.clone(), std::slice::from_ref(&p))?,
+            Some(Value::F32(expected))
+        );
+        let a = super::super::group_alpha(&e, child)?;
+        assert_eq!(a, 0.0);
+        assert_eq!(
+            serde_json::from_slice::<f32>(&serde_json::to_vec(&a)?)?,
+            0.0
+        );
+    }
+    vm.invoke(set, &[c, Value::F32(0.5)])?;
+    assert_eq!(super::super::group_alpha(&e, child)?, 0.3125);
+    Ok(())
+}

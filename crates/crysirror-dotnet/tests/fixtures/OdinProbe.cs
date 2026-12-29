@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: MPL-2.0
 using System;
 using System.Runtime.CompilerServices;
 using Sirenix.Serialization;

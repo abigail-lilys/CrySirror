@@ -260,8 +260,86 @@ impl PublishedImages {
     pub(crate) fn snapshot(&self) -> BTreeMap<(ClientId, String), Surface> {
         self.0.lock().map(|s| s.entries.clone()).unwrap_or_default()
     }
-    pub(crate) fn has_resources(&self) -> bool {
-        self.0.lock().map(|s| !s.entries.is_empty()).unwrap_or(true)
+    /// Only content-addressed RGBA leases can be reconstructed by a VM.
+    /// Worker generations and checkpoint pins cannot be reconstructed.
+    /// A native restore reservation has no published path. It remains
+    /// charged through staging until its owner drops it on epoch change.
+    pub(crate) fn check_snapshot_uploads(
+        &self,
+        declared: &BTreeSet<(ClientId, String)>,
+    ) -> Result<()> {
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| Error::Invalid("image catalog lock"))?;
+        if !state.pins.is_empty()
+            || !state.retired.is_empty()
+            || state.entries.len() != declared.len()
+            || state.entries.iter().any(|(key, image)| {
+                image.revision != 0 || !key.1.starts_with("__crysirror/") || !declared.contains(key)
+            })
+        {
+            return Err(Error::Unsupported(
+                "published image snapshot requires resource reconstruction support",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Share immutable pixel Arcs while staging. They still charge the
+    /// original limit, so a restore cannot overbook old/new overlap.
+    pub(crate) fn stage_uploads(&self) -> Result<Self> {
+        let live = self
+            .0
+            .lock()
+            .map_err(|_| Error::Invalid("image catalog lock"))?;
+        Ok(Self(Arc::new(Mutex::new(State {
+            entries: live.entries.clone(),
+            bytes: live.bytes,
+            reserved_count: live.reserved_count,
+            reserved_bytes: live.reserved_bytes,
+            limit_bytes: live.limit_bytes,
+            ..State::default()
+        }))))
+    }
+
+    pub(crate) fn commit_uploads(
+        &self,
+        staging: Self,
+        rebuilt: &BTreeSet<(ClientId, String)>,
+    ) -> Result<()> {
+        let mut next = staging
+            .0
+            .lock()
+            .map_err(|_| Error::Invalid("staged image lock"))?;
+        let mut live = self
+            .0
+            .lock()
+            .map_err(|_| Error::Invalid("image catalog lock"))?;
+        if live.limit_bytes != next.limit_bytes
+            || !live.pins.is_empty()
+            || live.reserved_count != next.reserved_count
+            || live.reserved_bytes != next.reserved_bytes
+            || !live.retired.is_empty()
+            || live.entries.iter().any(|(key, value)| {
+                next.entries
+                    .get(key)
+                    .is_none_or(|image| !Arc::ptr_eq(&image.rgba, &value.rgba))
+            })
+        {
+            return Err(Error::Invalid("image catalog changed during restore"));
+        }
+        next.entries.retain(|key, _| rebuilt.contains(key));
+        next.bytes = next.entries.values().map(|image| image.rgba.len()).sum();
+        next.dropped.append(&mut live.dropped);
+        next.dropped.extend(
+            live.entries
+                .keys()
+                .filter(|key| !rebuilt.contains(*key))
+                .cloned(),
+        );
+        *live = std::mem::take(&mut *next);
+        Ok(())
     }
 }
 

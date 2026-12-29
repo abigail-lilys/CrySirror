@@ -103,6 +103,7 @@ fn all_copy_operations_only_invalidate_the_destination() {
             clip: None, atop: None
         },
         C::TransformCopy {
+            atop: None,
             source: 1,
             destination: 2,
             rect: [0., 0., 8., 8.],

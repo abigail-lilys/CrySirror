@@ -20,7 +20,7 @@
 //! Cells are applied as the shared quantized-UV layer distortion anchored
 //! at the layer's top-left and sampled at the cell origin; the native
 //! bottom-up surface anchors cells at the bottom row and samples by the
-//! position mode (SATD-exhibit-rld).
+//! position mode.
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 

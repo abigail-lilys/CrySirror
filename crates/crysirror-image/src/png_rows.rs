@@ -48,6 +48,68 @@ impl Seek for Checked<'_> {
         self.cursor.seek(at)
     }
 }
+/// Decode one complete, opaque, non-interlaced RGB8 PNG of a known size.
+/// Check the profile before allocating pixels and consume through IEND.
+/// This is stricter than decoding the first frame of an arbitrary image.
+pub fn decode_rgb8_exact(
+    data: &[u8],
+    size: [u32; 2],
+    check: &dyn Fn() -> Result<()>,
+) -> Result<crate::ImageSurface> {
+    check()?;
+    let len = crate::rgba_len(size[0], size[1])?;
+    ensure!(
+        data.len() <= crate::MAX_DECODED_BYTES,
+        "PNG encoded byte budget"
+    );
+    let mut input = Checked {
+        cursor: Cursor::new(data),
+        check,
+    };
+    let mut decoder = png::Decoder::new_with_limits(
+        &mut input,
+        png::Limits {
+            bytes: crate::MAX_DECODED_BYTES,
+        },
+    );
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let header = decoder.read_header_info()?;
+    ensure!(
+        [header.width, header.height] == size
+            && header.color_type == png::ColorType::Rgb
+            && header.bit_depth == png::BitDepth::Eight
+            && !header.interlaced,
+        "unexpected PNG dimensions or RGB8 profile"
+    );
+    let mut reader = decoder.read_info()?;
+    ensure!(
+        reader.info().animation_control.is_none() && reader.info().trns.is_none(),
+        "PNG animation or transparency in opaque image"
+    );
+    let mut rgba = Vec::with_capacity(len);
+    for _ in 0..size[1] {
+        check()?;
+        let row = reader.next_row()?.context("missing PNG row")?;
+        ensure!(row.data().len() == size[0] as usize * 3, "RGB8 PNG stride");
+        for px in row.data().chunks_exact(3) {
+            rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+        }
+    }
+    reader.finish()?;
+    drop(reader);
+    ensure!(
+        input.cursor.position() == data.len() as u64,
+        "trailing PNG bytes"
+    );
+    check()?;
+    Ok(crate::ImageSurface {
+        width: size[0],
+        height: size[1],
+        rgba,
+    })
+}
+
 impl PngRows {
     pub fn validate(&self) -> Result<()> {
         let rgba = crate::rgba_len(self.size[0], self.size[1])?;
@@ -129,11 +191,18 @@ impl PngRows {
 
     /// Expand indexed PNG rows to RGB or RGBA, retaining source bytes for
     /// every other PNG color type, including big-endian 16-bit samples.
-    pub fn decode_with_palette_expansion(data: &[u8], check: &dyn Fn() -> Result<()>) -> Result<Self> {
+    pub fn decode_with_palette_expansion(
+        data: &[u8],
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Self> {
         Self::decode_rows(data, true, check)
     }
 
-    fn decode_rows(data: &[u8], expand_palette: bool, check: &dyn Fn() -> Result<()>) -> Result<Self> {
+    fn decode_rows(
+        data: &[u8],
+        expand_palette: bool,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Self> {
         check()?;
         ensure!(
             data.len() <= crate::MAX_DECODED_BYTES,
@@ -210,6 +279,46 @@ impl PngRows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_rgb8_requires_opaque_complete_single_image_and_observes_cancellation() -> Result<()> {
+        let surface = crate::ImageSurface {
+            width: 2,
+            height: 2,
+            rgba: (0..16).collect(),
+        };
+        let data = crate::encode_png_channels(&surface, crate::PngChannels::Rgb)?;
+        let decode = |b: &[u8]| decode_rgb8_exact(b, [2, 2], &|| Ok(()));
+        let image = decode(&data)?;
+        assert_eq!(
+            image.rgba,
+            [0, 1, 2, 255, 4, 5, 6, 255, 8, 9, 10, 255, 12, 13, 14, 255]
+        );
+        assert!(decode_rgb8_exact(&data, [1, 4], &|| Ok(())).is_err());
+        assert!(decode(&crate::encode_png(&surface)?).is_err());
+        assert!(decode(&data[..data.len() - 1]).is_err());
+        let mut bad = data.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(decode(&bad).is_err());
+        assert!(decode(&[data.as_slice(), b"x"].concat()).is_err());
+        let mut transparent = Vec::new();
+        let mut encoder = png::Encoder::new(&mut transparent, 2, 2);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_trns(vec![0; 6]);
+        encoder.write_header()?.write_image_data(&[0; 12])?;
+        assert!(decode(&transparent).is_err());
+        let calls = std::cell::Cell::new(0);
+        assert!(
+            decode_rgb8_exact(&data, [2, 2], &|| {
+                calls.set(calls.get() + 1);
+                ensure!(calls.get() < 3, "cancelled");
+                Ok(())
+            })
+            .is_err()
+        );
+        Ok(())
+    }
 
     #[test]
     fn optional_palette_expansion_preserves_transparency_and_other_source_rows() {

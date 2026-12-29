@@ -130,7 +130,7 @@ fn pass(assets: &Path, surface: bool) -> ProgramSpec {
             depth_bias: 0,
             depth_bias_slope: 0.,
         },
-        skin: None,
+        shared: Vec::new(), skin: None,
     }
 }
 
@@ -221,7 +221,7 @@ fn material_sky_programs_write_only_their_own_camera_target() -> anyhow::Result<
         };
         fs::write(assets.join(name),encode_target_package(&package,bytemuck::cast_slice::<[f32;4],u8>(&vertices),target)?)?;
         Ok(ProgramSpec{package:name.into(),queue:if samples_planar{3000}else{1000},textures,
-            uniforms:Vec::new(),samplers:Vec::new(),skin:None,state:ProgramState{blend:None,write_mask:15,
+            uniforms:Vec::new(),samplers:Vec::new(),shared: Vec::new(), skin:None,state:ProgramState{blend:None,write_mask:15,
                 depth_compare:Compare::LessEqual,depth_write:false,cull:Cull::None,depth_bias:0,depth_bias_slope:0.}})
     };
     let primary=build("main.glb",ProgramTarget::PrimarySky,
@@ -302,7 +302,7 @@ fn native_sun_receiver_samples_real_mesh_and_drops_stale_atlas() -> anyhow::Resu
             address:[Address::Clamp;3],compare:Some(Compare::LessEqual),anisotropy:1 }],
         state: ProgramState { blend:None,write_mask:15,depth_compare:Compare::Always,depth_write:false,
             cull:Cull::None,depth_bias:0,depth_bias_slope:0. },
-        skin: None,
+        shared: Vec::new(), skin: None,
     };
     let project = json!({"schema":2,"name":"real native sun casters","content_revision":"1","canvas":[64,64],"assets":"assets",
         "clients":[{"name":"game","adapter":"crysirror-script-v1","game":"static","systems":{

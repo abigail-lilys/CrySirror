@@ -30,6 +30,16 @@ fn decode_span<T, const WIDTH: usize>(
         .map_err(|_| host("negative native skin span address"))?;
     let n = usize::try_from(get_field(vm, &span, "length")?.as_i32()?)
         .map_err(|_| host("negative skin span record count"))?;
+    decode_rows(vm, raw, n, accept_count, decode)
+}
+
+fn decode_rows<T, const WIDTH: usize>(
+    vm: &mut Runtime,
+    raw: usize,
+    n: usize,
+    accept_count: impl Fn(usize) -> bool,
+    decode: impl Fn([u8; WIDTH]) -> R<T>,
+) -> R<Vec<T>> {
     if n > crate::MAX_OBJECTS || !accept_count(n) {
         return Err(host("unexpected Mesh skin record count"));
     }
@@ -66,6 +76,14 @@ fn f32_word(data: &[u8], index: usize) -> f32 {
     ])
 }
 
+fn matrix_row(row: [u8; 64]) -> R<[f32; 16]> {
+    let matrix: [f32; 16] = std::array::from_fn(|index| f32_word(&row, index));
+    if !matrix.iter().all(|f| f.is_finite()) {
+        return Err(host("nonfinite Mesh inverse bind matrix"));
+    }
+    Ok(matrix)
+}
+
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     let Some((asm, _)) = vm
         .assemblies()
@@ -76,6 +94,47 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     let Ok(owner) = vm.find_type(asm, MESH) else {
         return;
     };
+    // SetBindposes(NativeArray<Matrix4x4>) checks IsCreated and Length
+    // in CIL and passes a borrowed buffer, not a ManagedSpanWrapper.
+    const NATIVE: &str = "SetBindposesFromScript_NativeArray_Injected";
+    if vm
+        .find_method(asm, MESH, NATIVE, 3)
+        .and_then(|h| vm.assembly(asm)?.method(h.token))
+        .is_ok_and(|m| {
+            mono6::matches_call(m, &[TypeSig::I, TypeSig::I, TypeSig::I4], &TypeSig::Void)
+        })
+        && !vm.has_any_binding(MESH, NATIVE, 3, true)
+    {
+        let (e, owner) = (e.clone(), owner.clone());
+        vm.bind(
+            MethodKey::new(
+                MESH,
+                NATIVE,
+                &["System.IntPtr", "System.IntPtr", "System.Int32"],
+                true,
+            ),
+            move |vm, a| {
+                let [receiver, ptr, len] = a else {
+                    return Err(host("unexpected native pose arity"));
+                };
+                let mesh = mono6::asset_receiver(&e, vm, &owner, CLASS_MESH, receiver)?;
+                let id = e.world()?.id(&mesh)?;
+                let layout = e.layouts.get(vm, "UnityEngine.Matrix4x4")?;
+                if vm.unmanaged_size(&layout.ty)? != Some(64) {
+                    return Err(host("Matrix4x4 skin input layout"));
+                }
+                let raw = usize::try_from(ptr.as_native_int()?)
+                    .map_err(|_| host("negative native pose address"))?;
+                let n = usize::try_from(len.as_i32()?)
+                    .map_err(|_| host("negative native pose count"))?;
+                let poses = decode_rows(vm, raw, n, |n| n > 0, matrix_row)?;
+                update(&e, id, |m| {
+                    Arc::make_mut(m.skin.get_or_insert_with(Arc::default)).bind_poses = poses
+                })?;
+                Ok(None)
+            },
+        );
+    }
     for (query, count) in [(COUNT, true), (HAS_WEIGHTS, false)] {
         let ret = if count { TypeSig::I4 } else { TypeSig::Bool };
         if !vm
@@ -150,20 +209,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     if vm.unmanaged_size(&layout.ty)? != Some(64) {
                         return Err(host("Matrix4x4 skin input layout"));
                     }
-                    let poses = decode_span(
-                        vm,
-                        span,
-                        &span_ty,
-                        |_| true,
-                        |row: [u8; 64]| {
-                            let matrix: [f32; 16] =
-                                std::array::from_fn(|index| f32_word(&row, index));
-                            if !matrix.iter().all(|f| f.is_finite()) {
-                                return Err(host("nonfinite Mesh inverse bind matrix"));
-                            }
-                            Ok(matrix)
-                        },
-                    )?;
+                    let poses = decode_span(vm, span, &span_ty, |_| true, matrix_row)?;
                     update(&e, id, |m| {
                         Arc::make_mut(m.skin.get_or_insert_with(Arc::default)).bind_poses = poses
                     })?;
@@ -201,6 +247,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     let (weights, joints) = rows.into_iter().unzip();
                     update(&e, id, |m| {
                         let skin = Arc::make_mut(m.skin.get_or_insert_with(Arc::default));
+                        skin.weight_layout = None;
+                        skin.packed_weights = Default::default();
                         skin.weights = weights;
                         skin.joints = joints;
                     })?;

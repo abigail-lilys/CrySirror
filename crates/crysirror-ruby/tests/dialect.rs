@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! Dialect behaviour of the Ruby 1.8 and 1.9 library and compiler. The expected values are
 //! what MRI 1.8 / 1.9 answer according to their documentation and source; no MRI interpreter
 //! was run for this table. Host-provided names (Win32API, Dir, File, Marshal, load_data)

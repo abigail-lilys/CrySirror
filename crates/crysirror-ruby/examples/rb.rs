@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! `cargo run --example rb --features compiler -- [--18|--19] file.rb|-e code`
 use crysirror_ruby::compile::{compile, CompilerHost, Options};
 use crysirror_ruby::{Dialect, Vm};

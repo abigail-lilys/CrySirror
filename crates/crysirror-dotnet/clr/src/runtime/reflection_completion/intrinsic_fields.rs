@@ -111,13 +111,13 @@ impl Runtime {
                                     "ToString" =>
                                         Value::Object(self.string(&format!("Int32 {}", row.name))?),
                                     "get_FieldType" =>
-                                        Value::Object(self.reflection_object(RuntimeToken::Type(TypeHandle::builtin(8)))?),
+                                        Value::Object(self.reflection_object(RuntimeToken::Type(TypeHandle::builtin(8).into()))?),
                                     "get_DeclaringType" => {
                                         let ty = self.builtin_type(row.owner);
-                                        Value::Object(self.reflection_object(RuntimeToken::Type(ty))?)
+                                        Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?)
                                     }
                                     "get_ReflectedType" =>
-                                        Value::Object(self.reflection_object(RuntimeToken::Type(field.owner.clone()))?),
+                                        Value::Object(self.reflection_object(RuntimeToken::Type(field.owner.clone().into()))?),
                                     "get_IsStatic" | "get_IsPublic" | "get_IsLiteral" =>
                                         Value::I32(1),
                                     "get_IsPrivate" | "get_IsFamily" | "get_IsAssembly" |

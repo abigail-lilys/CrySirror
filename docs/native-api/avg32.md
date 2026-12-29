@@ -30,7 +30,7 @@ fails; compressed AVI audio is not decoded by this path.
 
 Source/provenance: [AVG32 implementation](../../crates/crysirror-avg32/src/vm/),
 [scenario executor](../../crates/crysirror-avg32/src/vm/scenario.rs).
-See the [1613 behavior tests and original script replay](../validation/avg32-1613.md)
+See the 1613 behavior tests and original script replay
 for the scoped native comparison. The tables below also include other profiles and internal branches.
 
 <!-- BEGIN GENERATED DISPATCH TABLES -->
@@ -485,7 +485,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### vm/ini.rs / Ini::item
+### Vm/ini.rs / Ini::item
 
 ```rust
 fn item(&mut self, text: &str, sel_number: &mut usize) -> ()
@@ -495,7 +495,7 @@ fn item(&mut self, text: &str, sel_number: &mut usize) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(kind) = text.strip_prefix("#DIRC.")` | String::new, self.directories.insert | Handled | [318](../../crates/crysirror-avg32/src/vm/ini.rs#L318) |
 
-### vm/meswin.rs / System::mes_set
+### Vm/meswin.rs / System::mes_set
 
 ```rust
 fn mes_set(&mut self, packet: &[u8]) -> ()
@@ -507,7 +507,7 @@ fn mes_set(&mut self, packet: &[u8]) -> ()
 | `kind` | `0xff` | nls::char_at, self.mes.buf.extend_from_slice, self.mes.buf.push, self.name | Handled | [547](../../crates/crysirror-avg32/src/vm/meswin.rs#L547) |
 | `kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [580](../../crates/crysirror-avg32/src/vm/meswin.rs#L580) |
 
-### vm/nls.rs / Nls::from_str
+### Vm/nls.rs / Nls::from_str
 
 ```rust
 fn from_str(text: &str) -> anyhow::Result<Self>
@@ -521,7 +521,7 @@ fn from_str(text: &str) -> anyhow::Result<Self>
 | `key.as_str()` | `"utf8" \| "utf" \| "unicode"` | Local state/value operations | Handled | [111](../../crates/crysirror-avg32/src/vm/nls.rs#L111) |
 | `key.as_str()` | `_` | Local state/value operations | Handled | [112](../../crates/crysirror-avg32/src/vm/nls.rs#L112) |
 
-### vm/resource.rs / with_extension
+### Vm/resource.rs / with_extension
 
 ```rust
 fn with_extension(name: &str, extension: &str) -> String
@@ -531,7 +531,7 @@ fn with_extension(name: &str, extension: &str) -> String
 | --- | --- | --- | --- | --- |
 | `condition` | `extension == "***" \|\| Path::new(name).extension().is_some()` | Local state/value operations | Handled | [138](../../crates/crysirror-avg32/src/vm/resource.rs#L138) |
 
-### vm/scenario.rs / Scenario::animation
+### Vm/scenario.rs / Scenario::animation
 
 ```rust
 fn animation(&mut self, sys: &mut System) -> bool
@@ -545,7 +545,7 @@ fn animation(&mut self, sys: &mut System) -> bool
 | `condition; under subcommand=0x11 \| 0x12 \| 0x17 \| 0x18 \| 0x1a \| 0x30 \| 0x20 \| 0x24` | `sys.animation_track(&name, p[0], offset, subcommand, None)` | Local state/value operations | Handled | [1448](../../crates/crysirror-avg32/src/vm/scenario.rs#L1448) |
 | `subcommand` | `_` | Local state/value operations | Handled | [1454](../../crates/crysirror-avg32/src/vm/scenario.rs#L1454) |
 
-### vm/scenario.rs / Scenario::area_control
+### Vm/scenario.rs / Scenario::area_control
 
 ```rust
 fn area_control(&mut self, sys: &mut System) -> bool
@@ -555,7 +555,7 @@ fn area_control(&mut self, sys: &mut System) -> bool
 | --- | --- | --- | --- | --- |
 | `condition; under self.byte()=sub @ (0x04 \| 0x05)` | `sub == 0x04` | i32::from, self.area_find | Handled | [3065](../../crates/crysirror-avg32/src/vm/scenario.rs#L3065) |
 
-### vm/scenario.rs / Scenario::choice
+### Vm/scenario.rs / Scenario::choice
 
 ```rust
 fn choice(&mut self, sys: &mut System) -> bool
@@ -565,7 +565,7 @@ fn choice(&mut self, sys: &mut System) -> bool
 | --- | --- | --- | --- | --- |
 | `condition; under self.select_flag=0x01 \| 0x02` | `self.peek() == 0x23 \|\| self.pos as usize >= self.code().len()` | Local state/value operations | Handled | [2256](../../crates/crysirror-avg32/src/vm/scenario.rs#L2256) |
 
-### vm/scenario.rs / Scenario::conditions
+### Vm/scenario.rs / Scenario::conditions
 
 ```rust
 fn conditions(&mut self, sys: &System) -> i32
@@ -576,7 +576,7 @@ fn conditions(&mut self, sys: &System) -> i32
 | `kind; under c=ATTR` | `0x20 \| 0x22` | self.value | Handled | [450](../../crates/crysirror-avg32/src/vm/scenario.rs#L450) |
 | `kind; under c=ATTR` | `_` | Local state/value operations | Handled | [451](../../crates/crysirror-avg32/src/vm/scenario.rs#L451) |
 
-### vm/scenario.rs / Scenario::decode
+### Vm/scenario.rs / Scenario::decode
 
 ```rust
 fn decode(&mut self, sys: &mut System) -> bool
@@ -603,7 +603,7 @@ fn decode(&mut self, sys: &mut System) -> bool
 | `subcommand; under self.cmd=0x75` | `_` | Local state/value operations | Handled | [1112](../../crates/crysirror-avg32/src/vm/scenario.rs#L1112) |
 | `self.cmd` | `_` | self.unknown | Handled | [1138](../../crates/crysirror-avg32/src/vm/scenario.rs#L1138) |
 
-### vm/scenario.rs / Scenario::draw_grid
+### Vm/scenario.rs / Scenario::draw_grid
 
 ```rust
 fn draw_grid(&mut self, sys: &mut System) -> ()
@@ -613,7 +613,7 @@ fn draw_grid(&mut self, sys: &mut System) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `(1..=7).contains(&id)` | Local state/value operations | Handled | [2014](../../crates/crysirror-avg32/src/vm/scenario.rs#L2014) |
 
-### vm/scenario.rs / Scenario::ending
+### Vm/scenario.rs / Scenario::ending
 
 ```rust
 fn ending(&mut self, sys: &mut System) -> bool
@@ -630,7 +630,7 @@ fn ending(&mut self, sys: &mut System) -> bool
 | `self.ending.cmd` | `0x10 \| 0x20 \| 0x30` | Ending::default, self.ending.wait.max, self.ending.files.len, nls::decode, crysirror_image::avg32::buffer::PdtBuffer::from_image | Handled | [2939](../../crates/crysirror-avg32/src/vm/scenario.rs#L2939) |
 | `self.ending.cmd` | `_` | self.ending.wait.max, self.ending.files.len, Ending::default, self.show_immediately | Handled | [2991](../../crates/crysirror-avg32/src/vm/scenario.rs#L2991) |
 
-### vm/scenario.rs / Scenario::fade
+### Vm/scenario.rs / Scenario::fade
 
 ```rust
 fn fade(&mut self, sys: &mut System) -> bool
@@ -642,7 +642,7 @@ fn fade(&mut self, sys: &mut System) -> bool
 | `condition; under subcommand=0x03 \| 0x04` | `subcommand == 0x04` | self.value | Handled | [1832](../../crates/crysirror-avg32/src/vm/scenario.rs#L1832) |
 | `subcommand` | `other` | Local state/value operations | Handled | [1850](../../crates/crysirror-avg32/src/vm/scenario.rs#L1850) |
 
-### vm/scenario.rs / Scenario::graphics
+### Vm/scenario.rs / Scenario::graphics
 
 ```rust
 fn graphics(&mut self, sys: &mut System) -> bool
@@ -668,7 +668,7 @@ fn graphics(&mut self, sys: &mut System) -> bool
 | `self.cmd` | `0x69` | self.byte, i32::from, self.rect, self.value, Effect::default | Handled | [2838](../../crates/crysirror-avg32/src/vm/scenario.rs#L2838) |
 | `self.cmd` | `_` | self.ending | Handled | [2863](../../crates/crysirror-avg32/src/vm/scenario.rs#L2863) |
 
-### vm/scenario.rs / Scenario::graphics_load
+### Vm/scenario.rs / Scenario::graphics_load
 
 ```rust
 fn graphics_load(&mut self, sys: &mut System) -> bool
@@ -693,7 +693,7 @@ fn graphics_load(&mut self, sys: &mut System) -> bool
 | `subcommand` | `other` | Local state/value operations | Handled | [1380](../../crates/crysirror-avg32/src/vm/scenario.rs#L1380) |
 | `condition` | `native && matches!(mode, 1..=6 \| 9 \| 0x10 \| 0x11 \| 0x13)` | Local state/value operations | Handled | [1384](../../crates/crysirror-avg32/src/vm/scenario.rs#L1384) |
 
-### vm/scenario.rs / Scenario::input_snapshot
+### Vm/scenario.rs / Scenario::input_snapshot
 
 ```rust
 fn input_snapshot(&mut self, sys: &mut System) -> bool
@@ -706,7 +706,7 @@ fn input_snapshot(&mut self, sys: &mut System) -> bool
 | `sub` | `0x10 \| 0x11` | self.value | Handled | [1966](../../crates/crysirror-avg32/src/vm/scenario.rs#L1966) |
 | `sub` | `_` | Local state/value operations | Handled | [1971](../../crates/crysirror-avg32/src/vm/scenario.rs#L1971) |
 
-### vm/scenario.rs / Scenario::menu_command
+### Vm/scenario.rs / Scenario::menu_command
 
 ```rust
 fn menu_command(&mut self, sys: &mut System) -> ()
@@ -725,7 +725,7 @@ fn menu_command(&mut self, sys: &mut System) -> ()
 | `(self.cmd, sub)` | `(0x31, 2)` | Local state/value operations | Handled | [2121](../../crates/crysirror-avg32/src/vm/scenario.rs#L2121) |
 | `(self.cmd, sub)` | `(op, sub)` | Local state/value operations | Handled | [2122](../../crates/crysirror-avg32/src/vm/scenario.rs#L2122) |
 
-### vm/scenario.rs / Scenario::multi_add
+### Vm/scenario.rs / Scenario::multi_add
 
 ```rust
 fn multi_add(&mut self, sys: &mut System) -> ()
@@ -741,7 +741,7 @@ fn multi_add(&mut self, sys: &mut System) -> ()
 | `condition; under self.byte()=0x01` | `code == 0 \|\| self.peek() == 0` | Local state/value operations | Handled | [2381](../../crates/crysirror-avg32/src/vm/scenario.rs#L2381) |
 | `condition; under self.byte()=0x01` | `code != 0` | Local state/value operations | Handled | [2382](../../crates/crysirror-avg32/src/vm/scenario.rs#L2382) |
 
-### vm/scenario.rs / Scenario::run
+### Vm/scenario.rs / Scenario::run
 
 ```rust
 fn run(&mut self, sys: &mut System) -> ()
@@ -752,7 +752,7 @@ fn run(&mut self, sys: &mut System) -> ()
 | `condition` | `self.cmd == 0` | self.code, self.byte | Handled | [716](../../crates/crysirror-avg32/src/vm/scenario.rs#L716) |
 | `condition` | `self.pos < 0 \|\| self.pos as usize >= self.code().len()` | Local state/value operations | Handled | [717](../../crates/crysirror-avg32/src/vm/scenario.rs#L717) |
 
-### vm/scenario.rs / Scenario::scenario_menu
+### Vm/scenario.rs / Scenario::scenario_menu
 
 ```rust
 fn scenario_menu(&mut self, sys: &mut System) -> ()
@@ -763,7 +763,7 @@ fn scenario_menu(&mut self, sys: &mut System) -> ()
 | `condition` | `menu.id & mask != 0` | Local state/value operations | Handled | [3566](../../crates/crysirror-avg32/src/vm/scenario.rs#L3566) |
 | `condition` | `submenu.id & mask != 0` | Local state/value operations | Handled | [3591](../../crates/crysirror-avg32/src/vm/scenario.rs#L3591) |
 
-### vm/scenario.rs / Scenario::sound
+### Vm/scenario.rs / Scenario::sound
 
 ```rust
 fn sound(&mut self, sys: &mut System) -> bool
@@ -783,7 +783,7 @@ fn sound(&mut self, sys: &mut System) -> bool
 | `condition; under subcommand=0x50..=0x57 \| 0x70..=0x73` | `subcommand >= 0x52` | Local state/value operations | Handled | [1644](../../crates/crysirror-avg32/src/vm/scenario.rs#L1644) |
 | `subcommand` | `other` | Local state/value operations | Handled | [1662](../../crates/crysirror-avg32/src/vm/scenario.rs#L1662) |
 
-### vm/scenario.rs / Scenario::strings
+### Vm/scenario.rs / Scenario::strings
 
 ```rust
 fn strings(&mut self, sys: &mut System) -> ()
@@ -793,7 +793,7 @@ fn strings(&mut self, sys: &mut System) -> ()
 | --- | --- | --- | --- | --- |
 | `subcommand` | `other` | Local state/value operations | Handled | [2344](../../crates/crysirror-avg32/src/vm/scenario.rs#L2344) |
 
-### vm/scenario.rs / Scenario::system_command
+### Vm/scenario.rs / Scenario::system_command
 
 ```rust
 fn system_command(&mut self, sys: &mut System) -> bool
@@ -806,7 +806,7 @@ fn system_command(&mut self, sys: &mut System) -> bool
 | `sub; under self.byte()=sub @ (0x31 \| 0x36 \| 0x37)` | `0x36` | Local state/value operations | Handled | [2507](../../crates/crysirror-avg32/src/vm/scenario.rs#L2507) |
 | `sub; under self.byte()=sub @ (0x31 \| 0x36 \| 0x37)` | `_` | Local state/value operations | Handled | [2508](../../crates/crysirror-avg32/src/vm/scenario.rs#L2508) |
 
-### vm/scenario.rs / Scenario::system_values
+### Vm/scenario.rs / Scenario::system_values
 
 ```rust
 fn system_values(&mut self, sys: &mut System) -> bool
@@ -829,7 +829,7 @@ fn system_values(&mut self, sys: &mut System) -> bool
 | `key; under subcommand=0x10..=0x27 \| 0x2c..=0x30 \| 0x33` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [3405](../../crates/crysirror-avg32/src/vm/scenario.rs#L3405) |
 | `subcommand` | `other` | Local state/value operations | Handled | [3410](../../crates/crysirror-avg32/src/vm/scenario.rs#L3410) |
 
-### vm/scenario.rs / Scenario::text_window
+### Vm/scenario.rs / Scenario::text_window
 
 ```rust
 fn text_window(&mut self, sys: &mut System) -> bool
@@ -839,7 +839,7 @@ fn text_window(&mut self, sys: &mut System) -> bool
 | --- | --- | --- | --- | --- |
 | `subcommand` | `other` | Local state/value operations | Handled | [1200](../../crates/crysirror-avg32/src/vm/scenario.rs#L1200) |
 
-### vm/scenario.rs / Scenario::unknown
+### Vm/scenario.rs / Scenario::unknown
 
 ```rust
 fn unknown(&mut self, sys: &mut System) -> bool
@@ -850,7 +850,7 @@ fn unknown(&mut self, sys: &mut System) -> bool
 | `condition` | `self.cmd == 0` | self.suspended.take, self.header.as_ref, self.finish_hook, self.menu.active.is_some, self.menu.active.take | Handled | [3454](../../crates/crysirror-avg32/src/vm/scenario.rs#L3454) |
 | `condition` | `self.pos as usize >= self.code().len().saturating_sub(1)` | Local state/value operations | Handled | [3489](../../crates/crysirror-avg32/src/vm/scenario.rs#L3489) |
 
-### vm/scenario.rs / Scenario::variable
+### Vm/scenario.rs / Scenario::variable
 
 ```rust
 fn variable(&mut self, sys: &mut System) -> ()
@@ -882,7 +882,7 @@ fn variable(&mut self, sys: &mut System) -> ()
 | `self.cmd` | `0x57` | self.value | Handled | [2189](../../crates/crysirror-avg32/src/vm/scenario.rs#L2189) |
 | `self.cmd` | `_` | Local state/value operations | Handled | [2195](../../crates/crysirror-avg32/src/vm/scenario.rs#L2195) |
 
-### vm/scenario.rs / Scenario::window_config
+### Vm/scenario.rs / Scenario::window_config
 
 ```rust
 fn window_config(&mut self, sys: &mut System) -> bool
@@ -893,7 +893,7 @@ fn window_config(&mut self, sys: &mut System) -> bool
 | `condition; under self.byte()=sub @ (0x03 \| 0x05)` | `sub == 0x03` | Local state/value operations | Handled | [3253](../../crates/crysirror-avg32/src/vm/scenario.rs#L3253) |
 | `condition; under self.byte()=sub @ (0x04 \| 0x06)` | `sub == 0x04` | Local state/value operations | Handled | [3263](../../crates/crysirror-avg32/src/vm/scenario.rs#L3263) |
 
-### vm/scenario.rs / Scenario::window_position
+### Vm/scenario.rs / Scenario::window_position
 
 ```rust
 fn window_position(&mut self, sys: &mut System) -> bool
@@ -905,7 +905,7 @@ fn window_position(&mut self, sys: &mut System) -> bool
 | `subcommand; under subcommand=0x11..=0x15` | `_` | Local state/value operations | Handled | [3316](../../crates/crysirror-avg32/src/vm/scenario.rs#L3316) |
 | `subcommand` | `other` | Local state/value operations | Handled | [3322](../../crates/crysirror-avg32/src/vm/scenario.rs#L3322) |
 
-### vm/sound.rs / decode_koe_entry
+### Vm/sound.rs / decode_koe_entry
 
 ```rust
 fn decode_koe_entry(bytes: &[u8], entry: KoeEntry) -> Result<Vec<i16>>
@@ -916,7 +916,7 @@ fn decode_koe_entry(bytes: &[u8], entry: KoeEntry) -> Result<Vec<i16>>
 | `condition` | `code & 1 != 0` | Local state/value operations | Handled | [710](../../crates/crysirror-avg32/src/vm/sound.rs#L710) |
 | `condition; under size=_` | `code == 15` | Local state/value operations | Handled | [736](../../crates/crysirror-avg32/src/vm/sound.rs#L736) |
 
-### vm/sound.rs / wav_clip
+### Vm/sound.rs / wav_clip
 
 ```rust
 fn wav_clip(bytes: &[u8], linear: bool) -> Result<Clip>
@@ -927,7 +927,7 @@ fn wav_clip(bytes: &[u8], linear: bool) -> Result<Clip>
 | `condition` | `id == b"fmt " && end - body >= 16` | u16::from_le_bytes, u32::from_le_bytes | Handled | [588](../../crates/crysirror-avg32/src/vm/sound.rs#L588) |
 | `condition` | `id == b"data"` | Local state/value operations | Handled | [594](../../crates/crysirror-avg32/src/vm/sound.rs#L594) |
 
-### vm/sound.rs / Sound::bgm_clip
+### Vm/sound.rs / Sound::bgm_clip
 
 ```rust
 fn bgm_clip(&mut self, ini: &Ini, resources: &Avg32Resources, name: &str) -> Option<Clip>
@@ -937,7 +937,7 @@ fn bgm_clip(&mut self, ini: &Ini, resources: &Avg32Resources, name: &str) -> Opt
 | --- | --- | --- | --- | --- |
 | `condition` | `let Ok(bytes) = resources.read("BGM", name)` | Local state/value operations | Handled | [335](../../crates/crysirror-avg32/src/vm/sound.rs#L335) |
 
-### vm/system.rs / System::animation_track
+### Vm/system.rs / System::animation_track
 
 ```rust
 fn animation_track(
@@ -955,7 +955,7 @@ fn animation_track(
 | `condition` | `mode != 0x10 && mode != 0x16 && self.anim.multi.len() >= 16` | self.warn | Handled | [1274](../../crates/crysirror-avg32/src/vm/system.rs#L1274) |
 | `condition` | `matches!(mode, 0x10 \| 0x16)` | Local state/value operations | Handled | [1317](../../crates/crysirror-avg32/src/vm/system.rs#L1317) |
 
-### vm/system.rs / System::date_time
+### Vm/system.rs / System::date_time
 
 ```rust
 fn date_time(&self, kind: i32) -> i32
@@ -969,7 +969,7 @@ fn date_time(&self, kind: i32) -> i32
 | `kind` | `4` | Local state/value operations | Handled | [479](../../crates/crysirror-avg32/src/vm/system.rs#L479) |
 | `kind` | `_` | Local state/value operations | Handled | [480](../../crates/crysirror-avg32/src/vm/system.rs#L480) |
 
-### vm/system.rs / System::edit_macros
+### Vm/system.rs / System::edit_macros
 
 ```rust
 fn edit_macros(&mut self, op: u8, count: i32) -> ()
@@ -982,7 +982,7 @@ fn edit_macros(&mut self, op: u8, count: i32) -> ()
 | `op` | `0x32` | self.stack_macro, MacroItem::new | Handled | [723](../../crates/crysirror-avg32/src/vm/system.rs#L723) |
 | `op` | `_` | Local state/value operations | Handled | [728](../../crates/crysirror-avg32/src/vm/system.rs#L728) |
 
-### vm/system.rs / System::redraw_macros
+### Vm/system.rs / System::redraw_macros
 
 ```rust
 fn redraw_macros(&mut self) -> ()
@@ -1004,7 +1004,7 @@ fn redraw_macros(&mut self) -> ()
 | `item.cmd` | `0x96 \| 0x97` | self.load_named, self.gfx.load_base_file, self.gfx.all_copy, self.load_image, self.gfx.load_copy | Handled | [848](../../crates/crysirror-avg32/src/vm/system.rs#L848) |
 | `item.cmd` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [876](../../crates/crysirror-avg32/src/vm/system.rs#L876) |
 
-### vm/system.rs / System::screen_fade
+### Vm/system.rs / System::screen_fade
 
 ```rust
 fn screen_fade(&mut self, cmd: u8, count: i32, colour: [i32; 3]) -> ()
@@ -1014,7 +1014,7 @@ fn screen_fade(&mut self, cmd: u8, count: i32, colour: [i32; 3]) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(cmd, 0x10 \| 0x11)` | Local state/value operations | Handled | [909](../../crates/crysirror-avg32/src/vm/system.rs#L909) |
 
-### vm/system.rs / System::snr_load_copy
+### Vm/system.rs / System::snr_load_copy
 
 ```rust
 fn snr_load_copy(
@@ -1032,7 +1032,7 @@ fn snr_load_copy(
 | --- | --- | --- | --- | --- |
 | `condition` | `method == 1` | Local state/value operations | Handled | [1016](../../crates/crysirror-avg32/src/vm/system.rs#L1016) |
 
-### vm/system.rs / System::step_animation
+### Vm/system.rs / System::step_animation
 
 ```rust
 fn step_animation(&mut self, item: &mut AnimItem, single: bool) -> bool
@@ -1043,7 +1043,7 @@ fn step_animation(&mut self, item: &mut AnimItem, single: bool) -> bool
 | `condition` | `item.once && cmd != 0` | self.gfx.set, self.gfx.copy_with_mask, Rect::new, Effect::from_sel, u64::from | Handled | [1409](../../crates/crysirror-avg32/src/vm/system.rs#L1409) |
 | `condition` | `cmd == 2` | self.gfx.copy_with_mask, Rect::new | Handled | [1411](../../crates/crysirror-avg32/src/vm/system.rs#L1411) |
 
-### vm/voicepatch.rs / VoicePatch::discover
+### Vm/voicepatch.rs / VoicePatch::discover
 
 ```rust
 fn discover(game: &Avg32Game) -> Option<Self>

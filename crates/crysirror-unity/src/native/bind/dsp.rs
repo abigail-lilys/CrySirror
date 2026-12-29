@@ -26,6 +26,8 @@ use crysirror_dotnet::clr::{Runtime, Value, heap::RootedObject};
 use std::collections::{BTreeMap, HashMap};
 
 mod graph;
+mod standalone;
+pub(super) mod legacy;
 use graph::{Action, Cmd, Event, Graph};
 
 const RATE: u32 = 48000;
@@ -35,8 +37,8 @@ const MAX_CATCH_UP: u64 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub(crate) struct H {
-    node: usize,
-    version: i32,
+    pub(super) node: usize,
+    pub(super) version: i32,
 }
 
 #[derive(Default)]
@@ -45,7 +47,7 @@ pub(crate) struct Handles {
 }
 
 impl Handles {
-    fn alloc(&mut self, vm: &mut Runtime) -> R<H> {
+    pub(super) fn alloc(&mut self, vm: &mut Runtime, e: &Engine) -> R<H> {
         let node = match self.free.pop() {
             Some(n) => n,
             None => {
@@ -55,11 +57,14 @@ impl Handles {
             }
         };
         vm.write_native(node + 8, &(-1i32).to_le_bytes())?;
-        vm.write_native(node + 16, &1i32.to_le_bytes())?;
+        // Unity 6000.3 moved Handle to AudioModule. AllocationFlags == 0
+        // is checked by Handle.ValidAndNotDisposed, unlike the older DidAllocate.
+        let allocation = i32::from(!e.since(6000, 3));
+        vm.write_native(node + 16, &allocation.to_le_bytes())?;
         let version = i32::from_le_bytes(vm.read_native(node + 12, 4)?.try_into().unwrap());
         Ok(H { node, version })
     }
-    fn flush(&mut self, vm: &mut Runtime, h: H) -> R<()> {
+    pub(super) fn flush(&mut self, vm: &mut Runtime, h: H) -> R<()> {
         if valid(vm, h)?.is_none() {
             return Ok(());
         }
@@ -99,12 +104,16 @@ pub(crate) struct Dsp {
     handles: Handles,
     graphs: HashMap<usize, Graph>,
     hooks: BTreeMap<usize, Hook>,
+    driven: Option<H>,
+    legacy_handler: u32,
+    legacy_allocations: HashMap<usize, H>,
     /// DSPSampleProvider.m_SampleProvider → provider id.
     provider_ptrs: HashMap<usize, i32>,
     /// Native node address → graph key, for ExecuteContext.PostEvent.
     node_graphs: HashMap<usize, usize>,
     mixing: u32,
     mixed_buffers: Option<u64>,
+    mixed_buffer_size: Option<u32>,
     /// Hook output waiting for the host voice.
     pub(crate) pcm: Vec<[f32; 2]>,
 }
@@ -165,13 +174,32 @@ fn node_arg(vm: &mut Runtime, v: &Value) -> R<H> {
     }
 }
 
+/// Unity passes either a direct address (localloc) or a managed reference
+/// (ldarga and UnsafeUtility.AddressOf<T>). Copy before the stack frame
+/// or the event value goes away.
+fn payload(vm: &mut Runtime, source: &Value, len: usize) -> R<Vec<u8>> {
+    if len == 0 { return Ok(Vec::new()); }
+    if let Value::ByRef(r) = source {
+        let value = vm.read_byref(r)?;
+        let ty = vm.runtime_type(&value)?;
+        let mut bytes = vm.native_value_image(&ty, &value)?;
+        if bytes.len() < len {
+            return Err(argument("DSP data exceeds referenced value size"));
+        }
+        bytes.truncate(len);
+        Ok(bytes)
+    } else {
+        Ok(vm.read_native(source.as_native_int()? as usize, len)?)
+    }
+}
+
 /// The attenuation value of 148C90: `dimension` lanes, the rest zero (one
 /// lane is splatted).
-fn attenuation(vm: &mut Runtime, address: usize, dimension: u8) -> R<[f32; 4]> {
+fn attenuation(vm: &mut Runtime, address: &Value, dimension: u8) -> R<[f32; 4]> {
     if !(1..=4).contains(&dimension) {
         return Err(argument("Per-channel attenuation not supported for more than 4 channels."));
     }
-    let b = vm.read_native(address, 4 * dimension as usize)?;
+    let b = payload(vm, address, 4 * dimension as usize)?;
     let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
     Ok(match dimension {
         1 => [f(0); 4],
@@ -194,6 +222,29 @@ fn free_memory(e: &Engine, vm: &mut Runtime, address: usize) -> R<()> {
     }
     vm.release_domain_storage(address)?;
     Ok(())
+}
+
+type Descriptions = (Vec<[f32; 3]>, Vec<(bool, i32)>);
+
+// AudioJobExtensions emits sequential {min,max,default} and
+// {isArray,padding,size} records on both Windows Mono ABIs.
+fn descriptions(vm: &mut Runtime, a: &[Value]) -> R<Descriptions> {
+    let records = |vm: &mut Runtime, address: &Value, count: &Value, stride: usize| -> R<Vec<u8>> {
+        let n = count.as_i32()?.max(0) as usize;
+        if n == 0 { return Ok(Vec::new()); }
+        let size = n.checked_mul(stride).ok_or_else(|| host("DSP descriptor size overflow"))?;
+        Ok(vm.read_native(address.as_native_int()? as usize, size)?)
+    };
+    let raw = records(vm, &a[0], &a[1], 12)?;
+    let params = raw.chunks_exact(12).map(|c| std::array::from_fn(|i| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap()))).collect();
+    let raw = records(vm, &a[2], &a[3], 8)?;
+    let mut providers = Vec::new();
+    for c in raw.chunks_exact(8) {
+        let size = i32::from_le_bytes(c[4..8].try_into().unwrap());
+        if size > 65536 { return Err(host("DSP provider array exceeds mixer capacity")); }
+        providers.push((c[0] != 0 && size < 0, size));
+    }
+    Ok((params, providers))
 }
 
 fn enqueue(e: &Engine, vm: &mut Runtime, a: &[Value], cmd: impl FnOnce(&mut Runtime) -> R<Cmd>) -> R<Option<Value>> {
@@ -241,8 +292,11 @@ fn run_actions(e: &Engine, vm: &mut Runtime, g: usize, actions: Vec<Action>) -> 
                 }
                 let mut d = dsp(e)?;
                 let Some(graph) = d.graphs.get_mut(&g) else { continue };
-                match request.filter(|r| graph.requests.contains_key(&r.node)) {
-                    Some(request) => graph.events.push_back(Event::Request { request, update, error: !matches }),
+                match request.filter(|r| graph.requests.contains_key(&r.node) && live_id(vm, *r).ok().flatten().is_some()) {
+                    Some(request) => {
+                        super::jobs::schedule::signal_fence(e, graph.requests[&request.node].fence)?;
+                        graph.events.push_back(Event::Request { request, update, error: !matches });
+                    }
                     None => {
                         drop(d);
                         free_memory(e, vm, update)?;
@@ -293,6 +347,7 @@ fn f32_bytes(values: &[f32]) -> Vec<u8> {
 /// Run node `i`'s kernel on its gathered inputs (142190/143130).
 fn run_node(e: &Engine, vm: &mut Runtime, g: usize, i: usize) -> R<()> {
     struct Plan {
+        legacy: bool,
         reflection: isize,
         job: usize,
         handle: H,
@@ -312,6 +367,7 @@ fn run_node(e: &Engine, vm: &mut Runtime, g: usize, i: usize) -> R<()> {
         let (len, clock, buffer_size, rate) = (graph.read_length as usize, graph.clock, graph.buffer_size, graph.rate);
         let Some(n) = graph.nodes[i].as_ref() else { return Ok(()) };
         Plan {
+            legacy: graph.legacy,
             reflection: n.reflection,
             job: n.job,
             handle: n.handle,
@@ -345,9 +401,14 @@ fn run_node(e: &Engine, vm: &mut Runtime, g: usize, i: usize) -> R<()> {
                 }
             }
         }
+        for p in dead {
+            if d.provider_ptrs.remove(&p).is_some() {
+                vm.release_domain_storage(p)?;
+            }
+        }
     }
 
-    // Layout: NativeAudioData (120) | in buffers | out buffers | params |
+    // Layout: NativeAudioData (96 or 120) | in buffers | out buffers | params |
     // keys | provider indices | providers | sample data.
     let n_in = plan.inputs.len();
     let n_out = plan.outputs.len();
@@ -362,7 +423,9 @@ fn run_node(e: &Engine, vm: &mut Runtime, g: usize, i: usize) -> R<()> {
     let o_in = take(24 * n_in);
     let o_out = take(24 * n_out);
     let o_par = take(16 * plan.params.len());
-    let o_keys = take(32 * n_keys);
+    let o_keys = take(if plan.legacy {
+        4 * plan.len * plan.params.iter().filter(|p| !p.3.is_empty()).count()
+    } else { 32 * n_keys });
     let o_idx = take(4 * providers.len());
     let o_prov = take(8 * n_prov);
     let in_data: Vec<usize> = plan.inputs.iter().map(|(p, _)| take(4 * p.channels as usize * plan.len)).collect();
@@ -382,12 +445,19 @@ fn run_node(e: &Engine, vm: &mut Runtime, g: usize, i: usize) -> R<()> {
         put(&mut img, 40, &((base + o_out) as u64).to_le_bytes());
         put(&mut img, 48, &(plan.params.len() as u32).to_le_bytes());
         put(&mut img, 56, &((base + o_par) as u64).to_le_bytes());
-        put(&mut img, 64, &((base + o_keys) as u64).to_le_bytes());
-        put(&mut img, 72, &(providers.len() as u32).to_le_bytes());
-        put(&mut img, 80, &((base + o_idx) as u64).to_le_bytes());
-        put(&mut img, 88, &(n_prov as u32).to_le_bytes());
-        put(&mut img, 96, &((base + o_prov) as u64).to_le_bytes());
-        put(&mut img, 104, &(plan.handle.node as u64).to_le_bytes());
+        // 2019.1 NativeAudioData has neither a parameter-key pointer
+        // nor the node pointer. The producer receives the latter separately.
+        let providers_at = if plan.legacy {
+            64
+        } else {
+            put(&mut img, 64, &((base + o_keys) as u64).to_le_bytes());
+            put(&mut img, 104, &(plan.handle.node as u64).to_le_bytes());
+            72
+        };
+        put(&mut img, providers_at, &(providers.len() as u32).to_le_bytes());
+        put(&mut img, providers_at + 8, &((base + o_idx) as u64).to_le_bytes());
+        put(&mut img, providers_at + 16, &(n_prov as u32).to_le_bytes());
+        put(&mut img, providers_at + 24, &((base + o_prov) as u64).to_le_bytes());
         for (k, ((port, data), &o)) in plan.inputs.iter().zip(&in_data).enumerate() {
             let rec = o_in + 24 * k;
             put(&mut img, rec, &port.channels.to_le_bytes());
@@ -406,6 +476,21 @@ fn run_node(e: &Engine, vm: &mut Runtime, g: usize, i: usize) -> R<()> {
         let mut key = 0usize;
         for (k, (value, min, max, keys)) in plan.params.iter().enumerate() {
             let rec = o_par + 16 * k;
+            if plan.legacy {
+                let mut last = *value;
+                if !keys.is_empty() {
+                    let buf = o_keys + key * plan.len * 4;
+                    put(&mut img, rec + 8, &((base + buf) as u64).to_le_bytes());
+                    for frame in 0..plan.len {
+                        last = graph::generate(plan.clock + frame as u64, plan.clock, *value, keys)
+                            .max(*min).min(*max);
+                        put(&mut img, buf + 4 * frame, &last.to_le_bytes());
+                    }
+                    key += 1;
+                }
+                put(&mut img, rec, &last.to_le_bytes());
+                continue;
+            }
             put(&mut img, rec, &value.to_le_bytes());
             put(&mut img, rec + 4, &(if keys.is_empty() { -1 } else { key as i32 }).to_le_bytes());
             put(&mut img, rec + 8, &min.to_le_bytes());
@@ -430,7 +515,8 @@ fn run_node(e: &Engine, vm: &mut Runtime, g: usize, i: usize) -> R<()> {
         }
         vm.write_native(base, &img)?;
         dsp(e)?.mixing += 1;
-        let r = super::jobs::run_producer(e, vm, plan.reflection, plan.job, base as isize, 0);
+        let arg = if plan.legacy { plan.handle.node as isize } else { 0 };
+        let r = super::jobs::run_producer(e, vm, plan.reflection, plan.job, base as isize, arg);
         dsp(e)?.mixing -= 1;
         r?;
         let mut outputs = Vec::new();
@@ -491,8 +577,11 @@ fn update(e: &Engine, vm: &mut Runtime, g: usize, clearing: bool) -> R<()> {
             (ev, graph.handle)
         };
         match event {
-            Event::Released { reflection, job } => {
-                if reflection != 0 && job != 0 {
+            Event::Released { node, reflection, job } => {
+                let legacy = dsp(e)?.graphs[&g].legacy;
+                if legacy {
+                    legacy::release_arrays(e, vm, node)?;
+                } else if reflection != 0 && job != 0 {
                     super::jobs::run_producer(e, vm, reflection, job, 0, 2)?;
                 }
                 free_memory(e, vm, job)?;
@@ -522,6 +611,11 @@ fn update(e: &Engine, vm: &mut Runtime, g: usize, clearing: bool) -> R<()> {
             Event::Request { request, update, error } => {
                 let callback = {
                     let mut d = dsp(e)?;
+                    if live_id(vm, request)?.is_none() {
+                        drop(d);
+                        free_memory(e, vm, update)?;
+                        continue;
+                    }
                     let Some(r) = d.graphs.get_mut(&g).and_then(|gr| gr.requests.get_mut(&request.node)) else { continue };
                     r.update = update;
                     r.error = error;
@@ -548,6 +642,23 @@ fn update(e: &Engine, vm: &mut Runtime, g: usize, clearing: bool) -> R<()> {
     Ok(())
 }
 
+// Commands still owned by a block have not transferred their allocations
+// to a live node or request. Reclaim without executing the discarded edits.
+fn discard_commands(e: &Engine, vm: &mut Runtime, handles: &mut Handles, cmds: Vec<Cmd>) -> R<()> {
+    for cmd in cmds {
+        match cmd {
+            Cmd::Create { node, job, .. } => {
+                handles.flush(vm, node)?;
+                free_memory(e, vm, job)?;
+            }
+            Cmd::Update { update, .. } => free_memory(e, vm, update)?,
+            Cmd::Connect { connection, .. } => handles.flush(vm, connection)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn dispose_graph(e: &Engine, vm: &mut Runtime, g: usize) -> R<()> {
     apply_pending(e, vm, g)?;
     let mut log = Vec::new();
@@ -565,13 +676,21 @@ fn dispose_graph(e: &Engine, vm: &mut Runtime, g: usize) -> R<()> {
     run_actions(e, vm, g, actions)?;
     update(e, vm, g, true)?;
     let mut d = dsp(e)?;
+    if d.driven.is_some_and(|h| h.node == g) {
+        d.driven = None;
+        d.mixed_buffers = None;
+    }
     let Dsp { handles, graphs, node_graphs, .. } = &mut *d;
     if let Some(graph) = graphs.remove(&g) {
-        for (_, r) in graph.requests {
-            drop(r.callback);
+        for (node, r) in graph.requests {
+            super::jobs::schedule::signal_fence(e, r.fence)?;
+            free_memory(e, vm, r.update)?;
+            let version = i32::from_le_bytes(vm.read_native(node + 12, 4)?.try_into().unwrap());
+            handles.flush(vm, H { node, version })?;
         }
-        for b in graph.blocks.keys() {
-            let id = H { node: *b, version: i32::from_le_bytes(vm.read_native(*b + 12, 4)?.try_into().unwrap()) };
+        for (b, cmds) in graph.blocks {
+            discard_commands(e, vm, handles, cmds)?;
+            let id = H { node: b, version: i32::from_le_bytes(vm.read_native(b + 12, 4)?.try_into().unwrap()) };
             handles.flush(vm, id)?;
         }
         if let Some(root) = graph.nodes.first().and_then(Option::as_ref) {
@@ -583,24 +702,47 @@ fn dispose_graph(e: &Engine, vm: &mut Runtime, g: usize) -> R<()> {
     Ok(())
 }
 
+fn create_graph(e: &Engine, vm: &mut Runtime, format: i32, channels: u32, buffer_size: u32, rate: u32) -> R<H> {
+    // Inputs come from unsigned managed parameters. Bound scratch storage before
+    // allocating the two handles, including on a 32-bit host.
+    if channels.checked_mul(buffer_size).is_none_or(|n| n > 16 * 1024 * 1024) {
+        return Err(exception("System.OutOfMemoryException", "DSPGraph output buffer exceeds mixer capacity"));
+    }
+    let mut d = dsp(e)?;
+    let h = d.handles.alloc(vm, e)?;
+    let root = d.handles.alloc(vm, e)?;
+    set_id(vm, h, 0)?;
+    set_id(vm, root, 0)?;
+    d.node_graphs.insert(root.node, h.node);
+    d.graphs.insert(h.node, Graph::new(h, root, format, channels, buffer_size, rate));
+    Ok(h)
+}
+
 /// Mix the output hooks for the real time elapsed since the last frame
 /// and queue their stereo output for the host voice.
 pub(crate) fn mix(e: &Engine, vm: &mut Runtime) -> R<()> {
-    let hooks: Vec<(usize, H, isize, usize, bool)> = {
-        let d = dsp(e)?;
-        if d.hooks.is_empty() {
+    let buffer = e.audio()?.dsp_buffer_size();
+    let due = (e.clock()?.realtime * RATE as f64 / buffer as f64) as u64;
+    let (hooks, run, driven) = {
+        let mut d = dsp(e)?;
+        if d.hooks.is_empty() && d.driven.is_none() {
             return Ok(());
         }
-        d.hooks.iter().map(|(&k, h)| (k, h.handle, h.reflection, h.job, h.initialized)).collect()
-    };
-    let buffer = super::audio::remaining::dsp_buffer_size()?;
-    let due = (e.clock()?.realtime * RATE as f64 / buffer as f64) as u64;
-    let run = {
-        let mut d = dsp(e)?;
+        // A block count belongs to one block size. Do not replay the entire
+        // session, or wait for the old count, after an AudioSettings reset.
+        if d.mixed_buffer_size.replace(buffer) != Some(buffer) {
+            d.mixed_buffers = None;
+            for hook in d.hooks.values_mut() {
+                hook.initialized = false;
+            }
+        }
         let done = d.mixed_buffers.unwrap_or(due.saturating_sub(1));
         let n = due.saturating_sub(done).min(MAX_CATCH_UP);
         d.mixed_buffers = Some(due);
-        n
+        let hooks: Vec<_> = d.hooks.iter()
+            .map(|(&k, h)| (k, h.handle, h.reflection, h.job, h.initialized))
+            .collect();
+        (hooks, n, d.driven)
     };
     for &(key, _, reflection, job, initialized) in &hooks {
         if !initialized {
@@ -623,6 +765,11 @@ pub(crate) fn mix(e: &Engine, vm: &mut Runtime) -> R<()> {
     }
     let samples = buffer as usize * HOOK_CHANNELS;
     for _ in 0..run {
+        if let Some(h) = driven {
+            legacy::mix_device(e, vm, h, buffer)?;
+            // The 2019.1 module has no output hook API.
+            continue;
+        }
         let out = vm.allocate_domain_storage(4 * samples + 16, 16)?;
         let end = out + 4 * samples;
         let result = (|| -> R<Vec<f32>> {
@@ -653,7 +800,20 @@ pub(crate) fn mix(e: &Engine, vm: &mut Runtime) -> R<()> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if legacy::matches(vm, e) {
+        legacy::install(vm, e);
+        return;
+    }
+    // From 2019.2 the Handle and execution node are the same 64-bit
+    // layouts. 2019.1 used Unity.Experimental.Audio with a different ABI.
+    // The eight Linux Mono DSPGraph modules retain the same native
+    // signatures and execution-node layout. Resolve Handle from its owner.
+    let mono6 = vm.assemblies().any(|(_, a)| a.name == "UnityEngine.CoreModule"
+        && super::props::mono6::verified_linux_core(e, a.module_version_id))
+        && vm.assemblies().any(|(_, a)| a.name == "UnityEngine.DSPGraphModule");
+    if !mono6 && !standalone::compatible(vm, e)
+        && !matches!(e.unity_version.rsplit_once('.').map(|v| v.0), Some("2019.2" | "2019.3" | "2019.4"))
+    {
         return;
     }
     const MEM: &str = "Unity.Audio.AudioMemoryManager";
@@ -676,7 +836,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             return write_h(vm, &a[0], H { node: 0, version: -1 }).map(|_| None);
         }
         let mut d = dsp(e)?;
-        let h = d.handles.alloc(vm)?;
+        let h = d.handles.alloc(vm, e)?;
         set_id(vm, h, 0)?;
         d.hooks.insert(h.node, Hook { handle: h, reflection, job, initialized: false });
         drop(d);
@@ -706,14 +866,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, GRAPH, &["Internal_CreateDSPGraph"], 5, true, |e, vm, a| {
         let format = a[1].as_i32()?;
         let (channels, buffer_size, rate) = (a[2].as_i32()? as u32, a[3].as_i32()? as u32, a[4].as_i32()? as u32);
-        let mut d = dsp(e)?;
-        let h = d.handles.alloc(vm)?;
-        set_id(vm, h, 0)?;
-        let root = d.handles.alloc(vm)?;
-        set_id(vm, root, 0)?;
-        d.node_graphs.insert(root.node, h.node);
-        d.graphs.insert(h.node, Graph::new(h, root, format, channels, buffer_size, rate));
-        drop(d);
+        let h = create_graph(e, vm, format, channels, buffer_size, rate)?;
         write_h(vm, &a[0], h)?;
         Ok(None)
     });
@@ -725,7 +878,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, GRAPH, &["Internal_CreateDSPCommandBlock"], 2, true, |e, vm, a| {
         let mut d = dsp(e)?;
         let g = graph_key(vm, &d, &a[0])?;
-        let h = d.handles.alloc(vm)?;
+        let h = d.handles.alloc(vm, e)?;
         set_id(vm, h, 0)?;
         d.graphs.get_mut(&g).expect("live graph").blocks.insert(h.node, Vec::new());
         drop(d);
@@ -815,7 +968,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let h = {
             let mut d = dsp(e)?;
             graph_key(vm, &d, &a[0])?;
-            d.handles.alloc(vm)?
+            d.handles.alloc(vm, e)?
         };
         write_h(vm, &a[1], h)?;
         Ok(None)
@@ -848,6 +1001,10 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, GRAPH, &["Internal_ScheduleGraph_Injected"], 5, true, |e, vm, a| {
+        super::jobs::schedule::wait(e, vm, &a[0])?;
+        // 2019.2's injected wrapper passes int32*& here, later versions
+        // pass int32*. Resolve the actual pointer before scheduling.
+        let _children = math::deref(vm, &a[3])?.as_native_int()?;
         let (nodes, count, dependencies) = (a[1].as_native_int()? as usize, a[2].as_i32()?.max(0) as usize, a[4].as_native_int()? as usize);
         for k in 0..count {
             let n = vm.read_native(nodes + 48 * k, 48)?;
@@ -868,7 +1025,10 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
         Ok(None)
     });
-    on(vm, e, GRAPH, &["Internal_SyncFenceNoWorkSteal_Injected"], 1, true, |_, _, _| Ok(None));
+    on(vm, e, GRAPH, &["Internal_SyncFenceNoWorkSteal_Injected"], 1, true, |e, vm, a| {
+        super::jobs::schedule::wait(e, vm, &a[0])?;
+        Ok(None)
+    });
 
     const BLOCK: &str = "Unity.Audio.DSPCommandBlockInternal";
     on(vm, e, BLOCK, &["Internal_CreateDSPNode"], 9, true, |e, vm, a| {
@@ -879,13 +1039,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         };
         let reflection = a[3].as_native_int()?;
         let job = a[4].as_native_int()? as usize;
-        let (pdesc, pcount) = (a[5].as_native_int()? as usize, a[6].as_i32()?.max(0) as usize);
-        let (sdesc, scount) = (a[7].as_native_int()? as usize, a[8].as_i32()?.max(0) as usize);
-        let raw = if pcount == 0 { Vec::new() } else { vm.read_native(pdesc, 12 * pcount)? };
-        let params = raw.chunks_exact(12).map(|c| std::array::from_fn(|i| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap()))).collect();
-        let raw = if scount == 0 { Vec::new() } else { vm.read_native(sdesc, 8 * scount)? };
-        let providers = raw.chunks_exact(8).map(|c| (c[0] != 0, i32::from_le_bytes(c[4..8].try_into().unwrap()))).collect();
-        let node = dsp(e)?.handles.alloc(vm)?;
+        let (params, providers) = descriptions(vm, &a[5..])?;
+        let node = dsp(e)?.handles.alloc(vm, e)?;
         write_h(vm, &a[2], node)?;
         let _ = g;
         enqueue(e, vm, a, |_| Ok(Cmd::Create { node, reflection, job, params, providers }))
@@ -919,9 +1074,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let callback = if a[4].is_null() { None } else { Some(vm.root(a[4].as_object()?)?) };
         let request = {
             let mut d = dsp(e)?;
-            let r = d.handles.alloc(vm)?;
+            let r = d.handles.alloc(vm, e)?;
             set_id(vm, r, 0)?;
-            d.graphs.get_mut(&g).expect("live graph").requests.insert(r.node, graph::Request { node, callback, update: 0, error: false });
+            d.graphs.get_mut(&g).expect("live graph").requests.insert(r.node, graph::Request { node, callback, update: 0, error: false, fence: 0 });
             r
         };
         write_h(vm, &a[3], request)?;
@@ -943,7 +1098,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             let g = graph_key(vm, &d, &a[0])?;
             block(vm, &d, g, &a[1])?;
         }
-        let connection = dsp(e)?.handles.alloc(vm)?;
+        let connection = dsp(e)?.handles.alloc(vm, e)?;
         write_h(vm, &a[6], connection)?;
         enqueue(e, vm, a, |_| Ok(Cmd::Connect { connection, output, output_port, input, input_port }))
     });
@@ -969,14 +1124,14 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     });
     on(vm, e, BLOCK, &["Internal_SetAttenuation"], 6, true, |e, vm, a| {
         let connection = connection_arg(vm, &a[2])?;
-        let value = attenuation(vm, a[3].as_native_int()? as usize, a[4].as_i32()? as u8)?;
+        let value = attenuation(vm, &a[3], a[4].as_i32()? as u8)?;
         let length = a[5].as_i32()? as u32;
         enqueue(e, vm, a, |_| Ok(Cmd::Attenuation { connection, value, length }))
     });
     on(vm, e, BLOCK, &["Internal_AddAttenuationKey"], 6, true, |e, vm, a| {
         let connection = connection_arg(vm, &a[2])?;
         let clock = a[3].as_i64()? as u64;
-        let value = attenuation(vm, a[4].as_native_int()? as usize, a[5].as_i32()? as u8)?;
+        let value = attenuation(vm, &a[4], a[5].as_i32()? as u8)?;
         not_past(e, vm, &a[0], clock, "key")?;
         enqueue(e, vm, a, |_| Ok(Cmd::AttenuationKey { connection, clock, value, sustain: false }))
     });
@@ -1016,6 +1171,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             let cmds = graph.blocks.remove(&b.node).unwrap_or_default();
             if complete {
                 graph.pending.push_back(cmds);
+            } else {
+                discard_commands(e, vm, handles, cmds)?;
             }
             handles.flush(vm, b)?;
             Ok(None)
@@ -1072,9 +1229,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         if buffer == 0 && length != 0 {
             return Err(argument("Sample buffer cannot be null."));
         }
-        let samples = super::audio::provider::take_samples(e, id, length.max(0) as usize)?.unwrap_or_default();
-        vm.write_native(buffer, &f32_bytes(&samples))?;
-        Ok(Some(Value::I32(samples.len() as i32)))
+        let n = super::audio::provider::copy_samples(e, vm, id, buffer, length.max(0) as usize)?;
+        Ok(Some(Value::I32(n as i32)))
     }
     on(vm, e, PROV, &["Internal_ReadFloatFromSampleProvider"], 3, true, |e, vm, a| {
         let id = dsp(e)?.provider_ptrs.get(&(a[0].as_native_int()? as usize)).copied();
@@ -1105,8 +1261,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, "Unity.Audio.ExecuteContextInternal", &["Internal_PostEvent"], 4, true, |e, vm, a| {
         let node_ptr = a[0].as_native_int()? as usize;
         let hash = a[1].as_i64()?;
-        let (event, size) = (a[2].as_native_int()? as usize, a[3].as_i32()?.max(0) as usize);
-        let bytes = if size == 0 { Vec::new() } else { vm.read_native(event, size)? };
+        let bytes = payload(vm, &a[2], a[3].as_i32()?.max(0) as usize)?;
         let version = i32::from_le_bytes(vm.read_native(node_ptr + 12, 4)?.try_into().unwrap());
         let mut d = dsp(e)?;
         let g = d.node_graphs.get(&node_ptr).copied().ok_or_else(|| host("ExecuteContext.PostEvent from an unknown DSP node"))?;
@@ -1115,4 +1270,60 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
         Ok(None)
     });
+}
+
+#[test]
+#[ignore = "UNITY_MODULES_2019 and UNITY_TEST_VERSION for 2019.2–4 or standalone Linux 2020–6000"]
+fn managed_2019_dsp_graph_clock_and_buffer() -> anyhow::Result<()> {
+    use crysirror_dotnet::clr::value::ManagedByRef;
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_MODULES_2019")?);
+    let mut vm = Runtime::with_game_config(Default::default());
+    for name in ["mscorlib", "UnityEngine.SharedInternalsModule", "UnityEngine.ManagedKernelModule",
+                 "UnityEngine.CoreModule", "UnityEngine.AudioModule"] {
+        let file = dir.join(format!("{name}.dll"));
+        if file.exists() {
+            vm.load_assembly(&std::fs::read(file)?)?;
+        }
+    }
+    let module = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.DSPGraphModule.dll"))?)?;
+    let version = std::env::var("UNITY_TEST_VERSION")?;
+    let e = crate::native::session::empty_engine_for_target(&version, [64, 64],
+        if version.starts_with("2019.") { Some(5) } else { Some(24) });
+    crate::native::bind::install(&mut vm, &e);
+    let ty = e.managed_type(&vm, "Unity.Audio.Handle")?;
+    let initial = vm.default_value(&ty)?;
+    let handle = vm.box_value(initial, &ty)?.as_object()?;
+    let _root = vm.root(handle)?;
+    let call = |vm: &mut Runtime, method: &str, args: &[Value]| {
+        let mut a = vec![Value::ByRef(ManagedByRef::Boxed(handle))];
+        a.extend_from_slice(args);
+        vm.invoke_static(module, "Unity.Audio.DSPGraphInternal", method, &a)
+    };
+    call(&mut vm, "Internal_CreateDSPGraph", &[Value::I32(2), Value::I32(2), Value::I32(32), Value::I32(48000)])?;
+    let valid = |vm: &mut Runtime| -> anyhow::Result<bool> {
+        let name = if e.since(6000, 3) { "get_ValidAndNotDisposed" } else { "get_Valid" };
+        let getter = vm.find_method(ty.assembly, "Unity.Audio.Handle", name, 0)?;
+        let result = vm.invoke(getter, &[Value::ByRef(ManagedByRef::Boxed(handle))])?;
+        Ok(result == Some(Value::I32(1)))
+    };
+    assert!(valid(&mut vm)?);
+    let clock = |vm: &mut Runtime| call(vm, "Internal_GetDSPClock", &[]);
+    assert_eq!(clock(&mut vm)?, Some(Value::I64(0)));
+    assert!(call(&mut vm, "Internal_BeginMix", &[Value::I32(8), Value::I32(3)]).is_err());
+    assert_eq!(clock(&mut vm)?, Some(Value::I64(0)));
+    call(&mut vm, "Internal_BeginMix", &[Value::I32(8), Value::I32(2)])?;
+    assert_eq!(clock(&mut vm)?, Some(Value::I64(8)));
+    let dst = vm.allocate_domain_storage(80, 16)?;
+    vm.write_native(dst, &[0xA5; 80])?;
+    let read = |vm: &mut Runtime, n| call(vm, "Internal_ReadMix", &[Value::NativeInt(dst as isize), Value::I32(n)]);
+    assert!(read(&mut vm, 9).is_err());
+    assert_eq!(vm.read_native(dst, 80)?, [0xA5; 80]);
+    read(&mut vm, 8)?;
+    assert_eq!(vm.read_native(dst, 64)?, [0; 64]);
+    assert_eq!(vm.read_native(dst + 64, 16)?, [0xA5; 16]);
+    vm.release_domain_storage(dst)?;
+    call(&mut vm, "Internal_DisposeDSPGraph", &[])?;
+    assert!(clock(&mut vm).is_err());
+    assert!(!valid(&mut vm)?);
+    Ok(())
 }

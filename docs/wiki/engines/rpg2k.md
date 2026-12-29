@@ -6,7 +6,7 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| RPG Maker 2000 and 2003 test projects | [Harness](../../validation/rpg2k-2026-12-07.md) | Both projects exercised map events, save and reload, and battle results. |
+| RPG Maker 2000 and 2003 test projects | Harness | Both projects exercised map events, save and reload, and battle results. |
 
 [Browse games listed only as RPG Maker](../games/rpg-maker.md). VNDB does not specify the generation for those releases.
 
@@ -41,6 +41,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-rpg2k/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/rpg2k.rs)
 
-## Validation
-
-- [Rpg2k (2026-12-07)](../../validation/rpg2k-2026-12-07.md)

@@ -83,7 +83,7 @@ pub fn start(game: &mut Game, opener: &mut Opener) -> Result<StaffRoll> {
     game.fade_to(1., 0.);
     game.adv_ui(AdvUi::Window(false), opener)?;
     game.adv_ui(AdvUi::LightMain { rotation: None, intensity: None }, opener)?;
-    // SATD-cm3d2-rendering: MainCamera.Vignett (Assembly-UnityScript effect).
+    // TODO: MainCamera.Vignett (Assembly-UnityScript effect).
     game.camera = ([1.713189, 1.198801, -3.111253], 6.499998, [136.2881, 19.62733]);
     game.camera_offset = 0.;
     game.adv_ui(AdvUi::SetBg("Syosai".into()), opener)?;

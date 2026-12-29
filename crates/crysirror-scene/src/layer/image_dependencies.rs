@@ -5,7 +5,15 @@ impl LayerSpec {
     pub fn visit_font_dependencies(&self, visitor: &mut dyn FnMut(&str)) {
         match &self.paint {
             Paint::CoverageWrite{paint}=>{let mut layer=self.clone();layer.paint=(**paint).clone();layer.visit_font_dependencies(visitor);},
-            Paint::Text { font, .. } | Paint::GlyphRun { font, .. } => visitor(font),
+            Paint::Text { font, .. } => visitor(font),
+            Paint::GlyphRun { font, glyphs, .. } => {
+                visitor(font);
+                for glyph in glyphs {
+                    if let Some(font) = &glyph.font {
+                        visitor(font);
+                    }
+                }
+            }
             Paint::Snapshot { layers, .. } => {
                 for layer in layers.iter() {
                     layer.visit_font_dependencies(visitor);
@@ -57,7 +65,14 @@ impl LayerSpec {
             Paint::LegacyMesh { spec } => {
                 for asset in spec.textures.iter().flatten() { visitor(asset); }
             }
-            Paint::GlyphView{..}|Paint::CoverageReset{..}|Paint::Group { .. } | Paint::OrderedState { .. } | Paint::Solid { .. } | Paint::Text { .. } | Paint::GlyphRun { .. } | Paint::Backdrop { .. } | Paint::WorldView => (),
+            Paint::GlyphRun { glyphs, .. } => {
+                for glyph in glyphs {
+                    if let Some(image) = &glyph.image {
+                        visitor(&image.asset);
+                    }
+                }
+            }
+            Paint::GlyphView{..}|Paint::CoverageReset{..}|Paint::Group { .. } | Paint::OrderedState { .. } | Paint::Solid { .. } | Paint::Text { .. } | Paint::Backdrop { .. } | Paint::WorldView => (),
         }
     }
 }

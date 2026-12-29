@@ -36,6 +36,13 @@ impl Gpu {
         let queue = wgpu::Queue::from_custom(backend::Queue(shared.clone()));
         Self { adapter, device, queue, display: Display { shared } }
     }
+    /// Populate the native library cache using exactly the keys the custom
+    /// backend will use for a Canvas pipeline (one entry, no specialization).
+    pub fn prepare_canvas(&self, vertex: &str, fragment: &str) -> Result<(), String> {
+        let shared = &self.display.shared;
+        shared.library.prepare_canvas(&*shared.driver, vertex, library::Stage::Vertex)?;
+        shared.library.prepare_canvas(&*shared.driver, fragment, library::Stage::Fragment)
+    }
     pub fn display(&self) -> &Display {
         &self.display
     }

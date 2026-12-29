@@ -85,7 +85,7 @@ Guest scripts use Microsoft's [CodePage, TestChar ABI](https://learn.microsoft.c
 
 The [behavior table](behavior.tsv) locates service methods, caller paths and
 observable assertions for the registered exports. Earlier families have
-[dated fixture and original-game results](../../docs/validation/rgss-win32-2026-12-07.md).
+dated fixture and original-game results.
 
 ## Private virtual memory and CRT pointers
 

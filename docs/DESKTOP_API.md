@@ -41,7 +41,11 @@ creates no window/audio device but capture still requires the renderer.
 In a headless input track, a `text` event delivers a committed string to
 the focused engine text field or the native adapter’s active text capture
 session. Focus the field on an earlier frame. The track supplies no OS IME
-composition events.
+composition events. The `down` and `pressed` arrays also accept `g`, `k`, `o`,
+`p`, `u`, `x`, `y`, `minus` and `plus`. These keys use the extended keyboard
+sample. A press lasts one frame. Leave a released frame between separate
+taps. A supplied `down` array replaces both sets of held keys.
+
 Without a subcommand the executable attempts to play the game beside itself.
 
 ### Games on an SMB share
@@ -203,9 +207,7 @@ for prepared platform icon assets.
 ## Local validation
 
 `python3 tools/verify.py` runs Python tests plus release Cargo checks/tests.
-`--gpu` explicitly includes the ignored GPU smoke test. Test commands, failures,
-platform evidence and bounded game milestones belong in focused
-[validation notes](validation).
+`--gpu` explicitly includes the ignored GPU smoke test.
 
 ## GitHub build
 
@@ -224,3 +226,12 @@ always exposes CrySirror → Settings… (Cmd+,); Windows exposes the CrySirror
 host menu (Ctrl+,); Linux exposes a separate GTK CrySirror Host settings window.
 Device/profile selection, live input, rebinding conflicts, defaults and the
 identity/persistence limits are documented in [Native input settings](INPUT_SETTINGS.md).
+
+## Desktop game library
+
+The library scans game directories under its root when no entries are
+specified. Repeat `--entry NAME=PATH` to show a curated list of installations.
+Each path can name a directory or an explicit executable. Relative paths
+resolve from the library root. Explicit executable paths are passed directly
+to `play`, preserving executable-specific detection and archive configuration.
+Press Enter, click the selected card, or click Play to start the selected game.

@@ -1238,6 +1238,7 @@ mod save_parse_offload_tests {
             parameters: Vec::new(),
             executable: None,
             loose_overrides: Vec::new(),
+            pc_system_data_path: None,
         }).unwrap();
         let malformed = [BODY_TAG.as_slice(), b"{"].concat();
         let task = vm.spawn_save_parse(document(&malformed, vm.save_key(), 1)).unwrap();
@@ -1478,6 +1479,7 @@ mod tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -1833,6 +1835,7 @@ mod tests {
                     parameters: Vec::new(),
                     executable: None,
                     loose_overrides: Vec::new(),
+                    pc_system_data_path: None,
                 },
             )
             .unwrap();

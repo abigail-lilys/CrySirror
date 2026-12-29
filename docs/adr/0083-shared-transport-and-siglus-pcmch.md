@@ -1,8 +1,6 @@
 # ADR 0083: shared transport clocks and original Siglus PCMCH
 
-Date: 2026-10-27
-
-Status: bounded implementation; actual validation is recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Context and source
 
@@ -13,7 +11,7 @@ wait for stop-fade completion after input EOF and save their independent volume.
 Private VM timers or a copied SFX engine would violate the ownership rule.
 
 Reference: siglus_rs `5f358ef1360b0439e92aed2b749e8f25d8721954`.
-[siglus-pcmch-source-audit.json](../siglus-pcmch-source-audit.json) records exact
+[siglus-pcmch-source-audit.json](../../crates/crysirror-audio/audit/siglus-pcmch-source-audit.json) records exact
 Git blob hashes and review scope. Complete original PCMCH and SFX source and
 selected routing/wait/save functions were inspected. No original mixer, clock,
 resource decoder, path finder or envelope implementation is copied/linked.
@@ -125,18 +123,3 @@ new scheduled action. Ambiguous records retain original PCM-first then independe
 BGM/KOE/SE order. STOP only clears persistent loop_flag; READY metadata remains as
 in the original, including its effect on a later original file load. Framework
 snapshot fidelity and original file semantics are deliberately different contracts.
-
-## Validation and remaining work
-
-Independent mixer/channel/public Rust/JS/TS cases inspect actual PCM and clocks,
-including pause fades, resumed envelopes, preserved/frozen delay, starvation,
-short-source stop completion, scope and worker publication. Authored original
-Scene.pck cases test resource admission, slot independence, named sources, waits,
-error boundaries, PCM output and both save paths. The standalone transport_timeline
-example exports a sample-asserted WAVE without any VM or device. No game/font or
-proprietary SDK files are included. See [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) for measured results.
-
-PCMEVENT, native discovery/append directories, full routing/MWND/character voice
-semantics and whole Siglus games remain open. This does not establish acoustic
-native opcodes, Doppler/diffraction, audio listening quality, performance ranking,
-hardware-RT/cross-platform results or completion of engine-wide ADR 0050.

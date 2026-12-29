@@ -559,3 +559,5 @@ mod paint_cancellation_tests {
         );
     }
 }
+
+pub mod writer;

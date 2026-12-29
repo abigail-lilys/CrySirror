@@ -240,7 +240,7 @@ impl Runtime {
                                             {
                                                 let ty = self.builtin_type(DATE_INFO);
                                                 let reflection =
-                                                    Value::Object(self.reflection_object(RuntimeToken::Type(ty))?);
+                                                    Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?);
                                                 self.transient_roots.push(reflection.clone());
                                                 let interface = self.builtin_type("System.IFormatProvider");
                                                 let type_type = self.builtin_type("System.Type");
@@ -301,7 +301,7 @@ impl Runtime {
                 let scope = self.comparer_scope_enter()?;
                 let called: VmResult<Value> = (|| {
                     let ty = self.builtin_type(DATE_INFO);
-                    let reflection = Value::Object(self.reflection_object(RuntimeToken::Type(ty))?);
+                    let reflection = Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?);
                     self.transient_roots.push(reflection.clone());
                     let interface = self.builtin_type("System.IFormatProvider");
                     let type_type = self.builtin_type("System.Type");

@@ -141,6 +141,7 @@ pub fn build(template: &MenuTemplate, canvas: [u32; 2], font: &str) -> Result<Me
                 };
                 let (label, shortcut) = item.text.split_once('\t').unwrap_or((&item.text, ""));
                 Ok(MenuItemSpec {
+                    bitmap:None,
                     id,
                     label: strip_language_tag(label).into(),
                     visible: true,

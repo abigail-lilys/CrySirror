@@ -69,6 +69,176 @@ fn wait_for_startup_log(rt: &mut Runtime, pointer: InputFrame, marker: &str) {
 }
 
 #[test]
+fn layer_modulate_keeps_pixels_outside_the_drawing_clip() {
+    let (_dir, mut rt) = fixture(r#"
+        Plugins.link("layerExImage.dll");
+        var w = new Window(), root = new Layer(w, null);
+        var original = new Layer(w, root), sprite = new Layer(w, root);
+        original.loadImages("image/Chara.png");
+        sprite.assignImages(original);
+        sprite.setClip(4, 5, 2, 2);
+        sprite.modulate(0, -100, 0);
+        if (sprite.getMainPixel(4, 5) != 0x737373) throw "clipped pixel was not modulated";
+        if (sprite.getMainPixel(4, 4) != 0xc81e1e) throw "modulate changed the row above the clip";
+        if (sprite.getMainPixel(6, 5) != 0xc81e1e) throw "modulate changed a pixel beside the clip";
+        sprite.setClip();
+        sprite.modulate(0, -100, 0);
+        if (sprite.getMainPixel(6, 5) != 0x737373) throw "reset clip did not cover the whole image";
+        Debug.message("modulate clip complete");
+    "#, &[]);
+    wait_for_startup_log(&mut rt, InputFrame::default(), "modulate clip complete");
+}
+
+#[test]
+fn exb_aliases_are_recursive_editable_and_independent_of_saved_copies() {
+    let (_dir, mut rt) = fixture(r#"
+        Plugins.link("KAGParserExb.dll");
+        var p = new KAGParser();
+        p.ignoreCR = true;
+        p.attribNameMacros.tint = "shade";
+        p.loadScenario("aliases.ks");
+        var row = p.getNextTag();
+        if (row.color != "blue" || row.tint !== void) throw "alias chain";
+        var save = p.store();
+        p.attribNameMacros.shade = "other";
+        if (save.AttribNameMacros.shade != "color") throw "shared save";
+        var q = new KAGParser();
+        q.ignoreCR = true;
+        q.restore(save);
+        if (q.attribNameMacros.tint != "shade") throw "restore alias";
+        row = p.getNextTag();
+        if (row.tint != "green") throw "erase alias";
+        p.attribNameMacros.a = "b";
+        p.attribNameMacros.b = "a";
+        var caught = false;
+        try { p.getNextTag(); } catch (e) { caught = true; }
+        if (!caught) throw "cyclic aliases";
+        Debug.message("exb aliases ok");
+    "#, &[("aliases.ks", "*start\n@amacro name=shade target=color\n@item tint=blue\n@eraseamacro name=tint\n@item tint=green\n@item a=1\n")]);
+    wait_for_startup_log(&mut rt, InputFrame::default(), "exb aliases ok");
+}
+
+#[test]
+fn ext_return_reloads_changed_caller_or_runs_owner_fallback() {
+    let (_dir, mut rt) = fixture(r#"
+        Plugins.link("ExtKAGParser.dll");
+        var p = new KAGParser(), changed = false;
+        p.ignoreCR = true;
+        p.onScenarioLoad = function(n) {
+            if(n=="main.ks")return changed ? "*start\n; added\n[call storage=sub.ks][done]" : "*start\n[call storage=sub.ks][done]";
+        };
+        p.returnErrorStorage = "fallback.ks";
+        p.loadScenario("main.ks");
+        if (p.getNextTag().tagname != "sub") throw "missing call";
+        changed = true;
+        p.fuzzyReturn = true;
+        if (p.getNextTag().tagname != "done") throw "lost relocated return";
+        changed = false;
+        p.loadScenario("main.ks");
+        if (p.getNextTag().tagname != "sub") throw "missing second call";
+        p.fuzzyReturn = false;
+        changed = true;
+        if (p.getNextTag().tagname != "lost" || p.callStackDepth != 1) throw "fallback";
+        Debug.message("ext return ok");
+    "#, &[("sub.ks", "[sub][return]"), ("fallback.ks", "[lost]")]);
+    wait_for_startup_log(&mut rt, InputFrame::default(), "ext return ok");
+}
+
+#[test]
+fn wamsoft_ex_parameter_pairs_and_semicolon_continuations() {
+    let (_dir, mut rt) = fixture(r#"
+        var classic = new KAGParser();
+        Plugins.link("KAGParserEx.dll");
+        var p = new KAGParser();
+        if (p.multiLineTagEnabled || p.mp !== null) throw "Ex defaults";
+        var aliasMissing = false, classicMissing = false;
+        try { var aliases = p.attribNameMacros; } catch(e) { aliasMissing = true; }
+        try { var oldTable = classic.paramMacros; } catch(e) { classicMissing = true; }
+        if (!aliasMissing || !classicMissing) throw "parser profiles";
+        p.ignoreCR = true;
+        p.multiLineTagEnabled = true;
+        var table = p.paramMacros;
+        table.tint = ["x", "1", "x", "2", "z", "&6*7"];
+        table.nested = ["tint", "ignored"];
+        p.loadScenario("wamsoft.ks");
+        var row = p.getNextTag();
+        if (row.tagname != "item" || row.x != "3" || row.z != "42" || row.y != "ok")
+            throw "pair values";
+        if (row.taglist.join(",") != "tagname,x,x,z,x,y") throw "pair order";
+        if (table.style[0] != "x" || table.style[1] != "3") throw "pmacro array";
+        var save = p.store();
+        if (save.AttribNameMacros !== void || save.LocalVariables !== void ||
+            save.paramMacros.tint[1] != "1") throw "Ex save shape";
+        var copy = new KAGParser();
+        copy.assign(p);
+        if (copy.multiLineTagEnabled || copy.paramMacros === table ||
+            copy.paramMacros.tint !== table.tint) throw "shallow assign";
+        table.tint[1] = "changed";
+        if (save.paramMacros === table || save.paramMacros.tint[1] != "changed")
+            throw "store must copy only the dictionary";
+        var restored = new KAGParser();
+        restored.ignoreCR = true;
+        restored.multiLineTagEnabled = true;
+        restored.restore(save);
+        if (restored.paramMacros.tint !== table.tint || !restored.multiLineTagEnabled)
+            throw "restore";
+        row = p.getNextTag();
+        if (row.tagname != "panel" || row.a != "left" || row.b != "right") throw "brackets";
+        if (p.getNextTag().tagname != "done" || table.style !== void) throw "trailing text or erase";
+        var bad = new KAGParser();
+        bad.multiLineTagEnabled = true;
+        bad.loadScenario("missing.ks");
+        var rejected = false;
+        try { bad.getNextTag(); } catch(e) { rejected = true; }
+        if (!rejected) throw "missing semicolon accepted";
+        Debug.message("wamsoft-ex-ok");
+    "#, &[
+        ("wamsoft.ks", "*scene\n@pmacro name=style x=3\n@item nested \\\r\n; style \\\r\n; y=ok\n[panel a=left \\\n; b=right][discard]\n@erasepmacro name=style\n@done\n"),
+        ("missing.ks", "@item a=1 \\\n b=2\n"),
+    ]);
+    rt.tick(16, InputFrame::default()).unwrap();
+    assert!(rt.inspect()["sessions"][0]["native"]["log_tail"].to_string().contains("wamsoft-ex-ok"));
+}
+
+#[test]
+fn exb_multiline_and_native_parameter_macro_save_round_trip() {
+    let (_dir, mut rt) = fixture(r#"
+        Plugins.link("KAGParserExb.dll");
+        var p = new KAGParser();
+        p.ignoreCR = true;
+        p.multiLineTagEnabled = true;
+        p.macros.missing = void;
+        p.loadScenario("exb.ks");
+        var row = p.getNextTag();
+        if (row.tagname != "item" || row.value != "painted" || row.tail != "line")
+            throw "multiline parameter expansion";
+        var save = p.store();
+        if (save.paramMacros.quick[0] != "value" || save.paramMacros.quick[1] != "painted")
+            throw "original Exb macro pair array";
+        if (save.LocalVariables !== void || save.whileStack !== void)
+            throw "ExtKAGParser fields leaked into Exb save";
+        if (save.callStack.count != 1 || save.callStack[0].LocalVariablesCount !== void)
+            throw "Exb call frame layout";
+        var restored = new KAGParser();
+        restored.ignoreCR = true;
+        restored.multiLineTagEnabled = true;
+        restored.restore(save);
+        row = restored.getNextTag();
+        if (row.tagname != "item" || row.value != "painted")
+            throw "Exb restore did not rewind to scene label";
+        row = restored.getNextTag();
+        if (row.tagname != "done" || restored.callStackDepth != 0)
+            throw "Exb call frame did not resume";
+        Debug.message("exb save passed");
+    "#, &[
+        ("exb.ks", "*scene\n@pmacro name=quick value=painted\n@call storage=exb-callee.ks target=*inside\n@done\n"),
+        ("exb-callee.ks", "*inside\n@item quick \\\n tail=line\n@return\n"),
+    ]);
+    rt.tick(16, InputFrame::default()).unwrap();
+    assert!(rt.inspect()["sessions"][0]["native"]["log_tail"].to_string().contains("exb save passed"));
+}
+
+#[test]
 fn reparenting_precedes_same_tick_subtree_invalidation() {
     let (_dir, mut rt) = fixture(r#"
         var w = new Window(), root = new Layer(w, null);
@@ -79,6 +249,34 @@ fn reparenting_precedes_same_tick_subtree_invalidation() {
         invalidate child;
     "#, &[]);
     rt.tick(16, InputFrame::default()).unwrap();
+}
+
+#[test]
+fn attached_overlays_follow_existing_absolute_siblings() {
+    let (_dir, mut rt) = fixture(r#"
+        var w = new Window(); w.visible = true;
+        var base = new Layer(w, null); base.visible = true;
+        var portrait = new Layer(w, base); portrait.visible = true;
+        var dialogue = new Layer(w, base); dialogue.visible = true;
+        portrait.absolute = 1000;
+        dialogue.absolute = 2000;
+        var preview = new Layer(w, base); preview.visible = true;
+        var stash = new Layer(w, base);
+        var menu = new Layer(w, stash); menu.visible = true;
+        menu.absolute = -20;
+        if (preview.absolute != 2001 || preview.order != 2) throw "new preview was hidden behind the scene";
+        preview.absolute = -50;
+        preview.parent = base;
+        if (preview.absolute != 2003 || preview.order != 3) throw "reattached preview did not rise";
+        menu.parent = base;
+        if (menu.absolute != 2004 || menu.order != 4) throw "moved menu was hidden behind the scene";
+    "#, &[]);
+    rt.tick(16, InputFrame::default()).unwrap();
+    let layers = &rt.host.engine.layers;
+    let order = |id| layers.get(ClientId(1), id).unwrap().order;
+    assert!(order(4) < order(6));
+    assert!(order(6) < order(8));
+    assert!(order(8) < order(12));
 }
 
 #[test]
@@ -138,10 +336,10 @@ fn tjs_layers_timers_and_clicks_drive_engine_owned_nodes() {
         SCENE,
         &[("system/lib.tjs", "function helper(x) { return x * 21; }")],
     );
-    wait_for_startup_log(&mut r, InputFrame::default(), "ready 42");
+    wait_for_startup_log(&mut r, InputFrame::default(), "ready, 42");
     let diag = r.inspect()["sessions"][0]["native"].clone();
     let log = diag["log_tail"].to_string();
-    assert!(log.contains("ready 42"), "{diag}");
+    assert!(log.contains("ready, 42"), "{diag}");
     assert_eq!(diag["layers"], 3);
 
     let client = ClientId(1);
@@ -178,7 +376,7 @@ fn tjs_layers_timers_and_clicks_drive_engine_owned_nodes() {
     r.tick(600, at(true)).unwrap();
     r.tick(616, at(false)).unwrap();
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(log.contains("click 5 5 1"), "{log}");
+    assert!(log.contains("click, 5, 5, 1"), "{log}");
 
     // Engine-owned state is editable without the VM.
     let fill = r.host.engine.layers.frame([640, 480]).unwrap();
@@ -339,7 +537,7 @@ fn shift_jis_scripts_and_case_insensitive_storage() {
     .unwrap();
     r.tick(0, InputFrame::default()).unwrap();
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(log.contains("吉里吉里 1"), "{log}");
+    assert!(log.contains("吉里吉里, 1"), "{log}");
 }
 
 #[test]
@@ -354,7 +552,7 @@ fn nominal_font_height_uses_absolute_height_and_rejects_unmapped_styles() {
     );
     r.tick(0, InputFrame::default()).unwrap();
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(log.contains("heights 37 37"), "{log}");
+    assert!(log.contains("heights, 37, 37"), "{log}");
     let (_t, mut r) = fixture(
         r#"
         var w = new Window(); var l = new Layer(w, null);
@@ -390,7 +588,7 @@ fn font_width_and_canvas_text_share_engine_font_resources() {
         .round() as i64;
     r.tick(0, InputFrame::default()).unwrap();
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(log.contains(&format!("width {expected} 0")), "{log}");
+    assert!(log.contains(&format!("width, {expected}, 0")), "{log}");
     let surface = r.host.engine.canvases.surface(ClientId(1), 1).unwrap();
     let nodes = serde_json::to_string(&surface.nodes).unwrap();
     assert!(nodes.contains("AVATAR"));
@@ -434,10 +632,10 @@ fn menu_plugin_routes_native_objects_to_shared_ui_and_dispatches_clicks() {
     r.tick(48, click(20, 60)).unwrap();
     r.tick(64, InputFrame::default()).unwrap();
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(log.contains("plugin engine_facade 1"), "{log}");
-    assert!(log.contains("children 2"), "{log}");
-    assert!(log.contains("native_menu_click Slow 1"), "{log}");
-    assert!(log.contains("unload 0"), "{log}");
+    assert!(log.contains("plugin, engine_facade, 1"), "{log}");
+    assert!(log.contains("children, 2"), "{log}");
+    assert!(log.contains("native_menu_click, Slow, 1"), "{log}");
+    assert!(log.contains("unload, 0"), "{log}");
     let spec = r.host.engine.ui.menus.get(1, 1).unwrap();
     assert!(!spec.items[0].children[0].checked);
     assert!(spec.items[0].children[1].checked);
@@ -465,10 +663,10 @@ fn configured_plugin_shell_only_registers_and_never_exports_a_fake_capability() 
     let mut r = Runtime::with_registry(p, &path, &t.path().join("state2"), registry).unwrap();
     r.tick(0, InputFrame::default()).unwrap();
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(log.contains("available 1 0"), "{log}");
-    assert!(log.contains("shell registration_only"), "{log}");
-    assert!(log.contains("unlink 1 0"), "{log}");
-    assert!(log.contains("export undefined"), "{log}");
+    assert!(log.contains("available, 1, 0"), "{log}");
+    assert!(log.contains("shell, registration_only"), "{log}");
+    assert!(log.contains("unlink, 1, 0"), "{log}");
+    assert!(log.contains("export, undefined"), "{log}");
 }
 
 #[test]
@@ -546,8 +744,8 @@ fn async_trigger_uses_shared_turn_fences_cached_posts_cancel_and_zero_interval_t
     for n in 1..=3 {
         r.tick(0, InputFrame::default()).unwrap();
         let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-        assert!(log.contains(&format!("fire {n}")));
-        assert!(!log.contains(&format!("fire {}", n + 1)));
+        assert!(log.contains(&format!("fire, {n}")));
+        assert!(!log.contains(&format!("fire, {}", n + 1)));
     }
 }
 
@@ -570,6 +768,25 @@ fn authored_wave() -> Vec<u8> {
     b
 }
 #[test]
+fn wave_live_seek_and_frequency_keep_the_voice_active() {
+    let (dir, mut rt) = fixture(r#"
+        var voice = new WaveSoundBuffer(new Window());
+        voice.open("line.wav"); voice.looping = true; voice.play();
+        voice.frequency = 12000;
+        voice.samplePosition = 16;
+        if (voice.frequency != 12000 || voice.status != "play") throw "live voice";
+        voice.position = 2;
+        voice.fade(10000, 180, 120);
+        if (voice.volume != 100000) throw "early gain";
+        voice.stopFade();
+        if (voice.volume != 10000) throw "fade target";
+        Debug.message("wave-controls-ready");
+    "#, &[]);
+    std::fs::write(dir.path().join("assets/game/line.wav"), authored_wave()).unwrap();
+    wait_for_startup_log(&mut rt, InputFrame::default(), "wave-controls-ready");
+}
+
+#[test]
 fn discarded_scripts_eval_runs_the_whole_voice_replay_command() {
     let (dir, mut runtime) = fixture(r#"
         var steps = []; var w = new Window(); var voice = new WaveSoundBuffer(w);
@@ -588,6 +805,49 @@ fn discarded_scripts_eval_runs_the_whole_voice_replay_command() {
         if runtime.inspect()["sessions"][0]["native"]["log_tail"].to_string().contains("replay-complete") { return; }
     }
     panic!("voice replay did not complete");
+}
+
+#[test]
+fn held_ctrl_repeats_native_keydown_without_a_new_press_history_entry() {
+    let (_dir, mut rt) = fixture(r#"
+ class GameWindow extends Window {
+   function GameWindow() { super.Window(); }
+   function onKeyDown(key, shift) {
+     if (key != VK_CONTROL) return;
+     if (!(shift & ssCtrl) || !System.getKeyState(key)) throw 'Ctrl level missing';
+     if (shift & ssRepeat) {
+       if (System.getKeyState(key, false)) throw 'repeat leaked into press history';
+       Debug.message('ctrl-held');
+     } else {
+       if (!System.getKeyState(key, false)) throw 'Ctrl press history missing';
+       Debug.message('ctrl-pressed');
+     }
+   }
+   function onKeyUp(key, shift) {
+     if (key == VK_CONTROL) Debug.message('ctrl-released');
+   }
+ }
+ var w = new GameWindow();
+ w.visible = true;
+ Debug.message('ctrl-ready');
+ "#, &[]);
+    let idle = InputFrame::default();
+    let ctrl = InputFrame { buttons_down: buttons::CTRL, ..idle };
+    wait_for_startup_log(&mut rt, idle, "ctrl-ready");
+    rt.tick(16, ctrl).unwrap();
+    rt.tick(480, ctrl).unwrap();
+    let log = |rt: &Runtime| rt.inspect()["sessions"][0]["native"]["log_tail"].to_string();
+    assert_eq!(log(&rt).matches("ctrl-pressed").count(), 1);
+    assert!(!log(&rt).contains("ctrl-held"));
+    rt.tick(32, ctrl).unwrap();
+    rt.tick(32, ctrl).unwrap();
+    assert_eq!(log(&rt).matches("ctrl-held").count(), 2);
+    rt.tick(16, idle).unwrap();
+    rt.tick(512, idle).unwrap();
+    assert_eq!(log(&rt).matches("ctrl-released").count(), 1);
+    assert_eq!(log(&rt).matches("ctrl-held").count(), 2);
+    rt.tick(16, ctrl).unwrap();
+    assert_eq!(log(&rt).matches("ctrl-pressed").count(), 2);
 }
 
 #[test]
@@ -655,7 +915,7 @@ fn native_sound_parks_the_original_caller_until_shared_resources_and_voice_are_r
     }
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
     assert_eq!(log.matches("native-audio-ready").count(), 1);
-    assert_eq!(log.matches("status play").count(), 1);
+    assert_eq!(log.matches("status, play").count(), 1);
     assert!(r.host.audio_info(ClientId(1), 0).unwrap().unwrap().looping);
 }
 
@@ -708,6 +968,28 @@ fn original_dictionary_save_struct_uses_atomic_save_capability_and_original_utf1
 }
 
 #[test]
+fn parser_callback_can_commit_and_read_native_settings() {
+    let (_dir, mut runtime) = fixture(r#"
+        var parser = new KAGParser();
+        parser.ignoreCR = true;
+        parser.loadScenario('settings.ks');
+        if (parser.getNextTag().tagname != 'done') throw 'parser continuation';
+        if (!Storages.isExistentStorage(System.dataPath + 'settings.ksd')) throw 'callback not run';
+        Debug.message('settings callback committed');
+    "#, &[("settings.ks", r#"[iscript]
+        var state = %[fullscreen:false];
+        var path = System.dataPath + 'settings.ksd';
+        (Dictionary.saveStruct incontextof state)(path, 'z');
+        if (Scripts.evalStorage(path).fullscreen != false) throw 'settings not committed';
+[endscript]
+[done]
+"#)]);
+    runtime.tick(0, InputFrame::default()).unwrap();
+    assert!(runtime.inspect()["sessions"][0]["native"]["log_tail"]
+        .to_string().contains("settings callback committed"));
+}
+
+#[test]
 fn parser_save_uses_original_dictionary_fields_and_reloads_a_label_instead_of_exact_runtime_cursor()
 {
     let (_d, mut r) = fixture(
@@ -719,11 +1001,15 @@ fn parser_save_uses_original_dictionary_fields_and_reloads_a_label_instead_of_ex
  var m=p.macros;(Dictionary.assign incontextof m)(%[hello:'[item value=macro][macropop]']);
  if(p.getNextTag().value!='second')throw new Exception('second replay');
  if(p.getNextTag().value!='macro')throw new Exception('live macro dictionary');
+ m.hello='[item value=updated][macropop]';
+ if(p.getNextTag().value!='updated'||p.macros!==m)throw new Exception('updated macro dictionary');
+ delete m.hello;
+ if(p.getNextTag().tagname!='hello')throw new Exception('deleted macro definition still expanded');
  Debug.message('native-parser-save-ready');
  "#,
         &[(
             "first.ks",
-            "*start\n[item value=first][item value=second][hello]\n",
+            "*start\n[item value=first][item value=second][hello][hello][hello]\n",
         )],
     );
     r.tick(0, InputFrame::default()).unwrap();
@@ -792,7 +1078,7 @@ fn native_hit_filter_uses_super_work_flag_and_disabled_hit_blocks_fallthrough() 
     };
     r.tick(1, click).unwrap();
     let log = || r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(log().contains("background-press 1"));
+    assert!(log().contains("background-press, 1"));
     r.tick(
         1,
         InputFrame {
@@ -805,7 +1091,7 @@ fn native_hit_filter_uses_super_work_flag_and_disabled_hit_blocks_fallthrough() 
     .unwrap();
     r.tick(1, click).unwrap();
     let log = r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert!(!log.contains("background-press 2"));
+    assert!(!log.contains("background-press, 2"));
 }
 
 #[test]
@@ -830,14 +1116,14 @@ fn transparent_assets_stay_lazy_in_hidden_layers_and_prepare_before_real_alpha_h
     let deadline=std::time::Instant::now()+std::time::Duration::from_secs(3);
     loop{
         r.tick(1,InputFrame::default()).unwrap();
-        if r.inspect()["sessions"][0]["native"]["log_tail"].to_string().contains("masked-press 1"){break;}
+        if r.inspect()["sessions"][0]["native"]["log_tail"].to_string().contains("masked-press, 1"){break;}
         assert!(std::time::Instant::now()<deadline,"positive-alpha input receipt did not resume");
         std::thread::yield_now();
     }
     r.tick(1,InputFrame{pointer_x:1,pointer_y:0,buttons_pressed:buttons::MOUSE_LEFT,..Default::default()}).unwrap();
     let log=r.inspect()["sessions"][0]["native"]["log_tail"].to_string();
-    assert_eq!(log.matches("masked-press 1").count(),1,"input receipt was delivered more than once");
-    assert!(!log.contains("masked-press 2"),"transparent pixel must fall through");
+    assert_eq!(log.matches("masked-press, 1").count(),1,"input receipt was delivered more than once");
+    assert!(!log.contains("masked-press, 2"),"transparent pixel must fall through");
 }
 
 #[test]
@@ -957,6 +1243,56 @@ fn native_image_filters_resume_original_tjs_and_publish_shared_resource_pixels()
     assert_eq!(frozen.surface(ClientId(1),&asset).unwrap().rgba,surface.rgba,
         "already-admitted immutable view owns its old generation");
     drop(jobs);
+}
+
+#[test]
+fn piled_copy_waits_for_on_paint_and_keeps_screen_layers_in_the_snapshot() {
+    use crysirror_scene::layer::{Blend, Paint};
+    let (_dir, mut runtime) = fixture(
+        r#"
+        Plugins.link('layerExBTOA.dll');
+        var w=new Window(), root=new Layer(w,null);
+        var source=new Layer(w,root), child=new Layer(w,source);
+        var mask=new Layer(w,root), screen=new Layer(w,source), dest=new Layer(w,root);
+        w.visible=true;
+        source.setSize(4,4);source.fillRect(0,0,4,4,0xff203040);
+        child.setSize(4,4);child.fillRect(0,0,4,4,0xff123456);child.visible=true;
+        mask.setSize(4,4);mask.fillRect(0,0,4,4,0x40ffffff);
+        screen.setSize(4,4);screen.fillRect(0,0,4,4,0x80706050);
+        screen.type=ltPsScreen;screen.visible=true;
+        dest.setSize(4,4);dest.visible=true;dest.hitType=htProvince;
+        global.paintSteps='';
+        child.onPaint=function() {
+            global.paintSteps+='before,';
+            this.clipAlphaRect(0,0,mask,0,0,4,4,0);
+            global.paintSteps+='after';
+        };
+        child.callOnPaint=true;
+        dest.piledCopy(0,0,source,0,0,4,4);
+        if(global.paintSteps!='before,after')throw new Exception('snapshot before paint completion or callback replay');
+        Debug.message('painted-snapshot-complete');
+        "#,
+        &[],
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        runtime.tick(1, InputFrame::default()).unwrap();
+        if runtime.inspect()["sessions"][0]["native"]["log_tail"]
+            .to_string()
+            .contains("painted-snapshot-complete")
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "snapshot did not complete");
+        std::thread::yield_now();
+    }
+    let asset = canvas_image_asset(&runtime, 3);
+    let clipped = runtime.assets.surface(ClientId(1), &asset).unwrap();
+    assert_eq!(&clipped.rgba[..4], &[0x12, 0x34, 0x56, 64]);
+    assert!(runtime.host.engine.layers.frame([32, 32]).unwrap().iter().any(|primitive| {
+        matches!(&primitive.paint, Paint::Snapshot { layers, .. }
+            if layers.iter().any(|layer| layer.blend == Blend::AtopScreen))
+    }), "frozen scene lost its screen layer");
 }
 
 #[test]
@@ -1324,6 +1660,103 @@ fn native_crossfade_uses_engine_clock_and_exchanges_once() {
 }
 
 #[test]
+fn built_in_scroll_defaults_to_left_and_accepts_stationary_source() {
+    let (_dir, mut runtime) = fixture(r#"
+        var w = new Window(), root = new Layer(w, null);
+        var a = new Layer(w, root), b = new Layer(w, root);
+        var c = new Layer(w, root), d = new Layer(w, root);
+        a.visible = true; c.visible = true;
+        a.beginTransition('scroll', true, b, %[time: 100]);
+        c.beginTransition('scroll', true, d, %[time: 100, from: sttBottom, stay: ststStaySrc]);
+    "#, &[]);
+    runtime.tick(0, InputFrame::default()).unwrap();
+    for (id, edge, stationary) in [(4, "left", None), (8, "bottom", Some("incoming"))] {
+        let transition = runtime.host.engine.layers.crossfade(ClientId(1), id).unwrap();
+        assert_eq!(serde_json::to_value(&transition.effect).unwrap(),
+                   serde_json::json!({"kind":"scroll","from":edge,"stationary":stationary}));
+    }
+}
+
+#[test]
+fn extnagano_zoomfade_uses_the_native_percentage_options() {
+    let (_dir, mut runtime) = fixture(r#"
+        var w = new Window(), root = new Layer(w, null);
+        var outgoing = new Layer(w, root), incoming = new Layer(w, root);
+        Plugins.link('extNagano.dll');
+        outgoing.visible = true;
+        outgoing.beginTransition('zoomfade', true, incoming, %[time:100, zoom1:150]);
+        if (!outgoing.inTransition) throw 'zoom fade did not begin';
+    "#, &[]);
+    runtime.tick(0, InputFrame::default()).unwrap();
+    let transition = runtime.host.engine.layers.crossfade(ClientId(1), 4).unwrap();
+    let effect = transition.effect.as_ref().unwrap();
+    assert_eq!(effect.zoom_sample(0, 100), Some((0, [1.0, 0.5])));
+    assert_eq!(effect.zoom_sample(100, 100), Some((255, [2.0 / 3.0, 1.0])));
+}
+
+#[test]
+fn extrans_and_extnagano_transitions_select_shared_scanline_programs() {
+    use crysirror_scene::layer::{LayerBlend, ScanlineProgram, SubtreeTransitionEffect};
+    let program = |script: &str| {
+        let (_dir, mut runtime) = fixture(&format!(r#"
+            var w = new Window(), root = new Layer(w, null);
+            var outgoing = new Layer(w, root), incoming = new Layer(w, root);
+            outgoing.setSize(40, 30); incoming.setSize(40, 30);
+            outgoing.setImageSize(48, 36); incoming.setImageSize(48, 36);
+            outgoing.visible = true;
+            {script}
+            if (!outgoing.inTransition) throw 'transition did not begin';
+        "#), &[]);
+        runtime.tick(0, InputFrame::default()).unwrap();
+        let transition = runtime.host.engine.layers.crossfade(ClientId(1), 4).unwrap();
+        let Some(SubtreeTransitionEffect::Scanline { program }) = transition.effect.clone() else {
+            panic!("expected a scanline program, got {:?}", transition.effect)
+        };
+        program
+    };
+    assert_eq!(
+        program("Plugins.link('extrans.dll'); outgoing.type = ltAlpha; outgoing.beginTransition('wave', true, incoming, %[time:100, maxh:20, bgcolor1:0xff00ff]);"),
+        ScanlineProgram::Wave { max_h: 20, max_omega: 0.2, bg1: 0xff00ff, bg2: 0, wave_type: 0, blend: LayerBlend::Alpha }
+    );
+    assert_eq!(
+        program("Plugins.link('extrans.dll'); outgoing.beginTransition('rotatevanish', true, incoming, %[time:100]);"),
+        ScanlineProgram::RotateZoom { factor: 1.0, target_factor: 0.0, accel: 2.0, twist: 2.0, twist_accel: 2.0, center: [20, 15], fix_src1: false }
+    );
+    assert_eq!(
+        program("Plugins.link('extrans.dll'); outgoing.beginTransition('ripple', true, incoming, %[time:100, rwidth:32, maxdrift:8]);"),
+        ScanlineProgram::Ripple { center: [20, 15], width: 32, roundness: 1.0, speed: 6.0, max_drift: 8 }
+    );
+    assert_eq!(
+        program("Plugins.link('extNagano.dll'); outgoing.beginTransition('rgbfade', true, incoming, %[time:100, delayR:300, delayB:40]);"),
+        ScanlineProgram::RgbFade { delay: [255, 0, 40, 0] }
+    );
+    assert_eq!(
+        program("Plugins.link('extNagano.dll'); outgoing.beginTransition('spin', true, incoming, %[time:100, type2:3]);"),
+        ScanlineProgram::Spin { type1: 0, type2: 3 }
+    );
+    // Native option errors, and names whose provider is not linked.
+    for (script, text) in [
+        ("Plugins.link('extrans.dll'); outgoing.beginTransition('ripple', true, incoming, %[time:100, rwidth:20]);", "rwidth must be 16, 32, 64 or 128"),
+        ("Plugins.link('extrans.dll'); outgoing.beginTransition('ripple', true, incoming, %[time:100, maxdrift:35]);", "maxdrift must be lesser than both image width and height"),
+        ("outgoing.beginTransition('wave', true, incoming, %[time:100]);", "wave"),
+        ("Plugins.link('extrans.dll'); outgoing.beginTransition('scanline', true, incoming, %[time:100]);", "scanline"),
+    ] {
+        let (_dir, mut runtime) = fixture(&format!(r#"
+            var w = new Window(), root = new Layer(w, null);
+            var outgoing = new Layer(w, root), incoming = new Layer(w, root);
+            outgoing.setSize(40, 30); incoming.setSize(40, 30);
+            outgoing.setImageSize(48, 36); incoming.setImageSize(48, 36);
+            try {{ {script} throw 'accepted'; }} catch (e) {{
+                if (e.message.indexOf('{text}') < 0) throw 'wrong error: ' + e.message;
+            }}
+            Debug.message('declined-ok');
+        "#), &[]);
+        runtime.tick(0, InputFrame::default()).unwrap();
+        assert!(runtime.inspect()["sessions"][0]["native"]["log_tail"].to_string().contains("declined-ok"), "{script}");
+    }
+}
+
+#[test]
 fn image_only_native_transition_reuses_source_canvas_without_extra_surface(){
     let (_t,mut r)=fixture(r#"
         var w=new Window(),root=new Layer(w,null),a=new Layer(w,root),b=new Layer(w,root);
@@ -1344,6 +1777,21 @@ fn image_only_native_transition_reuses_source_canvas_without_extra_surface(){
     assert!(r.host.engine.layers.get(ClientId(1),temporary).is_none());
     let state=serde_json::to_value(&r.host.engine.canvases).unwrap();
     assert_eq!(state["clients"]["1"].as_object().unwrap().len(),3);
+}
+
+#[test]
+fn image_color_keys_do_not_reuse_modified_asset_pixels() {
+    let (_dir, mut rt) = fixture(r#"
+        Storages.addAutoPath("image/");
+        var w = new Window(); var l = new Layer(w, null);
+        if (l.loadImages("chara", 0xc81e1e) !== null || l.getMaskPixel(0,0) !== 0) throw "RGB key";
+        l.loadImages("chara", clAdapt);
+        if (l.getMaskPixel(1,1) !== 0) throw "adaptive key";
+        l.loadImages("chara", 0);
+        if (l.getMaskPixel(0,0) !== 255) throw "keyed cache leaked";
+        Debug.message("keyed-image-ready");
+    "#, &[]);
+    wait_for_startup_log(&mut rt, InputFrame::default(), "keyed-image-ready");
 }
 
 #[test]
@@ -1369,7 +1817,21 @@ fn prerendered_font_binding_uses_async_engine_face_and_retained_text_nodes() {
         var mapped=new Font();mapped.face="Authored bitmap";mapped.height=24;
         mapped.mapPrerenderedFont("authored.tft");
         var win=new Window();win.visible=true;var layer=new Layer(win,null);
-        layer.font.face="Authored bitmap";layer.font.height=24;
+        var layerFont=layer.font;
+        var holder=new Dictionary();
+        &holder.nativeFace=&layerFont.face;
+        var makeHook=function() {
+            property faceHook {
+                getter { return "Friendly name"; }
+                setter(value) {
+                    holder.nativeFace=value=="Friendly name" ? "Authored bitmap" : value;
+                }
+            }
+            return &this.faceHook;
+        } incontextof holder;
+        &layerFont.face=makeHook() incontextof null;
+        layerFont.face="Friendly name";layerFont.height=24;
+        if(layerFont.face!="Friendly name") throw new Exception("script face alias");
         Debug.message("precomputed width",layer.font.getTextWidth("AA"));
         layer.drawText(1,1,"AA",0xffffff);
         mapped.unmapPrerenderedFont();
@@ -1384,7 +1846,7 @@ fn prerendered_font_binding_uses_async_engine_face_and_retained_text_nodes() {
         if r.inspect()["sessions"][0]["native"]["log_tail"].to_string().contains("precomputed done"){break;}
         assert!(std::time::Instant::now()<deadline,"font worker failed to resume");std::thread::yield_now();
     }
-    let native=r.inspect()["sessions"][0]["native"].clone();let log=native["log_tail"].to_string();assert!(log.contains("precomputed width 8"),"{log}");
+    let native=r.inspect()["sessions"][0]["native"].clone();let log=native["log_tail"].to_string();assert!(log.contains("precomputed width, 8"),"{log}");
     let canvas=r.host.engine.canvases.surface(ClientId(1),1).unwrap();let nodes=serde_json::to_string(&canvas.nodes).unwrap();assert!(nodes.contains("__font/1/"),"{nodes}");assert!(nodes.contains("AA"),"{nodes}");
     assert!(native["error"].is_null());
 }
@@ -1446,4 +1908,60 @@ fn eval_storage_probes_binary_struct_at_the_requested_offset() {
         &[("plain.bin", "KBAD100\0*"), ("bookmark.bin", "BM0000KBAD100\0*")],
     );
     wait_for_startup_log(&mut runtime, InputFrame::default(), "binary-offset-ready");
+}
+
+#[test]
+fn window_ex_can_consume_a_key_and_change_hooks_during_delivery() {
+    let (_dir, mut rt) = fixture(r#"
+        Plugins.link("windowEx.dll");
+        class HookWindow extends Window {
+            function HookWindow(){ super.Window(); setMessageHook(true, "KEYDOWN"); }
+            function onWindowsMessageHook(msg, key, data, result) {
+                if(msg!=0x100 || key!=13 || data!=1 || result!=0) throw "message";
+                setMessageHook(false, msg);
+                Debug.message("hook-called");
+                return true;
+            }
+            function onKeyDown(k,s){ Debug.message("normal-down"); }
+            function onKeyUp(k,s){ Debug.message("normal-up"); }
+        }
+        var win=new HookWindow(); win.visible=true;
+        Debug.message("hook-ready");
+    "#, &[]);
+    let idle = InputFrame::default();
+    wait_for_startup_log(&mut rt, idle, "hook-ready");
+    for _ in 0..2 {
+        rt.tick(16, InputFrame { buttons_down: buttons::ENTER, ..idle }).unwrap();
+        rt.tick(16, idle).unwrap();
+    }
+    let log = rt.inspect()["sessions"][0]["native"]["log_tail"].to_string();
+    assert_eq!(log.matches("hook-called").count(), 1);
+    assert_eq!(log.matches("normal-down").count(), 1);
+    assert_eq!(log.matches("normal-up").count(), 2);
+}
+
+#[test]
+fn irrlicht_window_routes_capture_camera_focus_and_transparent_clicks() {
+    let (_dir, mut rt) = fixture(include_str!("fixtures/irrlicht_input.tjs"), &[]);
+    wait_for_startup_log(&mut rt, InputFrame::default(), "input-ready");
+    for (x, down) in [(45, buttons::MOUSE_LEFT), (160, 0), (160, buttons::SHIFT),
+                      (160, 0), (45, buttons::MOUSE_LEFT), (45, 0)] {
+        rt.tick(16, InputFrame {
+            pointer_x: x, pointer_y: 32, buttons_pressed: down, buttons_down: down, ..Default::default()
+        }).unwrap();
+    }
+    let log = rt.inspect()["sessions"][0]["native"]["log_tail"].to_string();
+    for marker in ["child=0:15:12", "child=3:130:12", "camera-press", "key=16:1", "key=16:0", "parent=45:32"] {
+        assert_eq!(log.matches(marker).count(), 1, "{marker} {log}");
+    }
+}
+
+#[test]
+fn scriptsex_native_flags_and_constant_only_storage() {
+    let (_dir, mut rt) = fixture(include_str!("fixtures/scriptsex_native.tjs"), &[
+        ("values.tjs", r#"(const)%["answer"=>42,"nested"=>(const)[-7,"text"]], 13"#),
+        ("invalid.tjs", "0], global.danger=1, (const)[0"),
+        ("call.tjs", "Scripts.eval('global.danger=2')"),
+    ]);
+    wait_for_startup_log(&mut rt, InputFrame::default(), "scriptsex-ok");
 }

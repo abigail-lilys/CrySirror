@@ -1,7 +1,6 @@
 # 0060: Glossy reflections and per-pixel ray-traced diffuse GI
 
-Date: 2026-10-26. Status: implemented; validation recorded below. Builds on
-0055–0059 and uses the same GPU geometry, alpha coverage and material atlas.
+Status: accepted.
 
 ## Decision
 
@@ -60,53 +59,3 @@ glossy denoiser yet; default TAA may filter their final contribution. The fixed
 stratified sequence is stable across captures, with Monte Carlo noise remaining
 at low sample counts. Enabling per-pixel GI replaces the visible surface's probe
 irradiance rather than adding both and double-counting diffuse energy.
-
-## Validation
-
-CPU/WGSL, native pixel tests and GPU timings are recorded separately below. `crysirror-wgpu/tests/rt_lighting.rs`
-contains reproducible native tests and the controlled comparison. GPU tests
-remain ignored by default; an ignored test is not a successful hardware result.
-
-The benchmark uses the same 160×90 scene, camera, light and rendering path;
-probe modes refresh 16 of 48 probes every measured frame. Raster probes use six
-32² face captures per refreshed probe; RT probes use 256 rays per probe, while
-per-pixel GI uses 64 rays per pixel and no volume. It measures complete GPU
-frames (not isolated GI dispatches), after each mode's own convergence warmup.
-Its different representations and sample densities do **not** establish equal
-quality or a generally applicable speedup. Cold warmup wall time is reported
-separately and is not interactive FPS. Real shader/device/sample diagnostics
-and p50/p95 are retained in the ignored JSON artifact.
-
-### Actual evidence (Apple M5 / Metal)
-
-- Implementation compilation: `cargo check -p crysirror-wgpu --tests` passed.
-  The WGSL suite passed; the regular library run passed 26 tests, with two
-  hardware/font tests ignored at that CPU-only stage. Subsequent full GPU
-  execution explicitly ran those tests rather than counting the ignores.
-- Behaviour: all **46** ignored wgpu GPU tests passed in one serialized run
-  with `CRYSIRROR_TEST_FONT=/System/Library/Fonts/Supplemental/Arial.ttf`.
-  The earlier run without that environment variable failed the font-dependent
-  test; that is a failed setup run, not a passing skip. New lighting tests
-  passed 3/3. Sun, environment and emission were zero in the local-light
-  bounce fixture: floor red-channel excess was 0 without GI, 29.67 with
-  ray-traced probes, 25.11 with per-pixel GI, and 0 with the light disabled.
-  Per-pixel GI was exercised with no reflection setting or probe volume;
-  requesting it on the raster path failed visibly.
-- Behaviour: a roughness-0.65 floor reflected the offscreen emissive object
-  outside the sharp mirror footprint; the explicit GGX test measured 10,829
-  newly coloured pixels with 64 reflection rays. Reflection radiance also
-  remained visible with environment intensity zero. Both images were saved.
-- Performance: final serialized-suite run, 24 valid completed GPU frame
-  measurements per mode. Mean/p50/p95 in milliseconds were raster probes
-  **7.578 / 7.712 / 10.512**, RT probes **0.810 / 0.776 / 0.974**, and
-  per-pixel GI **0.644 / 0.625 / 0.893**. No failed or pending timing samples
-  remained. RT-probe warmup overflowed the four-slot timing ring three times;
-  those dropped warmup samples are reported, not fabricated as measurements.
-  All 24 measured steady frames per mode yielded valid samples. These values
-  are full-frame timings for this tiny controlled scene, not equal-quality
-  comparisons, isolated GI timings, or results for other vendors/platforms.
-
-Evidence stays ignored in `target/verification/rt0060-*.log` and
-`target/verification/rt0060/{gi-benchmark.json,local-*.png,gloss-*.png}`. The
-benchmark JSON includes the actual negotiated adapter/device limits and all
-sample diagnostics. No proprietary assets or fonts were committed.

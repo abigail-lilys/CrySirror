@@ -176,7 +176,7 @@ fn read_colors(r: &mut Reader, m: &mut Maid) -> Result<()> {
 }
 
 /// `Maid.SerializeMisc`. The thumbnail icon (`ThumShot`) is not rendered by
-/// this port, so none is written (SATD-cm3d2-game-logic).
+/// this port, so none is written.
 fn write_misc(w: &mut Writer, m: &Maid, slot: i32) {
     w.str("CM3D2_MAID_MISC");
     w.i32(100);
@@ -387,7 +387,7 @@ impl Game {
         self.motion_kags.insert(0, AdvKag::motion(self.adv.tjs.clone()));
         self.backlog.clear();
         self.mirror_tjs()?;
-        // Validation only (docs/validation/cm3d2.md): CM3D2_DEBUG_FLAGS=
+        // Validation only: CM3D2_DEBUG_FLAGS=
         // <name>=<int>;… sets player flags, CM3D2_DEBUG_EVAL runs a TJS
         // expression, CM3D2_DEBUG_JUMP=<file>:<label> enters a script label
         // of the loaded state.

@@ -145,7 +145,11 @@ fn create_bundle_wrapper(e:&Engine,vm:&mut Runtime,path:&VfsPath,index:usize)->R
     }
     let streamed = fields.bool("m_IsStreamedSceneAssetBundle").unwrap_or(false);
     let scenes = if streamed { entries.iter().map(|e| e.name.clone()).collect() } else { Vec::new() };
-    let ty = e.managed_type(vm, "UnityEngine.AssetBundle")?;
+    let ty = if e.unity_version.starts_with("2.0.") {
+        e.managed_type(vm, "UnityEngine.ResourceFile")?
+    } else {
+        e.managed_type(vm, "UnityEngine.AssetBundle")?
+    };
     let obj = vm.new_object(&ty)?;
     let wrapper = vm.root(obj)?;
     crate::native::world::reference::store_bundle(vm, obj, Some(index))?;
@@ -426,7 +430,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             _ => return Err(host("AssetBundleCreateRequest")),
         };
         let (result,skip)=e.with_op(id, |o| (o.result.as_ref().map_or(Value::Null, |r| Value::Object(r.object())),o.skip_bundle_checks))?;
-        if (e.unity_version.starts_with("2018.2.")||e.unity_version=="2019.4.9f1")&&!skip&&!result.is_null()&&!patch::compatible(e,&result)?{
+        if e.since(2018, 1)&&!skip&&!result.is_null()&&!patch::compatible(e,&result)?{
             e.warn("asset bundle serialized for an incompatible player");
             return Ok(Some(Value::Null))
         }
@@ -464,7 +468,11 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         on(vm, e, AB, &[name], 2, false, move |e, vm, a| {
             let n = text(vm, &a[1])?;
             let ty = type_arg(vm, &a[2])?;
-            let found = entry_objects(e, vm, &a[0], &n, &ty, all)?;
+            let found = entry_objects(e, vm, &a[0], &n, &ty, all).map_err(|err| match err {
+                crysirror_dotnet::clr::Error::TypeLoad(reason) =>
+                    crysirror_dotnet::clr::Error::TypeLoad(format!("asset {n:?}: {reason}")),
+                other => other,
+            })?;
             let mut roots = Vec::new();
             for v in &found {
                 if let Value::Object(o) = v {

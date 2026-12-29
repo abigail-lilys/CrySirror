@@ -246,7 +246,7 @@ fn unity_mono_modern_add_component_original_cil_and_owner() -> Result<()> {
         .uniqueness(&mut vm, &concrete)?
         .context("decorated root")?;
     assert_eq!(inherited, vm.find_type(app, "AddUniqueBase")?);
-    let required = entry.requires(&mut vm, &concrete)?;
+    let required = entry.requires(&e, &mut vm, &concrete)?;
     let names = required
         .iter()
         .map(|t| vm.type_name(t))

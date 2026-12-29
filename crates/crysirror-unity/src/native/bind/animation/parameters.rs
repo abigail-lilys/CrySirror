@@ -272,6 +272,18 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let id = super::subject(e, vm, &a[0])?;
         Ok(Some(declarations(e, vm, id)?))
     });
+    for (ty, is_static) in [(super::ANIMATOR, false), (super::ACP, true)] {
+    crate::native::bind::on(vm, e, ty, &["GetParameterInternal"], if is_static { 2 } else { 1 }, is_static, |e, vm, a| {
+        let id = super::subject(e, vm, &a[0])?;
+        let all = declarations(e, vm, id)?;
+        let found = usize::try_from(a[1].as_i32()?).ok().and_then(|i| vm.array_values(&all).ok()?.get(i).cloned());
+        found.map(Some).ok_or_else(|| crysirror_dotnet::clr::Error::Managed {
+            type_name: "System.IndexOutOfRangeException".into(),
+            message: "Index must be between 0 and the Animator's parameter count".into(),
+            stack_trace: Vec::new(),
+        })
+    });
+    }
     for (method, kind, write, toggle) in [
         ("GetInteger", 3, false, false),
         ("SetInteger", 3, true, false),
@@ -352,7 +364,7 @@ mod tests {
             path_id: name,
             full_path_id: name,
             clip: Some(0),
-            speed: 1.,
+            write_defaults: true, speed: 1.,
             transitions: ts,
         };
         let controller = Controller {

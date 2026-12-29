@@ -1,6 +1,8 @@
 //! Device-free owner bridge for the complete BGI session.
-use crate::native_app::host_runtime::{HostConfig, HostEvent, HostFrame, HostRuntime};
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+use crate::native_app::host_runtime as backend;
 use anyhow::{Context, Result, bail, ensure};
+use backend::{HostConfig, HostEvent, HostFrame, HostRuntime};
 use crysirror_core::{
     Error,
     service::{HostServices, InputFrame, buttons},
@@ -8,6 +10,8 @@ use crysirror_core::{
     vm::{VmAdapter, VmYield},
 };
 use crysirror_runtime::{AdapterRegistry, model::ClientSpec, runtime::VmFactory};
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use ethornell_vm as backend;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -17,6 +21,9 @@ use std::{
 };
 #[path = "adapter/dialog.rs"]
 mod dialog;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[path = "adapter/storage.rs"]
+mod storage;
 const FRAME: u32 = 0xb610_0000;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,7 +134,8 @@ struct Worker {
 }
 impl Worker {
     fn new(config: Config) -> Result<Self> {
-        let (storage, storage_rx) = mpsc::sync_channel::<Arc<dyn crysirror_core::service::ClientStorage>>(1);
+        let (storage, storage_rx) =
+            mpsc::sync_channel::<Arc<dyn crysirror_core::service::ClientStorage>>(1);
         let (commands, incoming) = mpsc::sync_channel(4);
         let (outgoing, output) = mpsc::sync_channel(2);
         std::thread::Builder::new()
@@ -137,9 +145,14 @@ impl Worker {
                 // driven and dropped on this worker. Only immutable products leave.
                 let result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-                        let storage=storage_rx.recv().context("resource capability disconnected")?;
-                        #[cfg(not(any(feature="nfs",feature="smb")))]
-                        ensure!(config.remote_root.is_none(),"enable this adapter's nfs or smb feature for remote resources");
+                        let storage = storage_rx
+                            .recv()
+                            .context("resource capability disconnected")?;
+                        #[cfg(not(any(feature = "nfs", feature = "smb")))]
+                        ensure!(
+                            config.remote_root.is_none(),
+                            "enable this adapter's nfs or smb feature for remote resources"
+                        );
                         let base = config.resource_root.canonicalize()?;
                         let resource_root = base.join(&config.root).canonicalize()?;
                         ensure!(
@@ -147,24 +160,85 @@ impl Worker {
                             "BGI resource root escapes its host capability"
                         );
                         let host_config = HostConfig {
-                                resource_root,
-                                user_root: config.user_root,
-                                font_path: config.font_file,
-                                font_data: None,
-                                font_face_index: config.font_face_index,
-                                gbk: config.gbk,
-                                hidpi_text: config.hidpi_text,
-                                backend: 0,
-                                strict: true,
-                                trace: config.trace,
-                                silent: config.silent,
-                            };
-                        #[cfg(all(any(fd_policy,windows),any(feature="nfs",feature="smb")))]
-                        let mut session=if let Some(prefix)=&config.remote_root {
-                            HostRuntime::create_with_resources(host_config,&config.script,game_network::Directory::from_client_storage(storage,prefix)?)?
-                        } else {HostRuntime::create_with_bootstrap(host_config,&config.script)?};
-                        #[cfg(not(all(any(fd_policy,windows),any(feature="nfs",feature="smb"))))]
-                        let mut session={ensure!(config.remote_root.is_none(),"BGI remote resources require a desktop policy backend");HostRuntime::create_with_bootstrap(host_config,&config.script)?};
+                            resource_root,
+                            user_root: config.user_root,
+                            font_path: config.font_file,
+                            font_data: None,
+                            font_face_index: config.font_face_index,
+                            gbk: config.gbk,
+                            hidpi_text: config.hidpi_text,
+                            backend: 0,
+                            strict: true,
+                            trace: config.trace,
+                            silent: config.silent,
+                        };
+                        #[cfg(any(
+                            target_os = "macos",
+                            target_os = "windows",
+                            target_os = "linux"
+                        ))]
+                        let mut session = storage::open(
+                            host_config,
+                            &config.script,
+                            storage,
+                            config.remote_root.as_deref().unwrap_or(&config.root),
+                        )?;
+                        #[cfg(not(any(
+                            target_os = "macos",
+                            target_os = "windows",
+                            target_os = "linux"
+                        )))]
+                        #[cfg(all(any(fd_policy, windows), any(feature = "nfs", feature = "smb")))]
+                        let mut session = if let Some(prefix) = &config.remote_root {
+                            HostRuntime::create_with_resources(
+                                host_config,
+                                &config.script,
+                                game_network::Directory::from_client_storage(storage, prefix)?,
+                            )?
+                        } else {
+                            HostRuntime::create_with_bootstrap(host_config, &config.script)?
+                        };
+                        #[cfg(not(any(
+                            target_os = "macos",
+                            target_os = "windows",
+                            target_os = "linux"
+                        )))]
+                        #[cfg(not(all(
+                            any(fd_policy, windows),
+                            any(feature = "nfs", feature = "smb")
+                        )))]
+                        let mut session = {
+                            ensure!(
+                                config.remote_root.is_none(),
+                                "BGI remote resources require a desktop policy backend"
+                            );
+                            HostRuntime::create_with_bootstrap(host_config, &config.script)?
+                        };
+                        #[cfg(any(
+                            target_os = "macos",
+                            target_os = "windows",
+                            target_os = "linux"
+                        ))]
+                        let mut graphics = {
+                            use crysirror_wgpu::EmbeddedTarget;
+                            let size = session.logical_size();
+                            match pollster::block_on(EmbeddedTarget::request(size)) {
+                                Ok(target) => {
+                                    session.attach_graphics(
+                                        &target.gpu.device,
+                                        &target.gpu.queue,
+                                        EmbeddedTarget::FORMAT,
+                                        size[0],
+                                        size[1],
+                                    )?;
+                                    Some(target)
+                                }
+                                Err(e) => {
+                                    tracing::warn!("BGI software composition: {e}");
+                                    None
+                                }
+                            }
+                        };
                         outgoing
                             .send(WorkerOutput::Ready)
                             .map_err(|_| anyhow::anyhow!("BGI owner disconnected"))?;
@@ -177,6 +251,16 @@ impl Worker {
                                     inputs,
                                     surface_size,
                                 } => {
+                                    #[cfg(any(
+                                        target_os = "macos",
+                                        target_os = "windows",
+                                        target_os = "linux"
+                                    ))]
+                                    let surface_size = if graphics.is_some() {
+                                        None
+                                    } else {
+                                        surface_size
+                                    };
                                     if let Some([w, h]) = surface_size {
                                         session.resize_surface(w, h)?;
                                     }
@@ -203,8 +287,38 @@ impl Worker {
                                         events.push(Event { native, payload });
                                         ensure!(events.len() <= 4096, "BGI host event budget");
                                     }
+                                    #[cfg(any(
+                                        target_os = "macos",
+                                        target_os = "windows",
+                                        target_os = "linux"
+                                    ))]
+                                    let frame = if let Some(target) =
+                                        graphics.as_mut().filter(|_| !session.is_closed())
+                                    {
+                                        let size = session.logical_size();
+                                        if target.resize(size)? {
+                                            session.resize_surface(size[0], size[1])?;
+                                        }
+                                        let image = target.render(|view, encoder| {
+                                            Ok(session.render_to(view, encoder)?)
+                                        })?;
+                                        Some(HostFrame {
+                                            sequence: step_time,
+                                            width: size[0],
+                                            height: size[1],
+                                            rgba: image.into_raw().into(),
+                                        })
+                                    } else {
+                                        session.take_frame()
+                                    };
+                                    #[cfg(not(any(
+                                        target_os = "macos",
+                                        target_os = "windows",
+                                        target_os = "linux"
+                                    )))]
+                                    let frame = session.take_frame();
                                     let completed = Completed {
-                                        frame: session.take_frame(),
+                                        frame,
                                         pcm: session.take_pcm(),
                                         events,
                                         size: session.logical_size(),
@@ -244,7 +358,11 @@ impl Worker {
                 }
             })
             .context("start BGI session worker")?;
-        Ok(Self { storage:Some(storage), commands, output })
+        Ok(Self {
+            storage: Some(storage),
+            commands,
+            output,
+        })
     }
 }
 fn feed_input(
@@ -431,7 +549,11 @@ impl VmAdapter for IntegratedVm {
         _instruction_budget: u32,
     ) -> crysirror_core::Result<VmYield> {
         let mut run = || -> Result<VmYield> {
-            if let Some(sender)=self.worker.storage.take(){sender.try_send(host.storage(self.client)?).map_err(|_|anyhow::anyhow!("resource capability delivery failed"))?;}
+            if let Some(sender) = self.worker.storage.take() {
+                sender
+                    .try_send(host.storage(self.client)?)
+                    .map_err(|_| anyhow::anyhow!("resource capability delivery failed"))?;
+            }
             self.input = input;
             let was_ready = self.ready;
             self.poll(host)?;
@@ -499,7 +621,7 @@ impl VmAdapter for IntegratedVm {
         ))
     }
     fn diagnostics(&self) -> Vec<u8> {
-        serde_json::to_vec(&json!({"runtime":"bgi-integrated","ready":self.ready,"worker_pending":self.in_flight,"native":self.diagnostics})).unwrap_or_default()
+        serde_json::to_vec(&json!({"runtime":"bgi-integrated","backend":std::any::type_name::<HostRuntime>(),"ready":self.ready,"worker_pending":self.in_flight,"native":self.diagnostics})).unwrap_or_default()
     }
     fn request_close(&mut self) -> bool {
         self.close_requested = true;

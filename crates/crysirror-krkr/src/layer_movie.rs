@@ -22,6 +22,8 @@ struct Movie {
     asset: Option<String>,
     texture: Option<String>,
     size: Option<[u32; 2]>,
+    /// `openMovie(name, true)`: left half colour, right half alpha.
+    alpha: bool,
     opening: bool,
     playing: bool,
     revision: u64,
@@ -111,6 +113,7 @@ fn ensure_movie(rt: &mut Rt, h: ObjectHandle) -> Result<()> {
             asset: None,
             texture: None,
             size: None,
+            alpha: false,
             opening: false,
             playing: false,
             revision: 0,
@@ -122,12 +125,7 @@ fn ensure_movie(rt: &mut Rt, h: ObjectHandle) -> Result<()> {
 }
 fn open(rt: &mut Rt, t: Option<ObjectHandle>, args: Vec<Variant>) -> Result<Variant> {
     let h = this_of(rt, t, "Layer.openMovie")?;
-    if args.get(1).is_some_and(Variant::is_truthy) {
-        return Err(unsupported(
-            "Layer.openMovie alpha=true",
-            "shared side-by-side movie alpha extraction",
-        ));
-    }
+    let alpha = args.get(1).is_some_and(Variant::is_truthy);
     if !rt.host().can_suspend {
         return Err(unsupported(
             "Layer.openMovie in this callback",
@@ -151,6 +149,7 @@ fn open(rt: &mut Rt, t: Option<ObjectHandle>, args: Vec<Variant>) -> Result<Vari
     m.asset = Some(asset);
     m.texture = None;
     m.size = None;
+    m.alpha = alpha;
     m.opening = true;
     m.revision = 0;
     rt.host_mut()
@@ -241,17 +240,8 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
         match request {
             Request::Open(id) => {
                 let m = &rt.host().layer_movies.movies[&id];
-                let (media, asset) = (m.media, m.asset.clone().unwrap());
-                let texture = host.media_request(
-                    client,
-                    MediaRequest::Play {
-                        id: media,
-                        asset,
-                        looping: false,
-                        audio: false,
-                        gain: 1.,
-                    },
-                )?;
+                let (media, asset, alpha) = (m.media, m.asset.clone().unwrap(), m.alpha);
+                let texture = host.media_request(client, play(media, asset, false, alpha))?;
                 host.media_request(client, MediaRequest::Pause { id: media })?;
                 rt.host_mut()
                     .layer_movies
@@ -264,19 +254,10 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
                 let Some(m) = rt.host().layer_movies.movies.get(&id) else {
                     continue;
                 };
-                let (media, Some(asset)) = (m.media, m.asset.clone()) else {
+                let (media, Some(asset), alpha) = (m.media, m.asset.clone(), m.alpha) else {
                     continue;
                 };
-                let texture = host.media_request(
-                    client,
-                    MediaRequest::Play {
-                        id: media,
-                        asset,
-                        looping,
-                        audio: false,
-                        gain: 1.,
-                    },
-                )?;
+                let texture = host.media_request(client, play(media, asset, looping, alpha))?;
                 rt.host_mut()
                     .layer_movies
                     .movies
@@ -314,17 +295,26 @@ pub fn drive(rt: &mut Rt, host: &mut dyn HostServices, client: ClientId) -> anyh
             return Ok(false);
         };
         let target = ObjectHandle(id);
+        let alpha = rt.host().layer_movies.movies[&id].alpha;
         rt.host_mut()
             .reset_surface(target, i64::from(w), i64::from(h), [0; 4])?;
         let layer = rt.host_mut().layer_mut(target)?;
-        layer.kind = 1;
+        // Native: `type = alpha ? ltAlpha : ltOpaque` after the size change.
+        layer.kind = if alpha { 2 } else { 1 };
         layer.dirty = true;
-        layer.full_alpha = Some(255);
+        layer.full_alpha = (!alpha).then_some(255);
         let m = rt.host_mut().layer_movies.movies.get_mut(&id).unwrap();
         m.size = Some([w, h]);
         m.opening = false;
     }
     Ok(true)
+}
+fn play(id: u32, asset: String, looping: bool, alpha: bool) -> MediaRequest {
+    if alpha {
+        MediaRequest::PlaySideAlpha { id, asset, looping, audio: false, gain: 1. }
+    } else {
+        MediaRequest::Play { id, asset, looping, audio: false, gain: 1. }
+    }
 }
 pub fn take_event(rt: &mut Rt, id: usize) -> Option<Variant> {
     rt.host_mut()
@@ -356,17 +346,17 @@ pub fn observe(rt: &mut Rt, host: &dyn HostServices, client: ClientId) -> anyhow
             if frame.revision != m.revision {
                 updated = true;
                 let target = ObjectHandle(id);
-                let layer = rt.host().layer(target)?;
-                let (slot, w, h) = (layer.slot, layer.image_width, layer.image_height);
-                anyhow::ensure!(
-                    m.size == Some([w as u32, h as u32]),
-                    "layerExMovie resized image profile is unsupported"
-                );
+                let slot = rt.host().layer(target)?.slot;
+                let [w, h] = m.size.context("movie size absent")?;
+                let alpha = m.alpha;
                 let texture = m.texture.clone().context("movie texture absent")?;
+                // The native copy writes the picture at its own size from the
+                // top-left of the (possibly resized) image and never scales;
+                // the surface clips a larger picture.
                 rt.host_mut().canvas_op(json!({"op":"set","id":slot,"layer":{"id":0,"rect":[0,0,w,h],"paint":{"kind":"image","asset":texture}}}));
                 let l = rt.host_mut().layer_mut(target)?;
                 l.image_source = None;
-                l.full_alpha = Some(255);
+                l.full_alpha = (!alpha && l.image_width <= i64::from(w) && l.image_height <= i64::from(h)).then_some(255);
                 l.blank = false;
                 l.dirty = true;
                 let m = rt.host_mut().layer_movies.movies.get_mut(&id).unwrap();

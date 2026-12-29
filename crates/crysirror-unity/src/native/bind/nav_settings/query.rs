@@ -110,15 +110,16 @@ fn move_location(surfaces: &[baked::QuerySurface], id: u64, from: Vec3, target: 
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    on(vm, e, W, &["GetDefaultWorld_Injected"], 1, true, |e, vm, a| {
+    on(vm, e, W, &["GetDefaultWorld_Injected", "GetDefaultWorldExp_Injected"], 1, true, |e, vm, a| {
         let v = super::super::text::make_struct(e, vm, W, &[("world", Value::NativeInt(0x4e57_0001))])?;
         put(vm, &a[0], v)?;
         Ok(None)
     });
     // Queries run synchronously: dependencies have nothing to wait for.
-    on(vm, e, W, &["AddDependencyInternal_Injected"], 2, true, |_, _, _| Ok(None));
+    on(vm, e, W, &["AddDependencyInternal_Injected", "AddDependencyInternalExp_Injected"], 2, true, |_, _, _| Ok(None));
 
-    on(vm, e, Q, &["Create_Injected"], 2, true, |_, _, _| {
+    // 6000.5 appends `Exp` to every call of the experimental query.
+    on(vm, e, Q, &["Create_Injected", "CreateExp_Injected"], 2, true, |_, _, _| {
         let h = queries(|next, map| {
             *next += 16;
             map.insert(*next, Query::default());
@@ -126,12 +127,12 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         })?;
         Ok(Some(Value::NativeInt(h)))
     });
-    on(vm, e, Q, &["Destroy"], 1, true, |_, _, a| {
+    on(vm, e, Q, &["Destroy", "DestroyExp"], 1, true, |_, _, a| {
         let h = a[0].as_native_int()?;
         queries(|_, map| map.remove(&h))?;
         Ok(None)
     });
-    on(vm, e, Q, &["BeginFindPath_Injected"], 5, true, |e, vm, a| {
+    on(vm, e, Q, &["BeginFindPath_Injected", "BeginFindPathExp_Injected"], 5, true, |e, vm, a| {
         let h = a[0].as_native_int()?;
         let (start, from) = location_arg(e, vm, &a[1])?;
         let (end, to) = location_arg(e, vm, &a[2])?;
@@ -153,19 +154,19 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         };
         Ok(Some(Value::I32(status)))
     });
-    on(vm, e, Q, &["UpdateFindPath"], 3, true, |_, vm, a| {
+    on(vm, e, Q, &["UpdateFindPath", "UpdateFindPathExp"], 3, true, |_, vm, a| {
         let h = a[0].as_native_int()?;
         let (status, n) = queries(|_, map| map.get(&h).map_or((FAILURE | INVALID_PARAM, 0), |q| (q.status, q.path.len())))?;
         put(vm, &a[2], Value::I32(n as i32))?;
         Ok(Some(Value::I32(status)))
     });
-    on(vm, e, Q, &["EndFindPath"], 2, true, |_, vm, a| {
+    on(vm, e, Q, &["EndFindPath", "EndFindPathExp"], 2, true, |_, vm, a| {
         let h = a[0].as_native_int()?;
         let (status, n) = queries(|_, map| map.get(&h).map_or((FAILURE | INVALID_PARAM, 0), |q| (q.status, q.path.len())))?;
         put(vm, &a[1], Value::I32(n as i32))?;
         Ok(Some(Value::I32(status)))
     });
-    on(vm, e, Q, &["GetPathResult"], 3, true, |_, vm, a| {
+    on(vm, e, Q, &["GetPathResult", "GetPathResultExp"], 3, true, |_, vm, a| {
         let h = a[0].as_native_int()?;
         let (ptr, max) = (a[1].as_native_int()? as usize, a[2].as_i32()?.max(0) as usize);
         let path = queries(|_, map| map.get(&h).map(|q| q.path.clone()).unwrap_or_default())?;
@@ -174,21 +175,21 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         vm.write_native(ptr, &bytes)?;
         Ok(Some(Value::I32(n as i32)))
     });
-    on(vm, e, Q, &["IsValidPolygon_Injected"], 2, true, |e, vm, a| {
+    on(vm, e, Q, &["IsValidPolygon_Injected", "IsValidPolygonExp_Injected"], 2, true, |e, vm, a| {
         let id = polygon_arg(vm, &a[1])?;
         Ok(boolean(resolve(&baked::query_surfaces(e)?, id).is_some()))
     });
-    on(vm, e, Q, &["GetAgentTypeIdForPolygon_Injected"], 2, true, |e, vm, a| {
+    on(vm, e, Q, &["GetAgentTypeIdForPolygon_Injected", "GetAgentTypeIdForPolygonExp_Injected"], 2, true, |e, vm, a| {
         let id = polygon_arg(vm, &a[1])?;
         Ok(Some(Value::I32(resolve(&baked::query_surfaces(e)?, id).map_or(-1, |(s, _)| s.agent))))
     });
-    on(vm, e, Q, &["IsPositionInPolygon_Injected"], 3, true, |e, vm, a| {
+    on(vm, e, Q, &["IsPositionInPolygon_Injected", "IsPositionInPolygonExp_Injected"], 3, true, |e, vm, a| {
         let p = e.layouts.vec3(vm, &a[1])?;
         let id = polygon_arg(vm, &a[2])?;
         let surfaces = baked::query_surfaces(e)?;
         Ok(boolean(resolve(&surfaces, id).is_some_and(|(s, i)| s.surface.inside_poly(i, to_local(s, p)))))
     });
-    on(vm, e, Q, &["GetClosestPointOnPoly_Injected"], 4, true, |e, vm, a| {
+    on(vm, e, Q, &["GetClosestPointOnPoly_Injected", "GetClosestPointOnPolyExp_Injected"], 4, true, |e, vm, a| {
         let id = polygon_arg(vm, &a[1])?;
         let p = e.layouts.vec3(vm, &a[2])?;
         let surfaces = baked::query_surfaces(e)?;
@@ -197,7 +198,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         put(vm, &a[3], out)?;
         Ok(Some(Value::I32(if hit.is_some() { SUCCESS } else { FAILURE | INVALID_PARAM })))
     });
-    on(vm, e, Q, &["MapLocation_Injected"], 6, true, |e, vm, a| {
+    on(vm, e, Q, &["MapLocation_Injected", "MapLocationExp_Injected"], 6, true, |e, vm, a| {
         let (p, extents) = (e.layouts.vec3(vm, &a[1])?, e.layouts.vec3(vm, &a[2])?);
         let (agent, areas) = (a[3].as_i32()?, a[4].as_i32()? as u32);
         let surfaces = baked::query_surfaces(e)?;
@@ -215,7 +216,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         put(vm, &a[5], v)?;
         Ok(None)
     });
-    on(vm, e, Q, &["MoveLocation_Injected"], 5, true, |e, vm, a| {
+    on(vm, e, Q, &["MoveLocation_Injected", "MoveLocationExp_Injected"], 5, true, |e, vm, a| {
         let (id, from) = location_arg(e, vm, &a[1])?;
         let target = e.layouts.vec3(vm, &a[2])?;
         let areas = a[3].as_i32()? as u32;
@@ -224,7 +225,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         put(vm, &a[4], v)?;
         Ok(None)
     });
-    for (name, same_area) in [("MoveLocations", false), ("MoveLocationsInSameAreas", true)] {
+    for (name, same_area) in [("MoveLocations", false), ("MoveLocationsInSameAreas", true), ("MoveLocationsExp", false), ("MoveLocationsInSameAreasExp", true)] {
         on(vm, e, Q, &[name], 5, true, move |e, vm, a| {
             let (locations, targets) = (a[1].as_native_int()? as usize, a[2].as_native_int()? as usize);
             let (masks, count, area) = if same_area { (0usize, a[3].as_i32()?.max(0) as usize, a[4].as_i32()? as u32) } else { (a[3].as_native_int()? as usize, a[4].as_i32()?.max(0) as usize, 0) };
@@ -249,7 +250,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
-    on(vm, e, Q, &["GetPortalPoints_Injected"], 5, true, |e, vm, a| {
+    on(vm, e, Q, &["GetPortalPoints_Injected", "GetPortalPointsExp_Injected"], 5, true, |e, vm, a| {
         let (id, next) = (polygon_arg(vm, &a[1])?, polygon_arg(vm, &a[2])?);
         let surfaces = baked::query_surfaces(e)?;
         let portal = match (resolve(&surfaces, id), resolve(&surfaces, next)) {
@@ -262,7 +263,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         put(vm, &a[4], rv)?;
         Ok(boolean(portal.is_some()))
     });
-    for (name, inverse) in [("PolygonLocalToWorldMatrix_Injected", false), ("PolygonWorldToLocalMatrix_Injected", true)] {
+    for (name, inverse) in [("PolygonLocalToWorldMatrix_Injected", false), ("PolygonWorldToLocalMatrix_Injected", true), ("PolygonLocalToWorldMatrixExp_Injected", false), ("PolygonWorldToLocalMatrixExp_Injected", true)] {
         on(vm, e, Q, &[name], 3, true, move |e, vm, a| {
             let id = polygon_arg(vm, &a[1])?;
             let surfaces = baked::query_surfaces(e)?;
@@ -274,8 +275,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         });
     }
     // Every polygon here is ground (off-mesh links are not polygons).
-    on(vm, e, Q, &["GetPolygonType_Injected"], 2, true, |_, _, _| Ok(Some(Value::I32(0))));
-    on(vm, e, Q, &["Raycast_Injected"], 9, true, |e, vm, a| {
+    on(vm, e, Q, &["GetPolygonType_Injected", "GetPolygonTypeExp_Injected"], 2, true, |_, _, _| Ok(Some(Value::I32(0))));
+    on(vm, e, Q, &["Raycast_Injected", "RaycastExp_Injected"], 9, true, |e, vm, a| {
         let (id, from) = location_arg(e, vm, &a[1])?;
         let target = e.layouts.vec3(vm, &a[2])?;
         let areas = a[3].as_i32()? as u32;
@@ -306,7 +307,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
         Ok(Some(Value::I32(status)))
     });
-    on(vm, e, Q, &["GetEdgesAndNeighbors_Injected"], 9, true, |e, vm, a| {
+    on(vm, e, Q, &["GetEdgesAndNeighbors_Injected", "GetEdgesAndNeighborsExp_Injected"], 9, true, |e, vm, a| {
         let id = polygon_arg(vm, &a[1])?;
         let (max_verts, max_nei) = (a[2].as_i32()?.max(0) as usize, a[3].as_i32()?.max(0) as usize);
         let (verts, neighbors, edges) = (a[4].as_native_int().unwrap_or(0) as usize, a[5].as_native_int().unwrap_or(0) as usize, a[6].as_native_int().unwrap_or(0) as usize);

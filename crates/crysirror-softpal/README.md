@@ -1,7 +1,13 @@
 # SoftPAL integrated runtime
 
-Mode: `integrated`. The maintained runtime is pinned to
-`5ea58b0a02bd591b0267c8b48b6969147c76ccd3`. See [SOURCE.json](SOURCE.json) and [UPSTREAM.md](UPSTREAM.md).
+Mode: `integrated`. CrySirror registers `softpal` and uses `pal-vm`
+with `host-storage, host-audio, host-gpu` on Windows, Linux and macOS.
+Desktop detection and playback use the asset, script and VM crates from softpal-rs. Other platforms retain the workspace port.
+
+The session uses the upstream per-update script budget. The worker renders into a host texture and can use the software compositor when a GPU is unavailable.
+
+See the [desktop update procedure](../../docs/INTEGRATED_ENGINES.md) and
+[retained source provenance](UPSTREAM.md).
 
 ## Optional Vita output
 

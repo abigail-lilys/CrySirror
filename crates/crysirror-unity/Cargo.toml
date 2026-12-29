@@ -13,7 +13,9 @@ doctest = false
 
 [features]
 legacy-web = ["dep:crysirror-capfs", "dep:crysirror-resource", "dep:roxmltree", "dep:crc32fast"]
-player = ["managed-runtime", "dep:crysirror-substance", "dep:roxmltree", "dep:rayon", "dep:crysirror-audio", "dep:url", "dep:percent-encoding", "dep:http", "dep:crc32fast", "dep:crysirror-physics", "dep:crysirror-runtime", "dep:crysirror-tasks", "dep:crysirror-text", "dep:crysirror-video"]
+player = ["managed-runtime", "dep:clipper2-rust", "dep:crysirror-substance", "dep:roxmltree", "dep:rayon", "dep:crysirror-audio", "dep:url", "dep:percent-encoding", "dep:http", "dep:crc32fast", "dep:crysirror-physics", "dep:crysirror-runtime", "dep:crysirror-tasks", "dep:crysirror-text", "dep:crysirror-video"]
+# Runs GameAssembly.dll in crysirror-guest-x64 (Cranelift JIT) bound to Unity's native engine.
+il2cpp-guest = ["player", "dep:crysirror-guest-x64"]
 managed-cli = ["managed-runtime", "dep:crysirror-capfs", "dep:crysirror-network"]
 managed-runtime = ["crysirror-dotnet/managed-runtime", "dep:crysirror-il2cpp", "crysirror-il2cpp/runtime", "dep:crysirror-resource"]
 
@@ -24,7 +26,7 @@ crysirror-substance = { workspace = true, optional = true }
 half = "=2.7.1"
 crysirror-runtime = { workspace = true, optional = true }
 crysirror-tasks = { workspace = true, optional = true }
-crysirror-text = { workspace = true, optional = true }
+crysirror-text = { workspace = true, optional = true, features = ["dictionary-segmentation"] }
 crysirror-video = { path = "../crysirror-video", optional = true }
 crysirror-capfs = { workspace = true, optional = true }
 crysirror-network = { workspace = true, optional = true, features = ["smb", "nfs"] }
@@ -51,9 +53,11 @@ glam.workspace = true
 lz4_flex = { version = "=0.11.6", default-features = false, features = ["safe-decode"] }
 lzma-rs = "0.3"
 lyon_tessellation = "=1.0.23"
+clipper2-rust = { version = "=2.0.4", optional = true }
 xxhash-rust = { version = "=0.8.21", features = ["xxh32"] }
 crysirror-dotnet.workspace = true
 crysirror-il2cpp = { workspace = true, optional = true }
+crysirror-guest-x64 = { path = "../crysirror-guest-x64", optional = true }
 
 [dev-dependencies]
 crysirror-dotnet.workspace = true

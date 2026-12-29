@@ -3,12 +3,11 @@ use ruffle_core::limits::ExecutionLimit;
 use ruffle_core::tag_utils::SwfMovie;
 use ruffle_core::{FloatDuration, Player, PlayerBuilder};
 use ruffle_render_wgpu::backend::{
-    WgpuRenderBackend, create_wgpu_instance, request_adapter_and_device,
+    WgpuRenderBackend,
 };
 use ruffle_render_wgpu::descriptors::Descriptors;
 use ruffle_render_wgpu::target::TextureTarget;
-use ruffle_render_wgpu::wgpu;
-use std::any::Any;
+use crysirror_flash::capture::{new_descriptors, capture_player_frame, panic_message};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -263,7 +262,9 @@ impl RuntimeFlashRegistry {
 
         let result = catch_unwind(AssertUnwindSafe(|| capture_player_frame(&control.player)));
         match result {
-            Ok(Some(image)) => (FLASH_STATUS_SUCCESS, Some(image)),
+            Ok(Some(image)) => (FLASH_STATUS_SUCCESS, Some(DecodedImage {
+                width: image.width, height: image.height, rgba: image.rgba,
+            })),
             Ok(None) => {
                 tracing::warn!(bitmap, "Ruffle Flash control produced no capture frame");
                 (FLASH_STATUS_MISSING_CONTROL, None)
@@ -287,48 +288,6 @@ impl RuntimeFlashRegistry {
 
 /// A private wgpu device for offscreen Ruffle rendering; frames are read
 /// back and presented by the CrySirror host.
-pub(crate) fn new_descriptors() -> Result<Arc<Descriptors>, String> {
-    // The web cannot block on adapter/device creation; Flash controls
-    // fail to load there instead.
-    #[cfg(target_arch = "wasm32")]
-    return Err("Flash is not available in the web build".into());
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let backends = wgpu::Backends::all();
-        let instance = create_wgpu_instance(backends, wgpu::BackendOptions::default(), None);
-        let (adapter, device, queue) = pollster::block_on(request_adapter_and_device(
-            backends,
-            &instance,
-            None,
-            wgpu::PowerPreference::HighPerformance,
-        ))
-        .map_err(|error| error.to_string())?;
-        Ok(Arc::new(Descriptors::new(instance, adapter, device, queue)))
-    }
-}
-
-pub(crate) fn capture_player_frame(player: &RufflePlayer) -> Option<DecodedImage> {
-    let mut player = player.lock().ok()?;
-    player.render();
-    let renderer =
-        <dyn Any>::downcast_mut::<WgpuRenderBackend<TextureTarget>>(player.renderer_mut())?;
-    // ruffle reads frames back with a blocking buffer map, which the web
-    // does not have; there a Flash control yields no frame.
-    #[cfg(target_arch = "wasm32")]
-    let image: Option<image::RgbaImage> = {
-        let _ = renderer;
-        None
-    };
-    #[cfg(not(target_arch = "wasm32"))]
-    let image = renderer.capture_frame();
-    let image = image?;
-    Some(DecodedImage {
-        width: image.width(),
-        height: image.height(),
-        rgba: image.into_raw(),
-    })
-}
-
 fn valid_bitmap_slot(bitmap: i32) -> bool {
     (0..FLASH_BITMAP_SLOT_LIMIT).contains(&bitmap)
 }
@@ -342,16 +301,6 @@ fn synthetic_movie_url(resource: &str) -> String {
         .unwrap_or("movie.swf")
         .replace(' ', "%20");
     format!("file:///bgi/{file_name}")
-}
-
-pub(crate) fn panic_message(payload: Box<dyn Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        (*message).to_string()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else {
-        "non-string panic payload".to_string()
-    }
 }
 
 #[cfg(test)]

@@ -13,4 +13,4 @@ uses `crysirror_desktop_settings` on its main thread, including before a game
 starts, and publishes checked mapped samples to the session worker.
 
 See [the host contract](../../docs/INPUT_SETTINGS.md) and
-[validation](../../docs/validation/desktop-input-settings-2026-12-12.md).
+validation.

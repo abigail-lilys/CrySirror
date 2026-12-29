@@ -93,30 +93,6 @@ fn local_flag_count(ctx: &CommandContext) -> usize {
         .min(10000)
 }
 
-fn counter_count(ctx: &CommandContext) -> usize {
-    ctx.tables
-        .gameexe
-        .as_ref()
-        .and_then(|cfg| {
-            cfg.get_usize("#COUNTER.CNT")
-                .or_else(|| cfg.get_usize("COUNTER.CNT"))
-        })
-        .unwrap_or(16)
-        .min(256)
-}
-
-fn frame_action_ch_count(ctx: &CommandContext) -> usize {
-    ctx.tables
-        .gameexe
-        .as_ref()
-        .and_then(|cfg| {
-            cfg.get_usize("#FRAME_ACTION_CH.CNT")
-                .or_else(|| cfg.get_usize("FRAME_ACTION_CH.CNT"))
-        })
-        .unwrap_or(4)
-        .min(256)
-}
-
 fn excall_local_f_key(ctx: &CommandContext) -> u32 {
     synth_form_key(excall_form_key(ctx), 1, excall_op::OP_7)
 }
@@ -344,8 +320,8 @@ pub fn dispatch(ctx: &mut CommandContext, args: &[Value]) -> Result<bool> {
             let targets = tick_targets(ctx);
             let f_key = excall_local_f_key(ctx);
             let f_count = local_flag_count(ctx);
-            let counter_count = counter_count(ctx);
-            let frame_action_ch_count = frame_action_ch_count(ctx);
+            let counter_count = counter::configured_count(&ctx.tables)?.min(256);
+            let frame_action_ch_count = frame_action_ch::configured_count(&ctx.tables)?.min(256);
             ctx.globals
                 .int_lists
                 .entry(f_key)
@@ -426,7 +402,11 @@ pub fn dispatch(ctx: &mut CommandContext, args: &[Value]) -> Result<bool> {
             with_forwarded_vm_call(ctx, element, |ctx| stage::dispatch(ctx, &params))
         }
         excall_op::OP_6 => {
-            let key = synth_form_key(form_key, selector, op);
+            let key = if selector == 0 {
+                codes::FORM_GLOBAL_COUNTER
+            } else {
+                synth_form_key(form_key, selector, op)
+            };
             let element = translated_call_element(key, tail);
             with_forwarded_vm_call(ctx, element, |ctx| counter::dispatch(ctx, key, &params))
         }
@@ -440,14 +420,22 @@ pub fn dispatch(ctx: &mut CommandContext, args: &[Value]) -> Result<bool> {
             with_forwarded_vm_call(ctx, element, |ctx| int_list::dispatch(ctx, key, &params))
         }
         excall_op::OP_9 => {
-            let key = synth_form_key(form_key, selector, op);
+            let key = if selector == 0 {
+                ctx.ids.form_global_frame_action
+            } else {
+                synth_form_key(form_key, selector, op)
+            };
             let element = translated_call_element(key, tail);
             with_forwarded_vm_call(ctx, element, |ctx| {
                 frame_action::dispatch(ctx, key, &params)
             })
         }
         excall_op::OP_10 => {
-            let key = synth_form_key(form_key, selector, op);
+            let key = if selector == 0 {
+                ctx.ids.form_global_frame_action_ch
+            } else {
+                synth_form_key(form_key, selector, op)
+            };
             let element = translated_call_element(key, tail);
             with_forwarded_vm_call(ctx, element, |ctx| {
                 frame_action_ch::dispatch(ctx, key, &params)
@@ -495,5 +483,108 @@ mod tests {
         assert_eq!(excall_stage_index(excall_op::BACK), Some(0));
         assert_eq!(excall_stage_index(excall_op::NEXT), Some(2));
         assert_eq!(excall_stage_index(excall_op::STAGE), None);
+    }
+
+    #[test]
+    fn excall_create_copy_from_resolves_excall_source_element() {
+        let mut ctx = CommandContext::new(std::env::temp_dir());
+        let excall_form = excall_form_key(&ctx) as i32;
+        let excall_stage_key = excall_stage_form_key(&ctx, 1);
+        let normal_stage_key = excall_stage_form_key(&ctx, 0);
+
+        // Allocate EXCALL[1] first.
+        ctx.vm_call = Some(VmCallMeta {
+            element: vec![excall_form, codes::ELM_ARRAY, 1, excall_op::OP_4],
+            al_id: 0,
+            ret_form: 0,
+        });
+        assert!(dispatch(&mut ctx, &[]).unwrap());
+        ctx.stack.clear();
+
+        // Populate EXCALL[1].FRONT.OBJECT[39] and EXCALL[0].FRONT.OBJECT[5].
+        {
+            let st = ctx.globals.stage_forms.entry(excall_stage_key).or_default();
+            let front = st.object_lists.entry(1).or_default();
+            front.resize_with(40, Default::default);
+            front[39].used = true;
+            front[39].object_type = 1;
+            front[39].file_name = Some("save_thumb_frame".to_string());
+            front[39].set_int_prop(&ctx.ids, ctx.ids.obj_disp, 1);
+            front[39].set_int_prop(&ctx.ids, ctx.ids.obj_x, 320);
+            front[39].runtime.prop_lists.f = vec![10, 20, 30];
+        }
+        {
+            let st = ctx.globals.stage_forms.entry(normal_stage_key).or_default();
+            let front = st.object_lists.entry(1).or_default();
+            front.resize_with(6, Default::default);
+            front[5].used = true;
+            front[5].object_type = 1;
+            front[5].file_name = Some("normal_bg".to_string());
+            front[5].set_int_prop(&ctx.ids, ctx.ids.obj_x, 640);
+        }
+
+        // Same-stage-form copy: excall[1].back.object[39].create_copy_from(excall[1].front.object[39])
+        let dst_chain = vec![
+            excall_form,
+            codes::ELM_ARRAY,
+            1,
+            excall_op::BACK,
+            codes::STAGE_ELM_OBJECT,
+            codes::ELM_ARRAY,
+            39,
+            codes::elm_value::OBJECT_CREATE_COPY_FROM,
+        ];
+        let src_chain = vec![
+            excall_form,
+            codes::ELM_ARRAY,
+            1,
+            excall_op::FRONT,
+            codes::STAGE_ELM_OBJECT,
+            codes::ELM_ARRAY,
+            39,
+        ];
+        ctx.vm_call = Some(VmCallMeta {
+            element: dst_chain,
+            al_id: 0,
+            ret_form: 0,
+        });
+        assert!(dispatch(&mut ctx, &[Value::Element(src_chain)]).unwrap());
+
+        let copied = &ctx.globals.stage_forms[&excall_stage_key].object_lists[&0][39];
+        assert!(copied.used);
+        assert_eq!(copied.object_type, 1);
+        assert_eq!(copied.file_name.as_deref(), Some("save_thumb_frame"));
+        assert_eq!(copied.get_int_prop(&ctx.ids, ctx.ids.obj_x), 320);
+        assert_eq!(copied.runtime.prop_lists.f, vec![10, 20, 30]);
+
+        // Cross-stage-form copy: excall.back.object[7].create_copy_from(excall[0].front.object[5])
+        let dst_cross = vec![
+            excall_form,
+            excall_op::BACK,
+            codes::STAGE_ELM_OBJECT,
+            codes::ELM_ARRAY,
+            7,
+            codes::elm_value::OBJECT_CREATE_COPY_FROM,
+        ];
+        let src_normal = vec![
+            excall_form,
+            codes::ELM_ARRAY,
+            0,
+            excall_op::FRONT,
+            codes::STAGE_ELM_OBJECT,
+            codes::ELM_ARRAY,
+            5,
+        ];
+        ctx.vm_call = Some(VmCallMeta {
+            element: dst_cross,
+            al_id: 0,
+            ret_form: 0,
+        });
+        assert!(dispatch(&mut ctx, &[Value::Element(src_normal)]).unwrap());
+
+        let copied_cross = &ctx.globals.stage_forms[&excall_stage_key].object_lists[&0][7];
+        assert!(copied_cross.used);
+        assert_eq!(copied_cross.file_name.as_deref(), Some("normal_bg"));
+        assert_eq!(copied_cross.get_int_prop(&ctx.ids, ctx.ids.obj_x), 640);
     }
 }

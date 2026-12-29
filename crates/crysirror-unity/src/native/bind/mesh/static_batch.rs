@@ -4,7 +4,8 @@
 use super::*;
 use crate::native::bind::{material, physics::member, props};
 use glam::{Mat3, Mat4};
-const OWNER: &str = "UnityEngine.StaticBatchingHelper";
+/// The class was `StaticBatchingUtility` itself before 2017.
+const OWNERS: [&str; 2] = ["UnityEngine.StaticBatchingHelper", "UnityEngine.StaticBatchingUtility"];
 fn channel<T: Copy>(
     dest: &mut Vec<T>,
     src: &[T],
@@ -142,26 +143,40 @@ fn offset(source: &SubMesh, base: i32, limit: usize, flip: bool) -> R<SubMesh> {
     })
 }
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    for owner in OWNERS {
+        install_owner(vm, e, owner);
+    }
+}
+
+fn install_owner(vm: &mut Runtime, e: &Shared, owner: &str) {
     on(
         vm,
         e,
-        OWNER,
+        owner,
         &["InternalCombineVertices"],
         2,
         true,
         |e, vm, a| {
             let mut data = MeshData::default();
             for item in vm.array_values(&a[0])? {
-                let src = mesh(e, member(vm, &item, "meshInstanceID")?.as_i32()?)?;
+                let src = mesh(e, source_mesh(e, vm, &item)?)?;
+                let matrix = e.layouts.mat4(vm, &member(vm, &item, "transform")?)?;
+                // Before 5.0 the caller always passes the renderer's
+                // lightmap offset, the identity one when it has no lightmap.
+                if let Ok(offset) = member(vm, &item, "lightmapTilingOffset") {
+                    let offset = e.layouts.vec4(vm, &offset)?;
+                    let atlas = (offset != Vec4::new(1., 1., 0., 0.)).then_some(offset);
+                    append(&mut data, &src, None, matrix, [atlas, None])?;
+                    continue;
+                }
                 let stream =
-                    member(vm, &item, "additionalVertexStreamsMeshInstanceID")?.as_i32()?;
+                    crate::native::bind::entity_ids::field(vm, &item, &["additionalVertexStreamsMeshInstanceID"])?;
                 let extra = if stream != 0 {
                     Some(mesh(e, stream)?)
                 } else {
                     None
                 };
-                let renderer = member(vm, &item, "rendererInstanceID")?.as_i32()?;
-                let matrix = e.layouts.mat4(vm, &member(vm, &item, "transform")?)?;
+                let renderer = crate::native::bind::entity_ids::field(vm, &item, &["rendererInstanceID"])?;
                 let mut atlas = [None; 2];
                 for (i, (key, name)) in [
                     ("m_LightmapIndex", "lightmapScaleOffset"),
@@ -188,38 +203,55 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(Some(Value::Object(obj)))
         },
     );
-    on(
-        vm,
-        e,
-        OWNER,
-        &["InternalCombineIndices"],
-        2,
-        true,
-        |e, vm, a| {
-            let id = e.world()?.id(&a[1])?;
-            let mut dst = mesh(e, id)?;
-            let mut groups = Vec::new();
-            for item in vm.array_values(&a[0])? {
-                let src = mesh(e, member(vm, &item, "meshInstanceID")?.as_i32()?)?;
-                let sub = member(vm, &item, "subMeshIndex")?.as_i32()? as usize;
-                let matrix = e.layouts.mat4(vm, &member(vm, &item, "transform")?)?;
-                let base = member(vm, &item, "vertexOffset")?.as_i32()?;
-                groups.push(offset(
-                    src.submeshes
-                        .get(sub)
-                        .ok_or_else(|| host("invalid static batch submesh"))?,
-                    base,
-                    dst.positions.len(),
-                    matrix.determinant() < 0.,
-                )?);
-            }
-            let data = std::sync::Arc::make_mut(&mut dst);
-            data.submeshes = groups;
-            data.index_starts.clear();
-            e.gfx()?.store_mesh(id, dst);
-            Ok(None)
-        },
-    );
+    on(vm, e, owner, &["IsMeshBatchable"], 1, true, |e, _, a| {
+        let id = e.world()?.try_id(&a[0]);
+        Ok(crate::native::math::boolean(match id {
+            Some(id) => !mesh(e, id)?.script_access_disabled,
+            None => false,
+        }))
+    });
+    on(vm, e, owner, &["InternalCombineIndices"], 2, true, |e, vm, a| {
+        combine_indices(e, vm, &a[0], &a[1])
+    });
+    // Through 4.0 the mesh is passed by reference with a strip request,
+    // which selects an index encoding for the same triangles.
+    on(vm, e, owner, &["InternalCombineIndices"], 3, true, |e, vm, a| {
+        let combined = crate::native::math::deref(vm, &a[2])?;
+        combine_indices(e, vm, &a[0], &combined)
+    });
+}
+
+/// The source mesh: an instance ID, or the object itself through 4.0.
+fn source_mesh(e: &Engine, vm: &mut Runtime, item: &Value) -> R<i32> {
+    match member(vm, item, "meshInstanceID") {
+        Ok(id) => crate::native::bind::entity_ids::decode(vm, &id),
+        Err(_) => {
+            let object = member(vm, item, "mesh")?;
+            e.world()?.id(&object)
+        }
+    }
+}
+
+fn combine_indices(e: &Engine, vm: &mut Runtime, items: &Value, combined: &Value) -> R<Option<Value>> {
+    let id = e.world()?.id(combined)?;
+    let mut dst = mesh(e, id)?;
+    let mut groups = Vec::new();
+    for item in vm.array_values(items)? {
+        let src = mesh(e, source_mesh(e, vm, &item)?)?;
+        let sub = member(vm, &item, "subMeshIndex")?.as_i32()? as usize;
+        let flip = match member(vm, &item, "reverseCullOrder") {
+            Ok(flip) => crate::native::math::bool_arg(&flip)?,
+            Err(_) => e.layouts.mat4(vm, &member(vm, &item, "transform")?)?.determinant() < 0.,
+        };
+        let base = member(vm, &item, "vertexOffset")?.as_i32()?;
+        let source = src.submeshes.get(sub).ok_or_else(|| host("invalid static batch submesh"))?;
+        groups.push(offset(source, base, dst.positions.len(), flip)?);
+    }
+    let data = std::sync::Arc::make_mut(&mut dst);
+    data.submeshes = groups;
+    data.index_starts.clear();
+    e.gfx()?.store_mesh(id, dst);
+    Ok(None)
 }
 #[test]
 fn additional_stream_and_mirrored_indices() -> anyhow::Result<()> {

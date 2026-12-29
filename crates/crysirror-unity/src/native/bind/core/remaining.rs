@@ -21,7 +21,6 @@ struct State {
     stack_trace: HashMap<i32, i32>,
     orientations: HashMap<i32, bool>,
     brightness: Option<f32>,
-    max_particle_delta: Option<f32>,
     rotation_orders: HashMap<i32, i32>,
     hierarchy_capacity: HashMap<i32, i32>,
 }
@@ -223,7 +222,13 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, A, &["HasARGV"], 1, true, |_, _, _| Ok(boolean(false)));
     on(vm, e, A, &["GetValueForARGV"], 1, true, |e, vm, _| e.string(vm, ""));
     // Webcam/microphone authorization is a web/iOS concept; desktop grants it.
-    on(vm, e, A, &["HasUserAuthorization"], 1, true, |_, _, _| Ok(boolean(true)));
+    on(vm, e, A, &["HasUserAuthorization"], 1, true, |e, _, a| {
+        if matches!(e.unity_version.split('.').next(), Some("3" | "4" | "5")) {
+            let mask = a[0].as_i32()?;
+            return Ok(boolean(crate::native::bind::devices::state(e)?.granted & mask == mask));
+        }
+        Ok(boolean(true))
+    });
     on(vm, e, A, &["Internal_ExternalCall"], 1, true, |_, _, _| Ok(None));
     on(vm, e, A, &["IsPlaying"], 1, true, |_, _, _| Ok(boolean(true)));
     on(vm, e, A, &["DontDestroyOnLoad"], 1, true, |e, _, a| dont_destroy(e, &a[0]));
@@ -254,7 +259,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
         let (n, ty) = {
             let w = e.world()?;
-            let o = w.obj(id(e, &a[0])?)?;
+            let o = w.obj(w.id(&a[0])?)?;
             (o.name.clone(), o.ty.clone())
         };
         let t = vm.type_name(&ty)?;
@@ -447,9 +452,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
 
     // ---- Time ----
     const TI: &str = "UnityEngine.Time";
-    on(vm, e, TI, &["get_maximumParticleDeltaTime"], 0, true, |_, _, _| Ok(Some(Value::F32(state()?.max_particle_delta.unwrap_or(0.03)))));
-    on(vm, e, TI, &["set_maximumParticleDeltaTime"], 1, true, |_, _, a| {
-        state()?.max_particle_delta = Some(f32_arg(&a[0])?);
+    on(vm, e, TI, &["get_maximumParticleDeltaTime"], 0, true, |e, _, _| Ok(Some(Value::F32(e.clock()?.particle_delta()))));
+    on(vm, e, TI, &["set_maximumParticleDeltaTime"], 1, true, |e, _, a| {
+        e.clock.lock().map_err(|_| crate::native::host("clock"))?.set_particle_delta(f32_arg(&a[0])?)?;
         Ok(None)
     });
 

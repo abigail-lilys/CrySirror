@@ -9,6 +9,8 @@ import struct
 import subprocess
 import wave
 
+UNITY_32 = "3.2.0f4"
+UNITY_33 = "3.3.0f4"
 UNITY_34 = "3.4.2f3"
 UNITY_35 = "3.5.7f6"
 UNITY_40 = "4.0.1f2"
@@ -111,7 +113,7 @@ def stock_cube():
     return [(21,1,go),(22,4,transform),(23,33,meshfilter),(24,23,renderer)]
 def main():
     arg=argparse.ArgumentParser()
-    arg.add_argument("release", choices=("3.0.0f5", "3.1.0f4", *WIN64_RELEASES))
+    arg.add_argument("release", choices=("3.0.0f5", "3.1.0f4", UNITY_32, UNITY_33, *WIN64_RELEASES))
     arg.add_argument("original_managed", type=Path)
     arg.add_argument("output", type=Path)
     arg.add_argument("--compare-profiles", action="store_true", help="write mismatch control in addition to both scenes")
@@ -119,7 +121,7 @@ def main():
     arg.add_argument("--builtins", type=Path, help="stage an original local Win32 built-in Cube and Diffuse material")
     arg.add_argument("--builtin-mesh", type=Path, help="stage original Win64 default resources for the geometry probe")
     arg.add_argument("--audio", action="store_true", help="include a generated PCM clip in the 3.5 player fixture")
-    arg.add_argument("--audio-cursors", action="store_true", help="include a longer cursor test clip on Win64")
+    arg.add_argument("--audio-cursors", action="store_true", help="include a longer cursor test clip on 3.2 and later")
     arg.add_argument("--script-fields", nargs="?", const="valid",
                      choices=["valid", "invalid-bool", "invalid-string", "extra-tail", "wrong-type"],
                      help="include custom MonoBehaviour scalar fields or an invalid control")
@@ -133,15 +135,15 @@ def main():
         arg.error("--builtin-mesh requires a verified Win64 stock Mesh profile")
     if a.audio and a.release != UNITY_35:
         arg.error("--audio requires the 3.5.7f6 profile")
-    if a.audio_cursors and not win64:
-        arg.error("--audio-cursors requires a Win64 fixture")
+    if a.audio_cursors and not (win64 or a.release in (UNITY_32, UNITY_33)):
+        arg.error("--audio-cursors requires a 3.2 or later fixture")
     out=a.output / "Fixture_Data"
     managed=out / "Managed"
     managed.mkdir(parents=True, exist_ok=True)
     libraries = ("mscorlib.dll", "System.dll", "System.Xml.dll", "UnityEngine.dll", "Mono.Security.dll")
     if not win64:
         libraries += ("System.Core.dll", "Boo.Lang.dll", "UnityScript.Lang.dll")
-    if win64:
+    if win64 or a.release in (UNITY_32, UNITY_33):
         libraries += ("System.Configuration.dll", "System.Security.dll")
     for name in libraries:
         source=(a.original_managed/name).resolve(strict=True)
@@ -175,7 +177,7 @@ def main():
     manager=u32(1) + pptr(5) + strings(["FixtureRoot.dll"])
     settings=field("") + bytes(20) + field("Historical Test") + field("Format 8 測試") + le([320,240])
     resource = u32(1) + field("catalog/sentinel") + pptr(14)
-    if a.release == UNITY_34:
+    if a.release in (UNITY_32, UNITY_33, UNITY_34):
         settings = bytes(20) + field("Historical Test") + field("Format 8 測試") + field("") + le([320,240])
     elif win64:
         build += u32(0)  # BuildSettings map

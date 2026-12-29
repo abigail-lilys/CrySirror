@@ -1,14 +1,6 @@
 # ADR 0070: Native channel audio readiness and shared capability streams
 
-Date: 2026-10-27. Status: implemented profile; validation is in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-## Follow-up implementation (updated 2026-11-03)
-
-Canonical/media preparation and final DSP/device output were added after this native-channel checkpoint. AVG32 now uses the installed-game adapter in ADR 0095, not the old portable-event integration.
-
-Follow-ups: [ADR 0071](0071-canonical-audio-worker-bridge.md), [ADR 0072](0072-worker-prepared-media-pcm.md), [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md), [ADR 0095](0095-avg32-installed-games-shared-raster.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Contract
 
@@ -89,23 +81,3 @@ path; audio wraps the same cursor for MediaSource. Modern Audio preparation
 also uses decoder::open_asset. This avoids making resource depend on audio or
 maintaining two independent cursor algorithms. Core/compat gain no std, device,
 GPU, window or unsafe dependency.
-
-## Evidence and limits
-
-Source review revalidated all 90 reference RealLive Rust hashes at
-5f358ef1360b0439e92aed2b749e8f25d8721954 and inventoried 31 AVG32 Rust sources at
-256c398e06fbcbae8e956eb046c831b3d6c8a593. Native sound/event/wait branches were
-inspected at those pins. These inventories are not blanket opcode coverage.
-
-Independent PCM tests and original native bytecode fixtures cover worker gates,
-retained receipts, failures, cancellation, startup/intro/loop coordinates and
-native sound waits. No commercial game, additional native opcode, original save
-compatibility, subjective audio quality, device, GPU or other platform result
-is established by those fixtures.
-
-At this checkpoint, native resource-name discovery/directory listings, VM boot/scenario reads and
-other unmigrated image/video operations remain synchronous. SceneState/data-VM
-channel mirroring and encoded media audio requests retain their previous
-synchronous opening paths. Final mixing/output, scratch/voice allocation and
-disposal are still owner work. This advances ADR 0050, without claiming full
-engine/audio async or filling the outstanding room-acoustics capabilities.

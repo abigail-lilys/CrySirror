@@ -220,7 +220,7 @@ impl Runtime {
                 }
                 if let Value::NativeInt(address) = args[1] {
                     self.memory_view_layout(&element)?;
-                    let reference = ManagedByRef::Native { address: address as usize, element: element.clone(), read_only: !writable };
+                    let reference = ManagedByRef::Native { address: address as usize, element: element.clone().into(), read_only: !writable };
                     let value = self.span_value(&e.owner,Value::ByRef(reference),0,count);
                     self.span_validate(&value)?;
                     self.write_modern_value(&args[0],value)?;
@@ -297,7 +297,7 @@ impl Runtime {
             ("get_Length", 1) => Ok(Some(Value::I32(length))),
             ("GetPinnableReference", 1) => {
                 if length==0 {
-                    return Ok(Some(Value::ByRef(ManagedByRef::Native {address:0,element,read_only:!writable})));
+                    return Ok(Some(Value::ByRef(ManagedByRef::Native {address:0,element: element.into(),read_only:!writable})));
                 }
                 Ok(Some(Value::ByRef(self.span_reference(&args[0])?)))
             }
@@ -578,7 +578,7 @@ impl Runtime {
         })?;
         self.initialize_array(
             &Value::Object(array),
-            &Value::Token(RuntimeToken::Field(field_token.clone())),
+            &Value::Token(RuntimeToken::Field(field_token.clone().into())),
         )?;
         self.statics.insert(cache_key, Value::Object(array));
         Ok((array, count))

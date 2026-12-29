@@ -18,6 +18,23 @@ impl Machine {
         self.halted = true;
         Ok(())
     }
+    /// Ends the program when the library call in progress is over.
+    pub(crate) fn leave(&mut self, status: i32) {
+        self.exit_status = Some(status);
+        self.halted = true;
+    }
+    /// Whether the program waits in a call that starts it anew: the system call,
+    /// or the one that DALK Gaiden's own library has for it.
+    pub(crate) fn asks_for_reset(&self, call: &ExternalCall) -> bool {
+        self.pending.as_ref() == Some(call)
+            && match call.target {
+                ExternalTarget::System(code) => code == 5,
+                ExternalTarget::Hll { library, function } => {
+                    let library = &self.program.libraries[library];
+                    library.name == b"vmSystem" && library.functions[function].name == b"Reset"
+                }
+            }
+    }
     pub(super) fn complete_pure_control(&mut self, call: &ExternalCall) -> Result<bool> {
         let ExternalTarget::System(code) = call.target else {
             return Ok(false);

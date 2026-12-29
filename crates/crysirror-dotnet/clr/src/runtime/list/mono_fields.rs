@@ -68,4 +68,29 @@ impl Runtime {
         }
         Ok(Some(field(owner, token)))
     }
+    /// The list slot behind a field of an unrelated class laid over a
+    /// `List<T>`. Newer Unity helpers reinterpret a list as a class which
+    /// declares the same private fields and access it through that class.
+    pub(in super::super) fn overlaid_list_field(&mut self, receiver: &Value, field: &FieldHandle) -> Result<Option<FieldHandle>> {
+        let Value::Object(object) = receiver else { return Ok(None) };
+        if field.owner.is_builtin() || field.owner.generic_args.len() != 1 {
+            return Ok(None);
+        }
+        let data = self.heap.get(*object)?;
+        if !matches!(data, ObjectData::Instance { fields, .. } if fields.get(field).is_none()) {
+            return Ok(None);
+        }
+        let actual = self.object_type_data(data);
+        let list = self.collection_native_base(&actual)?;
+        if !self.is_mono_list(&list)? || list.generic_args != field.owner.generic_args {
+            return Ok(None);
+        }
+        let token = match self.assembly(field.assembly)?.field(field.token)?.name.as_str() {
+            "_items" => DATA,
+            "_size" => COUNT,
+            "_version" => VERSION,
+            _ => return Ok(None),
+        };
+        self.list_storage_field(&list, token).map(Some)
+    }
 }

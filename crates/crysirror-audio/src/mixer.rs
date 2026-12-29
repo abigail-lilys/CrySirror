@@ -598,6 +598,13 @@ struct Voice {
     tail_elapsed: usize,
 }
 impl Voice {
+    fn fade_in_frames(&self) -> u64 {
+        if self.envelope.target == 1. {
+            self.envelope.left
+        } else {
+            0
+        }
+    }
     fn source_level(&self) -> Option<[u32; 2]> {
         self.source_meter.as_ref().map(|meter| {
             if self.retire_on_render || self.spec.paused || !self.spec.transport_active || self.source_ended {
@@ -780,6 +787,7 @@ impl Client {
     }
 }
 struct VoiceObservation {
+    fade_in_frames: u64,
     source_level: Option<[u32; 2]>,
     stepped_gain: Option<crysirror_core::service::AudioGainEnvelopeInfo>,
     doppler: DopplerInfo,
@@ -871,6 +879,7 @@ impl Mixer {
             observations.insert(
                 h,
                 VoiceObservation {
+                    fade_in_frames: v.fade_in_frames(),
                     source_level: v.source_level(),
                     stepped_gain: v.stepped_gain.map(|envelope| envelope.info()),
                     doppler: self.doppler_info(h.client, h)?,
@@ -2080,6 +2089,24 @@ impl Mixer {
             listener_velocity: listener.velocity.unwrap_or([0.; 3]),
             smoothing_frames: v.doppler.left,
         })
+    }
+    /// Remaining initial or resume fade on this voice's output envelope.
+    /// During a render job, use the last published observation.
+    pub fn fade_in_frames(&self, client: u32, handle: VoiceHandle) -> Result<u64> {
+        ensure!(client == handle.client, "foreign audio handle");
+        if let Some(published) = &self.published {
+            return published
+                .voices
+                .get(&handle)
+                .map(|voice| voice.fade_in_frames)
+                .context("audio voice ended or stale");
+        }
+        self.voices
+            .get(handle.slot as usize)
+            .and_then(Option::as_ref)
+            .filter(|v| v.handle == handle)
+            .map(Voice::fade_in_frames)
+            .context("audio voice ended or stale")
     }
     pub fn playback_info(
         &self,

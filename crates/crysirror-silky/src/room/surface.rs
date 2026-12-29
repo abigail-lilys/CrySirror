@@ -17,7 +17,7 @@ pub(crate) struct SurfaceTween {
 }
 
 impl SurfaceTween {
-    fn new(rule: Option<u16>, steps: u32) -> Self {
+    pub(crate) fn new(rule: Option<u16>, steps: u32) -> Self {
         Self {
             rule,
             steps,
@@ -48,13 +48,15 @@ impl SurfaceTween {
     pub fn offset(self) -> u32 {
         self.phase.trunc().min(512.0) as u32
     }
+    pub(crate) fn steps(self) -> u32 { self.steps }
+
     pub fn done(self) -> bool {
         self.step == self.steps
     }
 }
 
 #[derive(Clone, Copy, Default, Debug)]
-pub(super) enum SurfaceTask {
+pub(crate) enum SurfaceTask {
     #[default]
     Empty,
     Editing,
@@ -68,7 +70,7 @@ pub(super) enum SurfaceTask {
 }
 
 impl SurfaceTask {
-    pub(super) fn command(&mut self, args: &[Value]) -> Result<Option<Value>> {
+    pub(crate) fn command(&mut self, args: &[Value]) -> Result<Option<Value>> {
         use SurfaceTask::*;
         use Value::Int;
         let mut result = None;

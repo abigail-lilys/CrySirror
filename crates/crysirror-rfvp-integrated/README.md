@@ -1,8 +1,13 @@
 # RFVP integrated runtime
 
-Mode: `integrated`. The desktop registers this crate as `rfvp`.
-`crysirror-rfvp-native` maintains the complete native runtime source; the
-preserved `crysirror-rfvp` / `crysirror-rfvp-vm` extraction path remains inactive.
+Mode: `integrated`. CrySirror registers `rfvp` and uses `rfvp`
+with `host-session` on Windows, Linux and macOS.
+The desktop selects the upstream host session before boot. An ANI file or an HCB declaration for movies, cursor control or audio state selects the workspace extension port.
+
+The extension port supplies the movie decoder bridge, cursor commands and source completion feedback. Both paths share the same clock, storage, input, mixer driver and frame delivery. Diagnostics report the chosen backend.
+
+See the [desktop update procedure](../../docs/INTEGRATED_ENGINES.md) and
+[retained source provenance](UPSTREAM.md).
 
 `Config` selects the client-relative resource `root`, required `default_font`,
 `nls` (`sjis`, `gbk`, `utf8`) and native `screen`. HCB, BIN packs and loose

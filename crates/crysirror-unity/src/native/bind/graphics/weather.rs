@@ -62,7 +62,7 @@ fn paint(pixels: &mut Pixels, m: &crate::native::gfx::MaterialData) {
 
 // Use disjoint bands only when there is enough work to amortize thread
 // creation. The caller processes the first band while the others run.
-fn bands(data: &mut [u8], width: usize, min_pixels: usize, rows: impl Fn(usize, &mut [u8]) + Sync) {
+pub(super) fn bands(data: &mut [u8], width: usize, min_pixels: usize, rows: impl Fn(usize, &mut [u8]) + Sync) {
     let stride = width * 4;
     let height = data.len() / stride;
     let limit = (data.len() / 4 / min_pixels).min(16);

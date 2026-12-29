@@ -1,7 +1,7 @@
 use super::*;
 use crate::room::Wait;
 
-pub(super) fn polled_button_down(key: u16, down: u64) -> Result<bool> {
+pub(crate) fn polled_button_down(key: u16, down: u64) -> Result<bool> {
     let mask = match key {
         0x100 => buttons::ENTER | buttons::MOUSE_LEFT,
         0x101 => buttons::ESCAPE | buttons::DELETE | buttons::MOUSE_RIGHT,
@@ -671,6 +671,20 @@ impl Play {
         Ok(())
     }
 
+    // A linked portrait can start on a page the reader is already seeing.
+    // Input runs before its first draw. Keep a tap until publication, using
+    // the normal mouse-up gate, but consume a text-reveal edge immediately.
+    fn defer_handoff_press(&mut self, total: usize, enter: bool, click: bool) {
+        if enter || click {
+            if self.visible < total {
+                self.visible = total;
+                self.dirty = true;
+            } else {
+                self.message_press_pending = true;
+            }
+        }
+    }
+
     fn room_message_input(
         &mut self,
         title: &Title,
@@ -710,11 +724,16 @@ impl Play {
             return Ok(false);
         }
         let room = self.room.as_ref().context("missing room")?;
-        if room.message_face.as_ref().is_some_and(|face| face.visible && !self.message_faces.presented(face)) {
-            return Ok(false);
-        }
         let page = room.page.as_ref().context("message wait without a page")?;
         let total = page.text.chars().count();
+        if room.message_face.as_ref().is_some_and(|face| face.visible && !self.message_faces.presented(face)) {
+            if room.voice_track.as_ref().is_some_and(|track| {
+                track.transfers_speech() && track.message_alpha().is_some()
+            }) {
+                self.defer_handoff_press(total, enter, click);
+            }
+            return Ok(false);
+        }
         let elapsed = now.saturating_sub(self.entered);
         let visible = self.message_clock.reveal(&self.settings, &page.text, self.visible, now);
         if visible > self.visible {
@@ -748,6 +767,25 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handoff_publication_preserves_one_press_without_reusing_a_reveal() {
+        for (enter, click) in [(true, false), (false, true)] {
+            let mut play = Play::default();
+            play.defer_handoff_press(5, enter, click);
+            assert_eq!(play.visible, 5);
+            assert!(!play.message_acknowledged(5, false, false, false));
+            play.defer_handoff_press(5, false, false);
+            assert!(!play.message_acknowledged(5, false, false, false));
+            play.defer_handoff_press(5, enter, click);
+            if click {
+                assert!(!play.message_acknowledged(5, false, false, true));
+            }
+            assert!(play.message_acknowledged(5, false, false, false));
+            play.goto(Screen::Settings, 100);
+            assert!(!play.message_acknowledged(5, false, false, false));
+        }
+    }
 
     #[test]
     fn staff_only_cancels_on_supported_cancel_edges() -> Result<()> {

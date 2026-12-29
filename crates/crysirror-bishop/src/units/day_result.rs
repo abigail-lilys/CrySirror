@@ -3,7 +3,7 @@
 //!
 //! Responsibility: a result panel built from the `#day`/`#result` variables
 //! through shared text/layer. The minimal path never reaches it and the
-//! variable store (`SATD-bishop-variable-store`) is not decoded, so the
+//! variable store is not decoded, so the
 //! declared entry is `Open`: showing the screen fails by name instead of
 //! drawing a blank result panel.
 

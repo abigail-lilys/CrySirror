@@ -1,7 +1,6 @@
 # 0058: Ray-traced reflections; material atlas and corner attributes
 
-Date: 2026-10-26. Status: implemented (Metal validated). Builds on ADR
-0055-0057.
+Status: accepted.
 
 ## Context
 
@@ -42,10 +41,3 @@ bindless texture/buffer access here and the PBR fragment stage is at the
 Mirror reflections only (glossy lobes are faded to the environment as for
 SSR); off-screen hits omit local lights, GI, normal maps, specular and
 emissive textures; transparent surfaces are not traced.
-
-## Evidence (Apple M5, Metal)
-
-`pbr_hardware_reflections_show_offscreen_objects`: a box above the frame
-appears in a glossy floor with ray-traced reflections (2348 red pixels)
-and not with SSR or without reflections (0). Whole `crysirror-wgpu`
-ignored GPU suite, `--test-threads=1`: 42 passed.

@@ -35,7 +35,7 @@ could not be obtained statically is written as 未知.
 | Instruction units in this game's scripts | 81,548 | `census` segmentation, exact consumption of all 352 code sections |
 | Distinct opcodes used by this game | 47 | same run |
 | Named `AGS.dll` exports | 198 | PE export table (static read; arity is the `@N` decoration) |
-| Syscall → `HostServices` mappings | 63 | [§Syscall inventory (03.5)](#syscall-inventory-035): 16 Handled, 42 Recorded (captured Open), 5 OriginalNoop; terminal categories in `crates/crysirror-aoi/open-ledger.tsv` |
+| Syscall → `HostServices` mappings | 63 | [§Syscall inventory (03.5)](#syscall-inventory-035): 16 Handled, 42 Recorded (captured Open), 5 OriginalNoop |
 | Script operand semantics per opcode | 未知 | operand *layout* is validated; meaning is not mapped |
 
 ### Native dispatch facts
@@ -150,7 +150,6 @@ Every other tag reaches the dispatcher's error branch. `0x04` resolving to the
 table, the resolved `0x0a`/`0x38`/`0x39` forms and the corrected `0x05`/`0x06`
 handler addresses are in [the 03.4 section](#opcode-status-034).
 
-
 | Opcode | Handler | Native effect |
 | --- | --- | --- |
 | `0x01` `0x05` `0x06` | `0x4031c1` `0x403320` `0x40332c` | advance only (accumulator/wait-flag resets; `0x05` is `0x403320`, `0x06` is `0x40332c` — corrected in 03.4) |
@@ -172,7 +171,6 @@ handler addresses are in [the 03.4 section](#opcode-status-034).
 is now decoded from the handler and the entry script runs to its end; see
 [the 03.4 section](#opcode-status-034). The paragraph is kept because it is the
 record of what was observed then.
-
 
 `pro.box/pro00.txt`, 32 instructions, stops at **opcode `0x0a`, pc `0x010d`**:
 
@@ -224,8 +222,8 @@ prove the title, which the section above rules out for scripts.
 ### Still open at SP.1 (superseded for `0x0a`, `0x38`, `0x39` and `0x07`)
 
 The four items below were closed by 03.4; see
-[the 03.4 section](#opcode-status-034). What remains open is listed in
-`SATD.md`.
+[the 03.4 section](#opcode-status-034). What remains open is listed on the
+[wiki page](../wiki/engines/aoi.md#known-gaps).
 
 - ~~未知: `0x0a` conditional form~~ — resolved: two established forms.
 - ~~未知: `0x38`/`0x39` script-call convention~~ — resolved: `0x4040dc` passes an integer entry index plus a name pointer; `0x39` reopens the caller (`0x401f90` → `0x402334`).
@@ -295,8 +293,7 @@ copied into the repository, and no byte of the retail directory changes.
   44-byte length are established), and whether any `.aog` payload is not
   Vorbis. 未知: native behaviour for the 205 duplicated names.
 
-
-## Opcode status (03.4)
+## Opcode status
 
 Measured 2026-12-05 with `cargo test -p crysirror-aoi --release --test sparrow` over
 the same read-only copy. Every opcode the 352 scripts use (47 of the 64 defined
@@ -371,9 +368,7 @@ Status tally over the 52 listed defined opcodes: 49 handled, 3 open
 (`0x63`/`0x64`/`0x65`, defined but unused by this game; captured in
 `Machine::unmapped()` only if a script reaches them). The remaining defined
 opcodes are unused as well, so they decode only if they pass the same layout
-table and otherwise fail by name. Terminal adjudication of these rows (the
-three unused opcodes are `unreachable`) is recorded in
-`crates/crysirror-aoi/open-ledger.tsv`.
+table and otherwise fail by name.
 
 ### `0x0a` resolved (static)
 
@@ -428,7 +423,7 @@ which is a native no-op, not a fabricated task.
 `0x39` (`0x4041e8`) calls `0x401f90(src, ctx)` for the name and reopens it; one
 occurrence in the whole copy, recorded.
 
-### The startup chain runs no script (static, 2026-12-07)
+### The startup chain runs no script
 
 `0x409d32` is the frame the startup installer `0x9bc5` chains
 (`_AgsTaskChangeNext(0x409d32)`): it calls `0x25049` and
@@ -443,7 +438,7 @@ title, and the dispatch runs the script through `begin_new_game`. A
 configuration naming any other container/entry is a replay stand-in whose
 halt chains the title.
 
-### `0x70` writes the session ground table (static, 2026-12-07)
+### `0x70` writes the session ground table
 
 `0x404c9d` evaluates `<name> <a1> <a2> <a3>` and calls `0x4187c8`:
 `_AgsTaskGroundWorkGet` (IAT `0x4420ec`) → scan the 500 × `0x1e8` rows at
@@ -608,7 +603,7 @@ copy (read-only), **未知** where not established.
   which advance the reveal only on frames ≡ 0 mod 1/2/5/8 (`work+0xdc`
   counter, `work+0xe0` reveal cursor).
 
-## Syscall inventory (03.5)
+## Syscall inventory
 
 `AGS.dll` exports 198 names. 63 of them are reached from the instruction
 handlers in `Dragon.exe` or from the helpers those handlers call (call sites
@@ -685,11 +680,8 @@ observable (debug-only output).
 | `_MTaskAgsexButtonWaitOn` | `_MTaskAgsexButtonWaitOn@8` | `0x407af0` | Open the button wait | Open | `entry+0x30` wait flag stays open | 0x31 |
 
 Status tally: 16 handled, 42 open (all captured), 5 original-noop = 63.
-Terminal adjudication of the 42 captured rows, the 3 defined-but-unused
-opcodes, the 135 unreached exports and the SATD items is recorded in
-`crates/crysirror-aoi/open-ledger.tsv`.
 
-## Title menu and input consumption (03.11)
+## Title menu and input consumption
 
 Design gate: `03-aoi-adapter` leaf 03.11 (frozen 2026-12-06). Classes as above:
 **static** from `Dragon.exe`/`AGS.dll`, **behaviour** from a run of this crate,
@@ -769,7 +761,7 @@ title `+0x08` entry and the Office `ofc_c02`/`ofc_c03` keys all open the same
 `GameSave` task ([the save-entry section](#in-game-save-entry-and-slot-container-0315));
 the `_AgsKeyRun` key → bit table that was open here is frozen there too.
 
-## In-game save entry and slot container (03.15)
+## In-game save entry and slot container
 
 Design gate: `03-aoi-adapter` leaf 03.15 (frozen 2026-12-07). Classes as
 above: **static** from `Dragon.exe`/`AGS.dll`, **behaviour** from a run of
@@ -937,7 +929,7 @@ encoder output the native decoder accepts. `aoi_save_slot_container_
 roundtrips_the_ground_block` covers both forms byte-for-byte;
 `aoi_save_slot_container_rejects_foreign_header` names the refusals.
 
-### Adapter status (03.15b)
+### Adapter status
 
 Implemented in `native`/`vm`/`adapter` (adapter model notes follow each
 static fact):
@@ -1084,7 +1076,7 @@ other key. The template's `CTRL` is the phone's cancel key and
 carries both table bits: the `GameSave`/`SystemWnd` return is `Trg & 0x1002`,
 which has no Ctrl row, so a Ctrl-only mapping could never close them.
 
-### Script key-code census: who consumes a key (read-only, 2026-12-11)
+### Script key-code census: who consumes a key
 
 The delivery round left three control gaps open because it was never established
 whether the *scripts* consume the keys. The census walks the whole retail copy,
@@ -1222,7 +1214,7 @@ adapter model is select-then-confirm over the ten page tabs and the
 hundred-slot table above. Both `sav_*` and `sys_*` entry spellings are
 measured (the retail rows carry `.iph`, 03.17).
 
-### No quick-save or quick-load entry exists (static, 2026-12-07)
+### No quick-save or quick-load entry exists
 
 The delivery path's 快存/快读 step has no native UI to exercise. The
 enumeration behind that absence:
@@ -1327,7 +1319,7 @@ adapter's surface for each delivery item of the second batch:
   model a cross-fade of two captured screens — the title's territory tint
   carries the ramp.
 
-### No auto-advance mode exists (static, 2026-12-07)
+### No auto-advance mode exists
 
 The delivery path's 自动/auto step has no native entry. The enumeration:
 
@@ -1504,7 +1496,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / AoiVm::set_system_sound_option
+### Adapter.rs / AoiVm::set_system_sound_option
 
 ```rust
 fn set_system_sound_option(
@@ -1519,7 +1511,7 @@ fn set_system_sound_option(
 | --- | --- | --- | --- | --- |
 | `condition; under result=Ok(gain)` | `code == crate::native::SYSTEM_VOLUME_ITEMS[0].0` | self.machine.set_bgm_level | Handled | [179](../../crates/crysirror-aoi/src/adapter.rs#L179) |
 
-### census.rs / ends
+### Census.rs / ends
 
 ```rust
 fn ends(code: &[u8], at: usize) -> Option<usize>
@@ -1529,7 +1521,7 @@ fn ends(code: &[u8], at: usize) -> Option<usize>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x0a` | Local state/value operations | Handled | [493](../../crates/crysirror-aoi/src/census.rs#L493) |
 
-### census.rs / layout
+### Census.rs / layout
 
 ```rust
 fn layout(opcode: u8) -> Option<&'static [Operand]>
@@ -1548,7 +1540,7 @@ fn layout(opcode: u8) -> Option<&'static [Operand]>
 | `opcode` | `0x64` | Local state/value operations | Handled | [456](../../crates/crysirror-aoi/src/census.rs#L456) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [457](../../crates/crysirror-aoi/src/census.rs#L457) |
 
-### media.rs / load_image
+### Media.rs / load_image
 
 ```rust
 fn load_image(name: &str, bytes: &[u8]) -> Result<ImageSurface>
@@ -1559,7 +1551,7 @@ fn load_image(name: &str, bytes: &[u8]) -> Result<ImageSurface>
 | `condition` | `crysirror_formats_arc::images_c::probe("aoi/iph", name, bytes)` | Local state/value operations | Handled | [56](../../crates/crysirror-aoi/src/media.rs#L56) |
 | `condition` | `crysirror_formats_arc::images_c::probe("aoi/agf", name, bytes)` | Local state/value operations | Handled | [58](../../crates/crysirror-aoi/src/media.rs#L58) |
 
-### native.rs / MovieTask::tick
+### Native.rs / MovieTask::tick
 
 ```rust
 fn tick(
@@ -1574,7 +1566,7 @@ fn tick(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(frame) = host .media_frame(client, self.media) .with_context(\|\| format!("movie '{}' ({})", self.name, self.entry))?` | Local state/value operations | Handled | [3231](../../crates/crysirror-aoi/src/native.rs#L3231) |
 
-### native.rs / OfficeKey::from_code
+### Native.rs / OfficeKey::from_code
 
 ```rust
 fn from_code(code: u8) -> Option<Self>
@@ -1587,7 +1579,7 @@ fn from_code(code: u8) -> Option<Self>
 | `code` | `3` | Local state/value operations | Handled | [766](../../crates/crysirror-aoi/src/native.rs#L766) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [767](../../crates/crysirror-aoi/src/native.rs#L767) |
 
-### native.rs / OfficePhase::from_code
+### Native.rs / OfficePhase::from_code
 
 ```rust
 fn from_code(code: u8) -> Option<Self>
@@ -1600,7 +1592,7 @@ fn from_code(code: u8) -> Option<Self>
 | `code` | `2` | Local state/value operations | Handled | [862](../../crates/crysirror-aoi/src/native.rs#L862) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [863](../../crates/crysirror-aoi/src/native.rs#L863) |
 
-### native.rs / SaveMode::from_code
+### Native.rs / SaveMode::from_code
 
 ```rust
 fn from_code(code: u8) -> Option<Self>
@@ -1612,7 +1604,7 @@ fn from_code(code: u8) -> Option<Self>
 | `code` | `2` | Local state/value operations | Handled | [1277](../../crates/crysirror-aoi/src/native.rs#L1277) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1278](../../crates/crysirror-aoi/src/native.rs#L1278) |
 
-### native.rs / SystemExit::from_code
+### Native.rs / SystemExit::from_code
 
 ```rust
 fn from_code(code: u8) -> Option<Self>
@@ -1625,7 +1617,7 @@ fn from_code(code: u8) -> Option<Self>
 | `code` | `3` | Local state/value operations | Handled | [1832](../../crates/crysirror-aoi/src/native.rs#L1832) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1833](../../crates/crysirror-aoi/src/native.rs#L1833) |
 
-### native.rs / SystemMode::from_code
+### Native.rs / SystemMode::from_code
 
 ```rust
 fn from_code(code: u8) -> Option<Self>
@@ -1637,7 +1629,7 @@ fn from_code(code: u8) -> Option<Self>
 | `code` | `1` | Local state/value operations | Handled | [1798](../../crates/crysirror-aoi/src/native.rs#L1798) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1799](../../crates/crysirror-aoi/src/native.rs#L1799) |
 
-### native.rs / SystemWndTask::set_sound_option
+### Native.rs / SystemWndTask::set_sound_option
 
 ```rust
 fn set_sound_option(
@@ -1654,7 +1646,7 @@ fn set_sound_option(
 | `code` | `0` | Local state/value operations | Handled | [2074](../../crates/crysirror-aoi/src/native.rs#L2074) |
 | `code` | `_` | Local state/value operations | Handled | [2075](../../crates/crysirror-aoi/src/native.rs#L2075) |
 
-### native.rs / TitlePhase::from_code
+### Native.rs / TitlePhase::from_code
 
 ```rust
 fn from_code(code: u8) -> Option<Self>
@@ -1668,7 +1660,7 @@ fn from_code(code: u8) -> Option<Self>
 | `code` | `3` | Local state/value operations | Handled | [181](../../crates/crysirror-aoi/src/native.rs#L181) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [182](../../crates/crysirror-aoi/src/native.rs#L182) |
 
-### ui.rs / MenuAction::from_code
+### Ui.rs / MenuAction::from_code
 
 ```rust
 fn from_code(code: u8) -> Option<Self>
@@ -1683,7 +1675,7 @@ fn from_code(code: u8) -> Option<Self>
 | `code` | `5` | Local state/value operations | Handled | [963](../../crates/crysirror-aoi/src/ui.rs#L963) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [964](../../crates/crysirror-aoi/src/ui.rs#L964) |
 
-### vm.rs / arithmetic
+### Vm.rs / arithmetic
 
 ```rust
 fn arithmetic(opcode: u8, destination: i32, value: i32, unit: u32, pc: usize) -> Result<i32>
@@ -1697,7 +1689,7 @@ fn arithmetic(opcode: u8, destination: i32, value: i32, unit: u32, pc: usize) ->
 | `opcode` | `0x24` | Local state/value operations | Handled | [3254](../../crates/crysirror-aoi/src/vm.rs#L3254) |
 | `opcode` | `_` | Local state/value operations | Handled | [3255](../../crates/crysirror-aoi/src/vm.rs#L3255) |
 
-### vm.rs / handler
+### Vm.rs / handler
 
 ```rust
 fn handler(opcode: u8) -> u32
@@ -1759,7 +1751,7 @@ fn handler(opcode: u8) -> u32
 | `opcode` | `0xe3` | Local state/value operations | Handled | [510](../../crates/crysirror-aoi/src/vm.rs#L510) |
 | `opcode` | `_` | Local state/value operations | Handled | [511](../../crates/crysirror-aoi/src/vm.rs#L511) |
 
-### vm.rs / layout
+### Vm.rs / layout
 
 ```rust
 fn layout(opcode: u8) -> Option<&'static [bool]>
@@ -1778,7 +1770,7 @@ fn layout(opcode: u8) -> Option<&'static [bool]>
 | `opcode` | `0x64` | Local state/value operations | Handled | [446](../../crates/crysirror-aoi/src/vm.rs#L446) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [447](../../crates/crysirror-aoi/src/vm.rs#L447) |
 
-### vm.rs / Area::from_code
+### Vm.rs / Area::from_code
 
 ```rust
 fn from_code(code: u8) -> Result<Self>
@@ -1791,7 +1783,7 @@ fn from_code(code: u8) -> Result<Self>
 | `code` | `8` | Local state/value operations | Handled | [217](../../crates/crysirror-aoi/src/vm.rs#L217) |
 | `code` | `other` | Local state/value operations | Unsupported: snapshot holds bank code {other} | [218](../../crates/crysirror-aoi/src/vm.rs#L218) |
 
-### vm.rs / Machine::branch
+### Vm.rs / Machine::branch
 
 ```rust
 fn branch(&mut self, opcode: u8, unit: u32, pc: usize) -> Result<Option<usize>>
@@ -1806,7 +1798,7 @@ fn branch(&mut self, opcode: u8, unit: u32, pc: usize) -> Result<Option<usize>>
 | `operator; under first=Operand::Number(_)` | `4` | Local state/value operations | Handled | [2284](../../crates/crysirror-aoi/src/vm.rs#L2284) |
 | `operator; under first=Operand::Number(_)` | `_` | Local state/value operations | Handled | [2285](../../crates/crysirror-aoi/src/vm.rs#L2285) |
 
-### vm.rs / Machine::record_layout
+### Vm.rs / Machine::record_layout
 
 ```rust
 fn record_layout(&mut self, opcode: u8, unit: u32, pc: usize) -> Result<()>
@@ -1816,7 +1808,7 @@ fn record_layout(&mut self, opcode: u8, unit: u32, pc: usize) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x30 \|\| opcode == 0x32 \|\| opcode == 0x33` | self.frame, self.loaded.push | Handled | [2105](../../crates/crysirror-aoi/src/vm.rs#L2105) |
 
-### vm.rs / Machine::step
+### Vm.rs / Machine::step
 
 ```rust
 fn step(

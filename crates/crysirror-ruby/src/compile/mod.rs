@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! Ruby source to RITE bytecode, in Rust: lib-ruby-parser builds the syntax tree and
 //! [`codegen`] lowers it to the instructions [`Vm`](crate::Vm) runs. Replaces the C
 //! mruby-compiler that SabiRuby links, and adds the Ruby 1.8 / 1.9 dialects.

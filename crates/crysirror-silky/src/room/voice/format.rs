@@ -1,20 +1,14 @@
 //! Little-endian dialogue event records for the reviewed Silky profile.
 use crate::profile::resource_name;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
-pub(super) const BYTE_LIMIT: usize = 256 << 10;
-
-#[derive(Debug)]
-pub(super) struct Event {
-    pub enabled: bool,
-    pub next: Option<usize>,
-    pub time: u32,
-    pub effect: Effect,
-}
-
+pub(super) use crate::voice_events::BYTE_LIMIT;
+use crate::voice_events::{self, member, word};
+pub(super) type Event = voice_events::Event<Effect>;
 #[derive(Debug)]
 pub(super) enum Effect {
     Background { member: Vec<u8>, asset: String },
+    StandingExit { plane: i32, scale: u8 },
     Portrait(PortraitCue),
 }
 
@@ -29,24 +23,6 @@ pub(super) struct PortraitCue {
     pub pose: i32,
     pub idle: i32,
     pub banks: [Vec<u8>; 2],
-}
-
-fn word(bytes: &mut &[u8]) -> Result<i32> {
-    let (field, tail) = bytes.split_at_checked(4).context("short VO integer")?;
-    *bytes = tail;
-    Ok(i32::from_le_bytes(field.try_into()?))
-}
-
-fn member(bytes: &mut &[u8]) -> Result<Vec<u8>> {
-    let (field, tail) = bytes
-        .split_at_checked(260)
-        .context("short VO resource field")?;
-    let end = field
-        .iter()
-        .position(|&c| c == 0)
-        .context("unterminated VO resource name")?;
-    *bytes = tail;
-    Ok(field[..end].to_vec())
 }
 
 fn effect(kind: i32, bytes: &mut &[u8]) -> Result<Effect> {
@@ -71,6 +47,18 @@ fn effect(kind: i32, bytes: &mut &[u8]) -> Result<Effect> {
     let pose = word(bytes)?;
     let idle = word(bytes)?;
     let transition = word(bytes)?;
+    // 0x46612c consumes all nine words. Only type 3 has a no-name
+    // sentinel. Code 4 transfers speech to a linked message player.
+    if kind == 3 && count == -1 {
+        ensure!(
+            transition == 4
+                && (0..4).contains(&plane)
+                && scale != 0
+                && [face, arm, blush, pose, idle] == [-1; 5],
+            "unsupported VO standing exit fields, transition {transition}"
+        );
+        return Ok(Effect::StandingExit { plane, scale });
+    }
     ensure!(
         count == 2 && transition == -1,
         "unsupported VO portrait bank count {count}, transition {transition}"
@@ -101,57 +89,32 @@ fn effect(kind: i32, bytes: &mut &[u8]) -> Result<Effect> {
     }))
 }
 
-pub(super) fn parse(mut bytes: &[u8]) -> Result<Vec<Event>> {
-    ensure!(bytes.len() <= BYTE_LIMIT, "oversized VO member");
-    let count = usize::try_from(word(&mut bytes)?)?;
-    // Every record has a 16-byte header before its type-specific payload.
-    ensure!(count <= bytes.len() / 16, "VO count exceeds available data");
-    let mut events = Vec::with_capacity(count);
-    for index in 0..count {
-        let kind = word(&mut bytes)?;
-        let enabled = word(&mut bytes)? != 0;
-        let link = word(&mut bytes)?;
-        let next = if link == -1 {
-            None
-        } else {
-            let target = usize::try_from(link).context("negative VO link")?;
-            ensure!(target < count, "invalid VO link {index} -> {target}");
-            Some(target)
-        };
-        let time = u32::try_from(word(&mut bytes)?).context("negative VO timestamp")?;
-        let effect = effect(kind, &mut bytes)
-            .with_context(|| format!("VO type {kind} at record {index}"))?;
-        events.push(Event {
-            enabled,
-            next,
-            time,
-            effect,
-        });
-    }
-    ensure!(bytes.is_empty(), "trailing VO bytes");
-    // The native message-exit routine follows links to their terminal record.
-    // Detect cycles before admitting the track, including backward links.
-    let mut mark = vec![0u8; count];
-    for source in 0..count {
-        let mut at = Some(source);
-        while let Some(i) = at {
-            match mark[i] {
-                2 => break,
-                1 => bail!("cyclic VO link at record {i}"),
-                _ => {
-                    mark[i] = 1;
-                    at = events[i].next;
-                }
-            }
-        }
-        at = Some(source);
-        while let Some(i) = at {
-            if mark[i] != 1 {
-                break;
-            }
-            mark[i] = 2;
-            at = events[i].next;
-        }
+pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Event>> {
+    let events = voice_events::parse(bytes, effect)?;
+    if let Some((i, exit)) = standing_exit(&events) {
+        // Only the single-owner transfer is understood. Do not let a second
+        // chain change either live plane while the exit is in progress.
+        let link = exit.next.context("VO standing exit without a successor")?;
+        let target = &events[link];
+        ensure!(
+            exit.enabled
+                && link > i
+                && !target.enabled
+                && target.next.is_none()
+                && target.time >= exit.time
+                && matches!((&exit.effect, &target.effect),
+                    (Effect::StandingExit { scale, .. }, Effect::Portrait(c))
+                    if c.message_window && c.plane == 0 && c.scale == *scale)
+                && events.iter().enumerate().all(|(j, _)| j == i || j == link),
+            "invalid VO standing exit link at record {i}"
+        );
     }
     Ok(events)
+}
+
+pub(super) fn standing_exit(events: &[Event]) -> Option<(usize, &Event)> {
+    events
+        .iter()
+        .enumerate()
+        .find(|(_, e)| matches!(e.effect, Effect::StandingExit { .. }))
 }

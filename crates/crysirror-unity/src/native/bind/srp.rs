@@ -2,8 +2,13 @@
 //! 2018.2 experimental scriptable pipeline. A render-loop epoch owns culls,
 //! mutable light maps, attachments and the submitted camera draw order.
 mod context;
+#[cfg(test)]
+mod request_tests;
 mod modern;
+mod prepare;
+pub(crate) mod memory;
 mod shadows;
+pub(super) mod targets;
 pub(crate) mod legacy2017;
 use super::{
     auto, camera, commandbuffer, compute,
@@ -30,6 +35,10 @@ const MAN_2019: &str = "UnityEngine.Rendering.RenderPipelineManager";
 pub(crate) struct Pipeline {
     epoch: isize,
     pub(crate) active: bool,
+    /// The managed loop still owns camera callbacks. Only screen geometry
+    /// may use the shared material renderer when HDRP cannot initialize.
+    pub(crate) hd_material_view: bool,
+    pub(crate) hd_perfect_lens: bool,
     running: bool,
     serial: isize,
     shadow: Option<(isize, usize, Mat4, Vec4)>,
@@ -37,13 +46,25 @@ pub(crate) struct Pipeline {
     draws: context::Commands,
     pub(crate) submitted: context::Commands,
     pass: Option<context::Pass>,
+    output: targets::Output,
+    region: graphics::offscreen::RasterRegion,
+    /// The render pass a command buffer has open.
+    native_pass: Option<targets::NativePass>,
+    temporaries: std::collections::HashMap<String, targets::Temporary>,
     stereo: Option<i32>,
     camera: Option<i32>,
     cameras_2019: Vec<i32>,
+    /// The camera `Camera.Render` runs the pipeline for.
+    alone: Option<i32>,
     legacy2017: legacy2017::Results,
     pending_2019: Vec<context::Queued2019>,
+    /// `RendererList`s of this render loop, by index.
+    lists: Vec<modern::RendererList>,
+    preparation_pool: Option<crysirror_tasks::TaskPool>,
     /// Guest rows of 2019 culls, released when the render loop returns.
     native_2019: Vec<usize>,
+    #[cfg(feature = "il2cpp-guest")]
+    guest_rows: Vec<u64>,
 }
 struct Cull {
     camera: i32,
@@ -51,7 +72,7 @@ struct Cull {
     origin: Vec3,
     far: f32,
     lights: Vec<Light>,
-    objects: Vec<Item>,
+    objects: std::sync::Arc<[Item]>,
     map: Vec<i32>,
     probes: Vec<Probe>,
     probe_map: Vec<i32>,
@@ -112,6 +133,10 @@ impl Cull {
     }
 }
 impl Pipeline {
+    pub(super) fn has_pending_commands(&self) -> bool {
+        self.running && !self.pending_2019.is_empty()
+    }
+
     fn get(&self, id: isize) -> R<&Cull> {
         self.culls
             .get(&id)
@@ -126,35 +151,226 @@ impl Pipeline {
         Ok(self.serial)
     }
 }
+fn release(version: &str) -> (u32, u32) {
+    let mut parts = version.split('.').map(|n| n.parse().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+}
+/// 2019.1 moved the pipeline types out of `Experimental`.
+fn modern(version: &str) -> bool {
+    release(version).0 >= 2019
+}
+/// The experimental types of the 2018 line.
+fn experimental(version: &str) -> bool {
+    release(version).0 == 2018
+}
+// Up to 2019.2 the native loop passes a Camera array to
+// DoRenderLoop_Internal. 2018.4 and 2019.3 made the manager pull the
+// cameras through its context.
+fn pulls_cameras(version: &str) -> bool {
+    let release = release(version);
+    release == (2018, 4) || release >= (2019, 3)
+}
+
+/// The pipeline asset in force: the quality level's own, else the default.
+fn configured(e: &Engine) -> R<Option<(crate::PPtr, Option<usize>)>> {
+    for (owner, name) in [("UnityEngine.QualitySettings", "customRenderPipeline"), ("UnityEngine.Rendering.GraphicsSettings", "m_CustomRenderPipeline")] {
+        let (f, file) = auto::static_fields(e, owner)?;
+        if let Some(p) = f.pptr(name).filter(|p| !p.is_null()) {
+            return Ok(Some((p, file)));
+        }
+    }
+    Ok(None)
+}
+
+fn install_settings(vm: &mut Runtime, e: &Shared) {
+    on(vm, e, "UnityEngine.Camera", &["SubmitRenderRequestsInternal"], 1, false, |e, vm, a| {
+        let camera = e.world()?.id(&a[0])?;
+        if a[1].is_null() {
+            return Err(host("null camera render request"));
+        }
+        render_single(e, vm, camera, Some(a[1].clone()))?;
+        Ok(None)
+    });
+    on(vm, e, "UnityEngine.Rendering.GraphicsSettings", &["get_INTERNAL_currentRenderPipeline"], 0, true, |e, vm, _| {
+        Ok(Some(match configured(e)? {
+            Some((p, file)) => props::resolve_pointer(e, vm, file, Some(p))?,
+            None => Value::Null,
+        }))
+    });
+}
+
 pub(crate) fn run(e: &Engine, vm: &mut Runtime) -> R<()> {
-    let modern = e.unity_version == "2019.4.9f1";
-    if !modern && !e.unity_version.starts_with("2018.2.") {
+    let modern = modern(&e.unity_version);
+    let legacy56 = camera::sorting_2017::active(e) && e.unity_version.starts_with("5.6.");
+    if !modern && !legacy56 && !experimental(&e.unity_version) {
         return Ok(());
     }
-    let (f, file) = auto::static_fields(e, "UnityEngine.Rendering.GraphicsSettings")?;
-    let ptr = f.pptr("m_CustomRenderPipeline").filter(|p| !p.is_null());
-    if ptr.is_none() {
+    let Some((ptr, file)) = configured(e)? else {
         let mut g = e.gfx()?;
         if g.srp.active {
             g.srp.active = false;
+            g.srp.hd_material_view = false;
             g.srp.submitted = Default::default();
             g.srp.culls.clear();
+            if legacy56 {
+                drop(g);
+                let module=e.managed_type(vm,MAN)?.assembly;
+                vm.invoke_static(module,MAN,"CleanupRenderPipeline",&[])?;
+            }
         }
         return Ok(());
-    }
-    let pipe = props::resolve_pointer(e, vm, file, ptr)?;
+    };
+    let pipe = props::resolve_pointer(e, vm, file, Some(ptr))?;
     if pipe.is_null() {
         return Err(host("unresolved custom render pipeline"));
     }
-    invoke_pipeline(e, vm, pipe, camera::cameras(e)?, modern)
+    if legacy56 {
+        return legacy2017::run_automatic(e,vm,pipe);
+    }
+    let ty = vm.runtime_type(&pipe)?;
+    let name = vm.type_name(&ty)?;
+    let perfect_lens = name == HD_ASSET && vm.get_field(pipe.as_object()?, "m_LensAttenuation")
+        .and_then(|v| v.as_i32()).is_ok_and(|mode| mode == 1);
+    let serial = e.gfx()?.srp.serial;
+    invoke_pipeline(e, vm, pipe, camera::cameras(e)?, modern)?;
+    let mut g = e.gfx()?;
+    let p = &mut g.srp;
+    p.hd_perfect_lens = perfect_lens;
+    p.hd_material_view = needs_hd_material_view(&name, compute::GENERAL_COMPUTE, serial, p);
+    Ok(())
+}
+
+const HD_ASSET: &str = "UnityEngine.Rendering.HighDefinition.HDRenderPipelineAsset";
+
+fn needs_hd_material_view(name: &str, compute: bool, before: isize, p: &Pipeline) -> bool {
+    // An intentionally empty custom pipeline, or a cull returning no objects,
+    // must stay empty. Never mix the material path with actual SRP draws.
+    !compute && name == HD_ASSET && p.active && p.serial == before
+        && p.submitted.order.is_empty() && p.submitted.sky.is_empty()
+        && p.submitted.post.is_empty() && p.submitted.modes.is_empty()
+        && p.submitted.lights.is_empty()
+}
+
+#[test]
+fn unsupported_hd_only_admits_geometry_without_pipeline_work() {
+    let mut p = Pipeline { active: true, ..Default::default() };
+    assert!(needs_hd_material_view(HD_ASSET, false, 0, &p));
+    assert!(!needs_hd_material_view("CustomPipeline", false, 0, &p));
+    assert!(!needs_hd_material_view(HD_ASSET, true, 0, &p));
+    p.serial = 1;
+    assert!(!needs_hd_material_view(HD_ASSET, false, 0, &p));
+    p.submitted.sky.insert(2);
+    assert!(!needs_hd_material_view(HD_ASSET, false, 1, &p));
+    p.submitted.sky.clear();
+    p.submitted.order.insert(2, vec![9]);
+    assert!(!needs_hd_material_view(HD_ASSET, false, 1, &p));
+}
+
+#[cfg(test)]
+pub(super) fn render_once(e: &Engine, vm: &mut Runtime, pipe: Value) -> R<()> {
+    let cameras = camera::cameras(e)?;
+    invoke_pipeline(e, vm, pipe, cameras, modern(&e.unity_version))
+}
+
+/// `Camera.Render`: the current pipeline renders this camera alone into its
+/// target now. The frame's own recorded commands stay as they were.
+pub(super) fn render_camera(e: &Engine, vm: &mut Runtime, camera: i32) -> R<()> {
+    render_single(e, vm, camera, None)
+}
+
+fn render_single(e: &Engine, vm: &mut Runtime, camera: i32, request: Option<Value>) -> R<()> {
+    let modern = modern(&e.unity_version);
+    let pipeline = if modern || experimental(&e.unity_version) { configured(e)? } else { None };
+    let Some((ptr, file)) = pipeline else {
+        if request.is_some() {
+            return Err(host("camera render request requires a scriptable pipeline"));
+        }
+        return camera::render_target(e, vm, camera);
+    };
+    let pipe = props::resolve_pointer(e, vm, file, Some(ptr))?;
+    if pipe.is_null() {
+        return Err(host("unresolved custom render pipeline"));
+    }
+    let (active, submitted) = {
+        let mut g = e.gfx()?;
+        if g.srp.running {
+            drop(g);
+            e.warn("Camera.Render: recursive rendering is not supported in a scriptable render pipeline");
+            return Ok(());
+        }
+        g.srp.alone = Some(camera);
+        (g.srp.active, std::mem::take(&mut g.srp.submitted))
+    };
+    // Only ordinary Camera.Render writes the camera's own target. A request
+    // gives the pipeline control over its destination, including mip and face.
+    let result = match request {
+        Some(payload) => invoke_loop(e, vm, pipe, vec![camera], modern, Some(payload)),
+        None => invoke_pipeline(e, vm, pipe, vec![camera], modern)
+            .and_then(|()| camera::render_target(e, vm, camera)),
+    };
+    let mut g = e.gfx()?;
+    g.srp.alone = None;
+    g.srp.active = active;
+    g.srp.submitted = submitted;
+    result
 }
 
 /// Version-specific managed call boundary: 2018 passes the camera array,
-/// 2019 lets the manager pull cameras through its context.
+/// 2019.3+ lets the manager pull cameras through its context.
 fn invoke_pipeline(e: &Engine, vm: &mut Runtime, pipe: Value, cameras: Vec<i32>, modern: bool) -> R<()> {
+    invoke_loop(e, vm, pipe, cameras, modern, None)
+}
+
+// Through 6000.3 the managed manager declares the boxed payload as
+// UnityEngine.Object, then reads its m_CachedPtr to test for null. Plain
+// request classes have no such field. Enter that manager's non-null arm
+// with its actual camera and context, keeping the user's object intact.
+fn process_managed_request(
+    e: &Engine, vm: &mut Runtime, asset: Value, epoch: isize, request: Value,
+) -> R<()> {
+    let module = e.managed_type(vm, MAN_2019)?.assembly;
+    let ready = vm.invoke_static(module, MAN_2019, "TryPrepareRenderPipeline", &[asset])?
+        .ok_or_else(|| host("missing pipeline preparation result"))?;
+    if ready.as_i32()? == 0 {
+        return Ok(());
+    }
+    let current = vm.invoke_static(module, MAN_2019, "get_currentPipeline", &[])?
+        .ok_or_else(|| host("missing current pipeline"))?;
+    let context = named(e, vm, "UnityEngine.Rendering.ScriptableRenderContext",
+        &[("m_Ptr", Value::NativeInt(epoch))])?;
+    let camera = *e.gfx()?.srp.cameras_2019.first().ok_or_else(|| host("request without camera"))?;
+    let mut method = vm.find_method(module, "UnityEngine.Rendering.RenderPipeline",
+        "InternalProcessRenderRequests", 3)?;
+    method.method_args = vec![vm.builtin("System.Object")].into();
+    let wrapper = e.world()?.wrapper(camera)?;
+    vm.invoke(method, &[current, context, wrapper, request])?;
+    Ok(())
+}
+
+fn invoke_loop(
+    e: &Engine, vm: &mut Runtime, pipe: Value, cameras: Vec<i32>, modern: bool,
+    request: Option<Value>,
+) -> R<()> {
     let manager = if modern { MAN_2019 } else { MAN };
     let module = e.managed_type(vm, manager)?.assembly;
-    let camera_array = if modern {
+    let pull = pulls_cameras(&e.unity_version);
+    let accepts_request = pull && vm.find_method(module, manager, "DoRenderLoop_Internal", 3).is_ok();
+    if request.is_some() && !accepts_request {
+        return Err(host("render pipeline has no request entry point"));
+    }
+    let plain_payload = if let Some(payload) = &request {
+        let method = vm.find_method(module, manager, "DoRenderLoop_Internal", 3)?;
+        let def = vm.assembly(module)?.method(method.token)?;
+        let sig = def.signature.params[2].clone();
+        let managed = def.body.is_some();
+        let param = vm.signature_type(module, &sig, &[], &[])?;
+        let actual = vm.runtime_type(payload)?;
+        managed && vm.type_name(&param)? == "UnityEngine.Object"
+            && !vm.type_assignable(&actual, &param)?
+    } else {
+        false
+    };
+    let camera_array = if pull {
         None
     } else {
         let ty = e.managed_type(vm, "UnityEngine.Camera")?;
@@ -177,17 +393,30 @@ fn invoke_pipeline(e: &Engine, vm: &mut Runtime, pipe: Value, cameras: Vec<i32>,
         p.running = true;
         p.active = true;
         p.camera = None;
-        p.cameras_2019 = if modern { cameras } else { Vec::new() };
+        p.output = Default::default();
+        p.region = Default::default();
+        p.cameras_2019 = if pull { cameras } else { Vec::new() };
         p.pending_2019.clear();
+        p.lists.clear();
         p.culls.clear();
         p.draws = Default::default();
         p.submitted = Default::default();
         p.epoch
     };
-    let mut args = vec![pipe];
-    if let Some(array) = camera_array { args.push(Value::Object(array)); }
-    args.push(Value::NativeInt(epoch));
-    let result = vm.invoke_static(module, manager, "DoRenderLoop_Internal", &args);
+    let result = match request {
+        Some(payload) if plain_payload => process_managed_request(e, vm, pipe, epoch, payload),
+        payload => {
+            let mut args = vec![pipe];
+            if let Some(array) = camera_array { args.push(Value::Object(array)); }
+            args.push(Value::NativeInt(epoch));
+            if accepts_request {
+                args.push(payload.unwrap_or(Value::Null));
+            }
+            vm.invoke_static(module, manager, "DoRenderLoop_Internal", &args).map(|_| ())
+        }
+    };
+    #[cfg(feature = "il2cpp-guest")]
+    memory::release_rows(e)?;
     let rows = std::mem::take(&mut e.gfx()?.srp.native_2019);
     for ptr in rows {
         vm.release_domain_storage(ptr)?;
@@ -197,16 +426,25 @@ fn invoke_pipeline(e: &Engine, vm: &mut Runtime, pipe: Value, cameras: Vec<i32>,
     p.running = false;
     p.cameras_2019.clear();
     p.pending_2019.clear();
+    p.lists.clear();
     p.culls.clear();
     p.stereo = None;
     let pass = p.pass.take();
     drop(g);
+    rendertexture::finish_submission(e, vm)?;
     if let Some(pass) = pass {
         rendertexture::bind_target(e, pass.previous)?;
         return Err(host("SRP render pass left open"));
     }
     result?;
     Ok(())
+}
+/// Replays a `RendererList` recorded in a command buffer.
+pub(super) fn draw_list(e: &Engine, vm: &mut Runtime, handle: &Value) -> R<()> {
+    match modern::capture_list(e, vm, handle)? {
+        Some(command) => context::replay(e, vm, command),
+        None => Ok(()),
+    }
 }
 fn matrix(e: &Engine, vm: &mut Runtime, m: Mat4) -> R<Value> {
     e.layouts
@@ -215,7 +453,7 @@ fn matrix(e: &Engine, vm: &mut Runtime, m: Mat4) -> R<Value> {
 fn vector(e: &Engine, vm: &mut Runtime, v: Vec4) -> R<Value> {
     e.layouts.make(vm, "UnityEngine.Vector4", &v.to_array())
 }
-fn test(planes: &[Vec4], c: Vec3, b: Vec3) -> bool {
+pub(super) fn test(planes: &[Vec4], c: Vec3, b: Vec3) -> bool {
     planes
         .iter()
         .all(|v| v.dot(c.extend(1.)) + v.truncate().abs().dot(b) >= 0.)
@@ -239,13 +477,15 @@ fn parameters(e: &Engine, vm: &mut Runtime, a: &[Value], sort: bool) -> R<Option
     let w2p = matrix(e, vm, vp)?;
     let position = e.layouts.new_vec3(vm, pos)?;
     if sort {
+        // 2018.3 renamed the sort metric; both number orthographic as 1.
+        let metric = if release(&e.unity_version) >= (2018, 3) { "sortMode" } else { "_sortOrthographic" };
         put_fields(
             vm,
             &a[1],
             &[
                 ("worldToCameraMatrix", wtc),
                 ("cameraPosition", position),
-                ("_sortOrthographic", Value::I32(ortho as i32)),
+                (metric, Value::I32(ortho as i32)),
                 ("_nonJitteredVPMatrix", w2p),
             ],
         )?;
@@ -500,10 +740,12 @@ fn gather(e: &Engine, vm: &mut Runtime, planes: &[Vec4], vp: Mat4, layers: u32, 
     }
     Ok((lights, probes, objects))
 }
-/// The active camera whose world-to-camera matrix produced a cull.
+/// The rendering camera whose world-to-camera matrix produced a cull.
 fn cull_camera(e: &Engine, view: Mat4) -> R<i32> {
-    camera::cameras(e)?
+    let alone = e.gfx()?.srp.alone;
+    alone
         .into_iter()
+        .chain(camera::cameras(e)?)
         .find(|&id| camera::view(e, id).is_ok_and(|v| v.world_to_camera.abs_diff_eq(view, 1e-5)))
         .ok_or_else(|| host("no active camera for cull"))
 }
@@ -582,7 +824,7 @@ fn cull(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
         lights: light_rows.into_iter().map(|r| r.light).collect(),
         probe_map: (0..probe_rows.len() as i32).collect(),
         probes: probe_rows.into_iter().map(|r| r.probe).collect(),
-        objects,
+        objects: objects.into(),
     })?;
     let filter = named(
         e,
@@ -601,14 +843,15 @@ fn cull(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
     Ok(None)
 }
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2017.4.24f1" {
+    if camera::sorting_2017::active(e) {
         legacy2017::install(vm, e);
     }
-    if e.unity_version == "2019.4.9f1" {
+    if modern(&e.unity_version) {
+        install_settings(vm, e);
         context::install_2019_frontend(vm, e);
         modern::install(vm, e);
     }
-    if !e.unity_version.starts_with("2018.2.") {
+    if !experimental(&e.unity_version) {
         return;
     }
     on(
@@ -629,7 +872,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         true,
         |e, vm, a| parameters(e, vm, a, false),
     );
-    on(vm, e, CULL, &["INTERNAL_CALL_Internal_Cull"], 3, true, cull);
+    on(vm, e, CULL, &["INTERNAL_CALL_Internal_Cull", "Internal_Cull_Injected"], 3, true, cull);
     on(
         vm,
         e,
@@ -667,7 +910,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     });
     on(vm, e, CULL, &["FillLightIndices"], 2, true, |e, vm, a| {
         let indices = e.gfx()?.srp.get(a[0].as_native_int()?)?.indices();
-        compute::fill_indices(vm, &a[1], &indices)?;
+        compute::fill_indices(e, vm, &a[1], &indices)?;
         Ok(None)
     });
     shadows::install(vm, e);

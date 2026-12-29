@@ -203,7 +203,12 @@ impl PageGraph {
             self.seen.len() < crysirror_scene::layer::MAX_LAYERS,
             "distinct snapshot page budget"
         );
-        let cached = DEFINITIONS.with(|e| e.borrow().get(&key).map(|(_, v)| v.clone()));
+        let cached = DEFINITIONS.with(|e| {
+            e.borrow()
+                .get(&key)
+                .filter(|(weak, _)| weak.strong_count() != 0)
+                .map(|(_, v)| v.clone())
+        });
         let value = if let Some(value) = cached {
             value
         } else {

@@ -145,6 +145,7 @@ pub(crate) fn call(state: &mut EngineState, name: &str, args: &[Value]) -> Resul
             let options = args.get(2).context("pair image parameters")?.to_json();
             let effect = if name == "beginRowCopy" {
                 crysirror_image::effects::ImageEffect::SineRowCopy {
+                    clip: None,
                     spec: serde_json::from_value(options)?,
                 }
             } else {

@@ -2,6 +2,8 @@
 
 [Engine Wiki](../README.md) · Adapter ID: `bgi`
 
+Desktop playback uses the upstream HostRuntime with CrySirror resource and save callbacks. The workspace runtime remains available on other platforms.
+
 ## Game status
 
 No named game has a verified playback result on this page. The catalog below lists releases to check.
@@ -147,7 +149,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-bgi-integrated/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/bgi.rs)
 
-## Validation
-
-- [BGI upstream sync and host regression tests (2026-12-22)](../../validation/bgi-upstream-sync-2026-12-22.md)
-- [Bgi siglus sync (2026-12-12)](../../validation/bgi-siglus-sync-2026-12-12.md)

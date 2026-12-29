@@ -951,6 +951,8 @@ pub struct PbrRenderer {
     nd_title_glow: Option<crate::nd_title_glow::Passes>,
     nd_title_sdr_lut: Option<wgpu::TextureView>,
     bloom_up: wgpu::RenderPipeline,
+    /// Upsampling that mixes levels by the blend constant.
+    bloom_mix: wgpu::RenderPipeline,
     tonemap: wgpu::RenderPipeline,
     output_format: wgpu::TextureFormat,
     smaa: Option<smaa::Smaa>,
@@ -1948,6 +1950,21 @@ impl PbrRenderer {
             HDR,
             Some(additive),
         );
+        let bloom_mix = fullscreen(
+            "bloom mix",
+            &bloom_sh,
+            "fs_bloom_up",
+            &step_bgl,
+            HDR,
+            Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Constant,
+                    dst_factor: wgpu::BlendFactor::OneMinusConstant,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent::REPLACE,
+            }),
+        );
         let tonemap = fullscreen("tonemap", &tone_sh, "fs_tonemap", &post_bgl, output, None);
         let exposure_sh = shader(
             d,
@@ -2306,6 +2323,7 @@ impl PbrRenderer {
             nd_title_glow: None,
             nd_title_sdr_lut: None,
             bloom_up,
+            bloom_mix,
             tonemap,
             output_format: output,
             smaa: None,
@@ -3544,19 +3562,31 @@ impl PbrRenderer {
             env.hdr.as_deref(),
             encoder,
         )?;
-        let active_models: std::collections::HashSet<String> = scene
-            .instances
-            .iter()
-            .filter_map(|i| match &i.drawable {
+        // Queue the next generated GLBs before model_for joins the first
+        // import. Keep the order of draws, uploads and errors unchanged.
+        let mut active_models = std::collections::HashSet::new();
+        let mut pending = Vec::new();
+        let blocking = !assets.is_nonblocking();
+        for i in &scene.instances {
+            match &i.drawable {
                 PbrDrawable::Model { client, asset, .. }
-                | PbrDrawable::Scene { client, asset, .. } => Some(format!(
-                    "{client}@{}:{asset}",
-                    assets.revision(ClientId(*client))
-                )),
-                PbrDrawable::Terrain { client, spec } => Some(Self::terrain_key(*client, spec)),
-                _ => None,
-            })
-            .collect();
+                | PbrDrawable::Scene { client, asset, .. } => {
+                    let key = format!("{client}@{}:{asset}", assets.revision(ClientId(*client)));
+                    let cold = blocking && asset.starts_with("__crysirror/")
+                        && asset.ends_with(".glb") && !self.models.contains_key(&key);
+                    if active_models.insert(key) && cold {
+                        pending.push((*client, asset.as_str()));
+                    }
+                }
+                PbrDrawable::Terrain { client, spec } => {
+                    active_models.insert(Self::terrain_key(*client, spec));
+                }
+                _ => {}
+            }
+        }
+        const IMPORT_WINDOW: usize = 3;
+        let mut scheduled = 0;
+        let mut consumed = 0;
         self.models.retain(|key, _| active_models.contains(key));
         self.model_textures.prune();
         let mut ready_models = std::collections::HashSet::new();
@@ -3564,6 +3594,19 @@ impl PbrRenderer {
             match &inst.drawable {
                 PbrDrawable::Model { client, asset, .. }
                 | PbrDrawable::Scene { client, asset, .. } => {
+                    if pending.get(consumed) == Some(&(*client, asset.as_str())) {
+                        // Never enqueue past a failed request. The first-use
+                        // path reports any real error for that same instance.
+                        while scheduled < (consumed + IMPORT_WINDOW).min(pending.len()) {
+                            let (owner, path) = pending[scheduled];
+                            if !assets.prefetch_generated_model(ClientId(owner), path) {
+                                break;
+                            }
+                            scheduled += 1;
+                        }
+                        consumed += 1;
+                        scheduled = scheduled.max(consumed);
+                    }
                     if self.load_model(assets, *client, asset)? {
                         ready_models.insert((*client, asset.clone()));
                     }
@@ -7115,6 +7158,9 @@ impl PbrRenderer {
                 ],
             })
         };
+        let scatter = env.glow.and_then(|g| g.scatter);
+        let up = if scatter.is_some() { &self.bloom_mix } else { &self.bloom_up };
+        let scatter = f64::from(scatter.unwrap_or(0.));
         let run = |enc: &mut wgpu::CommandEncoder,
                    dst: &wgpu::TextureView,
                    pipe: &wgpu::RenderPipeline,
@@ -7138,6 +7184,7 @@ impl PbrRenderer {
             });
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, bind, &[]);
+            pass.set_blend_constant(wgpu::Color { r: scatter, g: scatter, b: scatter, a: scatter });
             pass.draw(0..3, 0..1);
         };
         let mut src_size = canvas;
@@ -7164,7 +7211,7 @@ impl PbrRenderer {
             run(
                 encoder,
                 &t.bloom[i - 1].0,
-                &self.bloom_up,
+                up,
                 &b,
                 wgpu::LoadOp::Load,
             );

@@ -11,7 +11,7 @@
 //! colour times the panel alpha chain. Pixels come from the atlas material's
 //! `_MainTex` (`UISprite`), a Unity `Sprite` (`UI2DSprite`) or a texture
 //! (`UITexture`). Sliced sprites use the atlas borders (nine patches).
-//! Open scope: SATD-cm3d2-ngui.
+//! Open scope: NGUI.
 use crate::unity_scene::{Component, ObjectKey, Scene, UnityData, UnityFiles};
 use anyhow::{Context, Result};
 use crysirror_unity::{
@@ -334,7 +334,7 @@ impl Ui {
         if text.is_empty() {
             return Ok(false);
         }
-        // SATD-cm3d2-ngui: bitmap `UIFont` labels.
+        // TODO: bitmap `UIFont` labels.
         let Some(font_key) = f.pptr("mTrueTypeFont").map(|p| data.resolve(opener, file, p)).transpose()?.flatten() else {
             return Ok(false);
         };
@@ -488,7 +488,7 @@ impl Ui {
         let mut next = BTreeMap::new();
         for (id, spec) in layers {
             // Mirrored (negative-size) or empty source rectangles need the
-            // flip/fill paths of SATD-cm3d2-ngui; they draw nothing here.
+            // flip/fill paths of NGUI; they draw nothing here.
             if let Some(uv) = spec.get("uv").and_then(|v| v.as_array()) {
                 let f = |i: usize| uv.get(i).and_then(Json::as_f64).unwrap_or(0.);
                 if f(2) <= f(0) || f(3) <= f(1) {

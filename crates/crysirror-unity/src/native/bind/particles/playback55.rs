@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Win64 5.5.6f1 Mono ParticleSystem member leaves. Preserve the original
 //! managed delegate traversal, whose mutators return false to continue
-//! visiting children. This does not replace the still unported Simulate leaf.
+//! visiting children. Other 3.5–5.6 releases share the same leaves.
 use super::*;
 use crate::native::bind::props::mono6::matches_call;
 
@@ -60,42 +60,69 @@ pub(super) fn verified(vm: &Runtime, e: &Engine) -> bool {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if !verified(vm, e) {
+    let version = crate::native::bind::generated_wrappers::release(&e.unity_version);
+    if !verified(vm, e) && !(3..=5).contains(&version) {
         return;
+    }
+    // Through 5.2 these were void instance calls the managed side made on
+    // each system in turn; 5.3 made them static traversal delegates.
+    for &(_, name, op) in CALLS {
+        on(vm, e, PS, &[name], 0, false, move |e, _, a| {
+            let id = component(e, &a[0])?;
+            Ok(run(e, id, op, false)?.then_some(Value::I32(1)).or(matches!(op, Operation::Alive).then_some(Value::I32(0))))
+        });
+        if matches!(op, Operation::Stop) {
+            on(vm, e, PS, &[name], 1, true, move |e, _, a| {
+                let id = component(e, &a[0])?;
+                Ok(Some(Value::I32(i32::from(run(e, id, op, false)?))))
+            });
+        }
+    }
+    for (arity, is_static) in [(2, false), (3, true), (4, true)] {
+        on(vm, e, PS, &["Internal_Simulate"], arity, is_static, move |e, _, a| {
+            let id = component(e, &a[0])?;
+            let t = f32_arg(&a[1])?;
+            let restart = bool_arg(&a[2])?;
+            let base = if restart { 0.0 } else { sim_time(e, id)? };
+            set_playback(e, id, |p| {
+                p.paused = true;
+                p.paused_time = base + t;
+                if restart {
+                    p.restarts = p.restarts.wrapping_add(1);
+                }
+            })?;
+            Ok(is_static.then_some(Value::I32(0)))
+        });
     }
     for &(_, name, op) in CALLS {
         let arity = if matches!(op, Operation::Stop) { 2 } else { 1 };
         on(vm, e, PS, &[name], arity, true, move |e, _, a| {
-            let id = {
-                let world = e.world()?;
-                let id = world.id(&a[0])?;
-                if world.obj(id)?.class != 198 {
-                    return Err(host("expected a live ParticleSystem component"));
-                }
-                id
-            };
-            let return_to_traversal = match op {
-                Operation::Play => {
-                    play(e, id)?;
-                    false
-                }
-                Operation::Stop => {
-                    stop(e, id, a[1].as_i32()? == 0)?;
-                    false
-                }
-                Operation::Pause => {
-                    pause(e, id)?;
-                    false
-                }
-                Operation::Clear => {
-                    clear(e, id)?;
-                    false
-                }
-                Operation::Alive => alive(e, id)?,
-            };
-            Ok(Some(Value::I32(i32::from(return_to_traversal))))
+            let id = component(e, &a[0])?;
+            let discard = matches!(op, Operation::Stop) && a[1].as_i32()? == 0;
+            Ok(Some(Value::I32(i32::from(run(e, id, op, discard)?))))
         });
     }
+}
+
+fn component(e: &Engine, this: &Value) -> R<i32> {
+    let world = e.world()?;
+    let id = world.id(this)?;
+    if world.obj(id)?.class != 198 {
+        return Err(host("expected a live ParticleSystem component"));
+    }
+    Ok(id)
+}
+
+/// Whether traversal ends at this system.
+fn run(e: &Engine, id: i32, op: Operation, discard: bool) -> R<bool> {
+    match op {
+        Operation::Play => play(e, id)?,
+        Operation::Stop => stop(e, id, discard)?,
+        Operation::Pause => pause(e, id)?,
+        Operation::Clear => clear(e, id)?,
+        Operation::Alive => return alive(e, id),
+    }
+    Ok(false)
 }
 
 fn play(e: &Engine, id: i32) -> R<()> {

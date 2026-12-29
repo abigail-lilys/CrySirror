@@ -15,6 +15,7 @@ fn quad(color: [f32; 4], blend: PartBlend) -> FramePart {
         blend,
         masks: vec![],
         screen: Vec::new(),
+        alpha_transfer: None,
         invert_mask: false,
         visible: true,
     }
@@ -129,4 +130,27 @@ fn hdr_blend_modes_keep_destination_coverage_and_use_premultiplied_linear_rgb() 
             }
         }
     }
+}
+
+#[test]
+fn alpha_transfer_precedes_clipping_and_applies_to_mask_writers() {
+    let mut writer = quad([1., 1., 1., 0.25], PartBlend::Normal);
+    writer.visible = false;
+    writer.alpha_transfer = Some([4., -0.25]);
+    let mut draw = quad([1., 1., 1., 0.5], PartBlend::Normal);
+    draw.alpha_transfer = Some([2., -0.5]);
+    draw.masks = vec![0];
+    let mut mesh = frame(vec![writer, draw]);
+    mesh.coverage_masks = true;
+    for (texture_alpha, expected) in [(255, 96), (128, 0)] {
+        let texture = SnapshotTexture {
+            size: [1, 1],
+            rgba: Arc::from([255, 255, 255, texture_alpha]),
+        };
+        let image = MeshSnapshot::new(mesh.clone(), vec![texture]).unwrap()
+            .render([4, 2], &|| Ok(())).unwrap();
+        assert!(image.rgba.chunks_exact(4).all(|pixel| pixel[3] == expected));
+    }
+    mesh.parts[0].alpha_transfer = Some([f32::NAN, 0.]);
+    assert!(mesh.validate().is_err());
 }

@@ -110,11 +110,9 @@ pub(crate) fn file_header(
         .iter()
         .position(|v| *v == 0)
         .context("ALD filename is not terminated")?;
-    let text = encoding_rs::SHIFT_JIS
-        .decode_without_bom_handling_and_without_replacement(&name[..stop])
-        .context("ALD filename encoding")?;
+    let text = crate::common::sjis_or_gbk(&name[..stop]).context("ALD filename encoding")?;
     ensure!(!text.is_empty(), "ALD empty filename");
-    Ok((text.into_owned(), payload, size))
+    Ok((text, payload, size))
 }
 /// Filename-oriented inspection of one physical volume. Numeric lookup must
 /// use AldCatalog's link table instead. The reviewed footer count excludes its

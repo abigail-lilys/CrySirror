@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Unity's fixed simulation consumes forces once; scene transforms and
 //! managed Rigidbody getters share the persistent CrySirror physics world.
+mod articulation;
 mod calls;
+mod events;
+pub(in crate::native) mod joints;
 mod scene;
 mod simulation;
 pub(super) mod wheels;
@@ -40,6 +43,9 @@ pub(crate) struct Dynamics {
     bodies: BTreeMap<i32, Tracked>,
     pending: Vec<(i32, Effort)>,
     meshes: BTreeMap<i32, scene::LiveMesh>,
+    contacts: crysirror_physics::ContactTracker,
+    joints: BTreeMap<i32, joints::Linked>,
+    ground: Option<BodyHandle>,
 }
 
 fn key(id: i32) -> BodyKey {
@@ -137,7 +143,8 @@ impl Dynamics {
         }
         Ok(())
     }
-    fn step(&mut self, dt: f32) -> R<()> {
+    /// Advance one step, returning the velocities the solver started from.
+    fn step(&mut self, dt: f32) -> R<events::Motion> {
         for (id, effort) in std::mem::take(&mut self.pending) {
             let Some(b) = self.bodies.get(&id) else {
                 continue;
@@ -176,10 +183,15 @@ impl Dynamics {
             };
             result.map_err(anyhow_err)?;
         }
+        let mut motion = events::Motion::new();
+        for (&id, b) in self.bodies.iter().filter(|(_, b)| b.desc.kind != BodyKind::Fixed) {
+            let state = self.world.state(b.handle).map_err(anyhow_err)?;
+            motion.insert(id, (state.linear_velocity, state.angular_velocity));
+        }
         self.world.step_fixed(dt).map_err(anyhow_err)?;
-        // Contact messages require their own Unity Collision payload and routing.
+        // Contacts are read from the touching pairs, not the event queue.
         self.world.drain_events();
-        Ok(())
+        Ok(motion)
     }
 }
 
@@ -213,16 +225,20 @@ fn prepare<'a>(
             bodies: BTreeMap::new(),
             pending: vec![],
             meshes: BTreeMap::new(),
+            contacts: Default::default(),
+            joints: BTreeMap::new(),
+            ground: None,
         });
     }
     let sim = slot.as_mut().unwrap();
     sim.world.configure(gravity, dt).map_err(anyhow_err)?;
     sim.sync(e, vm, &settings)?;
+    sim.sync_joints(e, vm)?;
     Ok(sim)
 }
 
 pub(crate) fn fixed(e: &Engine, vm: &mut Runtime) -> R<()> {
-    if e.world()?.rigidbodies.is_empty() && lock(e)?.is_none() {
+    if idle(e, vm)? {
         return Ok(());
     }
     if auto::physics_flag(e, vm, "m_AutoSimulation", true)? {
@@ -231,18 +247,26 @@ pub(crate) fn fixed(e: &Engine, vm: &mut Runtime) -> R<()> {
     Ok(())
 }
 
+/// Nothing in the scene can move or raise physics events.
+fn idle(e: &Engine, vm: &mut Runtime) -> R<bool> {
+    let (bodies, simulated) = (!e.world()?.rigidbodies.is_empty(), lock(e)?.is_some());
+    Ok(!bodies && !simulated && !events::controllers_trigger(e, vm)?)
+}
+
 fn simulate(e: &Engine, vm: &mut Runtime, dt: f32) -> R<()> {
-    let mut slot = lock(e)?;
-    if slot.is_none() && e.world()?.rigidbodies.is_empty() {
+    if idle(e, vm)? {
         return Ok(());
     }
+    let mut slot = lock(e)?;
     let sim = prepare(&mut slot, e, vm, dt)?;
     if sim.bodies.is_empty() {
         return Ok(());
     }
     constant_forces(e, sim)?;
     wheels::step(e, vm, sim, dt)?;
-    sim.step(dt)?;
+    let before = articulation::velocities(sim)?;
+    let motion = sim.step(dt)?;
+    articulation::publish_step(sim, before, dt)?;
     let mut w = e.world()?;
     let mut poses = Vec::new();
     for b in sim
@@ -268,7 +292,12 @@ fn simulate(e: &Engine, vm: &mut Runtime, dt: f32) -> R<()> {
         w.set_world_position(tr, pose.translation)?;
         w.set_world_rotation(tr, pose.rotation)?;
     }
-    Ok(())
+    drop(w);
+    let events = events::collect(e, vm, sim, &motion)?;
+    let broken = sim.broken()?;
+    drop(slot);
+    events::dispatch(e, vm, events)?;
+    joints::release_broken(e, vm, broken)
 }
 
 const CLASS_CONSTANT_FORCE: i32 = 75;
@@ -305,6 +334,19 @@ fn constant_forces(e: &Engine, sim: &mut Dynamics) -> R<()> {
     Ok(())
 }
 
+pub(in crate::native::bind) fn cloth_reaction(e: &Engine, vm: &mut Runtime, collider: i32, vector: Vec3, point: Vec3) -> R<()> {
+    let Some(id) = body_of(e, collider)? else {return Ok(())};
+    if vector == Vec3::ZERO || !vector.is_finite() || !point.is_finite() {return Ok(())}
+    access(e, vm, id, |w, b, pending| {
+        if b.desc.kind == BodyKind::Dynamic && b.desc.enabled {
+            if pending.len() >= crate::MAX_OBJECTS {return Err(host("pending Unity rigidbody force limit"));}
+            pending.push((id, Effort {vector, mode: 1, torque: false, position: Some(point)}));
+            w.wake(b.handle).map_err(anyhow_err)?;
+        }
+        Ok(())
+    })
+}
+
 fn access<T>(
     e: &Engine,
     vm: &mut Runtime,
@@ -317,7 +359,11 @@ fn access<T>(
         let crate::native::world::Kind::Component(c) = &w.obj(id)?.kind else {
             return Err(host("Rigidbody receiver must be a component"));
         };
-        let kinematic = c.fields.bool("m_IsKinematic").unwrap_or(false);
+        let kinematic = if w.obj(id)?.class == crate::native::world::ARTICULATION {
+            articulation::kinematic(&w, id)?
+        } else {
+            c.fields.bool("m_IsKinematic").unwrap_or(false)
+        };
         let enabled = w.active_in_hierarchy(c.go);
         slot.as_ref()
             .and_then(|s| s.bodies.get(&id))

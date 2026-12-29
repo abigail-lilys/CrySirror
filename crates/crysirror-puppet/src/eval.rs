@@ -5,6 +5,7 @@ use crate::{
     Curve, FramePart, Interpolation, MotionBlend, Part, PartKey, PuppetFrame, PuppetRig,
 };
 use anyhow::{bail, ensure, Context, Result};
+use crysirror_puppet_physics::{normalize, pendulum, step};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -41,8 +42,9 @@ pub struct PuppetState {
     pub values: BTreeMap<String, f32>,
     pub overrides: BTreeMap<String, Override>,
     pub motions: Vec<PlayingMotion>,
-    /// Pendulum (angle degrees, angular velocity) by pendulum index.
-    pub physics: Vec<[f32; 2]>,
+    /// Pendulum (angle degrees, angular velocity) by pendulum index
+    /// (`crysirror_puppet_physics::pendulum`).
+    pub physics: Vec<pendulum::PendulumState>,
 }
 
 /// A rig plus its running state.
@@ -248,33 +250,21 @@ impl Puppet {
             .collect();
         values.extend(scripted.iter().cloned());
         // Physics: inputs from the motion/script values, outputs replace them.
-        let mut remaining = dt_ms / 1000.;
         let norm = |values: &BTreeMap<String, f32>, id: &str| {
             let p = rig.parameter(id).unwrap();
-            let v = values[id];
-            if v >= p.default {
-                (v - p.default) / (p.max - p.default).max(1e-6)
-            } else {
-                (v - p.default) / (p.default - p.min).max(1e-6)
-            }
+            normalize::about_default(values[id], p.min, p.default, p.max)
         };
-        while remaining > 1e-6 {
-            let h = remaining.min(PHYSICS_STEP);
-            remaining -= h;
+        for h in step::remainder_steps(dt_ms / 1000., PHYSICS_STEP) {
             for (i, pd) in rig.physics.iter().enumerate() {
                 let input: f32 = pd.inputs.iter().map(|x| x.weight * norm(&values, &x.parameter)).sum();
-                let target = input.clamp(-1., 1.) * pd.max_angle;
-                let [a, v] = self.state.physics[i];
-                let acc = pd.stiffness * (target - a) - pd.damping * v;
-                let v = v + acc * h;
-                self.state.physics[i] = [a + v * h, v];
+                let target = pendulum::target(input, pd.max_angle);
+                self.state.physics[i] = pendulum::step(self.state.physics[i], target, pd.stiffness, pd.damping, h);
             }
         }
         for (i, pd) in rig.physics.iter().enumerate() {
             let p = rig.parameter(&pd.output).unwrap();
-            let s = (self.state.physics[i][0] / pd.max_angle).clamp(-1., 1.);
-            let v = if s >= 0. { p.default + s * (p.max - p.default) } else { p.default + s * (p.default - p.min) };
-            values.insert(pd.output.clone(), v);
+            let s = pendulum::unit_output(self.state.physics[i], pd.max_angle);
+            values.insert(pd.output.clone(), normalize::from_about_default(s, p.min, p.default, p.max));
         }
         values.extend(scripted);
         for p in &rig.parameters {
@@ -370,6 +360,7 @@ impl Puppet {
                 blend: part.blend,
                 masks: Vec::new(),
                 screen: Vec::new(),
+                alpha_transfer: None,
                 invert_mask: part.invert_mask,
                 visible: shown,
             }));

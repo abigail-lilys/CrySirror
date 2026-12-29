@@ -475,7 +475,7 @@ pub(crate) fn packet(
             mip:Filter::Linear,address:[Address::Repeat;3],compare:None,anisotropy:1}],
         state:ProgramState{blend:Some([additive;2]),write_mask:7,depth_compare:Compare::LessEqual,
             depth_write:false,cull:Cull::None,depth_bias:0,depth_bias_slope:0.},
-        queue:3000,skin:None,
+        queue:3000,shared: Vec::new(), skin:None,
     }))
 }
 

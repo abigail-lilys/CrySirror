@@ -59,7 +59,7 @@ fn set(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2019.4.9f1" {
+    if e.since(2018, 1) {
         on(
             vm,
             e,

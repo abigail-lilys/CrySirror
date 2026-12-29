@@ -21,7 +21,7 @@ pub(super) enum Mark {
     Size { at: usize, px: i32 },
     /// Reveal interval; the CrySirror printer submits each page at once.
     Speed { at: usize, ms: i32 },
-    /// Glyph effect id (0 clears it). Not reproduced (SATD-exhibit-rld).
+    /// Glyph effect id (0 clears it). Not reproduced.
     Effect { at: usize, id: i32 },
     /// Ruby over body characters start..end.
     Ruby { start: usize, end: usize, text: String },

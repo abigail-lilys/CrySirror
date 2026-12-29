@@ -19,6 +19,16 @@ The published time is transient. A successful framework restore returns to the
 restored logical clock. A long interval during active playback is accounted for
 in full.
 
+## Glyph views
+
+`Paint::GlyphView` follows the source glyph run's reveal clock. To apply a
+rule mask, crop or other spatial filter to the entire visible run, set
+`raster_size` to the view-local width and height in pixels, each in
+`1..=8192`. Extraction freezes the visible prefix into a snapshot before
+applying the view's UVs and filter. Unrevealed runs yield a transparent
+snapshot. Serialized views that omit the field keep direct glyph rendering.
+Rust constructors use `raster_size: None` for that behavior.
+
 ## Resources
 
 The examples use Khronos [DamagedHelmet](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet)

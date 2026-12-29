@@ -1,6 +1,6 @@
 # 0019: Exponential height fog and auto exposure
 
-Date: 2026-10-25. Status: implemented and locally validated.
+Status: accepted.
 
 ## Context
 
@@ -30,15 +30,6 @@ of `exposure`.
 
 Rust, TS/JS (`World.setEnvironment`) and the Python schema validate both;
 unknown fields and out-of-range values fail.
-
-## Validation (2026-10-25, Apple M5 / Metal)
-
-GPU test `height_fog_and_auto_exposure_reach_pixels`: near ground keeps its
-color while the horizon turns fully into the fog color; a scene lit at 1/64
-brightness averages < 20 (green channel) with fixed exposure and > 60 with auto
-exposure. Real-content captures (external cache) for the castle hall and the
-OLY100 hall. The GoW fog there is **authored for the preview**; native GoW fog
-records are not decoded.
 
 ## Gaps
 

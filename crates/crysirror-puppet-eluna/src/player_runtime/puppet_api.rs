@@ -64,6 +64,58 @@ impl crate::ElunaPuppet {
         Ok(())
     }
 
+    /// Stop a normal track and hold its currently sampled base pose. Other
+    /// normal tracks retain ownership of their variables, and additive tracks
+    /// continue separately. Unlike the low-level SDK stop operation, this
+    /// explicitly cancels lingering interpolation for the stopped base track.
+    pub fn hold_normal_timeline_pose(&mut self, name: &str) -> Result<()> {
+        let player = &mut self.runtime.runtime.inner;
+        let track = player.timelines().get(name)
+            .with_context(|| format!("unknown E-mote timeline {name:?}"))?;
+        let keep = if player.active_timelines().get(name).is_some_and(|mode| !mode.is_difference()) {
+            track.variables.iter().filter_map(|variable| {
+                let id = &variable.name;
+                let shared = player.active_timelines().iter().any(|(other, mode)| other != name
+                    && !mode.is_difference()
+                    && player.timelines().get(other).is_some_and(|t| {
+                        t.variables.iter().any(|v| &v.name == id)
+                    }));
+                (!shared).then(|| player.variable_value(id).map(|v| (id.clone(),v))).flatten()
+            }).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        player.stop_timeline(name);
+        for (id, value) in keep {
+            player.set_variable_immediate(&id, value);
+        }
+        Ok(())
+    }
+
+    /// Start a named SDK difference track and move its blend weight from zero
+    /// to the authored target on the existing Eluna time base.
+    pub fn play_weighted_difference(&mut self, name: &str, duration_ms: f32, ratio: f32) -> Result<()> {
+        let player = &mut self.runtime.runtime.inner;
+        ensure!(player.timelines().contains_key(name), "unknown E-mote timeline {name:?}");
+        ensure!(duration_ms.is_finite() && duration_ms >= 0. && ratio.is_finite(),
+            "invalid E-mote difference fade");
+        if !player.is_timeline_playing(name) {
+            player.play_timeline(name, TimelinePlayMode::PARALLEL_DIFFERENCE);
+            player.set_timeline_blend_ratio(name, 0., 0., 0., false);
+        }
+        player.set_timeline_blend_ratio(name, ratio, duration_ms * 0.06, 0., false);
+        Ok(())
+    }
+
+    /// Fade a named difference track out and stop it on the SDK clock.
+    pub fn stop_weighted_difference(&mut self, name: &str, duration_ms: f32) -> Result<()> {
+        let player = &mut self.runtime.runtime.inner;
+        ensure!(player.timelines().contains_key(name), "unknown E-mote timeline {name:?}");
+        ensure!(duration_ms.is_finite() && duration_ms >= 0., "invalid E-mote difference fade");
+        player.fade_out_timeline(name, duration_ms * 0.06, 0.);
+        Ok(())
+    }
+
     /// Query the native player after Progress, including loops and unfinished fades.
     pub fn is_sdk_timeline_playing(&self, name: &str) -> bool {
         self.runtime.runtime.inner.is_timeline_playing(name)
@@ -77,6 +129,68 @@ impl crate::ElunaPuppet {
         ensure!(value.is_finite() && player.variable_value(name).is_some(), "invalid E-mote variable {name:?}");
         player.set_variable(name, value);
         Ok(())
+    }
+
+    /// SDK `PlayTimeline(label, flags)` (flags as the Windows player passes them).
+    pub fn play_sdk_timeline(&mut self, name: &str, flags: u32) -> Result<()> {
+        self.runtime.play_timeline(name, i64::from(flags))
+    }
+
+    /// SDK `Skip()`: finish running transitions and timelines now.
+    pub fn skip_sdk(&mut self) -> Result<()> {
+        self.runtime.skip()
+    }
+
+    /// SDK `SetVariable(name, value, ticks, easing)`; zero ticks sets at once.
+    /// Like the other SDK commands it is published by the next Update.
+    pub fn set_sdk_variable_over(&mut self, name: &str, value: f32, ticks: f32, easing: f32) -> Result<()> {
+        let player = &mut self.runtime.runtime.inner;
+        ensure!(value.is_finite() && ticks.is_finite() && ticks >= 0. && easing.is_finite(), "invalid E-mote variable write");
+        ensure!(player.variable_value(name).is_some(), "unknown E-mote variable {name:?}");
+        if ticks > 0. {
+            player.set_variable_timed(name, value, ticks, easing);
+        } else {
+            player.set_variable(name, value);
+        }
+        Ok(())
+    }
+
+    /// SDK `SetSmoothing` (motion smoothing between frames).
+    pub fn set_sdk_smoothing(&mut self, on: bool) {
+        self.runtime.runtime.inner.set_smoothing(on);
+    }
+
+    /// SDK `SetQueuing` (queue timeline requests instead of interrupting).
+    pub fn set_sdk_queuing(&mut self, on: bool) {
+        self.runtime.runtime.inner.set_queuing(on);
+    }
+
+    /// SDK `StartWind(start, goal, speed, powMin, powMax)`; `None` stops it.
+    pub fn set_sdk_wind(&mut self, wind: Option<[f32; 5]>) -> Result<()> {
+        let player = &mut self.runtime.runtime.inner;
+        match wind {
+            Some(w) => {
+                ensure!(w.iter().all(|v| v.is_finite()), "invalid E-mote wind");
+                player.start_wind(w[0], w[1], w[2], w[3], w[4]);
+            }
+            None => player.stop_wind(),
+        }
+        Ok(())
+    }
+
+    /// SDK `IsAnimating()` after the last Update.
+    pub fn is_sdk_animating(&self) -> bool {
+        self.runtime.is_animating()
+    }
+
+    /// Authored timelines with their length and loop flag.
+    pub fn sdk_timelines(&self) -> Vec<EmoteTimelineSummary> {
+        self.runtime.timeline_summaries()
+    }
+
+    /// Whether an authored timeline is a loop.
+    pub fn is_sdk_loop_timeline(&self, name: &str) -> bool {
+        self.runtime.runtime.inner.is_loop_timeline(name)
     }
 
     /// Set the three SDK secondary-motion output gains without resetting the simulation.

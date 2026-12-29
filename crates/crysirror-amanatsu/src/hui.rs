@@ -7,7 +7,7 @@
 //! from `_clone`, `_select` marking the current posture, `_textName` and
 //! the `_selectPosture` icon naming the category).
 //!
-//! SATD-amanatsu-port: the sub list scroll (`LoopListView2`, scrollbar),
+//! TODO: the sub list scroll (`LoopListView2`, scrollbar),
 //! the selection animations and the ViewData `_spriteStates` swaps are
 //! not ported.
 use crate::{h::Posture, level::Level};
@@ -265,7 +265,7 @@ pub enum PointAction {
 
 /// `AL.H.UI.PointSetting` (`Canvas Point`): the main canvas gives way to
 /// the point canvas and each other H point gets a marker.
-/// SATD-amanatsu-port: the HPoint particle markers and colliders are not
+/// TODO: the HPoint particle markers and colliders are not
 /// rendered; each point is marked by a clone of its place type's filter
 /// button at the point's screen position, and the filters do not filter.
 pub struct PointUi {

@@ -132,6 +132,8 @@ pub struct Document {
     pub dropped: Vec<String>,
     /// Spring-bone chains on document node indices.
     pub springs: Vec<crate::spring::SpringChain>,
+    /// Joint rig on document node indices.
+    pub joint_rig: Option<crate::rig::JointRig>,
     pub generator: String,
 }
 
@@ -478,7 +480,7 @@ impl Document {
                 doc[key] = Value::Array(value);
             }
         }
-        if !self.dropped.is_empty() || !self.springs.is_empty() {
+        if !self.dropped.is_empty() || !self.springs.is_empty() || self.joint_rig.is_some() {
             let mut extras = serde_json::Map::new();
             if !self.dropped.is_empty() {
                 extras.insert(crate::interchange::DROPPED_EXTRA.into(), json!(self.dropped));
@@ -488,6 +490,10 @@ impl Document {
                     c.validate(self.nodes.len())?;
                 }
                 extras.insert(crate::interchange::SPRINGS_EXTRA.into(), json!(self.springs));
+            }
+            if let Some(rig) = &self.joint_rig {
+                rig.validate(self.nodes.len())?;
+                extras.insert(crate::interchange::JOINT_RIG_EXTRA.into(), serde_json::to_value(rig)?);
             }
             doc["extras"] = Value::Object(extras);
         }

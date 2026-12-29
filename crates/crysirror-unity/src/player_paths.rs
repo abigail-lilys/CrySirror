@@ -3,8 +3,12 @@
 //! work when the asset capability behind C:/game is an SMB share.
 #[path = "player_files.rs"]
 mod files;
+pub(crate) use files::{path as file_path, read as read_image};
 #[path = "player_host_fs.rs"]
 mod host_fs;
+#[cfg(feature = "il2cpp-guest")]
+#[path = "player_guest_files.rs"]
+pub(crate) mod guest_files;
 #[path="player_prefetch.rs"]
 pub(crate) mod prefetch;
 #[cfg(test)]
@@ -374,6 +378,8 @@ pub fn install(vm: &mut Runtime, data_dir: &str, storage: Arc<dyn ClientStorage>
     }
     for (getter, path) in [
         ("get_dataPath", format!("{GAME}/{data_dir}")),
+        // The 1.x relay target of the same property.
+        ("Internal_Get_Custom_PropDataPath", format!("{GAME}/{data_dir}")),
         (
             "get_streamingAssetsPath",
             format!("{GAME}/{data_dir}/StreamingAssets"),

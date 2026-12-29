@@ -110,6 +110,7 @@ fn reset_contents(
     asm: usize,
     element: &TypeHandle,
     list: &TypeHandle,
+    max_count: usize,
 ) -> bool {
     const NAME: &str = "ResetListContents";
     let (t, hash) = match version {
@@ -178,7 +179,7 @@ fn reset_contents(
             if vm.runtime_type(dst)? != list || vm.runtime_type(source)? != span {
                 return Err(host("expected canonical descriptor List and span"));
             }
-            vm.list_grow_from_readonly_span(dst.as_object()?, source, 14)?;
+            vm.list_grow_from_readonly_span(dst.as_object()?, source, max_count)?;
             Ok(None)
         },
     );
@@ -191,6 +192,7 @@ fn update_wrapped(
     list_wrapper: &TypeHandle,
     allocator: &ArrayCapsule,
     late: bool,
+    stride: usize,
     words: &[i32],
 ) -> R<()> {
     let Value::ByRef(out) = value else {
@@ -200,7 +202,10 @@ fn update_wrapped(
     let array = get_field(vm, &outer, "arrayWrapper")?;
     let address = usize::try_from(get_field(vm, &array, "data")?.as_native_int()?)
         .map_err(|_| host("negative vertex descriptor address"))?;
-    let wanted = words.len() / 4;
+    if !matches!(stride, 1 | 4) || words.len() % stride != 0 || words.len() / stride > crate::MAX_OBJECTS {
+        return Err(host("invalid blittable list size or stride"));
+    }
+    let wanted = words.len() / stride;
     let (size, capacity, owner) = if late {
         (
             get_field(vm, &array, "size")?.as_i32()?,
@@ -257,7 +262,7 @@ fn update_wrapped(
         return publish(vm, if late { 0 } else { address }, if late { 5 } else { 4 });
     }
     if wanted <= capacity {
-        vm.check_owned_guest_range(address, capacity * ROW)?;
+        vm.check_owned_guest_range(address, capacity * stride * 4)?;
         let bytes = words
             .iter()
             .flat_map(|w| w.to_le_bytes())
@@ -265,8 +270,143 @@ fn update_wrapped(
         vm.write_native(address, &bytes)?;
         return publish(vm, address, if late { 0 } else { 1 });
     }
-    allocator.with_owned_words(vm, words, 4, |vm, at| {
+    allocator.with_owned_words(vm, words, stride, |vm, at| {
         publish(vm, at, if late { 4 } else { 3 })
+    })
+}
+
+/// 6000.7 uses nested MarshalledArray for one-word list elements.
+pub(in crate::native::bind) fn word_output(
+    vm: &mut Runtime, e: &Shared, core: usize, allocator: &ArrayCapsule, element: &str,
+) -> Option<(TypeHandle, impl Fn(&mut Runtime, &Value, &[i32]) -> R<()> + Send + Sync + use<>)> {
+    if e.unity_version != "6000.7.0f1" { return None; }
+    let wrapper = e.managed_type(vm, WRAPPER).ok()?;
+    if !managed_buffer::declared_vertex_span_module(vm, e, core, &wrapper) {
+        return None;
+    }
+    let int = match element {
+        "System.Int32" => vm.builtin(element),
+        "UnityEngine.Rendering.GlobalKeyword" => vm.find_type(core, element).ok()?,
+        _ => return None,
+    };
+    if vm.unmanaged_size(&int).ok()?? != 4 { return None; }
+    let mut list = vm.builtin("System.Collections.Generic.List`1");
+    list.generic_args = vec![int.clone()].into();
+    if !reset_size(vm, &e.unity_version, wrapper.assembly, &int, &list) {
+        return None;
+    }
+    modern_skin_list::install(vm, e, &[element]);
+    let allocator = allocator.clone();
+    Some((wrapper.clone(), move |vm: &mut Runtime, arg: &Value, ids: &[i32]| {
+        update_wrapped(vm, arg, &wrapper, &allocator, true, 1, ids)
+    }))
+}
+
+/// A Vector4 list has the same 16-byte row and wrapper ABI as the
+/// descriptor list. Share the resize, ownership and retirement protocol.
+#[derive(Clone)]
+pub(in crate::native::bind) struct VectorList {
+    wrapper: TypeHandle,
+    allocator: ArrayCapsule,
+    late: bool,
+}
+impl VectorList {
+    pub(in crate::native::bind) fn publish(
+        &self,
+        vm: &mut Runtime,
+        arg: &Value,
+        values: &[[f32; 4]],
+    ) -> R<()> {
+        let words = values
+            .iter()
+            .flatten()
+            .map(|f| f.to_bits() as i32)
+            .collect::<Vec<_>>();
+        update_wrapped(vm, arg, &self.wrapper, &self.allocator, self.late, 4, &words)
+    }
+    pub(in crate::native::bind) fn read(&self, vm: &mut Runtime, arg: &Value) -> R<Vec<[f32; 4]>> {
+        let outer = typed_referenced_value(vm, arg, &self.wrapper)?;
+        let array = get_field(vm, &outer, "arrayWrapper")?;
+        let size = if self.late {
+            get_field(vm, &array, "size")?
+        } else {
+            get_field(vm, &outer, "listSize")?
+        }
+        .as_i32()?;
+        let capacity =
+            get_field(vm, &array, if self.late { "capacity" } else { "size" })?.as_i32()?;
+        let owner = get_field(
+            vm,
+            &array,
+            if self.late {
+                "dataOwner"
+            } else {
+                "updateFlags"
+            },
+        )?
+        .as_i32()?;
+        if owner != 0 || size < 0 || capacity < size || capacity as usize > crate::MAX_OBJECTS {
+            return Err(host("invalid input Vector4 list"));
+        }
+        if size == 0 {
+            return Ok(Vec::new());
+        }
+        let address = get_field(vm, &array, "data")?.as_native_int()? as usize;
+        let bytes = vm.read_native(address, size as usize * ROW)?;
+        Ok(bytes
+            .chunks_exact(ROW)
+            .map(|row| {
+                std::array::from_fn(|i| {
+                    f32::from_le_bytes(row[i * 4..i * 4 + 4].try_into().unwrap())
+                })
+            })
+            .collect())
+    }
+}
+
+pub(super) fn vector_list(
+    vm: &mut Runtime,
+    e: &Shared,
+    allocator: Option<&ArrayCapsule>,
+) -> Option<VectorList> {
+    let allocator = allocator?.clone();
+    let core = vm
+        .assemblies()
+        .find(|(_, a)| {
+            a.name == "UnityEngine.CoreModule" && mono6::verified_linux_core(e, a.module_version_id)
+        })?
+        .0;
+    let wrapper = e.managed_type(vm, WRAPPER).ok()?;
+    if !managed_buffer::declared_vertex_span_module(vm, e, core, &wrapper) {
+        return None;
+    }
+    let vector = vm.find_type(core, "UnityEngine.Vector4").ok()?;
+    if vm.unmanaged_size(&vector).ok()?? != ROW {
+        return None;
+    }
+    let mut list = vm.builtin("System.Collections.Generic.List`1");
+    list.generic_args = vec![vector.clone()].into();
+    if !reset_size(vm, &e.unity_version, wrapper.assembly, &vector, &list)
+        || !reset_contents(
+            vm,
+            &e.unity_version,
+            wrapper.assembly,
+            &vector,
+            &list,
+            crate::MAX_OBJECTS,
+        )
+    {
+        return None;
+    }
+    modern_skin_list::install(vm, e, &["UnityEngine.Vector4"]);
+    let late = matches!(
+        e.unity_version.as_str(),
+        "6000.5.11f1" | "6000.6.12f1" | "6000.7.0f1"
+    );
+    Some(VectorList {
+        wrapper,
+        allocator,
+        late,
     })
 }
 
@@ -319,7 +459,14 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared, allocator: Option<&ArrayCaps
         if vm.type_name(&wrapper).ok().as_deref() != Some(WRAPPER)
             || !managed_buffer::declared_vertex_span_module(vm, e, asm, &wrapper)
             || !reset_size(vm, &e.unity_version, wrapper.assembly, &descriptor, &list)
-            || !reset_contents(vm, &e.unity_version, wrapper.assembly, &descriptor, &list)
+            || !reset_contents(
+                vm,
+                &e.unity_version,
+                wrapper.assembly,
+                &descriptor,
+                &list,
+                14,
+            )
         {
             return;
         }
@@ -345,7 +492,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared, allocator: Option<&ArrayCaps
                 .flat_map(|d| [d.attribute, d.format, d.dimension, d.stream])
                 .collect::<Vec<_>>();
             if let Some((wrapper, allocator)) = &wrapped {
-                update_wrapped(vm, out, wrapper, allocator, late, &words)?;
+                update_wrapped(vm, out, wrapper, allocator, late, 4, &words)?;
             } else {
                 if vm.runtime_type(out)? != list {
                     return Err(host("invalid typed vertex descriptor List"));

@@ -10,6 +10,7 @@ use crate::{
 use crysirror_dotnet::clr::value::ManagedByRef;
 use glam::{EulerRot, Quat, Vec3};
 mod builder2017;
+mod internal;
 pub(super) mod lifetime2017;
 const POSE: &str = "UnityEngine.HumanPoseHandler";
 struct Joint {
@@ -24,6 +25,10 @@ pub(super) struct Handler {
     scale: f32,
     joints: Vec<Joint>,
     limits: Vec<(f32, f32)>,
+    /// Built from a transform hierarchy, which the pose calls then drive.
+    bound: bool,
+    /// The pose of the internal calls, independent of any transform.
+    body: std::sync::Mutex<internal::Body>,
 }
 fn vec_field(f: &Fields, name: &str) -> Vec3 {
     f.components(name)
@@ -63,11 +68,15 @@ fn inverse(q: Quat, bone: usize, limits: &[(f32, f32)], sign: Vec3, out: &mut [f
 }
 fn handler(e: &Engine, id: i32, root: i32) -> R<Handler> {
     let (f, _) = props::component_fields(e, id)?;
+    let body = internal::Body::of_hierarchy(e, root)?;
     let w = e.world()?;
+    rig(&f, Some(body), |p| w.find_child(root, p), |tr| Ok(w.tr(tr)?.rotation))
+}
+fn rig(f: &Fields, bound: Option<internal::Body>, find: impl Fn(&str) -> Option<i32>, rest: impl Fn(i32) -> R<Quat>) -> R<Handler> {
     let mut hips = None;
     let mut joints = vec![];
     for bone in 0..h::BONES {
-        let Some(tr) = runtime_state::bone_path(&f, bone).and_then(|p| w.find_child(root, &p))
+        let Some(tr) = runtime_state::bone_path(f, bone).and_then(|p| find(&p))
         else {
             if h::required(bone) {
                 return Err(host(format!("required human bone {bone} not found")));
@@ -78,11 +87,11 @@ fn handler(e: &Engine, id: i32, root: i32) -> R<Handler> {
             hips = Some(tr);
             continue;
         }
-        let axes = avatar::axes(&f, bone).unwrap_or_default();
+        let axes = avatar::axes(f, bone).unwrap_or_default();
         let pre = if axes.get("m_PreQ").is_some() {
             avatar::quat(&axes, "m_PreQ")
         } else {
-            w.tr(tr)?.rotation
+            rest(tr)?
         };
         joints.push(Joint {
             bone,
@@ -92,7 +101,7 @@ fn handler(e: &Engine, id: i32, root: i32) -> R<Handler> {
             sign: vec_field(&axes, "m_Sgn"),
         });
     }
-    let scale = props::num(props::field(&f, "m_Avatar.m_Human.data.m_Scale")).unwrap_or(1.) as f32;
+    let scale = props::num(props::field(f, "m_Avatar.m_Human.data.m_Scale")).unwrap_or(1.) as f32;
     if scale <= 0. || !scale.is_finite() {
         return Err(host("invalid avatar human scale"));
     }
@@ -100,7 +109,9 @@ fn handler(e: &Engine, id: i32, root: i32) -> R<Handler> {
         hips: hips.ok_or_else(|| host("avatar has no hips"))?,
         scale,
         joints,
-        limits: (0..h::MUSCLES).map(|m| limit(&f, m)).collect(),
+        limits: (0..h::MUSCLES).map(|m| limit(f, m)).collect(),
+        bound: bound.is_some(),
+        body: std::sync::Mutex::new(bound.unwrap_or_default()),
     })
 }
 fn pose(e: &Engine, vm: &mut Runtime, a: &[Value], set: bool) -> R<Option<Value>> {
@@ -111,10 +122,16 @@ fn pose(e: &Engine, vm: &mut Runtime, a: &[Value], set: bool) -> R<Option<Value>
         .get(&id)
         .cloned()
         .ok_or_else(|| host("disposed HumanPoseHandler"))?;
+    if !p.bound {
+        return Err(host("HumanPoseHandler of joint paths has no transforms; use its internal pose"));
+    }
     let array = a[3].as_object()?;
     let data = vm.array_values(&a[3])?;
     if data.len() != h::MUSCLES {
         return Err(host("HumanPose muscle buffer has incorrect length"));
+    }
+    if !set && a.len() == 6 {
+        internal::goals(e, vm, &p, a)?;
     }
     let mut w = e.world()?;
     for j in &p.joints {
@@ -136,7 +153,7 @@ fn pose(e: &Engine, vm: &mut Runtime, a: &[Value], set: bool) -> R<Option<Value>
         for j in &p.joints {
             w.tr_mut(j.tr)?.rotation =
                 (j.pre * zy(angles(j.bone, &p.limits, &m) * j.sign) * j.post.inverse()).normalize();
-            w.mark_changed(j.tr);
+            w.mark_animated(j.tr, 2);
         }
     } else {
         e.layouts
@@ -317,7 +334,7 @@ fn build(e: &Engine, vm: &mut Runtime, a: &[Value], human: bool) -> R<Option<Val
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     lifetime2017::install(vm, e);
     builder2017::install(vm, e);
-    on(vm, e, POSE, &["Internal_Create"], 2, true, |e, _, a| {
+    on(vm, e, POSE, &["Internal_Create", "Internal_CreateFromRoot"], 2, true, |e, _, a| {
         let (id, root) = {
             let w = e.world()?;
             (w.id(&a[0])?, w.id(&a[1])?)
@@ -345,8 +362,13 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             pose(e, vm, a, set)
         });
     }
+    // 6000.3 also returns the four IK goals.
+    on(vm, e, POSE, &["GetHumanPose"], 5, false, |e, vm, a| pose(e, vm, a, false));
+    internal::install(vm, e);
     for (name, human) in [
         ("BuildHumanAvatarInternal_Injected", true),
+        ("INTERNAL_CALL_BuildHumanAvatar", true),
+        ("BuildHumanAvatar", true),
         ("BuildGenericAvatar", false),
     ] {
         on(

@@ -13,6 +13,8 @@ use crate::native::{
 };
 use crysirror_dotnet::clr::{Runtime, Value, value::StructValue};
 
+mod helper;
+
 pub(crate) const CLASS_RENDER_TEXTURE: i32 = 84;
 pub(crate) const CLASS_CUSTOM_RENDER_TEXTURE: i32 = 86;
 
@@ -25,6 +27,16 @@ const RT: &str = "UnityEngine.RenderTexture";
 pub(crate) struct Temporary {
     descriptor: Vec<(&'static str, i64)>,
     released: Option<i32>,
+    // A script may return a temporary after ExecuteCommandBuffer but
+    // before Submit. The queued command still owns this allocation.
+    pending_submit: bool,
+}
+
+impl Temporary {
+    /// Unity keeps a released texture for reuse during the next frames.
+    pub(super) fn release(&mut self, frame: i32) {
+        self.released.get_or_insert(frame);
+    }
 }
 
 /// Gameplay may acquire several targets with identical descriptors at once.
@@ -35,6 +47,7 @@ pub(crate) fn prune(e: &Engine, vm: &mut Runtime) -> R<()> {
     let frame = e.clock()?.frame;
     let mut gfx = e.gfx()?;
     let mut idle: Vec<_> = gfx.temporary_textures.iter().filter_map(|(&id, t)| {
+        if t.pending_submit { return None; }
         t.released.map(|released| (released, id, gfx.textures.get(&id).map_or(0, |p| p.rgba.len())))
     }).collect();
     idle.sort_unstable_by_key(|&(released,id,_)| (std::cmp::Reverse(released),id));
@@ -59,6 +72,15 @@ pub(crate) fn prune(e: &Engine, vm: &mut Runtime) -> R<()> {
     Ok(())
 }
 
+pub(super) fn finish_submission(e: &Engine, vm: &mut Runtime) -> R<()> {
+    let mut any = false;
+    for t in e.gfx()?.temporary_textures.values_mut() {
+        any |= std::mem::take(&mut t.pending_submit);
+    }
+    if any { prune(e, vm)?; }
+    Ok(())
+}
+
 /// Descriptor member → stored field.
 fn field_for(member: &str) -> Option<&'static str> {
     let m = member.trim_start_matches('<').split('>').next().unwrap_or(member).trim_start_matches('_');
@@ -73,6 +95,7 @@ fn field_for(member: &str) -> Option<&'static str> {
         "graphicsFormat" => "m_GraphicsFormat",
         "stencilFormat" => "m_StencilFormat",
         "depthBufferBits" => "m_Depth",
+        "depthStencilFormat" => "m_DepthStencilFormat",
         "dimension" => "m_Dimension",
         "shadowSamplingMode" => "m_ShadowSamplingMode",
         "vrUsage" => "m_VrUsage",
@@ -80,6 +103,12 @@ fn field_for(member: &str) -> Option<&'static str> {
         "memoryless" => "m_MemorylessMode",
         _ => return None,
     })
+}
+
+pub(crate) fn has_stencil(e: &Engine, target:i32)->R<bool>{
+    let depth=props::get_num(e,target,"m_Depth",0.)? as i32;
+    let format=props::get_num(e,target,"m_DepthStencilFormat",legacy_depth_format(depth) as f64)? as i32;
+    Ok(super::format_utility::depth_stencil_bits(format).1>0)
 }
 
 pub(crate) fn defaults(width: i32, height: i32) -> Fields {
@@ -91,6 +120,7 @@ pub(crate) fn defaults(width: i32, height: i32) -> Fields {
         ("m_VolumeDepth", 1),
         ("m_MipCount", -1),
         ("m_Depth", 24),
+        ("m_DepthStencilFormat", 92),
         ("m_Dimension", 2),
         ("m_Format", 0),
         ("m_Flags", 2),
@@ -109,6 +139,7 @@ pub(crate) fn ensure_pixels(e: &Engine, id: i32) -> R<()> {
     if g.textures.get(&id).is_some_and(|p| p.width == w && p.height == h) {
         return Ok(());
     }
+    g.volumes.remove(&id);
     let len = (w * h * 4) as usize;
     let rgba = g.transparent(len)?;
     let revision = g.revision();
@@ -132,14 +163,39 @@ pub(super) fn bind_target(e: &Engine, target: Option<i32>) -> R<()> {
 pub(crate) fn clear_color(e: &Engine, id: i32, color: [f32; 4]) -> R<()> {
     ensure_pixels(e, id)?;
     let rgba = color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let clear = super::compute::textures::Level::clear(e,id,color)?;
     let mut g = e.gfx()?;
-    let revision = g.revision();
-    let target = g.textures.get_mut(&id).ok_or_else(|| host("missing render texture pixels"))?;
-    for texel in std::sync::Arc::make_mut(&mut target.rgba).chunks_exact_mut(4) {
-        texel.copy_from_slice(&rgba);
+    let target = g.textures.get(&id).ok_or_else(|| host("missing render texture pixels"))?;
+    // A matching display preview can still contain different float or array data.
+    if !is_filled(&target.rgba, rgba) {
+        let revision = g.revision();
+        let target = g.textures.get_mut(&id).ok_or_else(|| host("missing render texture pixels"))?;
+        for texel in std::sync::Arc::make_mut(&mut target.rgba).chunks_exact_mut(4) {
+            texel.copy_from_slice(&rgba);
+        }
+        target.revision = revision;
     }
-    target.revision = revision;
+    if let Some(clear) = clear {
+        let base = clear.with_preview(&g.textures[&id]);
+        g.mip_chains.entry(id).or_default().compute_levels.insert(0,base);
+    } else if let Some(chain) = g.mip_chains.get_mut(&id) {
+        chain.compute_levels.remove(&0);
+    }
     Ok(())
+}
+
+fn is_filled(pixels: &[u8], rgba: [u8; 4]) -> bool {
+    pixels.as_chunks::<4>().0.iter().all(|texel| *texel == rgba)
+}
+
+#[cfg(test)]
+#[test]
+fn a_target_is_filled_only_when_every_texel_matches() {
+    let mut pixels = [7, 8, 9, 255].repeat(33);
+    assert!(is_filled(&pixels, [7, 8, 9, 255]));
+    assert!(!is_filled(&pixels, [7, 8, 9, 254]));
+    pixels[32 * 4 + 1] = 0;
+    assert!(!is_filled(&pixels, [7, 8, 9, 255]));
 }
 
 fn register(e: &Engine, vm: &mut Runtime, this: &Value) -> R<i32> {
@@ -149,7 +205,7 @@ fn register(e: &Engine, vm: &mut Runtime, this: &Value) -> R<i32> {
     super::material::new_asset(e, vm, this.as_object()?, CLASS_RENDER_TEXTURE, "", defaults(256, 256))
 }
 
-fn read_descriptor(e: &Engine, vm: &mut Runtime, desc: &Value) -> R<Vec<(&'static str, i64)>> {
+pub(super) fn read_descriptor(e: &Engine, vm: &mut Runtime, desc: &Value) -> R<Vec<(&'static str, i64)>> {
     let v = crate::native::math::deref(vm, desc)?;
     let Value::Struct(s) = v else { return Err(host("RenderTextureDescriptor")) };
     let mut out = Vec::new();
@@ -189,15 +245,32 @@ fn write_descriptor(e: &Engine, vm: &mut Runtime, id: i32, out: &Value) -> R<()>
     put(vm, out, Value::Struct(Box::new(s)))
 }
 
+/// 16 bits have no stencil, more select D24S8 or D32S8.
+pub(super) fn legacy_depth_format(bits: i32) -> i32 {
+    match bits {
+        ..=0 => 0,
+        1..=16 => 90,
+        17..=24 => 92,
+        _ => 94,
+    }
+}
+
 fn apply(e: &Engine, id: i32, values: &[(&'static str, i64)]) -> R<()> {
     props::update_fields(e, id, |f| {
         for (k, v) in values {
             props::set_field(f, k, managed::Value::Int(*v));
         }
+        // Since 2021.2 the depth buffer has a format; its bits follow.
+        let has = |name: &str| values.iter().find(|(k, _)| *k == name).map(|(_, v)| *v as i32);
+        if let Some(format) = has("m_DepthStencilFormat") {
+            props::set_field(f, "m_Depth", managed::Value::Int(super::format_utility::depth_stencil_bits(format).0.into()));
+        } else if let Some(bits) = has("m_Depth") {
+            props::set_field(f, "m_DepthStencilFormat", managed::Value::Int(legacy_depth_format(bits).into()));
+        }
     })
 }
 
-fn buffer(e: &Engine, vm: &mut Runtime, id: i32, depth: bool, out: &Value) -> R<()> {
+pub(super) fn buffer(e: &Engine, vm: &mut Runtime, id: i32, depth: bool, out: &Value) -> R<()> {
     let ty = e.managed_type(vm, "UnityEngine.RenderBuffer")?;
     let mut s = match vm.default_value(&ty)? {
         Value::Struct(s) => *s,
@@ -215,6 +288,7 @@ fn buffer(e: &Engine, vm: &mut Runtime, id: i32, depth: bool, out: &Value) -> R<
             _ => {}
         }
     }
+    super::entity_ids::fit(vm, &mut s)?;
     put(vm, out, Value::Struct(Box::new(s)))
 }
 
@@ -262,11 +336,37 @@ pub(super) fn generate_mips(e: &Engine, id: i32) -> R<()> {
     // materializes only levels actually consumed by subsequent draws.
     chain.base = Some(base);
     chain.published.clear();
+    chain.compute_levels.retain(|&level,_| level == 0);
     gfx.texture_updated(id);
     Ok(())
 }
 
+pub(super) fn temporary(e: &Engine, vm: &mut Runtime, values: Vec<(&'static str, i64)>) -> R<Option<Value>> {
+    let reusable = e.gfx()?.temporary_textures.iter().filter_map(|(&id,t)| {
+        (!t.pending_submit && t.descriptor == values && t.released.is_some()).then_some(id)
+    }).min();
+    if let Some(id) = reusable {
+        apply(e, id, &values)?;
+        helper::reset_actions(e, id)?;
+        e.gfx()?.volumes.remove(&id);
+        ensure_pixels(e, id)?;
+        if let Some(t) = e.gfx()?.temporary_textures.get_mut(&id) {
+            t.released = None;
+        }
+        return Ok(Some(e.world()?.wrapper(id)?));
+    }
+    let ty = e.managed_type(vm, RT)?;
+    let obj = vm.new_object(&ty)?;
+    let id = register(e, vm, &Value::Object(obj))?;
+    apply(e, id, &values)?;
+    ensure_pixels(e, id)?;
+    e.gfx()?.temporary_textures.insert(id, Temporary { descriptor: values, released: None, pending_submit: false });
+    e.world()?.obj_mut(id)?.name = "TempBuffer".into();
+    Ok(Some(Value::Object(obj)))
+}
+
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
+    helper::install(vm, e);
     on(vm, e, RT, &["Internal_Create", "Internal_CreateRenderTexture"], 1, true, |e, vm, a| {
         register(e, vm, &a[0])?;
         Ok(None)
@@ -290,9 +390,12 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     for (names, arity, is_static) in [(&["Release"][..], 0usize, false), (&["INTERNAL_CALL_Release"], 1, true)] {
         on(vm, e, RT, names, arity, is_static, |e, _, a| {
             let id = e.world()?.id(&a[0])?;
+            helper::reset_actions(e, id)?;
             let mut g = e.gfx()?;
             g.textures.remove(&id);
+            g.volumes.remove(&id);
             g.offscreen_depth.remove(&id);
+            g.offscreen_stencil.remove(&id);
             g.mip_chains.remove(&id);
             if g.offscreen_mips.as_ref().is_some_and(|(texture, _)| *texture == id) {
                 g.offscreen_mips = None;
@@ -303,7 +406,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
-    for (property, bit) in [("useMipMap", MIP), ("autoGenerateMips", AUTO), ("sRGB", SRGB)] {
+    for (property, bit) in [("useMipMap", MIP), ("autoGenerateMips", AUTO), ("sRGB", SRGB), ("enableRandomWrite", 16)] {
         on(vm, e, RT, &[&format!("get_{property}")], 0, false, move |e, _, a| {
             let id = e.world()?.id(&a[0])?;
             let flags = props::get_num(e, id, "m_Flags", AUTO as f64)? as i64;
@@ -363,32 +466,41 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     for (names, arity) in [(&["GetTemporary_Internal_Injected"][..], 1usize), (&["INTERNAL_CALL_GetTemporary_Internal"], 1)] {
         on(vm, e, RT, names, arity, true, |e, vm, a| {
             let values = read_descriptor(e, vm, &a[0])?;
-            let reusable = e.gfx()?.temporary_textures.iter().filter_map(|(&id,t)| {
-                (t.descriptor == values && t.released.is_some()).then_some(id)
-            }).min();
-            if let Some(id) = reusable {
-                apply(e, id, &values)?;
-                ensure_pixels(e, id)?;
-                if let Some(t) = e.gfx()?.temporary_textures.get_mut(&id) {
-                    t.released = None;
-                }
-                return Ok(Some(e.world()?.wrapper(id)?));
-            }
-            let ty = e.managed_type(vm, RT)?;
-            let obj = vm.new_object(&ty)?;
-            let id = register(e, vm, &Value::Object(obj))?;
-            apply(e, id, &values)?;
-            ensure_pixels(e, id)?;
-            e.gfx()?.temporary_textures.insert(id, Temporary { descriptor: values, released: None });
-            e.world()?.obj_mut(id)?.name = "TempBuffer".into();
-            Ok(Some(Value::Object(obj)))
+            temporary(e, vm, values)
         });
     }
+    // Before the descriptor (5.6 and earlier): width, height, depth, then
+    // format, read/write mode, sample count and memoryless mode as added.
+    for arity in 3..=7 {
+        on(vm, e, RT, &["GetTemporary"], arity, true, |e, vm, a| {
+            let mut n = [0, 0, 0, 7, 0, 1, 0];
+            for (slot, v) in n.iter_mut().zip(a) {
+                *slot = v.as_i32()?;
+            }
+            let [width, height, depth, format, read_write, samples, memoryless] = n.map(i64::from);
+            let srgb = if read_write == 1 { 0 } else { SRGB };
+            temporary(e, vm, vec![
+                ("m_Width", width), ("m_Height", height), ("m_Depth", depth), ("m_Format", format),
+                ("m_AntiAliasing", samples.max(1)), ("m_VolumeDepth", 1), ("m_Dimension", 2),
+                ("m_MemorylessMode", memoryless), ("m_Flags", AUTO | srgb),
+            ])
+        });
+    }
+    // Texel-to-pixel offsets exist only on Direct3D 9; this device has none.
+    on(vm, e, RT, &["Internal_GetTexelOffset"], 2, true, |e, vm, a| {
+        e.layouts.put_vec2(vm, &a[1], glam::Vec2::ZERO)?;
+        Ok(None)
+    });
     on(vm, e, RT, &["ReleaseTemporary"], 1, true, |e, vm, a| {
         let Some(id) = e.world()?.try_id(&a[0]) else { return Ok(None) };
         let frame = e.clock()?.frame;
-        if let Some(t) = e.gfx()?.temporary_textures.get_mut(&id) {
-            t.released.get_or_insert(frame);
+        {
+            let mut gfx = e.gfx()?;
+            let queued = gfx.srp.has_pending_commands();
+            if let Some(t) = gfx.temporary_textures.get_mut(&id) {
+                t.release(frame);
+                t.pending_submit |= queued;
+            }
         }
         prune(e, vm)?;
         Ok(None)
@@ -401,6 +513,9 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     ] {
         on(vm, e, RT, names, arity, is_static, move |e, vm, a| {
             let id = register(e, vm, &a[0])?;
+            if helper::enabled(e) {
+                ensure_pixels(e, id)?;
+            }
             buffer(e, vm, id, depth, &a[1])?;
             Ok(None)
         });

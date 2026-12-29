@@ -15,9 +15,11 @@
 //! No GPU, window, audio or file-system access happens here.
 #![forbid(unsafe_code)]
 pub mod bake;
+pub mod livliv;
 pub mod cpu_snapshot;
 pub mod cubism_blend;
 mod eval;
+mod mask_stack;
 mod source;
 
 pub use bake::{bake, BakeOptions, BakeReport, BakedTexture};
@@ -428,12 +430,21 @@ pub struct FramePart {
     /// multiply (`rgb + s − rgb·s`, as Cubism 4.02+); empty for none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub screen: Vec<[f32; 3]>,
+    /// Scale and bias applied after multiplying sampled and vertex alpha, before masking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_transfer: Option<[f32; 2]>,
     pub blend: PartBlend,
     /// Indices into `PuppetFrame::parts` of the clipping masks.
     pub masks: Vec<usize>,
     pub invert_mask: bool,
     /// Masks are drawn but not shown when this is false.
     pub visible: bool,
+}
+impl FramePart {
+    fn sample_alpha(&self, alpha: f32) -> f32 {
+        let [scale, bias] = self.alpha_transfer.unwrap_or([1., 0.]);
+        (alpha * scale + bias).clamp(0., 1.)
+    }
 }
 /// The output of one evaluation: parts in draw order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -517,6 +528,7 @@ impl PuppetFrame {
                 ensure!(cubism_blend::is_shader_blend(color, alpha), "puppet Cubism blend {color}/{alpha}");
             }
             ensure!(part.positions.len() == part.uvs.len() && part.positions.len() == part.colors.len(), "puppet attribute lengths");
+            ensure!(part.alpha_transfer.iter().flatten().all(|v| v.is_finite()), "nonfinite puppet alpha transfer");
             ensure!(part.screen.is_empty() || part.screen.len() == part.positions.len(), "puppet screen colour length");
             ensure!(part.screen.iter().flatten().all(|v| v.is_finite()), "nonfinite puppet screen colour");
             ensure!(part.indices.len() <= MAX_VERTICES * 6 && part.indices.len() % 3 == 0, "puppet triangle count");

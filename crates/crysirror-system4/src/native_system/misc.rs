@@ -156,7 +156,7 @@ impl Misc {
                     anyhow::bail!("SACT Error string ABI")
                 };
                 let mut text =
-                    crysirror_resource::text_stream::decode_shift_jis(c_prefix(bytes), 1 << 20)?;
+                    m.program.code_page.text(c_prefix(bytes), 1 << 20)?;
                 text.push('\n');
                 log = Some(text);
                 HllReturn::Scalar(0)
@@ -189,8 +189,8 @@ impl Misc {
                     anyhow::bail!("SystemService AddURLMenu string ABI")
                 };
                 let title =
-                    crysirror_resource::text_stream::decode_shift_jis(c_prefix(title), 4096)?;
-                let url = crysirror_resource::text_stream::decode_shift_jis(c_prefix(url), 8192)?;
+                    m.program.code_page.text(c_prefix(title), 4096)?;
+                let url = m.program.code_page.text(c_prefix(url), 8192)?;
                 DesktopRequest::OpenUrl { url: url.clone() }.validate()?;
                 ensure!(self.urls.len() < 64, "System4 URL menu budget");
                 let mut urls = self.urls.clone();
@@ -262,7 +262,7 @@ fn function_stack(m: &Machine, nest: i32) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runtime"))]
 mod tests {
     use super::*;
     use crate::{
@@ -399,7 +399,7 @@ mod tests {
         assert_eq!(rt.host.log_snapshot(owner).unwrap(), before);
     }
     #[test]
-    fn native_absent_pad_queries_keep_float_bool_outputs_and_unacknowledged_enabled_calls() {
+    fn native_absent_pad_queries_keep_float_bool_outputs_whether_a_pad_is_enabled_or_not() {
         let (_dir, mut rt) = runtime();
         let owner = ClientId(1);
         for (name, args) in [
@@ -412,19 +412,16 @@ mod tests {
                 vec![(10, 0), (10, 0), (51, 0), (51, 1), (51, 2), (51, 3)],
             ),
         ] {
-            let (mut m, call) = call(b"SACT2", name, 47, &args, vec![], false);
+            let (m, call) = call(b"SACT2", name, 47, &args, vec![], false);
             let count = args.len() - 2;
+            for enabled in [true, false] {
+            let mut m = m.clone();
             for i in 0..count {
                 m.heap.set(0, i as i32, 91 + i as i32).unwrap();
             }
             let before = m.heap.page(0).unwrap().values.clone();
             let mut bridge = Bridge::default();
-            bridge.joypad_enabled = Some(true);
-            assert!(bridge
-                .dispatch_for(owner, &mut m, &call, &mut rt.host)
-                .is_err());
-            assert_eq!(m.pc, call.pc);
-            bridge.joypad_enabled = Some(false);
+            bridge.joypad_enabled = Some(enabled);
             assert_eq!(
                 bridge
                     .dispatch_for(owner, &mut m, &call, &mut rt.host)
@@ -433,6 +430,7 @@ mod tests {
             );
             assert_eq!(m.stack, [0]);
             assert_eq!(m.heap.page(0).unwrap().values, before);
+            }
         }
     }
     #[test]

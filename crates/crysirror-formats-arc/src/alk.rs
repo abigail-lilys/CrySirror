@@ -1,13 +1,14 @@
 //! Numeric ALK0 container, independent of any VM. Empty original slots remain
 //! absent IDs; payloads use shared immutable subrange readers without unpacking.
-use crate::common::{bytes, length, limits, range};
+use crate::common::{bytes, length, range};
 use anyhow::{Context, Result, ensure};
 use crysirror_core::{service::AssetReader, state::ClientId};
-use crysirror_resource::{Archive, ArchiveEntry, DecodeContext, subrange};
+use crysirror_resource::{Archive, ArchiveEntry, DecodeContext, DecodeLimits, subrange};
 use std::{collections::BTreeMap, sync::Arc};
 pub struct AlkCatalog {
     owner: ClientId,
     source: Arc<dyn AssetReader>,
+    slots: usize,
     entries: Vec<ArchiveEntry>,
     locations: BTreeMap<u32, (usize, u64)>,
 }
@@ -37,41 +38,93 @@ pub(crate) fn physical_files(
     source: &dyn AssetReader,
     cx: &DecodeContext,
 ) -> Result<Vec<ArchiveEntry>> {
+    catalog_entries(source, cx).map(|(_, entries)| entries)
+}
+
+fn header_size(header: &[u8], limits: &DecodeLimits) -> Result<(usize, usize)> {
+    ensure!(header.get(..4) == Some(b"ALK0"), "ALK signature");
+    let count = u32::from_le_bytes(header.get(4..8).context("ALK count")?.try_into()?) as usize;
+    ensure!(count <= limits.max_entries, "archive entry count limit");
+    let size = count.checked_mul(8).context("ALK table size overflow")?;
+    ensure!(
+        size as u64 <= limits.max_index_size,
+        "ALK table byte budget"
+    );
+    Ok((count, size))
+}
+
+fn location(
+    row: &[u8],
+    table_size: usize,
+    source_size: u64,
+    limits: &DecodeLimits,
+) -> Result<Option<(u64, u64)>> {
+    let offset = u64::from(u32::from_le_bytes(row[..4].try_into()?));
+    let size = u64::from(u32::from_le_bytes(row[4..].try_into()?));
+    if size == 0 {
+        return Ok(None);
+    }
+    ensure!(
+        offset >= 8 + table_size as u64,
+        "ALK resource overlaps directory"
+    );
+    range(source_size, offset, size)?;
+    ensure!(size <= limits.max_entry_size, "ALK resource byte budget");
+    Ok(Some((offset, size)))
+}
+
+/// Borrow an already resident ALK without copying its payloads. Slot order
+/// and holes, including empty slots at the end, are part of the native ABI.
+pub fn members<'a>(data: &'a [u8], limits: &DecodeLimits) -> Result<Vec<Option<&'a [u8]>>> {
+    let (_, table_size) = header_size(data, limits)?;
+    let table = data[8..]
+        .get(..table_size)
+        .context("truncated ALK directory")?;
+    table
+        .chunks_exact(8)
+        .map(|row| {
+            let Some((start, size)) = location(row, table_size, data.len() as u64, limits)? else {
+                return Ok(None);
+            };
+            Ok(Some(&data[start as usize..(start + size) as usize]))
+        })
+        .collect()
+}
+
+fn catalog_entries(
+    source: &dyn AssetReader,
+    cx: &DecodeContext,
+) -> Result<(usize, Vec<ArchiveEntry>)> {
     cx.check_cancelled()?;
     let header = bytes(source, 0, 8, 8)?;
-    ensure!(&header[..4] == b"ALK0", "ALK signature");
-    let count = u32::from_le_bytes(header[4..8].try_into()?) as usize;
-    limits(cx, count)?;
-    let table_size = (count as u64)
-        .checked_mul(8)
-        .context("ALK table size overflow")?;
-    let table = bytes(source, 8, table_size, cx.limits.max_index_size)?;
+    let (count, table_size) = header_size(&header, &cx.limits)?;
+    let table = bytes(source, 8, table_size as u64, cx.limits.max_index_size)?;
     let source_size = length(source)?;
     let mut entries = Vec::new();
     for (id, row) in table.chunks_exact(8).enumerate() {
         if id % 256 == 0 {
             cx.check_cancelled()?;
         }
-        let offset = u64::from(u32::from_le_bytes(row[..4].try_into()?));
-        let size = u64::from(u32::from_le_bytes(row[4..].try_into()?));
-        if size == 0 {
+        let Some((offset, size)) = location(row, table_size, source_size, &cx.limits)? else {
             continue;
-        }
-        ensure!(offset >= 8 + table_size, "ALK resource overlaps directory");
-        range(source_size, offset, size)?;
-        ensure!(size <= cx.limits.max_entry_size, "ALK resource byte budget");
+        };
         let id = id as u32;
         entries.push(ArchiveEntry{id,path:id.to_string(),size,stored_size:size,metadata:serde_json::json!({"format":"alice-soft/alk","original_id":id,"physical_ordinal":entries.len(),"offset":offset})});
     }
     cx.check_cancelled()?;
-    Ok(entries)
+    Ok((count, entries))
 }
 impl AlkCatalog {
+    /// Number of positions on the native timeline, including empty ones.
+    pub fn slot_count(&self) -> usize {
+        self.slots
+    }
+
     /// Caller supplies a capability-authorized reader on its resource worker.
     /// The original `alice-soft/alk` registry entry remains the legacy filename
     /// view; this explicit numeric catalogue is not a duplicate registration.
     pub fn load(source: Arc<dyn AssetReader>, cx: &DecodeContext) -> Result<Self> {
-        let entries = physical_files(source.as_ref(), cx)?;
+        let (slots, entries) = catalog_entries(source.as_ref(), cx)?;
         let locations = entries
             .iter()
             .enumerate()
@@ -88,6 +141,7 @@ impl AlkCatalog {
         Ok(Self {
             owner: cx.client,
             source,
+            slots,
             entries,
             locations,
         })
@@ -107,6 +161,26 @@ mod tests {
         bytes.extend(data);
         Arc::new(MemoryAssetReader(bytes.into()))
     }
+    #[test]
+    fn resident_and_streamed_directories_agree_on_holes_and_invalid_extents() {
+        let cx = DecodeContext::new(ClientId(9));
+        let reader = source(&[(40, 1), (0, 0), (41, 2), (0, 0)], b"ABC");
+        let data = crysirror_resource::read_all(reader.as_ref(), 64).unwrap();
+        let catalog = AlkCatalog::load(reader, &cx).unwrap();
+        assert_eq!(catalog.slot_count(), 4);
+        let slots = members(&data, &cx.limits).unwrap();
+        assert_eq!(slots, [Some(&b"A"[..]), None, Some(&b"BC"[..]), None]);
+        for n in 0..data.len() {
+            assert!(members(&data[..n], &cx.limits).is_err());
+        }
+        let mut small = cx.limits.clone();
+        small.max_entry_size = 1;
+        assert!(members(&data, &small).is_err());
+        let mut overlap = data;
+        overlap[8..12].copy_from_slice(&32u32.to_le_bytes());
+        assert!(members(&overlap, &cx.limits).is_err());
+    }
+
     #[test]
     fn original_numeric_holes_and_foreign_owner_are_retained() {
         let cx = DecodeContext::new(ClientId(1));

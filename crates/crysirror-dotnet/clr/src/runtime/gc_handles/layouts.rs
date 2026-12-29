@@ -163,6 +163,14 @@ impl Runtime {
                 if name == "System.Decimal" {
                     return Ok(decimal::native_value_layout(ty));
                 }
+                if name == HANDLE {
+                    let word = NativeScalar::NativeInt.layout();
+                    return Ok(NativeValueLayout {
+                        size: word.size,
+                        align: word.align,
+                        kind: NativeValueKind::Fields(vec![(field(ty), 0, word)]),
+                    });
+                }
                 if name == "System.TimeSpan" {
                     return Ok(time::timespan_native_layout(ty));
                 }

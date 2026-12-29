@@ -81,7 +81,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         vm,
         e,
         TY,
-        &["Internal_CalculateBounds_Injected"],
+        &["Internal_CalculateBounds_Injected", "INTERNAL_CALL_CalculateBounds"],
         3,
         true,
         |e, vm, a| {

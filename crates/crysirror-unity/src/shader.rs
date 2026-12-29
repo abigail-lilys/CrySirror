@@ -4,6 +4,7 @@
 //! parameter tables that place material and engine values in constant
 //! buffers, textures and samplers. Programs are D3D11 DXBC containers
 //! (platform 4) from the compressed per-platform blob.
+pub(crate) mod texture_stacks;
 use crate::managed::{Fields, Value};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,6 +111,16 @@ pub struct SubProgram {
     pub textures: Vec<TextureParam>,
     /// Inline samplers: (sampler state code, register).
     pub samplers: Vec<(u32, u32)>,
+    /// Structured buffers: (name, register `t#`).
+    pub resources: Vec<(String, u32)>,
+    /// Variant parameters that require linking before the program can draw.
+    pub stored: Option<StoredParameters>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredParameters {
+    Blob(u32, std::sync::Arc<Parameters>),
+    Inline(std::sync::Arc<Parameters>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +145,24 @@ pub struct SubShader {
     pub lod: i64,
 }
 
+#[cfg(test)]
+impl SubShader {
+    /// Opaque passes without programs, for probes that have no build.
+    pub fn blank(passes: usize) -> Self {
+        let v = |value| StateValue { value, property: None };
+        let blend = BlendTarget { src: v(1.), dst: v(0.), src_alpha: v(1.), dst_alpha: v(0.), op: v(0.), op_alpha: v(0.), mask: v(15.) };
+        let state = PassState {
+            blend: vec![blend; 8], separate_blend: false, z_test: v(4.), z_write: v(1.), cull: v(2.),
+            offset_factor: v(0.), offset_units: v(0.), alpha_to_mask: v(0.), tags: BTreeMap::new(),
+        };
+        let pass = |i| Pass {
+            name: format!("Pass{i}"), kind: 0, state: state.clone(), vertex: vec![], fragment: vec![],
+            tags: BTreeMap::new(), extra_stages: false, texture_name: String::new(),
+        };
+        Self { passes: (0..passes).map(pass).collect(), tags: BTreeMap::new(), lod: 0 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaderInfo {
     pub name: String,
@@ -146,6 +175,9 @@ pub struct ShaderInfo {
     pub properties: Vec<Property>,
     /// `Dependency "name" = "shader"` entries as (name, shader name).
     pub dependencies: Vec<(String, String)>,
+    /// Keywords any variant declares: the shader's own table since 2021.2,
+    /// else the names its programs use.
+    pub keywords: Vec<String>,
 }
 
 /// A ShaderLab `Properties` entry (SerializedProperty).
@@ -203,18 +235,33 @@ fn structs<'a>(f: &'a Fields, k: &str) -> impl Iterator<Item = &'a Fields> {
     })
 }
 
+/// Constant buffer offset of a parameter; renamed in 6000.6.
+fn offset(f: &Fields) -> u32 {
+    f.int("m_Index").or_else(|| f.int("m_OffsetInConstantBuffer")).unwrap_or(0) as u32
+}
+
+/// Register of a resource: a number, or since 6000.6 a `Binding`. An absent
+/// sampler has every bit set.
+fn register(f: &Fields, number: &str, binding: &str) -> Option<u32> {
+    let slot = match f.fields(binding) {
+        Some(b) => int(b, "m_Slot") as i32,
+        None => int(f, number) as i32,
+    };
+    (slot >= 0).then_some(slot as u32 & 0xffff)
+}
+
 fn params(f: &Fields, names: &BTreeMap<i64, String>) -> Result<Vec<Param>> {
     let name = |i: i64| names.get(&i).cloned().with_context(|| format!("shader name index {i}"));
     let mut out = Vec::new();
     for v in structs(f, "m_VectorParams") {
-        out.push(Param { name: name(int(v, "m_NameIndex"))?, offset: int(v, "m_Index") as u32, array: int(v, "m_ArraySize") as u32, ty: int(v, "m_Type"), kind: ParamKind::Vector { dim: int(v, "m_Dim").max(1) as u32 } });
+        out.push(Param { name: name(int(v, "m_NameIndex"))?, offset: offset(v), array: int(v, "m_ArraySize") as u32, ty: int(v, "m_Type"), kind: ParamKind::Vector { dim: int(v, "m_Dim").max(1) as u32 } });
     }
     for m in structs(f, "m_MatrixParams") {
-        out.push(Param { name: name(int(m, "m_NameIndex"))?, offset: int(m, "m_Index") as u32, array: int(m, "m_ArraySize") as u32, ty: int(m, "m_Type"), kind: ParamKind::Matrix { rows: int(m, "m_RowCount").max(1) as u32 } });
+        out.push(Param { name: name(int(m, "m_NameIndex"))?, offset: offset(m), array: int(m, "m_ArraySize") as u32, ty: int(m, "m_Type"), kind: ParamKind::Matrix { rows: int(m, "m_RowCount").max(1) as u32 } });
     }
     // Struct parameters (arrays of structs) flatten their members.
     for s in structs(f, "m_StructParams") {
-        let base = int(s, "m_Index") as u32;
+        let base = offset(s);
         let stride = int(s, "m_StructSize") as u32;
         let count = int(s, "m_ArraySize").max(1) as u32;
         let members = params(s, names)?;
@@ -228,37 +275,288 @@ fn params(f: &Fields, names: &BTreeMap<i64, String>) -> Result<Vec<Param>> {
     Ok(out)
 }
 
-fn sub_program(f: &Fields, names: &BTreeMap<i64, String>) -> Result<SubProgram> {
-    let name = |i: i64| names.get(&i).cloned().with_context(|| format!("shader name index {i}"));
-    let mut slots = BTreeMap::new();
-    for b in structs(f, "m_ConstantBufferBindings") {
+/// Parameters of one program, or those all variants of a stage share.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parameters {
+    loose: Vec<Param>,
+    buffers: Vec<(String, u32, Vec<Param>)>,
+    /// Register of a constant buffer by name.
+    slots: BTreeMap<String, u32>,
+    textures: Vec<TextureParam>,
+    samplers: Vec<(u32, u32)>,
+    /// Structured buffers and their registers.
+    resources: Vec<(String, u32)>,
+}
+
+impl Parameters {
+    fn read(f: &Fields, names: &BTreeMap<i64, String>) -> Result<Self> {
+        let name = |f: &Fields| {
+            let i = int(f, "m_NameIndex");
+            names.get(&i).cloned().with_context(|| format!("shader name index {i}"))
+        };
         // Built-in resource shaders pack stage flags above the register
         // (0x0401_0000 = vertex b0); player shaders store the register.
-        slots.insert(int(b, "m_NameIndex"), (int(b, "m_Index") as u32) & 0xffff);
+        let slots = structs(f, "m_ConstantBufferBindings").map(|b| Ok((name(b)?, register(b, "m_Index", "m_Binding").unwrap_or(0)))).collect::<Result<_>>()?;
+        let buffers = structs(f, "m_ConstantBuffers").map(|cb| Ok((name(cb)?, int(cb, "m_Size") as u32, params(cb, names)?))).collect::<Result<_>>()?;
+        let textures = structs(f, "m_TextureParams")
+            .map(|t| {
+                Ok(TextureParam { name: name(t)?, slot: register(t, "m_Index", "m_Binding").unwrap_or(0), sampler: register(t, "m_SamplerIndex", "m_SamplerBinding"), dim: int(t, "m_Dim") })
+            })
+            .collect::<Result<_>>()?;
+        let samplers = structs(f, "m_Samplers").map(|s| (int(s, "sampler") as u32, register(s, "bindPoint", "m_Binding").unwrap_or(0))).collect();
+        let resources = structs(f, "m_BufferParams").map(|b| Ok((name(b)?, register(b, "m_Index", "m_Binding").unwrap_or(0) & 0xffff))).collect::<Result<_>>()?;
+        Ok(Self { loose: params(f, names)?, buffers, slots, textures, samplers, resources })
     }
-    let mut buffers = Vec::new();
-    for cb in structs(f, "m_ConstantBuffers") {
-        let n = int(cb, "m_NameIndex");
-        buffers.push(ConstantBuffer { name: name(n)?, slot: *slots.get(&n).with_context(|| format!("constant buffer {} binding", name(n).unwrap_or_default()))?, size: int(cb, "m_Size") as u32, params: params(cb, names)? });
+
+    /// The parameter entry late 2021.3 and newer releases store next to the
+    /// programs: constant groups (the loose ones first), then resources.
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        struct Words<'a>(&'a [u8]);
+        impl Words<'_> {
+            fn int(&mut self) -> Result<i32> {
+                let (head, rest) = self.0.split_first_chunk::<4>().context("shader parameter entry ends early")?;
+                self.0 = rest;
+                Ok(i32::from_le_bytes(*head))
+            }
+            fn count(&mut self) -> Result<usize> {
+                let n = usize::try_from(self.int()?)?;
+                ensure!(n <= self.0.len() / 4, "shader parameter count {n}");
+                Ok(n)
+            }
+            fn text(&mut self) -> Result<String> {
+                let n = usize::try_from(self.int()?)?;
+                let text = self.0.get(..n).context("shader parameter name")?;
+                let text = String::from_utf8(text.to_vec())?;
+                self.0 = self.0.get(n.next_multiple_of(4)..).context("shader parameter name")?;
+                Ok(text)
+            }
+            fn params(&mut self) -> Result<Vec<Param>> {
+                (0..self.count()?).map(|_| {
+                    let name = self.text()?;
+                    let [ty, rows, columns, matrix, array, index] = [self.int()?, self.int()?, self.int()?, self.int()?, self.int()?, self.int()?];
+                    let kind = if matrix > 0 { ParamKind::Matrix { rows: rows.max(1) as u32 } } else { ParamKind::Vector { dim: columns.max(1) as u32 } };
+                    Ok(Param { name, offset: index as u32, array: array as u32, ty: i64::from(ty), kind })
+                }).collect()
+            }
+            /// 6000.6 lists vectors and matrices apart and packs the rank
+            /// (low byte) with the scalar type.
+            fn packed(&mut self) -> Result<Vec<Param>> {
+                let mut out = Vec::new();
+                for matrix in [false, true] {
+                    for _ in 0..self.count()? {
+                        let name = self.text()?;
+                        let [shape, array, offset] = [self.int()?, self.int()?, self.int()?];
+                        let rank = (shape & 0xff).max(1) as u32;
+                        let kind = if matrix { ParamKind::Matrix { rows: rank } } else { ParamKind::Vector { dim: rank } };
+                        out.push(Param { name, offset: offset as u32, array: array as u32, ty: i64::from(shape >> 16), kind });
+                    }
+                }
+                Ok(out)
+            }
+            fn binding(&mut self) -> Result<i32> {
+                let space = self.int()?;
+                ensure!(space == 0, "shader binding space {space:#x}");
+                self.int()
+            }
+        }
+        let mut r = Words(bytes);
+        let mut out = Self::default();
+        let version = r.int()?;
+        if version >= 202_605_290 {
+            // From 6000.7 specialization constants replace the loose group.
+            let loose = version < 202_606_220;
+            if !loose {
+                let n = r.count()?;
+                ensure!(n == 0, "{n} shader specialization constants");
+            }
+            for group in 0..r.count()? {
+                let name = r.text()?;
+                let size = r.int()? as u32;
+                let params = r.packed()?;
+                let structs = r.count()?;
+                ensure!(structs == 0, "{structs} struct parameters of constant buffer {name}");
+                if loose && group == 0 { out.loose = params } else { out.buffers.push((name, size, params)) }
+            }
+            for _ in 0..r.count()? {
+                let name = r.text()?;
+                let [slot, sampler, dim] = [r.binding()?, r.binding()?, r.int()?];
+                out.textures.push(TextureParam { name, slot: slot as u32 & 0xffff, sampler: (sampler >= 0).then_some(sampler as u32 & 0xffff), dim: i64::from(dim) >> 1 });
+            }
+            let buffers = r.count()?;
+            ensure!(buffers == 0, "{buffers} shader buffer parameters");
+            for _ in 0..r.count()? {
+                let name = r.text()?;
+                out.slots.insert(name, r.binding()? as u32 & 0xffff);
+            }
+            let views = r.count()?;
+            ensure!(views == 0, "{views} shader unordered access views");
+            for _ in 0..r.count()? {
+                let slot = r.binding()? as u32;
+                out.samplers.push((r.int()? as u32, slot));
+            }
+            ensure!(r.0.is_empty(), "{} bytes after the shader parameters", r.0.len());
+            return Ok(out);
+        }
+        for group in 0..r.count()? {
+            let name = r.text()?;
+            let size = r.int()? as u32;
+            let mut params = r.params()?;
+            for _ in 0..r.count()? {
+                let prefix = r.text()?;
+                let [base, count, stride] = [r.int()? as u32, r.int()?.max(1) as u32, r.int()? as u32];
+                let members = r.params()?;
+                for e in 0..count {
+                    params.extend(members.iter().map(|m| Param { name: format!("{prefix}[{e}].{}", m.name), offset: base + e * stride + m.offset, ..m.clone() }));
+                }
+            }
+            if group == 0 { out.loose = params } else { out.buffers.push((name, size, params)) }
+        }
+        for _ in 0..r.count()? {
+            let name = r.text()?;
+            let [kind, index, extra] = [r.int()?, r.int()?, r.int()?];
+            match kind {
+                0 => {
+                    let dim = i64::from(r.int()?) >> 1;
+                    out.textures.push(TextureParam { name, slot: index as u32 & 0xffff, sampler: (extra >= 0).then_some(extra as u32 & 0xffff), dim });
+                }
+                1 => { out.slots.insert(name, index as u32 & 0xffff); }
+                2 => out.resources.push((name, index as u32 & 0xffff)),
+                // Unordered access view.
+                3 => {}
+                4 => out.samplers.push((extra as u32, index as u32)),
+                other => bail!("shader resource kind {other}"),
+            }
+        }
+        ensure!(r.0.is_empty(), "{} bytes after the shader parameters", r.0.len());
+        Ok(out)
     }
-    let textures = structs(f, "m_TextureParams")
-        .map(|t| {
-            let sampler = int(t, "m_SamplerIndex");
-            Ok(TextureParam { name: name(int(t, "m_NameIndex"))?, slot: (int(t, "m_Index") as u32) & 0xffff, sampler: (sampler >= 0).then_some((sampler as u32) & 0xffff), dim: int(t, "m_Dim") })
-        })
-        .collect::<Result<_>>()?;
-    // 2019 separates shader-local and global names in the variant table.
-    // Both sets use the pass's own name indices.
-    let keywords = ["m_KeywordIndices", "m_GlobalKeywordIndices", "m_LocalKeywordIndices"]
+
+    fn merge(&mut self, other: &Self) {
+        self.loose.extend(other.loose.iter().cloned());
+        for (name, size, params) in &other.buffers {
+            match self.buffers.iter_mut().find(|b| b.0 == *name) {
+                Some(b) => {
+                    b.1 = b.1.max(*size);
+                    b.2.extend(params.iter().cloned());
+                }
+                None => self.buffers.push((name.clone(), *size, params.clone())),
+            }
+        }
+        self.slots.extend(other.slots.iter().map(|(k, v)| (k.clone(), *v)));
+        self.textures.extend(other.textures.iter().cloned());
+        self.samplers.extend(other.samplers.iter().copied());
+        self.resources.extend(other.resources.iter().cloned());
+    }
+}
+
+impl SubProgram {
+    fn with(mut self, table: Parameters) -> Result<Self> {
+        self.buffers = table.buffers.into_iter().map(|(name, size, params)| {
+            let slot = *table.slots.get(&name).with_context(|| format!("constant buffer {name} binding"))?;
+            Ok(ConstantBuffer { name, slot, size, params })
+        }).collect::<Result<_>>()?;
+        (self.loose, self.textures, self.samplers, self.resources) = (table.loose, table.textures, table.samplers, table.resources);
+        self.stored = None;
+        Ok(self)
+    }
+
+    /// The program with its parameters, which newer players store beside the
+    /// bytecode.
+    pub fn resolved(&self, blob: &ProgramBlob) -> Result<Self> {
+        match &self.stored {
+            None => Ok(self.clone()),
+            Some(StoredParameters::Inline(table)) => self.clone().with((**table).clone()),
+            Some(StoredParameters::Blob(index, common)) => {
+                let mut table = Parameters::parse(blob.entry(*index)?).context("shader parameters")?;
+                table.merge(common);
+                self.clone().with(table)
+            }
+        }
+    }
+}
+
+/// Names of a variant's keywords: indices into the shader's own table since
+/// 2021.2, before that into the pass's names. 2019 separates shader-local
+/// and global keywords.
+fn variant_keywords(f: &Fields, names: &BTreeMap<i64, String>, table: &[Value]) -> Result<BTreeSet<String>> {
+    ["m_KeywordIndices", "m_GlobalKeywordIndices", "m_LocalKeywordIndices"]
         .iter()
         .flat_map(|k| f.array(k).unwrap_or(&[]))
         .map(|k| match k {
-            Value::Int(i) => name(*i),
+            Value::Int(i) if !table.is_empty() => match table.get(*i as usize) {
+                Some(Value::String(s)) => Ok(s.clone()),
+                _ => bail!("shader keyword index {i}"),
+            },
+            Value::Int(i) => names.get(i).cloned().with_context(|| format!("shader name index {i}")),
             _ => bail!("invalid shader keyword index"),
         })
-        .collect::<Result<_>>()?;
-    let samplers = structs(f, "m_Samplers").map(|s| (int(s, "sampler") as u32, int(s, "bindPoint") as u32)).collect();
-    Ok(SubProgram { blob_index: int(f, "m_BlobIndex") as u32, keywords, tier: int(f, "m_ShaderHardwareTier"), gpu_type: int(f, "m_GpuProgramType"), buffers, loose: params(f, names)?, textures, samplers })
+        .collect()
+}
+
+fn sub_program(f: &Fields, names: &BTreeMap<i64, String>, table: &[Value], common: &Parameters) -> Result<SubProgram> {
+    let program = SubProgram {
+        blob_index: int(f, "m_BlobIndex") as u32,
+        keywords: variant_keywords(f, names, table)?,
+        tier: int(f, "m_ShaderHardwareTier"),
+        gpu_type: int(f, "m_GpuProgramType"),
+        buffers: Vec::new(),
+        loose: Vec::new(),
+        textures: Vec::new(),
+        samplers: Vec::new(),
+        resources: Vec::new(),
+        stored: None,
+    };
+    // A variant may declare the members of a buffer whose register lives
+    // in the shared stage parameters. Resolve only the complete table.
+    let mut parameters = Parameters::read(f.fields("m_Parameters").unwrap_or(f), names)?;
+    parameters.merge(common);
+    // ShaderLab properties and tags belong to the shader, not a particular
+    // platform, pass or keyword combination. Preserve incomplete inline
+    // tables until the renderer selects the variant. A selected program
+    // still has to resolve every register, just like a blob-backed one.
+    if parameters.buffers.iter().any(|(name, _, _)| !parameters.slots.contains_key(name)) {
+        return Ok(SubProgram {
+            stored: Some(StoredParameters::Inline(std::sync::Arc::new(parameters))),
+            ..program
+        });
+    }
+    program.with(parameters)
+}
+
+/// Variants of a stage. Late 2021.3 and newer players list them by hardware
+/// tier, the last list serving every tier, with parameters in the blob.
+fn stage_programs(stage: &Fields, names: &BTreeMap<i64, String>, table: &[Value]) -> Result<Vec<SubProgram>> {
+    let common = stage.fields("m_CommonParameters")
+        .map_or(Ok(Parameters::default()), |f| Parameters::read(f, names))?;
+    let mut out = structs(stage, "m_SubPrograms")
+        .map(|s| sub_program(s, names, table, &common))
+        .collect::<Result<Vec<_>>>()?;
+    let tiers = stage.array("m_PlayerSubPrograms").unwrap_or(&[]);
+    let parameters = stage.array("m_ParameterBlobIndices").unwrap_or(&[]);
+    if tiers.is_empty() {
+        return Ok(out);
+    }
+    let common = std::sync::Arc::new(common);
+    for (tier, (programs, parameters)) in tiers.iter().zip(parameters).enumerate() {
+        let (Value::Array(programs), Value::Array(parameters)) = (programs, parameters) else { bail!("player program lists") };
+        ensure!(programs.len() == parameters.len(), "player program parameters");
+        for (p, index) in programs.iter().zip(parameters) {
+            let (Value::Struct(p), Value::Int(index)) = (p, index) else { bail!("player program entry") };
+            out.push(SubProgram {
+                blob_index: int(p, "m_BlobIndex") as u32,
+                keywords: variant_keywords(p, names, table)?,
+                tier: if tier == 3 { 0 } else { tier as i64 + 1 },
+                gpu_type: int(p, "m_GpuProgramType"),
+                buffers: Vec::new(),
+                loose: Vec::new(),
+                textures: Vec::new(),
+                samplers: Vec::new(),
+                resources: Vec::new(),
+                stored: Some(StoredParameters::Blob(*index as u32, common.clone())),
+            });
+        }
+    }
+    Ok(out)
 }
 
 fn blend(f: Option<&Fields>) -> BlendTarget {
@@ -296,6 +594,7 @@ impl ShaderInfo {
 
     pub fn decode(fields: &Fields) -> Result<Self> {
         let form = fields.fields("m_ParsedForm").context("Shader.m_ParsedForm")?;
+        let keyword_names = form.array("m_KeywordNames").unwrap_or(&[]);
         let mut sub_shaders = Vec::new();
         for ss in structs(form, "m_SubShaders") {
             let mut passes = Vec::new();
@@ -320,9 +619,12 @@ impl ShaderInfo {
                     tags: tags(st.and_then(|s| s.fields("m_Tags"))),
                 };
                 let stage = |k: &str| -> Result<Vec<SubProgram>> {
-                    p.fields(k).map_or(Ok(Vec::new()), |prog| structs(prog, "m_SubPrograms").map(|s| sub_program(s, &names)).collect())
+                    p.fields(k).map_or(Ok(Vec::new()), |prog| stage_programs(prog, &names, keyword_names))
                 };
-                let extra_stages = ["progGeometry", "progHull", "progDomain"].iter().any(|k| p.fields(k).and_then(|f| f.array("m_SubPrograms")).is_some_and(|a| !a.is_empty()));
+                let extra_stages = ["progGeometry", "progHull", "progDomain"].iter().any(|k| p.fields(k).is_some_and(|f| {
+                    f.array("m_SubPrograms").is_some_and(|a| !a.is_empty())
+                        || f.array("m_PlayerSubPrograms").is_some_and(|a| a.iter().any(|t| matches!(t, Value::Array(t) if !t.is_empty())))
+                }));
                 passes.push(Pass {
                     name: st.and_then(|s| s.string("m_Name")).unwrap_or("").to_owned(),
                     kind: int(p, "m_Type"),
@@ -361,12 +663,52 @@ impl ShaderInfo {
         let dependencies = structs(form, "m_Dependencies")
             .filter_map(|d| Some((d.string("from")?.to_owned(), d.string("to")?.to_owned())))
             .collect();
-        Ok(Self { name: form.string("m_Name").unwrap_or("").to_owned(), fallback: form.string("m_FallbackName").unwrap_or("").to_owned(), sub_shaders, texture_defaults, properties, dependencies })
+        let keywords = match form.array("m_KeywordNames") {
+            Some(names) => names.iter().filter_map(|n| match n { Value::String(s) => Some(s.clone()), _ => None }).collect(),
+            None => sub_shaders
+                .iter()
+                .flat_map(|s: &SubShader| &s.passes)
+                .flat_map(|p| p.vertex.iter().chain(&p.fragment))
+                .flat_map(|s| s.keywords.iter().cloned())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        };
+        Ok(Self { name: form.string("m_Name").unwrap_or("").to_owned(), fallback: form.string("m_FallbackName").unwrap_or("").to_owned(), sub_shaders, texture_defaults, properties, dependencies, keywords })
     }
 }
 
-/// Decompressed D3D11 (platform 4) program blob of a Shader.
-pub fn d3d11_blob(fields: &Fields) -> Result<Vec<u8>> {
+/// The D3D11 (platform 4) programs of a Shader. A segment is decompressed
+/// when one of its programs is first read: a large shader has hundreds of
+/// megabytes of variants, of which a scene uses a few.
+#[derive(Default)]
+pub struct ProgramBlob {
+    segments: Vec<Segment>,
+    /// Offset, length and segment of every program.
+    table: Vec<[u32; 3]>,
+}
+
+struct Segment {
+    packed: Vec<u8>,
+    length: usize,
+    data: std::sync::OnceLock<Vec<u8>>,
+}
+
+impl Segment {
+    fn data(&self) -> Result<&[u8]> {
+        if let Some(data) = self.data.get() {
+            return Ok(data);
+        }
+        ensure!(self.length <= 256 << 20, "shader segment size");
+        let mut data = Vec::new();
+        data.try_reserve_exact(self.length)?;
+        data.resize(self.length, 0u8);
+        ensure!(lz4_flex::block::decompress_into(&self.packed, &mut data)? == self.length, "shader segment length");
+        Ok(self.data.get_or_init(|| data))
+    }
+}
+
+pub fn d3d11_blob(fields: &Fields) -> Result<ProgramBlob> {
     let index = fields.array("platforms").context("Shader.platforms")?.iter()
         .position(|p| matches!(p, Value::Int(4))).context("shader has no D3D11 programs")?;
     let table = |key: &str| fields.array(key).and_then(|a| a.get(index)).context("missing shader blob table");
@@ -386,64 +728,37 @@ pub fn d3d11_blob(fields: &Fields) -> Result<Vec<u8>> {
         Value::Int(n) => usize::try_from(*n).context("shader blob extent"),
         _ => bail!("shader blob extent"),
     };
-    let mut total = 0usize;
-    for v in lengths {
-        total = total.checked_add(size(v)?).context("shader blob size")?;
-        ensure!(total <= 256 << 20, "shader blob size");
-    }
-    let mut data = Vec::new();
-    data.try_reserve_exact(total)?;
-    data.resize(total, 0u8);
-    let mut starts = Vec::new();
-    starts.try_reserve_exact(lengths.len())?;
-    let mut base = 0;
-    for i in 0..lengths.len() {
+    let segments = (0..lengths.len()).map(|i| {
         let start = size(&offsets[i])?;
         let end = start.checked_add(size(&compressed[i])?).context("shader segment extent")?;
-        let src = blob.get(start..end).context("shader blob range")?;
-        let length = size(&lengths[i])?;
-        let dst = &mut data[base..base + length];
-        ensure!(lz4_flex::block::decompress_into(src, dst)? == length, "shader segment length");
-        starts.push(base..base + length);
-        base += length;
-    }
-    if segmented {
-        flatten_segments(&mut data, &starts)?;
-    }
-    Ok(data)
+        Ok(Segment { packed: blob.get(start..end).context("shader blob range")?.to_vec(), length: size(&lengths[i])?, data: Default::default() })
+    }).collect::<Result<Vec<_>>>()?;
+    // Since 2019.3 the table names a segment and an offset within it.
+    let first = segments[0].data()?;
+    let width = if segmented { 12 } else { 8 };
+    let count = u32::from_le_bytes(first.get(..4).context("short shader header")?.try_into()?) as usize;
+    let rows = first.get(4..).and_then(|r| r.get(..count.checked_mul(width)?)).context("truncated shader table")?;
+    let table = rows.chunks_exact(width).map(|r| {
+        let word = |i: usize| r.get(i * 4..i * 4 + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+        let row = [word(0), word(1), word(2)];
+        let region = segments.get(row[2] as usize).context("invalid shader segment")?;
+        ensure!(row[0] as usize + row[1] as usize <= region.length, "shader crosses segment");
+        Ok(row)
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(ProgramBlob { segments, table })
 }
 
-// Since 2019.3 the first segment stores (relative offset, length, segment).
-// Rewrite the table in place to the older absolute-offset representation.
-// The 8-byte output never reaches an unread 12-byte input record.
-fn flatten_segments(data: &mut [u8], starts: &[std::ops::Range<usize>]) -> Result<()> {
-    let first = starts.first().context("missing first shader segment")?;
-    ensure!(first.len() >= 4, "short shader header");
-    let count = u32::from_le_bytes(data[..4].try_into()?) as usize;
-    ensure!(count <= (first.len() - 4) / 12, "truncated shader table");
-    for i in 0..count {
-        let rec = &data[4 + i * 12..][..12];
-        let offset = u32::from_le_bytes(rec[..4].try_into()?) as usize;
-        let length = u32::from_le_bytes(rec[4..8].try_into()?);
-        let segment = u32::from_le_bytes(rec[8..].try_into()?) as usize;
-        let region = starts.get(segment).context("invalid shader segment")?;
-        ensure!(offset <= region.len() && length as usize <= region.len() - offset, "shader crosses segment");
-        let absolute = u32::try_from(region.start + offset)?;
-        let dst = &mut data[4 + i * 8..][..8];
-        dst[..4].copy_from_slice(&absolute.to_le_bytes());
-        dst[4..].copy_from_slice(&length.to_le_bytes());
+impl ProgramBlob {
+    /// One program or, since 2021.3, one program's parameter table.
+    pub fn entry(&self, index: u32) -> Result<&[u8]> {
+        let &[offset, length, segment] = self.table.get(index as usize).with_context(|| format!("shader program {index} of {}", self.table.len()))?;
+        self.segments[segment as usize].data()?.get(offset as usize..(offset + length) as usize).context("shader program range")
     }
-    Ok(())
 }
 
-/// The DXBC container of program `index` in a decompressed blob.
-pub fn program(blob: &[u8], index: u32) -> Result<&[u8]> {
-    let word = |at: usize| -> Result<usize> { Ok(u32::from_le_bytes(blob.get(at..at + 4).context("shader blob header")?.try_into()?) as usize) };
-    let count = word(0)?;
-    ensure!((index as usize) < count, "shader program {index} of {count}");
-    let at = 4 + 8 * index as usize;
-    let (offset, length) = (word(at)?, word(at + 4)?);
-    let entry = blob.get(offset..offset + length).context("shader program range")?;
+/// The DXBC container of program `index`.
+pub fn program(blob: &ProgramBlob, index: u32) -> Result<&[u8]> {
+    let entry = blob.entry(index)?;
     let start = entry.windows(4).position(|w| w == b"DXBC").context("shader program without DXBC")?;
     let size = u32::from_le_bytes(entry.get(start + 24..start + 28).context("DXBC size")?.try_into()?) as usize;
     entry.get(start..start + size).context("DXBC extends past its program")
@@ -491,6 +806,93 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bindings_of_6000_6_and_6000_7_parameter_entries() -> Result<()> {
+        let text = |out: &mut Vec<u8>, s: &str| {
+            out.extend((s.len() as i32).to_le_bytes());
+            out.extend(s.as_bytes());
+            out.resize(out.len().next_multiple_of(4), 0);
+        };
+        let ints = |out: &mut Vec<u8>, v: &[i32]| out.extend(v.iter().flat_map(|v| v.to_le_bytes()));
+        for (version, head) in [(202_605_290, &[2, 0, 0, 0, 0, 0][..]), (202_606_220, &[0, 1])] {
+            let mut b = Vec::new();
+            ints(&mut b, &[version]);
+            ints(&mut b, head);
+            text(&mut b, "$Globals");
+            ints(&mut b, &[64, 1]);
+            text(&mut b, "_Eye");
+            ints(&mut b, &[0x1_0001, 8, 48, 1]);
+            text(&mut b, "_VP");
+            ints(&mut b, &[4, 0, 16, 0, 1]);
+            text(&mut b, "_MainTex");
+            ints(&mut b, &[0, 3, 0, -1, 8, 0, 1]);
+            text(&mut b, "$Globals");
+            ints(&mut b, &[0, 2, 0, 1, 0, 5, 341]);
+            let p = Parameters::parse(&b)?;
+            assert!(p.loose.is_empty());
+            assert_eq!(p.slots["$Globals"], 2);
+            let (name, size, params) = &p.buffers[0];
+            assert_eq!((name.as_str(), *size), ("$Globals", 64));
+            assert_eq!(params[0], Param { name: "_Eye".into(), offset: 48, array: 8, ty: 1, kind: ParamKind::Vector { dim: 1 } });
+            assert_eq!(params[1], Param { name: "_VP".into(), offset: 16, array: 0, ty: 0, kind: ParamKind::Matrix { rows: 4 } });
+            assert_eq!(p.textures, [TextureParam { name: "_MainTex".into(), slot: 3, sampler: None, dim: 4 }]);
+            assert_eq!(p.samplers, [(341, 5)]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn variant_buffer_uses_shared_stage_register_after_merging() -> Result<()> {
+        let names = BTreeMap::from([(1, "PerDraw".into()), (2, "Color".into())]);
+        let array = |v| Value::Array(vec![Value::Struct(Fields(v))]);
+        let cb = array(vec![
+            ("m_NameIndex".into(), Value::Int(1)),
+            ("m_Size".into(), Value::Int(64)),
+            ("m_VectorParams".into(), array(vec![
+                ("m_NameIndex".into(), Value::Int(2)),
+                ("m_Index".into(), Value::Int(16)),
+            ])),
+        ]);
+        let mut stage = Fields(vec![("m_SubPrograms".into(), array(vec![
+            ("m_Parameters".into(), Value::Struct(Fields(vec![("m_ConstantBuffers".into(), cb)]))),
+        ]))]);
+        let pass = array(vec![
+            ("m_NameIndices".into(), Value::Array(names.iter().map(|(i, n): (&i64, &String)| {
+                Value::Struct(Fields(vec![
+                    ("first".into(), Value::String(n.clone())),
+                    ("second".into(), Value::Int(*i)),
+                ]))
+            }).collect())),
+            ("progVertex".into(), Value::Struct(stage.clone())),
+        ]);
+        let form = Fields(vec![
+            ("m_SubShaders".into(), array(vec![("m_Passes".into(), pass)])),
+            ("m_Props".into(), array(vec![
+                ("m_Name".into(), Value::String("_Tint".into())),
+                ("m_DefValue[0]".into(), Value::Float(0.75)),
+            ])),
+        ]);
+        let shader = ShaderInfo::decode(&Fields(vec![("m_ParsedForm".into(), Value::Struct(form))]))?;
+        assert_eq!(shader.properties[0].name, "_Tint");
+        assert_eq!(shader.properties[0].default[0], 0.75);
+        let incomplete = &shader.sub_shaders[0].passes[0].vertex[0];
+        let err = incomplete.resolved(&ProgramBlob::default()).unwrap_err();
+        assert!(err.to_string().contains("constant buffer PerDraw binding"));
+        let binding = array(vec![
+            ("m_NameIndex".into(), Value::Int(1)),
+            ("m_Index".into(), Value::Int(0x0401_0006)),
+        ]);
+        stage.0.push(("m_CommonParameters".into(), Value::Struct(Fields(vec![
+            ("m_ConstantBufferBindings".into(), binding),
+        ]))));
+        let programs = stage_programs(&stage, &names, &[])?;
+        let b = &programs[0].buffers[0];
+        assert_eq!((b.name.as_str(), b.slot, b.size), ("PerDraw", 6, 64));
+        assert_eq!(b.params.len(), 1);
+        assert_eq!((b.params[0].name.as_str(), b.params[0].offset), ("Color", 16));
+        Ok(())
+    }
+
+    #[test]
     fn local_and_global_indices_select_the_same_variant_as_flat_indices() -> Result<()> {
         let names = BTreeMap::from([(1,"SUN".into()),(2,"CLOUDS".into())]);
         let flat = Fields(vec![("m_KeywordIndices".into(),Value::Array(vec![Value::Int(1),Value::Int(2)]))]);
@@ -500,7 +902,7 @@ mod tests {
         ]);
         let candidates = [variant(1,&["SUN"]),variant(2,&["SUN","CLOUDS"])];
         for f in [flat,split] {
-            let keys=sub_program(&f,&names)?.keywords;
+            let keys=sub_program(&f,&names,&[], &Parameters::default())?.keywords;
             assert_eq!(select(&candidates,&keys).unwrap().blob_index,2);
         }
         Ok(())
@@ -549,7 +951,7 @@ mod tests {
     }
 
     fn variant(index: u32, keywords: &[&str]) -> SubProgram {
-        SubProgram { blob_index: index, keywords: keywords.iter().map(|k| (*k).to_owned()).collect(), tier: 0, gpu_type: 0, buffers: Vec::new(), loose: Vec::new(), textures: Vec::new(), samplers: Vec::new() }
+        SubProgram { blob_index: index, keywords: keywords.iter().map(|k| (*k).to_owned()).collect(), tier: 0, gpu_type: 0, buffers: Vec::new(), loose: Vec::new(), textures: Vec::new(), samplers: Vec::new(), resources: Vec::new(), stored: None }
     }
 
     fn set(keywords: &[&str]) -> BTreeSet<String> {

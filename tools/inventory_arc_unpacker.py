@@ -14,9 +14,9 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_MANIFEST = ROOT / "docs/arc-image-support.json"
+IMAGE_MANIFEST = ROOT / "tools/data/arc-image-support.json"
 PIN = "456834ecf2e5686813802c37efd829310485c57d"
-RESOURCE_MANIFEST = ROOT / "docs/arc-resource-support.json"
+RESOURCE_MANIFEST = ROOT / "tools/data/arc-resource-support.json"
 PORTS = {}
 
 
@@ -402,8 +402,8 @@ def inventory(source: Path, *, rust_root: Path = ROOT):
             "rust_status_counts": counts, "upstream_kind_counts": kinds,
             "rust_registered_ids": sorted(decoder_id for decoder_id, port in PORTS.items() if port["status"] in {"ported", "partial"}),
             "scope": "Reviewed manifests describe concrete registered Rust resource/image decoders. Ported and partial are scoped implementation states, not proof of every title/layout, original VM compatibility, or complete-game behavior.",
-            "image_support_manifest": "docs/arc-image-support.json",
-            "resource_support_manifest": "docs/arc-resource-support.json",
+            "image_support_manifest": "tools/data/arc-image-support.json",
+            "resource_support_manifest": "tools/data/arc-resource-support.json",
             "rust_registered_counts": {kind: sum(entry["kind"] == kind and entry["rust"]["status"] in {"ported", "partial"} for entry in entries) for kind in sorted(kinds)},
             "source_files_sha256": hashes, "decoders": entries}
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! The Rust compiler against the reference C mruby-compiler: each program runs on the same
 //! VM through both and must print the same thing.
 #![cfg(feature = "compiler")]

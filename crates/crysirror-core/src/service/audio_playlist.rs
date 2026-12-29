@@ -4,7 +4,15 @@ use super::EncodedAudio;
 use alloc::vec::Vec;
 #[derive(Clone, Debug)]
 pub enum AudioPlaylistNode {
+    /// A clip at its ordinary decode gain.
     Clip(u16),
+    /// A clip with independent attenuation. Silence retains the entire duration.
+    ClipWithGain {
+        /// Index in the playlist's immutable clip table.
+        index: u16,
+        /// Finite linear factor in 0..=1 applied before mixing.
+        gain: f32,
+    },
     Sequence(Vec<AudioPlaylistNode>),
     /// None repeats forever, Some(n) plays n complete iterations.
     Repeat {
@@ -34,9 +42,14 @@ impl AudioPlaylist {
                 return Err(crate::Error::Limit("audio playlist program"));
             }
             match n {
-                AudioPlaylistNode::Clip(i) if usize::from(*i) < clips => Ok(()),
-                AudioPlaylistNode::Clip(_) => {
-                    Err(crate::Error::Unsupported("audio playlist clip index"))
+                AudioPlaylistNode::ClipWithGain { gain, .. } if !(0.0..=1.0).contains(gain) => {
+                    Err(crate::Error::Invalid("audio playlist clip gain"))
+                }
+                AudioPlaylistNode::Clip(i) | AudioPlaylistNode::ClipWithGain { index: i, .. } => {
+                    if usize::from(*i) >= clips {
+                        return Err(crate::Error::Unsupported("audio playlist clip index"));
+                    }
+                    Ok(())
                 }
                 AudioPlaylistNode::Sequence(v) | AudioPlaylistNode::Repeat { body: v, .. } => {
                     if v.is_empty() || matches!(n, AudioPlaylistNode::Repeat { count: Some(0), .. })

@@ -63,7 +63,7 @@ fn target(
 ) -> ManagedByRef {
     ManagedByRef::StructField {
         parent: Box::new(ManagedByRef::Boxed(obj)),
-        field,
+        field: field.into(),
     }
 }
 

@@ -11,7 +11,7 @@
 //! (`flynn`, `flynn-heist`, `elena`, `chloe`, `sullivan`, `lazarevic`, …),
 //! which is how a character's sets are chosen here, the art group's
 //! overriding the character's (inferred,
-//! SATD-nd-retail-runtime). The other sets (and the small `0x1a117490`
+//! retail runtime). The other sets (and the small `0x1a117490`
 //! lists of sets) are unnamed.
 use crate::dc::{Dc, sid};
 use anyhow::{Result, ensure};

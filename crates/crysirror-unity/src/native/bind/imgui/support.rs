@@ -11,8 +11,6 @@ use glam::{Mat4, Vec2, Vec3};
 
 #[derive(Default)]
 pub(crate) struct Services {
-    windows: std::collections::HashMap<i32, [f32; 4]>,
-    moved: std::collections::HashMap<i32, [f32; 4]>,
     next_name: String,
     focused: String,
     tooltip: String,
@@ -35,19 +33,47 @@ fn string_arg(vm: &Runtime, v: &Value) -> R<String> {
 fn do_window(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
     let id = a[0].as_i32()?;
     let client = e.layouts.rect(vm, &a[2])?;
-    let rect = services()?.moved.remove(&id).unwrap_or(client);
-    services()?.windows.insert(id, rect);
+    let rect = {
+        let mut g = gui(e)?;
+        let rect = g.moved_windows.remove(&id).unwrap_or(client);
+        g.windows.insert(id, rect);
+        rect
+    };
     if let Value::Object(style) = &a[5] {
         let p = super::ptr(vm, &Value::Object(*style))?;
         draw::window_frame(e, vm, p, &a[4], rect)?;
     }
-    if let Value::Object(f) = &a[3] {
-        gui(e)?.clips.push(rect);
-        let result = super::state::invoke(e, vm, &Value::Object(*f), Value::I32(id));
-        gui(e)?.clips.pop();
-        result?;
-    }
-    e.layouts.put_rect(vm, &a[a.len() - 1], rect)?;
+    // The player's managed helper selects an ID-specific layout list, enters
+    // the supplied skin, runs the delegate and sizes the window on Layout.
+    // The 6000.4+ injected EntityId is byref here but passed by value there.
+    let ty = e.managed_type(vm, "UnityEngine.GUI")?;
+    let callback = vm.find_method(ty.assembly, "UnityEngine.GUI", "CallWindowDelegate", 8);
+    let owner = crate::native::math::deref(vm, &a[1])?;
+    let force = if a.len() == 9 { a[7].as_i32()? } else { 1 };
+    let depth = {
+        let mut g = gui(e)?;
+        let depth = g.clips.len();
+        g.clips.push(rect);
+        depth
+    };
+    let result = match callback {
+        Ok(method) => vm.invoke(method, &[
+            a[3].clone(), Value::I32(id), owner, a[6].clone(), Value::I32(force),
+            Value::F32(rect[2]), Value::F32(rect[3]), a[5].clone(),
+        ]).map(|_| ()),
+        Err(_) if !a[3].is_null() => super::state::invoke(e, vm, &a[3], Value::I32(id)),
+        Err(_) => Ok(()),
+    };
+    let updated = {
+        let mut g = gui(e)?;
+        while g.clips.len() > depth {
+            g.pop_clip();
+        }
+        // Layout may have called Internal_MoveWindow during the callback.
+        g.windows.get(&id).copied().unwrap_or(rect)
+    };
+    result?;
+    e.layouts.put_rect(vm, &a[a.len() - 1], updated)?;
     Ok(None)
 }
 
@@ -94,6 +120,10 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     });
 
     const S: &str = "UnityEngine.GUIStyle";
+    on(vm, e, S, &["INTERNAL_CALL_SetMouseTooltip"], 3, true, |_, vm, a| {
+        services()?.tooltip = string_arg(vm, &a[1])?;
+        Ok(None)
+    });
     on(vm, e, S, &["INTERNAL_CALL_SetMouseTooltip"], 2, true, |_, vm, a| {
         services()?.tooltip = string_arg(vm, &a[0])?;
         Ok(None)
@@ -110,13 +140,16 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, L, &["Internal_GetWindowRect_Injected", "INTERNAL_CALL_Internal_GetWindowRect"], 2, true, |e, vm, a| {
-        let r = services()?.windows.get(&a[0].as_i32()?).copied().unwrap_or([0.0; 4]);
+        let r = gui(e)?.windows.get(&a[0].as_i32()?).copied().unwrap_or([0.0; 4]);
         e.layouts.put_rect(vm, &a[1], r)?;
         Ok(None)
     });
     on(vm, e, L, &["Internal_MoveWindow_Injected", "INTERNAL_CALL_Internal_MoveWindow"], 2, true, |e, vm, a| {
         let r = e.layouts.rect(vm, &a[1])?;
-        services()?.moved.insert(a[0].as_i32()?, r);
+        let id = a[0].as_i32()?;
+        let mut g = gui(e)?;
+        g.windows.insert(id, r);
+        g.moved_windows.insert(id, r);
         Ok(None)
     });
 
@@ -168,6 +201,21 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         e.layouts.put_mat4(vm, &a[0], m)?;
         Ok(None)
     });
+    if e.unity_version.starts_with("5.6.") {
+        on(vm, e, C, &["INTERNAL_CALL_SetTransform"], 3, true, |e, vm, a| {
+            let clip = e.layouts.mat4(vm, &a[0])?;
+            let object = e.layouts.mat4(vm, &a[1])?;
+            let rect = e.layouts.rect(vm, &a[2])?;
+            let mut g = gui(e)?;
+            let depth = g.clips.len();
+            if let Some(c) = g.clips.last() {
+                let offset = Vec2::new(c[0], c[1]);
+                g.transforms.retain(|t| t.depth < depth);
+                g.transforms.push(super::state::ClipTransform { depth, clip, object, rect, offset });
+            }
+            Ok(None)
+        });
+    }
     on(vm, e, C, &["INTERNAL_CALL_SetTransform"], 2, true, |e, vm, a| {
         let m = e.layouts.mat4(vm, &a[0])?;
         gui(e)?.matrix = m;
@@ -201,11 +249,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         g.clips.push(r);
         Ok(None)
     });
+    // 2021.2 separates the input transform; both are the element's.
+    if let Some(push) = crate::native::bind::generated_wrappers::shared(vm, e, C, "Internal_PushParentClip_Injected", 2, true) {
+        on(vm, e, C, &["Internal_PushParentClip_Injected"], 3, true, move |_, vm, a| push(vm, &[a[0].clone(), a[2].clone()]));
+    }
     on(vm, e, C, &["Internal_PopParentClip"], 0, true, |e, _, _| {
         let mut g = gui(e)?;
         if let Some(m) = services()?.parents.pop() {
             g.matrix = m;
-            g.clips.pop();
+            g.pop_clip();
         }
         Ok(None)
     });
@@ -218,11 +270,86 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, D, &["LogLayoutGroupEntry_Injected"], 7, true, |_, _, _| Ok(None));
 
     const EV: &str = "UnityEngine.Event";
-    on(vm, e, EV, &["GetEventCount"], 0, true, |_, _, _| Ok(Some(Value::I32(0))));
-    on(vm, e, EV, &["PopEvent"], 1, true, |_, _, _| Ok(boolean(false)));
+    super::event::queue::install(vm, e);
     on(vm, e, EV, &["InitPtr"], 1, false, |_, vm, a| {
         vm.set_field(a[0].as_object()?, "m_Ptr", a[1].clone())?;
         Ok(None)
     });
     let _ = (put, Vec3::ZERO);
+}
+
+#[test]
+#[ignore = "requires GuiWindow.cs compiled against original player modules"]
+fn original_imgui_window_layout_and_callback() -> anyhow::Result<()> {
+    use crate::native::{bind, session};
+    let mut vm = Runtime::with_game_config(Default::default());
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    for name in ["mscorlib", "netstandard", "Unity.Scripting", "UnityEngine.SharedInternalsModule",
+        "UnityEngine.ManagedKernelModule", "UnityEngine.ScriptingModule", "UnityEngine.CoreModule",
+        "UnityEngine.TextRenderingModule", "UnityEngine.UICommonModule", "UnityEngine.IMGUIModule"] {
+        let file = dir.join(format!("{name}.dll"));
+        if file.is_file() {
+            vm.load_assembly(&std::fs::read(file)?)?;
+        }
+    }
+    let asm = vm.load_assembly(&std::fs::read(std::env::var("GUI_WINDOW_HARNESS")?)?)?;
+    let e = session::empty_engine_for_target(
+        &std::env::var("UNITY_FRAMEWORK_VERSION")?, [640, 360], Some(24),
+    );
+    bind::install(&mut vm, &e);
+    // The standalone module harness has no serialized player resources.
+    // Supply an actual GUISkin before BeginGUI requests the default skin.
+    let skin = vm.invoke_static(asm, "GuiWindowProbe", "MakeSkin", &[])?.unwrap();
+    e.bags()?.default_skin = Some(vm.root(skin.as_object()?)?);
+    let ty = e.managed_type(&vm, "UnityEngine.Event")?;
+    let event_method = |vm: &Runtime, name, arity| {
+        vm.find_method(ty.assembly, "UnityEngine.Event", name, arity)
+    };
+    if let Ok(enqueue) = event_method(&vm, "QueueEvent", 1) {
+        // Exercise the real managed Event.current and Use inside BeginGUI,
+        // after mutating the source of the enqueued KeyDown.
+        let input = Value::Object(vm.new_object(&ty)?);
+        let _root = vm.root(input.as_object()?)?;
+        vm.invoke(event_method(&vm, ".ctor", 0)?, &[input.clone()])?;
+        vm.invoke(event_method(&vm, "set_type", 1)?, &[input.clone(), Value::I32(4)])?;
+        vm.invoke(event_method(&vm, "set_keyCode", 1)?, &[input.clone(), Value::I32(97)])?;
+        vm.invoke(enqueue, &[input.clone()])?;
+        vm.invoke(event_method(&vm, "set_keyCode", 1)?, &[input, Value::I32(98)])?;
+        let mut events = Vec::new();
+        draw::test_hooks::layout_and_repaint(&e, &mut vm, &mut |_, vm| {
+            let current = vm.invoke(event_method(vm, "get_current", 0)?, &[])?.unwrap();
+            let args = std::slice::from_ref(&current);
+            let get = event_method(vm, "get_type", 0)?;
+            let kind = vm.invoke(get.clone(), args)?.unwrap().as_i32()?;
+            events.push(kind);
+            if kind == 4 {
+                assert_eq!(vm.invoke(event_method(vm, "get_keyCode", 0)?, args)?, Some(Value::I32(97)));
+                vm.invoke(event_method(vm, "Use", 0)?, args)?;
+                assert_eq!(vm.invoke(get, args)?, Some(Value::I32(12)));
+            }
+            Ok(())
+        })?;
+        assert_eq!(events, [8, 4, 8, 7]);
+        assert_eq!(vm.invoke(event_method(&vm, "GetEventCount", 0)?, &[])?, Some(Value::I32(0)));
+    }
+    let paint = vm.find_method(asm, "GuiWindowProbe", "Paint", 0)?;
+    let mut calls = Vec::new();
+    draw::test_hooks::layout_and_repaint(&e, &mut vm, &mut |e, vm| {
+        let value = vm.invoke(paint.clone(), &[])?.expect("paint result");
+        calls.push(value.as_i32()?);
+        assert!(gui(e)?.clips.is_empty());
+        Ok(())
+    })?;
+    assert_eq!(calls, [12, 1212]);
+    let g = gui(&e)?;
+    let mut corners = Vec::new();
+    for poly in g.presented.iter().flat_map(|draw| &draw.polys) {
+        let min = poly.iter().fold(Vec2::splat(f32::MAX), |p, v| p.min(v.p));
+        let max = poly.iter().fold(Vec2::splat(f32::MIN), |p, v| p.max(v.p));
+        if (max - min - Vec2::new(11., 7.)).length() < 0.01 {
+            corners.push((min.x.round() as i32, (360. - max.y).round() as i32));
+        }
+    }
+    assert_eq!(corners, [(13, 45), (173, 65)]);
+    Ok(())
 }

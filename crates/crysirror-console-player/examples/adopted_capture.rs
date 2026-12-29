@@ -14,6 +14,7 @@ fn main() -> anyhow::Result<()> {
     let state = std::env::temp_dir().join(format!("crysirror-adopted-{}", std::process::id()));
     let gpu = Gpu::new(Arc::new(Null::default()), Arc::new(Capture::new(&capture)));
     let mut session = crysirror_console_player::adopted::Adopted::open(&game, &state, None, gpu)?;
+    session.prewarm_layer_pipelines();
     println!("engine: {}", session.engine);
     let mut previous = 0;
     for frame in 0..frames {

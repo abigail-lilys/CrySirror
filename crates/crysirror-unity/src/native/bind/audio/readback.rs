@@ -66,24 +66,25 @@ fn store_samples(
         .runtime_clips
         .get_mut(&clip)
         .ok_or_else(|| host("AudioClip sample state"))?;
-    let Some(dest) = std::sync::Arc::get_mut(&mut sound.samples) else {
-        // An active mixer/decoder snapshot must not be changed behind its
-        // owner, nor trigger an unbounded whole-track copy here.
-        return Ok(false);
-    };
+    let mut changed = false;
     for off in (0..count).step_by(BLOCK) {
         let bytes = vm.read_native(ptr + off * 4, (count - off).min(BLOCK) * 4)?;
-        for input in bytes.chunks_exact(4) {
+        for (i, input) in bytes.chunks_exact(4).enumerate() {
             let sample = f32::from_le_bytes(
                 input
                     .try_into()
                     .map_err(|_| host("AudioClip sample width"))?,
             );
+            changed |= sound.samples[(start + off + i) % sound.samples.len()].to_bits() != sample.to_bits();
             if !sample.is_finite() || sample.abs() > 1.0 {
                 return Err(host("AudioClip sample outside the normalized PCM range"));
             }
         }
     }
+    if !changed {
+        return Ok(true);
+    }
+    let dest = sound.edit_samples()?;
     let physical = dest.len();
     for off in (0..count).step_by(BLOCK) {
         let bytes = vm.read_native(ptr + off * 4, (count - off).min(BLOCK) * 4)?;

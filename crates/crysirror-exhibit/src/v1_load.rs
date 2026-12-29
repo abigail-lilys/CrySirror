@@ -13,7 +13,7 @@
 //! slots; the others list user slots `page * items + row`. Each row is
 //! RetouchSaveDataControl::title (0x31aa0) printed 20 pixels apart.
 //!
-//! Not reproduced (SATD-exhibit-rld): memo editing (memo buttons and the
+//! Not reproduced: memo editing (memo buttons and the
 //! 0x45a edit control), the background DLT of open mode 2, the print
 //! area's 0x8000 font flag and restart's file-time ordering (the newest
 //! index key is used; keys have two-second resolution).

@@ -1,7 +1,6 @@
 # ADR 0086: Native PCMEVENT over shared cue programs
 
-Date: 2026-10-27
-Status: implemented bounded resource/default routing profile; full native timing remains separate
+Status: accepted.
 
 ## Decision and source
 
@@ -15,7 +14,7 @@ The reviewed original PCMEVENT source is pinned at siglus_rs
 5f358ef1360b0439e92aed2b749e8f25d8721954. The complete module and selected complete
 state, PCMCH event-source, wait and original-save functions were read; the native
 clock feed and MATH.RAND are also inspected. Scope/hashes are in
-[siglus-pcmevent-source-audit.json](../siglus-pcmevent-source-audit.json).
+[siglus-pcmevent-source-audit.json](../../crates/crysirror-audio/audit/siglus-pcmevent-source-audit.json).
 
 ## Shared additions: portable cursors
 
@@ -109,11 +108,3 @@ between original frame-action callbacks and this event pass also remains open;
 these straight-line native fixtures do not establish callback compatibility.
 The complete upstream
 engine remains a reference only; there is no hosted fallback.
-
-## Validation
-
-Independent shared cursor cases, public engine/JS API cases, authored original
-Scene.pck cases and existing native audio/PCMCH/save regressions are kept separate
-from compilation checks. They inspect actual shared scheduler identities and PCM,
-including resource-capacity backpressure with elapsed host time and snapshot
-replay. Actual commands/counts/failures are recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).

@@ -193,6 +193,932 @@
           "sha256": "695107de96ca9875d2523481c5fc4c68eff38678289a1592a6a88fd205dcc784"
         }
       ]
+    },
+    {
+      "repository": "https://github.com/nunuhara/xsystem4",
+      "commit": "5d7336a6eee927b63833bbba4c40316360238f35",
+      "license": "GPL-2.0-or-later",
+      "credit": "Nunuhara Cabbage; kichikuou",
+      "use": "src/library, src/survey, first and later program versions, sprite engine aliases",
+      "files": [
+        {
+          "path": "shaders/amap_saturate.f.glsl",
+          "sha256": "342ed33b9a0269533d00ef0851dd0bfc62f55f6b779bc903c5a8edd66c951eb3"
+        },
+        {
+          "path": "shaders/blend_amap_alpha_bright.f.glsl",
+          "sha256": "205cf6ef1607a917a315eab7789514472a6fcd49c60798e9ebc48fe03489b805"
+        },
+        {
+          "path": "shaders/blend_amap_color.f.glsl",
+          "sha256": "2dddee5848d3dda6d59ff0621fe8102244650108a53b1fce9e3ce504d0ab6028"
+        },
+        {
+          "path": "shaders/blend_rmap_color.f.glsl",
+          "sha256": "48db3d0c06a25a059b8e3316ef5f830bf8f10ecbe22d13814b3dec2f70270550"
+        },
+        {
+          "path": "shaders/blend_use_amap_color.f.glsl",
+          "sha256": "9582aad2aa0b898bb93be2be753cdd323fd093dac5e49aa5b1557f5df8e0eaae"
+        },
+        {
+          "path": "shaders/copy.f.glsl",
+          "sha256": "81eb53ca9e18ffb9e225ee733dab9cd5a0945251551465af3f1f20feeeb0020b"
+        },
+        {
+          "path": "shaders/copy_alpha_key.f.glsl",
+          "sha256": "b17bd3c70bd0fe6b5747fcde716a78c02ec59269598c980dcecc0db21b381386"
+        },
+        {
+          "path": "shaders/copy_color_reverse.f.glsl",
+          "sha256": "a2f7a98177f193cf1c1c72a6ccb862ce43b20cb598bc302552db1f3dc7daf632"
+        },
+        {
+          "path": "shaders/copy_grayscale.f.glsl",
+          "sha256": "b8879092f02729eba96a8b8a4d529e2e5d43530100b029cabee95e0ddaa56d48"
+        },
+        {
+          "path": "shaders/copy_key.f.glsl",
+          "sha256": "a03005a8a9e0cbeca171a861a00a13bcc34a5f40b2b0121319ad0b51a90918ac"
+        },
+        {
+          "path": "shaders/copy_use_amap_border.f.glsl",
+          "sha256": "695107de96ca9875d2523481c5fc4c68eff38678289a1592a6a88fd205dcc784"
+        },
+        {
+          "path": "shaders/copy_use_amap_under.f.glsl",
+          "sha256": "d32770cd5db4144c13c867f40ff140bdaf49461f694301ea7050468dee3d0deb"
+        },
+        {
+          "path": "shaders/dilate.f.glsl",
+          "sha256": "07b1e18eb64770fa3f9bf830411cfb899e51d9d00ccc0817489de54664816f6f"
+        },
+        {
+          "path": "shaders/dungeon.f.glsl",
+          "sha256": "84d4b392b8f58ea1b7fdb781642bec9e20d1243008c1004555d6e1f9e9be116e"
+        },
+        {
+          "path": "shaders/dungeon.v.glsl",
+          "sha256": "ad8e4287eb89da41f8ced06a9fa571fd8c3a481e6a1fe154138257eeb3afdde8"
+        },
+        {
+          "path": "shaders/dungeon_raster.f.glsl",
+          "sha256": "5711b40360a5e5acb0565c49115b634d7f9b1964ac56449a024cba283874b8c2"
+        },
+        {
+          "path": "shaders/dungeon_skybox.f.glsl",
+          "sha256": "f36502cb321ffad74951d799b7c9b2b3b19327775bfff6a4433d6fe338bba326"
+        },
+        {
+          "path": "shaders/dungeon_skybox.v.glsl",
+          "sha256": "1a10a28ef5a12b2eb0bf5a55ea4381980233f015a205f59b529a076e4721fca6"
+        },
+        {
+          "path": "shaders/effects/blind_down.f.glsl",
+          "sha256": "f54477b82a2bc8e2fae9da0ae4e0c14496a8e090ab9d49a722d6a5aa14506e8f"
+        },
+        {
+          "path": "shaders/effects/blind_lr.f.glsl",
+          "sha256": "474c0217f8833a07e4b1fed5c65638c688fd3cf328180610af14a20538186ec2"
+        },
+        {
+          "path": "shaders/effects/blur_crossfade.f.glsl",
+          "sha256": "3907ca76a4db2f35405de5cc90f5cab7d670c6048b607455a21a237aebc9f850"
+        },
+        {
+          "path": "shaders/effects/blur_fadeout.f.glsl",
+          "sha256": "022563b6454291be97ea2fa18f98cad72ffba819df717aecd1442c3a5d66deb4"
+        },
+        {
+          "path": "shaders/effects/crossfade.f.glsl",
+          "sha256": "7895a0fe5eea0abba134267d451135e227b82ff93a79fd8650182ebf9a658192"
+        },
+        {
+          "path": "shaders/effects/crossfade_down_up.f.glsl",
+          "sha256": "ada2e96aab62618cb5fb3573d7d7b5553543b5947ef1597626669a447b806f71"
+        },
+        {
+          "path": "shaders/effects/crossfade_lr.f.glsl",
+          "sha256": "963cb3a13e9f8c7b6c97c2ad03d6d69dbf9b72a09c1c7d6f22d338d1b035b6c3"
+        },
+        {
+          "path": "shaders/effects/crossfade_up_down.f.glsl",
+          "sha256": "d79884ea0173beff3780b650700d9d10f4e39fea5328ff3e412451474aaf7273"
+        },
+        {
+          "path": "shaders/effects/linear_blur.f.glsl",
+          "sha256": "d1489a3fdbd3fba5d3da6fee5f181c17786984dae3144212d8536dcb610d2b95"
+        },
+        {
+          "path": "shaders/effects/mosaic.f.glsl",
+          "sha256": "bbc846f6d1bd2d2968a4630c1c4ca5cc7b453dbdc8116257c7338dfaf2af16c5"
+        },
+        {
+          "path": "shaders/effects/noise_crossfade.f.glsl",
+          "sha256": "eb879eb98a70a1d31c7231633cc86210778d6b1e2c47623f0dfbce4956aa265f"
+        },
+        {
+          "path": "shaders/effects/sepia_noise_crossfade.f.glsl",
+          "sha256": "cc824b184ebbd917af94afd01fc84ef736a1c651f173704eb4b829288bf2dadd"
+        },
+        {
+          "path": "shaders/effects/turn_page.f.glsl",
+          "sha256": "ea375fde920425695adb943c06ebb02c4c914925aa661db5f4ccad6d2ef3363b"
+        },
+        {
+          "path": "shaders/effects/vwave_crossfade.f.glsl",
+          "sha256": "43fe38e1b0a9bb651c1e7de694c1759bc323eff71f61ab83e8cd31786ae10d2b"
+        },
+        {
+          "path": "shaders/effects/vwave_scroll_crossfade.f.glsl",
+          "sha256": "ac019e97ad8f16d419032c6f400634bc2013672f44abf84f6dd43bd944266307"
+        },
+        {
+          "path": "shaders/effects/zigzag_crossfade.f.glsl",
+          "sha256": "8da09eb81119a9728d17ddb229a9462fdb68d6a8046dc4e631cad059cf82f50c"
+        },
+        {
+          "path": "shaders/fill.f.glsl",
+          "sha256": "1e7aa591b5ed44ff5f759dd427d8f21804676143eb48537a2b9be37725450618"
+        },
+        {
+          "path": "shaders/fill_amap_gradation_ud.f.glsl",
+          "sha256": "6ef4e7932301dd476a05f4ebcbd7e019d79dd151cc5f850a126085a6909f2d45"
+        },
+        {
+          "path": "shaders/fill_amap_over_border.f.glsl",
+          "sha256": "b734cf3137fea8a1da5492e89efc1d6cacde57affafd9e1ea1bf49bf92a1145e"
+        },
+        {
+          "path": "shaders/fill_amap_under_border.f.glsl",
+          "sha256": "6aa01ef019172bd0003aa3b4e907b29608e0e487f3393133bda48848b34c39bd"
+        },
+        {
+          "path": "shaders/fill_angle.f.glsl",
+          "sha256": "00a1d9a3d63edbf7a04c850dbf44d52e7a2ce432801c89e6c8f4ec477a9fbde0"
+        },
+        {
+          "path": "shaders/hitbox.f.glsl",
+          "sha256": "b402c615320968dc9733ce86266365546416428066ac6d31e79114cd6ee68206"
+        },
+        {
+          "path": "shaders/hitbox_noblend.f.glsl",
+          "sha256": "79c61862188bdfe84a807e1dcc678abe47a777dd933ec488b5cd2501e6946858"
+        },
+        {
+          "path": "shaders/movie.f.glsl",
+          "sha256": "bec59221a2a086aab0fb559b2d07c2438dfff286fcb3a036f24664f2225ae324"
+        },
+        {
+          "path": "shaders/parts.f.glsl",
+          "sha256": "b2f33d96335dac7bdf9487dd68587bd8c73669755e843f51a53fb50ee20d9331"
+        },
+        {
+          "path": "shaders/parts.v.glsl",
+          "sha256": "37888fda0129631fd00a03269a4ee4fb6748188113864d6c25a5ca1732207e77"
+        },
+        {
+          "path": "shaders/reign.f.glsl",
+          "sha256": "21a6e16000bb517a0d427e235935e3762939e7180db4cef8cf728728e80e5eca"
+        },
+        {
+          "path": "shaders/reign.v.glsl",
+          "sha256": "520c3d52bf2a85353790b5e9b5620702950410f51670de60649b3e7c6a5eb573"
+        },
+        {
+          "path": "shaders/reign_outline.f.glsl",
+          "sha256": "7df6a581164727e3e32d4fe1d8ec4175a8adc5afa0bc6934f091303459484d30"
+        },
+        {
+          "path": "shaders/reign_outline.v.glsl",
+          "sha256": "498c73fdca59cf7598526643e10413b0c7a2462304294c1a5dd43d0ef2faf4d0"
+        },
+        {
+          "path": "shaders/reign_shadow.f.glsl",
+          "sha256": "a6b11b8c1ec7b6e6478186eb741d7e4b2bf9f224e30e1727124b9c685124f158"
+        },
+        {
+          "path": "shaders/reign_shadow.v.glsl",
+          "sha256": "92f26078cca67887f5bd38c851377da06fbf69e35f6baaae7864f951de1447d9"
+        },
+        {
+          "path": "shaders/render.f.glsl",
+          "sha256": "81eb53ca9e18ffb9e225ee733dab9cd5a0945251551465af3f1f20feeeb0020b"
+        },
+        {
+          "path": "shaders/render.v.glsl",
+          "sha256": "7eab56dffaf7bbb385eeb574024aa9178307ff3f77612b132b2ac9ebc454d0f8"
+        },
+        {
+          "path": "shaders/sprite.f.glsl",
+          "sha256": "95262b76d3fbe32b9ac2ea384c5377f4ed4ca3b55cacd25fcc1713a8d729781d"
+        },
+        {
+          "path": "src/3d/collision.c",
+          "sha256": "68368af40115dc15d14ec318760c3241d5cf9592bc4971ba3445989be5502056"
+        },
+        {
+          "path": "src/3d/model.c",
+          "sha256": "34bf781793db123c83e10138fb4e8208ac3928539c677f10ad07a268f3978656"
+        },
+        {
+          "path": "src/3d/mpr.c",
+          "sha256": "bacfa5eea9bbd9a2753d1d50b82919613a3ceadda36c80e043b66c1e4274dab5"
+        },
+        {
+          "path": "src/3d/parser.c",
+          "sha256": "ace9b317a3b74939d09910d48c68acab4f0ca9b4d932f2ea1e6842e6c50c280c"
+        },
+        {
+          "path": "src/3d/particle.c",
+          "sha256": "2c4c17ff505d595043bc7f7b4750d6ee51ce675ce834023e8c779486843b9f3f"
+        },
+        {
+          "path": "src/3d/reign.c",
+          "sha256": "f8e8e6c3ae26cfacd8b3ad4532309f1565a6936f6695e4046cd0d37fdd6e6518"
+        },
+        {
+          "path": "src/3d/renderer.c",
+          "sha256": "c3c214ca771456a5d2692edfef13ae31d94ca8ea634ab00c05bec79c33341161"
+        },
+        {
+          "path": "src/3d/s3de.c",
+          "sha256": "d25ee76a75dbd80728f4bf98d5e6d07daa3f7b6eee830fd97531132daf408edc"
+        },
+        {
+          "path": "src/3d/save.c",
+          "sha256": "d498950de27a9094f8aa5e6a25a28179bb75513342d533cba1d7f208ed3958c3"
+        },
+        {
+          "path": "src/asset_manager.c",
+          "sha256": "35f53157878bdb0903287cdfc09af21166a6e6ee889bebcd097779a79efe51cc"
+        },
+        {
+          "path": "src/audio_meta.c",
+          "sha256": "78006b96e5a713093b153e60f15295c12336536f54c7b047e3a31861a0572a84"
+        },
+        {
+          "path": "src/draw.c",
+          "sha256": "240ad8df8a7d381a24419fb999cf849c24c579c6b69246a4f95adfc28c10d3ea"
+        },
+        {
+          "path": "src/dungeon/dgn.c",
+          "sha256": "6989c83333048a1c32e6253f07e36164d90d142083de9aada2c9ecfa9c3a1f4f"
+        },
+        {
+          "path": "src/dungeon/dtx.c",
+          "sha256": "7cc451a204b81955f2f0a5353be1f435fca63c61bbd42380f28ca0368969acfb"
+        },
+        {
+          "path": "src/dungeon/dungeon.c",
+          "sha256": "d1dda6e9edc7fecac230e48b7a6f8176967025cd70748c89f43954957dddcba7"
+        },
+        {
+          "path": "src/dungeon/generator.c",
+          "sha256": "fbe734b85c90a48426cc83a703eaedf2456419714c6fc6db5e74f97ffbe0a0bd"
+        },
+        {
+          "path": "src/dungeon/map.c",
+          "sha256": "ba8196285820672d9d807d1f41f7af9531d7a4d82b8897c492f728122d91dab1"
+        },
+        {
+          "path": "src/dungeon/mtrand43.c",
+          "sha256": "4c5bf8641ae0ecc901d6ab983678ead14e5d195f23975d14a9fd4c29683ab12b"
+        },
+        {
+          "path": "src/dungeon/polyobj.c",
+          "sha256": "bbe01291d7a2d5a006aa741eaa8ea42c799c18ae93d5d6baef0b4dc56199a0f7"
+        },
+        {
+          "path": "src/dungeon/renderer.c",
+          "sha256": "854ffbee21c7a851d59b6883880b0f8527d48b47938e7db013b78cb55bad85e7"
+        },
+        {
+          "path": "src/dungeon/skybox.c",
+          "sha256": "9952f3cb0ac2fef76d6e93f16eb235c8b99bc3b130c8eaf4e0c562cfe3113ba2"
+        },
+        {
+          "path": "src/dungeon/tes.c",
+          "sha256": "db4b9aaab5757bca9a695de077763c28c7045a1e82ae85becbbbc10ec9d5b459"
+        },
+        {
+          "path": "src/effect.c",
+          "sha256": "4caa56734edcf7b7d86dad767b1315ff4fbcc25ec82e5009a4d83ef953907b20"
+        },
+        {
+          "path": "src/font_fnl.c",
+          "sha256": "12293c0dd5ce718439cbb59bbfcb3ad772139e4e213fa059c1359e74d22880e9"
+        },
+        {
+          "path": "src/hacks.c",
+          "sha256": "7a541515c5900e4432c26840b326e6a4f00577dc410acdf03182fa8bb90672b3"
+        },
+        {
+          "path": "src/heap.c",
+          "sha256": "bc0c7dd69e05fda432fcb0277b634c19dfade5d43497b1cab80227d66e1fefd6"
+        },
+        {
+          "path": "src/hll/ACXLoader.c",
+          "sha256": "25cecb793116f203a981faee52672c8ef518bf299aa0966dfff12b6475e373bd"
+        },
+        {
+          "path": "src/hll/ADVSYS.c",
+          "sha256": "0504a5489b1ce1cfaae1a804665b41e914592dc1ec150190ceaa365a91a7413b"
+        },
+        {
+          "path": "src/hll/AFAFactory.c",
+          "sha256": "dd57cb6a21c0b54f601ec1544bd37b4abce555cc4589a6b9b3cbfd0c1a9f380d"
+        },
+        {
+          "path": "src/hll/AliceLogo.c",
+          "sha256": "8e825cbb175278128176f7bd380d7ca5378612b57acbf1d7d1b32bee9b83aaf7"
+        },
+        {
+          "path": "src/hll/AliceLogo2.c",
+          "sha256": "a20dff75a96ee9342faca778e911048546063d267bc275fe98d6732dc8051eb2"
+        },
+        {
+          "path": "src/hll/AliceLogo3.c",
+          "sha256": "5e6e595cf424196e417a09a3ab89f46b05c90e63d96e6694a951d4be26ef586e"
+        },
+        {
+          "path": "src/hll/AliceLogo4.c",
+          "sha256": "b34742db9d3744766f9b1520e253dd8aabc209432629f1acdcbbe81c1de0935f"
+        },
+        {
+          "path": "src/hll/AliceLogo5.c",
+          "sha256": "60f0f941b5c6d2aae72d7a41eea14dccbdf1d1a8680ecaf28a061af0719785f6"
+        },
+        {
+          "path": "src/hll/AnteaterADVEngine.c",
+          "sha256": "78a0994208dad42a3f1723fa5b3709f4f13f3caf75343b9f8872c35404a4a6aa"
+        },
+        {
+          "path": "src/hll/Array.c",
+          "sha256": "dfe461f89955773a7600ba9f63ba779c11abca87621bcd836796fd5b8bff04e7"
+        },
+        {
+          "path": "src/hll/BanMisc.c",
+          "sha256": "c4e9ea876f7cc2ac3b73b34f4f7ba0628bec63cfa8012b9ee8ba2cfc6c2d979b"
+        },
+        {
+          "path": "src/hll/Bitarray.c",
+          "sha256": "24213a42e1e5db8f444a4d6c56ecabeccc8a65b916411d3d7be176191515eaef"
+        },
+        {
+          "path": "src/hll/CGManager.c",
+          "sha256": "91e650e3d37fc6ed14f5cc50520a17b286e808b6a39e7ca3b10522f0a9b36c57"
+        },
+        {
+          "path": "src/hll/CalcTable.c",
+          "sha256": "386e8b96b082ae0477208e1068e7b3db6445efe9913e0ad892882e3a22d2198a"
+        },
+        {
+          "path": "src/hll/CharSpriteManager.c",
+          "sha256": "e1edc039ad128e42700330325d90242ce0f61b1a366a4db0021aa0df8c4ffc0c"
+        },
+        {
+          "path": "src/hll/ChipmunkSpriteEngine.c",
+          "sha256": "4952b117b16a39921e61c5a9a006f55c9874f2327d2e1b96c81f04583d0cc30d"
+        },
+        {
+          "path": "src/hll/ChrLoader.c",
+          "sha256": "1e126df8f9dc5242e193171170b66e7061f0ef1b3bcfc232a883ef01d8e327b5"
+        },
+        {
+          "path": "src/hll/CommonSystemData.c",
+          "sha256": "47fb43a314b663d1353c469625f0cf0a60813deffef09f16ad8f43fcba729a3f"
+        },
+        {
+          "path": "src/hll/Confirm.c",
+          "sha256": "0bbbac2f09a84fa8f55e566e03fcd2457bd60acdddbb90c57ead8330a31e6d37"
+        },
+        {
+          "path": "src/hll/Confirm2.c",
+          "sha256": "cdb551a6e08a848bd43263eef3bb81b872226ff6192aa7a203d1f3112f6c623f"
+        },
+        {
+          "path": "src/hll/Confirm3.c",
+          "sha256": "948f510791802b86fbfd3eea4f74579b9cc7964a20061d6baacd42b5a9e49890"
+        },
+        {
+          "path": "src/hll/CrayfishLogViewer.c",
+          "sha256": "4374f6890544cba4f92d72786d8645a75158c68bcab174e2ce0aacd3369f5b2d"
+        },
+        {
+          "path": "src/hll/Cursor.c",
+          "sha256": "f162b5ac77f37edd6d315c1172acc38ec6340dc9eb0546316c221ef540319912"
+        },
+        {
+          "path": "src/hll/DALKDemo.c",
+          "sha256": "83ceed03756c04a6315c50cedd5791e332b8cc83aad48aa7afac0ba79195622d"
+        },
+        {
+          "path": "src/hll/DALKEDemo.c",
+          "sha256": "f51cdbf4f4831827453aace75a93e312f36fc53bb598926671e95a33e6588d2b"
+        },
+        {
+          "path": "src/hll/Data.c",
+          "sha256": "6cd9a9ab733399c127f0fd81b23f137ecdb1f0511f7318b5d32027d0592e3492"
+        },
+        {
+          "path": "src/hll/DataFile.c",
+          "sha256": "c42df11d6bf080fe61003662cdcf9996815b336d14a564710a76b9f8fc227333"
+        },
+        {
+          "path": "src/hll/Discord.c",
+          "sha256": "a8f8f056c8c757332828b48516e70457cd31c5d41288d031855c0e46cb9f06d3"
+        },
+        {
+          "path": "src/hll/DrawDungeon.c",
+          "sha256": "b7aeea8a70bc195f19984c3b78eb02a043087a84444ae37649cc634f4fd67e96"
+        },
+        {
+          "path": "src/hll/DrawEffect.c",
+          "sha256": "0701cfdecd7e2bd8b5ce7c8eed1887b6724526d595bc7d1cc2406ca39af2d2af"
+        },
+        {
+          "path": "src/hll/DrawGraph.c",
+          "sha256": "4e203ac05c7a1736d8689289252a69ef5a015f7a4378a4ee1c22d03231c2c6ae"
+        },
+        {
+          "path": "src/hll/DrawMovie.c",
+          "sha256": "fa05cb1154b5db9b6b575cae48780287f160f8b3eff8d3b4910ff5d20ff89c63"
+        },
+        {
+          "path": "src/hll/DrawNumeral.c",
+          "sha256": "783d94c3674c06f9d8b78da5daa83f421648baa43040085af4c60041c21494aa"
+        },
+        {
+          "path": "src/hll/DrawPluginManager.c",
+          "sha256": "2a7ec94e7e7fa98e472bee1a2b8afad7bd5ad90ae5611167760b702c17f21e92"
+        },
+        {
+          "path": "src/hll/DrawRain.c",
+          "sha256": "b4373ae84b5c95e0cc653fb0daebddd3d41100d6e841897cc892238961864ab0"
+        },
+        {
+          "path": "src/hll/DrawRipple.c",
+          "sha256": "efbd7ee2e038e9dfa7aea3f79a6a8aa8245b08fa7c540ae469103e7fdb485f8a"
+        },
+        {
+          "path": "src/hll/DrawSimpleText.c",
+          "sha256": "7fd930bc83d767e13a1b6d761f5ee5cbf0e0abbb6f6be10d189919fc965d1e60"
+        },
+        {
+          "path": "src/hll/DrawSnow.c",
+          "sha256": "c30d481a86dd45a4e76cdbd0c2a11420a45ecdb54c522ea69f0a77f5914305c3"
+        },
+        {
+          "path": "src/hll/File.c",
+          "sha256": "20119e815b81c1a329cc7375a84e0b5230a30ed6eb2d186f9858c1ed0baaf49b"
+        },
+        {
+          "path": "src/hll/File2.c",
+          "sha256": "8f5ff2594285554e875a4bf7059503abf1504a3cee606dffd0e17c7c50ba0e1a"
+        },
+        {
+          "path": "src/hll/FileOperation.c",
+          "sha256": "dd42359644ba12e2bee35e97688c0420cfd09f4cc1a6dadc68f34b3bf78615c6"
+        },
+        {
+          "path": "src/hll/FillAngle.c",
+          "sha256": "988896f6eee9624a95a7fd1e0ce18034cbbb854e546fa20d5b0b6d7d285eacaf"
+        },
+        {
+          "path": "src/hll/GUIEngine.c",
+          "sha256": "1536e9e40cb068942536d98f56979ae4fd78540470090381bc33d560944056f8"
+        },
+        {
+          "path": "src/hll/GoatGUIEngine.c",
+          "sha256": "42378024fe80982af62b1b3df19aa28e9aea41923b1c55e22285436194e48f7f"
+        },
+        {
+          "path": "src/hll/Gpx2Plus.c",
+          "sha256": "4a7e03e58791fcd84b86145402784f30178760c48541c203fa0a6833e4fcfe85"
+        },
+        {
+          "path": "src/hll/HTTPDownloader.c",
+          "sha256": "fada87d44190a89363f525155360be3aef238226cd2b94d5a1a8be2ab9bff715"
+        },
+        {
+          "path": "src/hll/IbisInputEngine.c",
+          "sha256": "5898d3043d6050800ca6a67fce976a5b2b599813f90292c0a1ec805334fc659d"
+        },
+        {
+          "path": "src/hll/InputDevice.c",
+          "sha256": "103dbe22ef5dfe242b88c3ead434537aa05efc36118209427bc2dbb1caa66334"
+        },
+        {
+          "path": "src/hll/InputString.c",
+          "sha256": "b2e4fc9d504f46949e69bd7d133ca1314ce6d725623659b932906e2d32aee6a3"
+        },
+        {
+          "path": "src/hll/KiwiSoundEngine.c",
+          "sha256": "943b4e160dfa77d65f0f6343e33880ad40c6927d0f64654ad0cc2c950f115722"
+        },
+        {
+          "path": "src/hll/LoadCG.c",
+          "sha256": "30f4aeeb5440715b4fa73ed067b8f240456aa93f348cdc801f7b5f7ba828e5a1"
+        },
+        {
+          "path": "src/hll/MADLoader.c",
+          "sha256": "49820d65c48f8929c6e2748e50358d48aba7c9112cccb155f85f8c30a51fed16"
+        },
+        {
+          "path": "src/hll/MainEXFile.c",
+          "sha256": "40b9e1a4bdb4b5c9024c324dd07f0f6560f3924728203044019c17888a8e9475"
+        },
+        {
+          "path": "src/hll/MainSurface.c",
+          "sha256": "cfe11fe734c7c1d5c461cf33d686e7be6e5f693d699d9d50e8e39dd7170d776e"
+        },
+        {
+          "path": "src/hll/MamanyoDemo.c",
+          "sha256": "9f36127f8c3dbe7563555f80ca18b557d0c1e4301bfd8fe60d265c7d4fe7205a"
+        },
+        {
+          "path": "src/hll/MamanyoSDemo.c",
+          "sha256": "1b4c35a5a912cf52617de1bb99483a1f1319699bf1ca4c3661806e6e2ffc4a69"
+        },
+        {
+          "path": "src/hll/MapLoader.c",
+          "sha256": "9affcd6cfca8600c0cd26053399e47f965cbc01c9f6870fc1aff615ea722558f"
+        },
+        {
+          "path": "src/hll/MarmotModelEngine.c",
+          "sha256": "b8d29b06de73ad3a1b45f5f07718b3e4e10374ed98111f20bc4e4c4870387ab9"
+        },
+        {
+          "path": "src/hll/Math.c",
+          "sha256": "0595d516464a758e1d220d80940687c79a1c9fe56835598a2fb1492a58a90ac1"
+        },
+        {
+          "path": "src/hll/MenuMsg.c",
+          "sha256": "c90cac83552da153bbb40c322f42c760b8fb3176ac40d0cb4c87b3abf033def7"
+        },
+        {
+          "path": "src/hll/MonsterInfo.c",
+          "sha256": "5c216080e068adc611d23595c3ea9a539b4d92bb7ef3978f3b6dc3ffecf36608"
+        },
+        {
+          "path": "src/hll/MsgLogManager.c",
+          "sha256": "dd257c44f8f2c9c4ceab06362a0cae3ea08febd03ff81da7274c9e230c3cc2b7"
+        },
+        {
+          "path": "src/hll/MsgLogViewer.c",
+          "sha256": "b21c27b60416a5376c0daa00acebd09eecf10409e0695a42686bfd417707f01b"
+        },
+        {
+          "path": "src/hll/MsgSkip.c",
+          "sha256": "19fdb1a29d80c4e4e7f090b0003633b987b2b3b20b90805594584ee4e120fb85"
+        },
+        {
+          "path": "src/hll/MusicSystem.c",
+          "sha256": "e4a2a3c951e19ebb6e0b220a90dfb745fa10ce189d7379a18ca46de3efba995d"
+        },
+        {
+          "path": "src/hll/NewFont.c",
+          "sha256": "7ca3d56c8c4cc4e4ec9ca6ae26ea0dea00e8c7d8c5e08062d4a575750080bef3"
+        },
+        {
+          "path": "src/hll/OutputLog.c",
+          "sha256": "16dc918e8a02c41fc2a3418e9d01b2ac6aedd28558433d507eb4343995fea0c6"
+        },
+        {
+          "path": "src/hll/P3MapSprite.c",
+          "sha256": "ae2d4bdc6e53b52bc0e22b8f137b757a9f64acaded06185a5335cae31fcddbbf"
+        },
+        {
+          "path": "src/hll/P3SquareSprite.c",
+          "sha256": "1d1275c01fb901940d413358a63e4ff1b94d77d3b611db1dde49ca35e2b2066a"
+        },
+        {
+          "path": "src/hll/PartsEngine.c",
+          "sha256": "bdaf2e83b5f86212c6b7b45813547ac3704fbda456c5427c8efcbf701bbb6e5a"
+        },
+        {
+          "path": "src/hll/PassRegister.c",
+          "sha256": "3d7a0c7236a42b260d41cf9882f00a5936fe684e9c1de821484254ac9423ce0f"
+        },
+        {
+          "path": "src/hll/PastelChime2.c",
+          "sha256": "3405b87d012a69d9bb55a153fb5a01ae95b0d8877513035ad62e39dc1d99054b"
+        },
+        {
+          "path": "src/hll/PixelRestore.c",
+          "sha256": "76e3fcd4c174f93cb9288c099543f348bfa0e60610becd9c6561fa841b979ed7"
+        },
+        {
+          "path": "src/hll/PlayDemo.c",
+          "sha256": "159f8a30bf8c44ed5359283fd222d8eb832e0efd8c16ad2e4bfda0359e841b94"
+        },
+        {
+          "path": "src/hll/PlayMovie.c",
+          "sha256": "36ce9b89a67e83f5ab1693d21965c97c5db15cf29f811a6b0a0c5f35c1271c26"
+        },
+        {
+          "path": "src/hll/ReignEngine.c",
+          "sha256": "c45ec638159bb593f2b57f06d6857e633128c81a0d590d843b99addb0b1df27f"
+        },
+        {
+          "path": "src/hll/ReplaceText.c",
+          "sha256": "2340d9b1b4b7ed85249f095b057e42e73f8c45be2f4553f786cee305c76b9d24"
+        },
+        {
+          "path": "src/hll/SACT2.c",
+          "sha256": "37fb431a9545183d14a2660af69882f8944ca714ef78e91a16e2036b705dd90c"
+        },
+        {
+          "path": "src/hll/SengokuRanceFont.c",
+          "sha256": "c34817919925c55e85cf9f792b3ebaf193c888583c2b4701d917bd03a0298e6f"
+        },
+        {
+          "path": "src/hll/Sound2ex.c",
+          "sha256": "27dbc901b7e7827ed330a56a5e61cd6721b269665ed8bd42974b1aae3d06fb3f"
+        },
+        {
+          "path": "src/hll/SoundFilePlayer.c",
+          "sha256": "bd1bd55fad880c43ef498da250b1d390ceee77d3c9df3d7d55d16c8a50f44485"
+        },
+        {
+          "path": "src/hll/SteamAdapter.c",
+          "sha256": "d214c67f069b189ef93c118f3dbff02842707ca7009fa323c49f5f38ae1759db"
+        },
+        {
+          "path": "src/hll/StoatSpriteEngine.c",
+          "sha256": "40c2ea22e7cfa8dc916291ac70834fa2fa156aeebb486db9b4d8ac0b204bd88e"
+        },
+        {
+          "path": "src/hll/StretchHelper.c",
+          "sha256": "2c2aa5624e02586ae677ea16256fcecd61511aba5ef839a8744a836dcc4bd430"
+        },
+        {
+          "path": "src/hll/SystemService.c",
+          "sha256": "8e162958fb0b026ba913166871fa982d87bf5a163ee409ade187d0efa67367e4"
+        },
+        {
+          "path": "src/hll/SystemServiceEx.c",
+          "sha256": "9d2bbd28f82eaad5b15626ce5a6e7cc1fc27789c8217dc59fb0670d2d80ac28e"
+        },
+        {
+          "path": "src/hll/Timer.c",
+          "sha256": "9e0b8fe3242a6779b244439e781b0f489c69af00a12538998bf2f086a17c3105"
+        },
+        {
+          "path": "src/hll/Toushin3Loader.c",
+          "sha256": "8b4b0695df6af427093206e852fdf46187f5dc23cd2a015aba43b99b619ef9ed"
+        },
+        {
+          "path": "src/hll/VSFile.c",
+          "sha256": "0b3a4e93f73f79f16ff5f0db8fe2a2588c81d032c5b2dd93b0e7f5a589e28cc8"
+        },
+        {
+          "path": "src/hll/ValueEncryption.c",
+          "sha256": "b957987635f83d11fb11e03237245d3c89c8081c4506dac7d74f8c47012ab1f1"
+        },
+        {
+          "path": "src/hll/iarray.c",
+          "sha256": "d41dbbe422c319cfdd2da71e8453b48bbef2da5dd725993bb6b69c1a4faf1a79"
+        },
+        {
+          "path": "src/hll/vmAnime.c",
+          "sha256": "7a891447c751354e2dff39321c7b0d5a2c688a40695886c12a20ce1ae55c8eee"
+        },
+        {
+          "path": "src/hll/vmArray.c",
+          "sha256": "cea8c4c828e60c2e3076186007f0cbd053307264c2f093c4e5712c8b6a6a7e21"
+        },
+        {
+          "path": "src/hll/vmCG.c",
+          "sha256": "c77a00d7fb83e7ab2c9d24f734e8821499df874f6db14d795e73ed12416cb899"
+        },
+        {
+          "path": "src/hll/vmChrLoader.c",
+          "sha256": "8c1610860b2fc96715bdad7fe28eb2854994b34a08aa0a92649b8a5f496a1d1f"
+        },
+        {
+          "path": "src/hll/vmCursor.c",
+          "sha256": "ae8a049eb6e7a6a38a14ec891f6576da49a6766d2e0d66b11f0cc583a1f21486"
+        },
+        {
+          "path": "src/hll/vmDalkGaiden.c",
+          "sha256": "cc7af89c8003f63ac4d2f9c71a44e75a77cf83aa87f648ae471b559dbb45da42"
+        },
+        {
+          "path": "src/hll/vmData.c",
+          "sha256": "e06132b1d14a30d26789debee818a890eaf859ec6f34d486089fea47f856f10f"
+        },
+        {
+          "path": "src/hll/vmDialog.c",
+          "sha256": "ad38304e2e1ea9d4f3d04d8ddf24abfdb33da24bc4fc5ed421bf2562373a5aa9"
+        },
+        {
+          "path": "src/hll/vmDrawGauge.c",
+          "sha256": "4fd5d06cf1d86d2e05dc8c8d3c70edea7f07aa0bdc5707f361c03c3a5a1c6bd8"
+        },
+        {
+          "path": "src/hll/vmDrawMsg.c",
+          "sha256": "e6912fe2b7a68cb62acdaee1ca4812e179caf82763dce855f69c2e84957170b5"
+        },
+        {
+          "path": "src/hll/vmDrawNumber.c",
+          "sha256": "e796a2566d02f573c1de84ba50a941ae473c8791c39a8fde7c655679304b946e"
+        },
+        {
+          "path": "src/hll/vmFile.c",
+          "sha256": "7feb71fbc1a28b4787399bcdfd526a870c765aea71f200e521e17702d8fbebbb"
+        },
+        {
+          "path": "src/hll/vmGraph.c",
+          "sha256": "7a7c5ca6dbea881b8a1e8ab79608e1f9e1c75d561c01bc52ee029a6735bd816f"
+        },
+        {
+          "path": "src/hll/vmGraphQuake.c",
+          "sha256": "fa4ea42892129dcf243da916eabd04a2f76969fdf7f512e3387c512cabbf2867"
+        },
+        {
+          "path": "src/hll/vmKey.c",
+          "sha256": "dbac720b9387d359ff0fd6511f3a236d5f4ff71ba63d39f5b1a19970647d221a"
+        },
+        {
+          "path": "src/hll/vmMapLoader.c",
+          "sha256": "d76a4585b65cc3e91aa05ca66b27301e514ed1cbc70d6b3b7ac1592a248b62eb"
+        },
+        {
+          "path": "src/hll/vmMsgLog.c",
+          "sha256": "94b75e3d2488a543af49b2c1f4a893e62c17c6a0c1aa4f9be48a3b0f0b4105e5"
+        },
+        {
+          "path": "src/hll/vmMusic.c",
+          "sha256": "fbb397d36feacb38aa4712855a88407a39fbdc0577135662dbb4da36c4d47ed6"
+        },
+        {
+          "path": "src/hll/vmSound.c",
+          "sha256": "dd994456fac7ac0c0273486663edfd61b66f27c4d8c765e0d25e6710c6804b69"
+        },
+        {
+          "path": "src/hll/vmSprite.c",
+          "sha256": "1e2b3c4e3c93a87a34da40036f9c387b5f652cda8b70751e8000a22d4cc0d1fa"
+        },
+        {
+          "path": "src/hll/vmString.c",
+          "sha256": "213ab88ee01d6869fa4a4d614d0a8a9b30f13920d8f37156b87737e58245b02f"
+        },
+        {
+          "path": "src/hll/vmSurface.c",
+          "sha256": "2a57e857b6da6cd441a1b5429684ab82da730e9178777cc0eea7eda405ae7a20"
+        },
+        {
+          "path": "src/hll/vmSystem.c",
+          "sha256": "5473c5a1a415673cc68963e75eaa3e59611e9f06caf0379fc51932888de61850"
+        },
+        {
+          "path": "src/hll/vmTimer.c",
+          "sha256": "8e2b51d40e94eef3b05d51457c11d4da53172477155fe2ed435f5adaa8350c15"
+        },
+        {
+          "path": "src/page.c",
+          "sha256": "a3db5e4fe4b358dc1b5c65dffe9fde89e7b348f6dace3bf088da1632037185df"
+        },
+        {
+          "path": "src/parts/activity.c",
+          "sha256": "62791a1aa8fa3c2d0aeaf8a993fb34a0010a11ec56beafb96d57f96180d7b56f"
+        },
+        {
+          "path": "src/parts/button.c",
+          "sha256": "6178f4a749d4dd3b28d58854fc71dbbe6be08d0753948cac563832b2395a0be6"
+        },
+        {
+          "path": "src/parts/checkbox.c",
+          "sha256": "014f1025130c28e840f472b7d3a97388b64561fe51fd4b31e47360e0858f7ebc"
+        },
+        {
+          "path": "src/parts/construction.c",
+          "sha256": "b0ec889f258361c7d458a357c529bc1eca00ef8d468d49fe29cc55c20c4c1f79"
+        },
+        {
+          "path": "src/parts/flash.c",
+          "sha256": "ccda8a4e03d75b51e685de96aa1655d56b5169e47b46af40dd2e65f68ae5bf8d"
+        },
+        {
+          "path": "src/parts/flat.c",
+          "sha256": "0238ec37181a57b90d7dc8b3562c5179c042f4ac4fe1073f6cf1591672744162"
+        },
+        {
+          "path": "src/parts/input.c",
+          "sha256": "f9c5de23abfa0040aa9e065485d3014753d6d0a3d8e68b0f3913f98dd907307b"
+        },
+        {
+          "path": "src/parts/layoutbox.c",
+          "sha256": "8966d35d0d4e6145bdf5ceb6afd3a19880f42a8faf835896d42457626ea3f4e2"
+        },
+        {
+          "path": "src/parts/message.c",
+          "sha256": "bccafde8ee02c997b2f614954493a7e957fe35b6d22992b500bc3ddc8b485ec3"
+        },
+        {
+          "path": "src/parts/motion.c",
+          "sha256": "d7a72d89a9b00c764a1a52bfa782b7ea6fff9ef3d195d2cab8e6d814dbf27d0d"
+        },
+        {
+          "path": "src/parts/parts.c",
+          "sha256": "c9d9521404143933d4e39d50413a3c027ef2882929e20b188b62a101eaab6a55"
+        },
+        {
+          "path": "src/parts/radiobox.c",
+          "sha256": "1e2518028eae005511eada14e870e48ea5f9499320532e9a72c3355a306c1bd4"
+        },
+        {
+          "path": "src/parts/render.c",
+          "sha256": "2ed23e7d724358f120e483877f4e397bbb56e79010f53b89bc191a4dfd865e36"
+        },
+        {
+          "path": "src/parts/save.c",
+          "sha256": "f2d716e6c704bce3ce38a70c36e57ff39e4c0af27b498a29961bc8509fddd2cf"
+        },
+        {
+          "path": "src/parts/scrollbar.c",
+          "sha256": "28ca2af643dad648aef3b145ce1c178008eb98e1588d144567233f01de0a7dd0"
+        },
+        {
+          "path": "src/parts/text.c",
+          "sha256": "85bd077fd7405e6cec51e199037b84f92456463fb2531ba47a3181855aace19e"
+        },
+        {
+          "path": "src/parts/widget.c",
+          "sha256": "e1fbe339dad625c63d36915e9b1cf44339f8438fdb7cd6196b92dedce490ddbb"
+        },
+        {
+          "path": "src/scene.c",
+          "sha256": "fb22bd32af3c21fcdadca0df0e735054d47fcf3a34069045b9e0c0f178acc50d"
+        },
+        {
+          "path": "src/sprite.c",
+          "sha256": "197eda00e469c9a65a250d5881323e49226015ab3c93859cee5ede11ec0ee644"
+        },
+        {
+          "path": "src/swf.c",
+          "sha256": "0d121a91e8e6f6ad9d6c2a90400c8c0bf6fbea765739618df29de0025e8f4eb0"
+        },
+        {
+          "path": "src/text.c",
+          "sha256": "77d26decba997462e77182e301477231586280c7fc1a13d10bb3f5a6a68c94ab"
+        },
+        {
+          "path": "src/video.c",
+          "sha256": "3175eebeaf154a4b13d93a762cc0e7a945d5d5aff747ab4f7e903842cd81521e"
+        },
+        {
+          "path": "src/vm.c",
+          "sha256": "511ed5d3bee655a6eb0935c9c305570a62577d56fe982de6da2af1ff67990c25"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/nunuhara/libsys4",
+      "commit": "5fdced55735778bb5d5856041930dbbc70daba2d",
+      "license": "GPL-2.0-or-later",
+      "credit": "Nunuhara Cabbage",
+      "use": "AIN 0 to 10, ACX, AFA numbers and version 3, AAR, FLAT, EX tables, bitmap fonts",
+      "files": [
+        {
+          "path": "src/aar.c",
+          "sha256": "e7429b1b4e598b40e0da17cabe914cb1f6ca5e9643ba8b2b155e5421ca91350e"
+        },
+        {
+          "path": "src/acx.c",
+          "sha256": "12c7e816c844e685da06623b8dc3b82360785b87a0ca67bf2e528af85019f30c"
+        },
+        {
+          "path": "src/afa.c",
+          "sha256": "e9db59d10fc81a49f307369fe78f828875a312df47e496aa13b7b63db8146511"
+        },
+        {
+          "path": "src/afa3.c",
+          "sha256": "b1b9e927c09da48abd442a228063855fd159034b08edea8923454b7a4160b3c2"
+        },
+        {
+          "path": "src/ain.c",
+          "sha256": "af7f01e54c281885ad797e110f1b69f6aec4a7d44f0820832b8a12634f431555"
+        },
+        {
+          "path": "src/ex.c",
+          "sha256": "d1a2b29b7c9712ea23854febc037544430ca3a5f4d3448e96af6b5540541654c"
+        },
+        {
+          "path": "src/flat.c",
+          "sha256": "d3c75915e5f05faac50f973f2354d64264b66a6ce726645df2ebee492b45544b"
+        },
+        {
+          "path": "src/fnl.c",
+          "sha256": "91bfd30081ac95066daee5fef42a4805bf3881632c6faa3d331c65a7fca52498"
+        },
+        {
+          "path": "src/instructions.c",
+          "sha256": "575a931282c7ab6b32e25280414c21f1c114e5c911062da1d3eb3803d9c91132"
+        }
+      ]
     }
   ],
   "scope": "First-class safe Rust AIN v5 VM/heap, native configuration and bounded worker execution, with thin shared host mappings. Shared image metadata/pixel publication, byte-text, MT state and input receipts do not host another engine. Full HLL/title/gameplay, original saves and serialized native snapshots remain unsupported.",
@@ -725,5 +1651,15 @@
     "coverage": "351 declared HLL names have scoped semantic routes, not all parameter domains. AINv5 layout metadata273,29 names without executor routes; CODE126 distinct names includes ENDFUNC/EOF metadata markers.",
     "not_claimed": "GPU execution, original code execution, complete gameplay, x87/MMX/SSE bit identity, compressed-source original PCM inspection, enabled gamepads, all clipping/alias domains, original save completeness.",
     "final_field_review": "2026-11-10 complete SACT F080/F130 to SactEngine7F20/7FA0 and getters6FE0/7000 proves+32 blend_rate,+36 brightness. 5870 Screen uses blend_rate/ignores brightness; Multiply draws only at blend_rate255 and ignores brightness. Corrected earlier swapped projection. Invalid wrapper range returns0 before lazy declaration; valid brightness creates native metadata."
+  },
+  "native_libraries": {
+    "code": "src/library, src/vm/numbers.rs, src/survey",
+    "tests": "constructed data only; no original game was run",
+    "left_out": [
+      "Confirm2.ExistKeyFile2 and the unnamed checks of SystemService",
+      "list, combo and text boxes of the interface libraries",
+      "AIN after version 10",
+      "the functions named in docs/native-api/system4.md"
+    ]
   }
 }

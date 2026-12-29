@@ -186,7 +186,7 @@ impl Runtime {
         let (parameters, args, result) = if boxed {
             let type_type = self.builtin_type("System.Type");
             let reflected =
-                Value::Object(self.reflection_object(RuntimeToken::Type(target.clone()))?);
+                Value::Object(self.reflection_object(RuntimeToken::Type(target.clone().into()))?);
             (
                 vec![TypeHandle::builtin(28), type_type],
                 vec![value, reflected],
@@ -268,7 +268,7 @@ impl Runtime {
                 } else {
                     let type_type = self.builtin_type("System.Type");
                     let reflected =
-                        Value::Object(self.reflection_object(RuntimeToken::Type(target.clone()))?);
+                        Value::Object(self.reflection_object(RuntimeToken::Type(target.clone().into()))?);
                     (
                         "ToType".into(),
                         vec![type_type, provider_type],

@@ -207,16 +207,36 @@ fn cm3d2_levels<H: TjsHost + 'static>(rt: &Runtime<H>, h: ObjectHandle) -> Resul
 
 /// KAG3 condition members.
 pub fn read_conditions<H: TjsHost + 'static>(rt: &Runtime<H>, h: ObjectHandle) -> Result<Krkr2ConditionState> {
+    read_conditions_with_loops(rt, h, &[])
+}
+
+/// ExtKAGParser counts loops in IfLevel but only pushes ordinary if/ignore
+/// branches onto the two serialized condition arrays.
+pub fn read_conditions_with_loops<H: TjsHost + 'static>(
+    rt: &Runtime<H>, h: ObjectHandle, loops: &[(usize, i64)],
+) -> Result<Krkr2ConditionState> {
     let hex = string_field(rt, h, "ExcludeLevelStack")?;
     let flags = string_field(rt, h, "IfLevelExecutedStack")?;
     let level = integer(rt, h, "IfLevel")?;
-    if !(0..=128).contains(&level) || hex.len() != level as usize * 8 || flags.len() != level as usize || !flags.bytes().all(|v| v == b'0' || v == b'1') {
+    let ordinary = level.saturating_sub(loops.len() as i64);
+    if !(0..=128).contains(&level) || ordinary < 0 || hex.len() != ordinary as usize * 8 || flags.len() != ordinary as usize || !flags.bytes().all(|v| v == b'0' || v == b'1') {
         return Err(TjsError::runtime("native saved condition stack bounds"));
     }
-    let stack = hex
+    let mut stack = hex
         .as_bytes()
         .chunks_exact(8)
         .map(|c| std::str::from_utf8(c).ok().and_then(|s| u32::from_str_radix(s, 16).ok()).map(|v| v as i32 as i64).ok_or_else(|| TjsError::runtime("native saved condition hex")))
         .collect::<Result<Vec<_>>>()?;
-    Ok(Krkr2ConditionState { exclude_level: integer(rt, h, "ExcludeLevel")?, if_level: level, exclude_level_stack: stack, if_level_executed_stack: flags.bytes().map(|v| v == b'1').collect() })
+    let exclude_level = integer(rt, h, "ExcludeLevel")?;
+    let mut executed: Vec<_> = flags.bytes().map(|v| v == b'1').collect();
+    let mut minimum = 0;
+    for &(index, previous) in loops {
+        if index < minimum || index > stack.len() || previous < -1 || previous > index as i64 {
+            return Err(TjsError::runtime("native loop condition bounds"));
+        }
+        stack.insert(index, previous);
+        executed.insert(index, previous == -1 && (exclude_level == -1 || exclude_level > index as i64 + 1));
+        minimum = index + 1;
+    }
+    Ok(Krkr2ConditionState { exclude_level, if_level: level, exclude_level_stack: stack, if_level_executed_stack: executed })
 }

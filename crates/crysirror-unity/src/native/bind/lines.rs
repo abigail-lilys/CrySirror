@@ -14,7 +14,7 @@ use crate::native::{Engine, R, Shared, host};
 use crysirror_dotnet::clr::{Runtime, Value};
 use glam::Vec3;
 
-mod bake;
+pub(super) mod bake;
 mod modern_mono;
 mod ribbon_mono;
 pub(super) const CLASS_LINE_RENDERER: i32 = 120;
@@ -22,7 +22,7 @@ const LR: &str = "UnityEngine.LineRenderer";
 const TR: &str = "UnityEngine.TrailRenderer";
 const SR: &str = "UnityEngine.SpriteRenderer";
 
-fn positions(e: &Engine, id: i32) -> R<Vec<Vec3>> {
+pub(super) fn positions(e: &Engine, id: i32) -> R<Vec<Vec3>> {
     let (f, _) = props::component_fields(e, id)?;
     Ok(match props::field(&f, "m_Positions") {
         Some(managed::Value::Array(items)) => items.iter().filter_map(|p| props::floats(Some(p), 3)).filter(|p| p.len() >= 3).map(|p| Vec3::new(p[0], p[1], p[2])).collect(),
@@ -30,7 +30,7 @@ fn positions(e: &Engine, id: i32) -> R<Vec<Vec3>> {
     })
 }
 
-fn store_positions(e: &Engine, id: i32, p: &[Vec3]) -> R<()> {
+pub(super) fn store_positions(e: &Engine, id: i32, p: &[Vec3]) -> R<()> {
     let items = p.iter().map(|v| managed::Value::Floats(v.to_array().to_vec())).collect();
     props::update_fields(e, id, |f| props::set_field(f, "m_Positions", managed::Value::Array(items)))
 }
@@ -97,10 +97,7 @@ pub(crate) fn rdp_keep(points: &[Vec3], tolerance: f32) -> Vec<usize> {
 pub(crate) fn curve_object(e: &Engine, vm: &mut Runtime, id: i32, path: &str) -> R<Value> {
     let (f, _) = props::component_fields(e, id)?;
     let fields = match props::field(&f, path) { Some(managed::Value::Struct(s)) => s.clone(), _ => Fields::default() };
-    let ty = e.managed_type(vm, "UnityEngine.AnimationCurve")?;
-    let obj = vm.new_object(&ty)?;
-    super::values::restore_native(e, vm, "UnityEngine.AnimationCurve", obj, &fields)?;
-    Ok(Value::Object(obj))
+    super::values::native_object(e, vm, "UnityEngine.AnimationCurve", &fields)
 }
 
 pub(crate) fn store_curve(e: &Engine, vm: &mut Runtime, id: i32, path: &str, curve: &Value) -> R<()> {
@@ -117,6 +114,11 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     bake::install(vm,e);
     modern_mono::install(vm, e);
     ribbon_mono::install(vm, e);
+    if e.since(5, 5) {
+        for owner in [LR, TR] {
+            ribbon_mono::fields::install_calls(vm, e, owner);
+        }
+    }
     fn me(e: &Engine, a: &[Value]) -> R<i32> { e.world()?.id(&a[0]) }
     // ---- LineUtility ----
     const LU: &str = "UnityEngine.LineUtility";
@@ -169,6 +171,21 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         on(vm, e, ty, &["get_widthCurve", "GetWidthCurveCopy"], 0, false, |e, vm, a| curve_object(e, vm, me(e, a)?, "m_Parameters.widthCurve").map(Some));
         on(vm, e, ty, &["set_widthCurve", "SetWidthCurve"], 1, false, |e, vm, a| { let id = me(e, a)?; store_curve(e, vm, id, "m_Parameters.widthCurve", &a[1])?; Ok(None) });
     }
+    // Through 5.4: two widths and two colors.
+    on(vm, e, LR, &["INTERNAL_CALL_SetWidth"], 3, true, |e, _, a| {
+        let id = me(e, a)?;
+        let curve = bake::width_line(crate::native::math::f32_arg(&a[1])?, crate::native::math::f32_arg(&a[2])?);
+        let fields = super::particles::curve_fields(&curve);
+        props::update_fields(e, id, |f| props::set_field(f, "m_Parameters.widthCurve", managed::Value::Struct(fields)))?;
+        Ok(None)
+    });
+    on(vm, e, LR, &["INTERNAL_CALL_SetColors"], 3, true, |e, vm, a| {
+        let id = me(e, a)?;
+        let (start, end) = (e.layouts.color(vm, &a[1])?, e.layouts.color(vm, &a[2])?);
+        let fields = gradient_fields(&bake::color_line(&start, &end));
+        props::update_fields(e, id, |f| props::set_field(f, "m_Parameters.colorGradient", managed::Value::Struct(fields)))?;
+        Ok(None)
+    });
     for ty in [LR, TR] {
         on(vm, e, ty, &["SetPosition_Injected"], 2, false, |e, vm, a| {
             let id = me(e, a)?;
@@ -225,10 +242,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         on(vm, e, ty, &["get_colorGradient", "GetColorGradientCopy"], 0, false, |e, vm, a| {
             let (f, _) = props::component_fields(e, me(e, a)?)?;
             let fields = match props::field(&f, "m_Parameters.colorGradient") { Some(managed::Value::Struct(s)) => s.clone(), _ => Fields::default() };
-            let ty = e.managed_type(vm, "UnityEngine.Gradient")?;
-            let obj = vm.new_object(&ty)?;
-            super::values::restore_native(e, vm, "UnityEngine.Gradient", obj, &fields)?;
-            Ok(Some(Value::Object(obj)))
+            super::values::native_object(e, vm, "UnityEngine.Gradient", &fields).map(Some)
         });
         on(vm, e, ty, &["set_colorGradient", "SetColorGradient"], 1, false, |e, vm, a| {
             let id = me(e, a)?;

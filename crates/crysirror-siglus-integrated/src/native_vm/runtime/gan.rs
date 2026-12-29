@@ -176,6 +176,22 @@ impl GanState {
         Ok(())
     }
 
+    pub(crate) fn write_original_work(
+        &self,
+        writer: &mut crate::native_vm::original_save::OriginalStreamWriter,
+    ) {
+        writer.push_i32(self.now_time);
+        writer.push_i32(self.anm_set_no);
+        writer.push_i32(self.next_anm_set_no);
+        writer.push_bool(self.anm_start);
+        writer.push_bool(self.anm_pause);
+        writer.push_bool(self.anm_loop_flag);
+        writer.push_bool(self.anm_real_time_flag);
+        writer.push_bool(self.next_anm_flag);
+        writer.push_bool(self.next_anm_loop_flag);
+        writer.push_bool(self.next_anm_real_time_flag);
+    }
+
     pub(crate) fn read_original_work(
         &mut self,
         reader: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,

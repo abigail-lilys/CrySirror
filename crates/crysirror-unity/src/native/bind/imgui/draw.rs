@@ -46,19 +46,43 @@ fn screen_height(e: &Engine) -> f32 {
 
 // ---- passes ----
 
-fn passes(e: &Engine, vm: &mut Runtime) -> R<[MethodHandle; 3]> {
+/// The pass bracket: the 4.x+ static calls, or the 2.x/3.x ones which take
+/// the managed event and id list.
+enum Bracket {
+    Current([MethodHandle; 3]),
+    Legacy(super::legacy::Passes),
+}
+
+fn passes(e: &Engine, vm: &mut Runtime) -> R<Bracket> {
     if let Some(m) = e.bags()?.passes.clone() {
-        return Ok(m);
+        return Ok(Bracket::Current(m));
+    }
+    if (2..=3).contains(&crate::native::bind::generated_wrappers::release(&e.unity_version))
+        && let Some(p) = super::legacy::Passes::find(e, vm)?
+    {
+        return Ok(Bracket::Legacy(p));
     }
     let u = e.managed_type(vm, "UnityEngine.GUIUtility")?;
-    let ev = e.managed_type(vm, "UnityEngine.Event")?;
+    // In 6000.7 Event lives in UICommon. The IMGUI module registers
+    // current-event and control resolvers from this companion's .cctor.
+    let master = "UnityEngine.EventIMGUIBindings";
+    let (ev, event_type) = match e.managed_type_if_loaded(vm, master)? {
+        Some(ty) => (ty, master),
+        None => (e.managed_type(vm, "UnityEngine.Event")?, "UnityEngine.Event"),
+    };
     let m = [
         vm.find_method(u.assembly, "UnityEngine.GUIUtility", "BeginGUI", 3)?,
-        vm.find_method(u.assembly, "UnityEngine.GUIUtility", "EndGUI", 1)?,
-        vm.find_method(ev.assembly, "UnityEngine.Event", "Internal_MakeMasterEventCurrent", 1)?,
+        // In 6000.7 the managed EndGUI() chooses Layout itself.
+        vm.find_method(u.assembly, "UnityEngine.GUIUtility", "EndGUI", 1)
+            .or_else(|_| vm.find_method(u.assembly, "UnityEngine.GUIUtility", "EndGUI", 0))?,
+        // The display index operand came with multi-display events.
+        match vm.find_method(ev.assembly, event_type, "Internal_MakeMasterEventCurrent", 1) {
+            Ok(m) => m,
+            Err(_) => vm.find_method(ev.assembly, event_type, "Internal_MakeMasterEventCurrent", 0)?,
+        },
     ];
     e.bags()?.passes = Some(m.clone());
-    Ok(m)
+    Ok(Bracket::Current(m))
 }
 
 /// Run the frame's OnGUI passes; the Repaint output replaces the presented list.
@@ -75,8 +99,12 @@ pub(crate) fn on_gui(e: &Engine, vm: &mut Runtime) -> R<()> {
         return Ok(());
     }
     let methods = passes(e, vm)?;
-    let master = methods[2].clone();
-    crate::native::lifecycle::guarded(e, vm, "Event.Internal_MakeMasterEventCurrent", |vm| vm.invoke(master, &[Value::I32(0)]))?;
+    if let Bracket::Current(methods) = &methods {
+        let master = methods[2].clone();
+        let args = master_arguments(vm, &master)?;
+        crate::native::lifecycle::guarded(e, vm, "Event.Internal_MakeMasterEventCurrent", |vm| vm.invoke(master, args))?;
+    }
+    queued_passes(e, vm, &live, &methods, &mut run_script)?;
     let h = screen_height(e);
     let input = e.input()?.clone();
     let mouse = Vec2::new(input.mouse.x, h - input.mouse.y);
@@ -110,9 +138,36 @@ pub(crate) fn on_gui(e: &Engine, vm: &mut Runtime) -> R<()> {
     Ok(())
 }
 
-type Runner<'a> = &'a mut dyn FnMut(&Engine, &mut Runtime, i32) -> R<()>;
+fn master_arguments(vm: &Runtime, master: &MethodHandle) -> R<&'static [Value]> {
+    let arity = vm.assembly(master.assembly)?.method(master.token)?.signature.params.len();
+    Ok(&[Value::I32(0)][..arity])
+}
 
-fn pass(e: &Engine, vm: &mut Runtime, scripts: &[i32], m: &[MethodHandle; 3], d: event::Delivery, mouse: Vec2, run: Runner) -> R<()> {
+type Runner<'a> = &'a mut dyn FnMut(&Engine, &mut Runtime, i32) -> R<bool>;
+
+// Never keep the queue lock while calling OnGUI. Scripts may peek, pop
+// or post events themselves. Limit this frame to the initial batch size.
+fn queued_passes(e: &Engine, vm: &mut Runtime, scripts: &[i32], m: &Bracket, run: Runner) -> R<()> {
+    let count = e.bags()?.queued_events.len();
+    for _ in 0..count {
+        let Some((d, mouse, snapshot)) = event::queue::take(e)? else { break };
+        if d.raw_type != LAYOUT {
+            pass(e, vm, scripts, m, event::Delivery { raw_type: LAYOUT, ..Default::default() }, mouse, run)?;
+        }
+        let saved = event::queue::master(e)?;
+        let result = pass_event(e, vm, scripts, m, d, mouse, Some(&snapshot), run);
+        event::queue::prime(e, &saved)?;
+        result?;
+    }
+    Ok(())
+}
+
+fn pass(e: &Engine, vm: &mut Runtime, scripts: &[i32], m: &Bracket, d: event::Delivery, mouse: Vec2, run: Runner) -> R<()> {
+    pass_event(e, vm, scripts, m, d, mouse, None, run)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pass_event(e: &Engine, vm: &mut Runtime, scripts: &[i32], m: &Bracket, d: event::Delivery, mouse: Vec2, queued: Option<&event::EventData>, run: Runner) -> R<()> {
     let repaint = d.raw_type == REPAINT;
     let mut order: Vec<(i32, i32)> = {
         let g = gui(e)?;
@@ -132,22 +187,60 @@ fn pass(e: &Engine, vm: &mut Runtime, scripts: &[i32], m: &[MethodHandle; 3], d:
         }
     }
     let result = (|| -> R<()> {
+        // Input reaches the 2.x/3.x windows before any script.
+        if let Bracket::Legacy(p) = m
+            && !repaint
+        {
+            super::legacy::Passes::prime(e, vm, d, mouse)?;
+            reset_draw_state(e, 0)?;
+            let eaten = p.begin_windows(e, vm)?;
+            if eaten && d.raw_type != LAYOUT {
+                return Ok(());
+            }
+        }
         for (depth, id) in order {
             if id != 0 && !crate::native::lifecycle::receives(e, id)? {
                 continue;
             }
-            event::prime(e, d, mouse)?;
-            {
-                let mut g = gui(e)?;
-                g.depth = depth;
-                g.matrix = Mat4::IDENTITY;
-                g.clips.clear();
-                g.gui_material = false;
+            reset_draw_state(e, depth)?;
+            let m = match m {
+                Bracket::Current(m) => m,
+                Bracket::Legacy(p) => {
+                    super::legacy::Passes::prime(e, vm, d, mouse)?;
+                    crate::native::lifecycle::guarded(e, vm, "GUIUtility.BeginGUI", |vm| p.begin(e, vm, id).map(|()| None))?;
+                    if run(e, vm, id)? {
+                        p.unwind(vm)?;
+                    } else {
+                        crate::native::lifecycle::guarded(e, vm, "GUIUtility.EndGUI", |vm| p.end(e, vm, id, true, false).map(|()| None))?;
+                    }
+                    let mut g = gui(e)?;
+                    let depth = g.depth;
+                    g.depths.insert(id, depth);
+                    drop(g);
+                    if !repaint && d.raw_type != LAYOUT && super::legacy::Passes::event_type(e, vm)? == USED {
+                        return Ok(());
+                    }
+                    continue;
+                }
+            };
+            if let Some(snapshot) = queued {
+                event::queue::prime(e, snapshot)?;
+            } else {
+                event::prime(e, d, mouse)?;
             }
             let (begin, end) = (m[0].clone(), m[1].clone());
-            crate::native::lifecycle::guarded(e, vm, "GUIUtility.BeginGUI", |vm| vm.invoke(begin, &[Value::I32(0), Value::I32(id), Value::I32(1)]))?;
+            let owner = {
+                let sig = vm.assembly(begin.assembly)?.method(begin.token)?.signature.params[1].clone();
+                crate::native::bind::entity_ids::typed(vm, begin.assembly, &sig, Value::I32(id))?
+            };
+            crate::native::lifecycle::guarded(e, vm, "GUIUtility.BeginGUI", |vm| vm.invoke(begin, &[Value::I32(0), owner, Value::I32(1)]))?;
             run(e, vm, id)?;
-            crate::native::lifecycle::guarded(e, vm, "GUIUtility.EndGUI", |vm| vm.invoke(end, &[Value::I32(1)]))?;
+            let args: &[Value] = if vm.assembly(end.assembly)?.method(end.token)?.signature.params.is_empty() {
+                &[]
+            } else {
+                &[Value::I32(1)]
+            };
+            crate::native::lifecycle::guarded(e, vm, "GUIUtility.EndGUI", |vm| vm.invoke(end, args))?;
             {
                 let mut g = gui(e)?;
                 let depth = g.depth;
@@ -156,6 +249,11 @@ fn pass(e: &Engine, vm: &mut Runtime, scripts: &[i32], m: &[MethodHandle; 3], d:
             if !repaint && d.raw_type != LAYOUT && event::current_type(e)? == USED {
                 break;
             }
+        }
+        if let Bracket::Legacy(p) = m {
+            super::legacy::Passes::prime(e, vm, d, mouse)?;
+            reset_draw_state(e, 0)?;
+            p.end_windows(e, vm)?;
         }
         Ok(())
     })();
@@ -168,19 +266,31 @@ fn pass(e: &Engine, vm: &mut Runtime, scripts: &[i32], m: &[MethodHandle; 3], d:
     result
 }
 
-fn run_script(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
+fn reset_draw_state(e: &Engine, depth: i32) -> R<()> {
+    let mut g = gui(e)?;
+    g.depth = depth;
+    g.matrix = Mat4::IDENTITY;
+    g.clips.clear();
+    g.transforms.clear();
+    g.scissor = None;
+    g.gui_material = false;
+    Ok(())
+}
+
+/// Run a script's OnGUI; true when `ExitGUIException` ended it.
+fn run_script(e: &Engine, vm: &mut Runtime, id: i32) -> R<bool> {
     let (wrapper, ty) = {
         let w = e.world()?;
-        let Ok(o) = w.obj(id) else { return Ok(()) };
+        let Ok(o) = w.obj(id) else { return Ok(false) };
         (o.wrapper.object(), o.ty.clone())
     };
-    let Some(method) = e.message(vm, &ty, "OnGUI")? else { return Ok(()) };
+    let Some(method) = e.message(vm, &ty, "OnGUI")? else { return Ok(false) };
     match vm.invoke(method, &[Value::Object(wrapper)]) {
-        Ok(_) => Ok(()),
-        Err(Error::Managed { type_name, .. }) if type_name == "UnityEngine.ExitGUIException" => Ok(()),
+        Ok(_) => Ok(false),
+        Err(Error::Managed { type_name, .. }) if type_name == "UnityEngine.ExitGUIException" => Ok(true),
         Err(err @ Error::Managed { .. }) => {
             crate::native::lifecycle::guarded_with(e, vm, |vm| format!("{}.OnGUI", vm.type_name(&ty).unwrap_or_default()), |_| Err(err))?;
-            Ok(())
+            Ok(false)
         }
         Err(err) => Err(err),
     }
@@ -190,14 +300,25 @@ fn run_script(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
 
 /// GUI point (top-left origin, current clip space) to bottom-left screen pixels.
 fn to_screen(g: &Gui, h: f32, p: Vec2) -> Vec2 {
-    let offset = g.clips.last().map_or(Vec2::ZERO, |c| Vec2::new(c[0], c[1]));
-    let q = g.matrix.transform_point3((p + offset).extend(0.0));
+    let q = if g.transforms.is_empty() {
+        let offset = g.clips.last().map_or(Vec2::ZERO, |c| Vec2::new(c[0], c[1]));
+        g.matrix.transform_point3((p + offset).extend(0.0))
+    } else {
+        g.object_matrix().transform_point3(p.extend(0.0))
+    };
     Vec2::new(q.x, h - q.y)
 }
 
 /// The innermost GUIClip rect in bottom-left screen pixels.
 fn clip_rect(g: &Gui, h: f32) -> Option<Clip> {
-    let c = g.clips.last()?;
+    if let Some(t) = g.transforms.last() {
+        if t.depth == g.clips.len() { return None; }
+        let c = g.clips.last()?;
+        let lo = to_screen(g, h, Vec2::ZERO);
+        let hi = to_screen(g, h, Vec2::new(c[2],c[3]));
+        return Some([lo.x.min(hi.x),lo.y.min(hi.y),lo.x.max(hi.x),lo.y.max(hi.y)]);
+    }
+    let c = g.scissor.as_ref().or(g.clips.last())?;
     let a = g.matrix.transform_point3(Vec3::new(c[0], c[1], 0.0));
     let b = g.matrix.transform_point3(Vec3::new(c[0] + c[2], c[1] + c[3], 0.0));
     Some([a.x.min(b.x), h - a.y.max(b.y), a.x.max(b.x), h - a.y.min(b.y)])
@@ -244,6 +365,41 @@ pub(crate) fn nine_slice(g: &Gui, h: f32, r: [f32; 4], uv: [f32; 4], border: [i3
     out
 }
 
+// Clip in each mask's own coordinates, including rotated and sheared
+// masks. Transforming a screen-space bounding box leaks pixels at corners.
+fn transformed_clip(g: &Gui, h: f32, mut p: Vec<Corner>) -> Vec<Corner> {
+    for t in &g.transforms {
+        let [x, y, w, d] = t.rect;
+        if !(w > 0. && d > 0.) || t.clip.determinant() == 0. {
+            return Vec::new();
+        }
+        let inverse = t.clip.inverse();
+        for v in &mut p {
+            v.p = inverse
+                .transform_point3(Vec3::new(v.p.x, h - v.p.y, 0.))
+                .truncate();
+        }
+        p = clip_polygon(p, [x, y, x + w, y + d]);
+        for v in &mut p {
+            let q = t.clip.transform_point3(v.p.extend(0.));
+            v.p = Vec2::new(q.x, h - q.y);
+        }
+    }
+    p
+}
+
+pub(super) fn hit(g: &Gui, h: f32, mouse: Vec2, rect: [f32; 4]) -> bool {
+    let p = Vec3::new(mouse.x, h - mouse.y, 0.);
+    let inside =
+        |p: Vec3, [x, y, w, d]: [f32; 4]| p.x >= x && p.y >= y && p.x < x + w && p.y < y + d;
+    let m = g.object_matrix();
+    m.determinant() != 0.
+        && inside(m.inverse().transform_point3(p), rect)
+        && g.transforms.iter().all(|t| {
+            t.clip.determinant() != 0. && inside(t.clip.inverse().transform_point3(p), t.rect)
+        })
+}
+
 fn record(g: &mut Gui, h: f32, texture: Option<i32>, polys: Vec<Vec<Corner>>) {
     let clip = clip_rect(g, h);
     let polys: Vec<Vec<Corner>> = polys
@@ -252,6 +408,7 @@ fn record(g: &mut Gui, h: f32, texture: Option<i32>, polys: Vec<Vec<Corner>>) {
             Some(c) => clip_polygon(p, c),
             None => p,
         })
+        .map(|p| transformed_clip(g,h,p))
         .filter(|p| p.len() >= 3)
         .collect();
     if !polys.is_empty() {
@@ -299,6 +456,16 @@ fn color_value(e: &Engine, vm: &mut Runtime, v: &Value) -> R<Vec4> {
 fn draw_texture(e: &Engine, vm: &mut Runtime, args: &Value) -> R<()> {
     let args = crate::native::math::deref(vm, args)?;
     let field = |vm: &Runtime, n: &str| get_field(vm, &args, n);
+    let border = ["leftBorder", "rightBorder", "topBorder", "bottomBorder"].map(|n| field(vm, n).ok().and_then(|v| v.as_i32().ok()).unwrap_or(0));
+    let (screen, source, color) = (field(vm, "screenRect")?, field(vm, "sourceRect")?, field(vm, "color")?);
+    let texture = field(vm, "texture")?;
+    let material = field(vm, "mat").unwrap_or(Value::Null);
+    draw_texture_parts(e, vm, [&screen, &source], border, Some(&color), &texture, &material)
+}
+
+/// The operands of `Graphics.DrawTexture`; no colour is the neutral grey
+/// its shorter C# overloads pass.
+fn draw_texture_parts(e: &Engine, vm: &mut Runtime, rects: [&Value; 2], border: [i32; 4], color: Option<&Value>, texture: &Value, material: &Value) -> R<()> {
     let gui_material = std::mem::take(&mut gui(e)?.gui_material);
     let (in_gui, repaint) = {
         let g = gui(e)?;
@@ -310,12 +477,13 @@ fn draw_texture(e: &Engine, vm: &mut Runtime, args: &Value) -> R<()> {
         }
         return Ok(());
     }
-    let screen = { let v = field(vm, "screenRect")?; e.layouts.rect(vm, &v)? };
-    let source = { let v = field(vm, "sourceRect")?; e.layouts.rect(vm, &v)? };
-    let border = ["leftBorder", "rightBorder", "topBorder", "bottomBorder"].map(|n| field(vm, n).ok().and_then(|v| v.as_i32().ok()).unwrap_or(0));
-    let mut color = { let v = field(vm, "color")?; color_value(e, vm, &v)? };
-    let texture = e.world()?.try_id(&field(vm, "texture")?);
-    let material = field(vm, "mat").unwrap_or(Value::Null);
+    let screen = e.layouts.rect(vm, rects[0])?;
+    let source = e.layouts.rect(vm, rects[1])?;
+    let mut color = match color {
+        Some(v) => color_value(e, vm, v)?,
+        None => Vec4::splat(0.5),
+    };
+    let texture = e.world()?.try_id(texture);
     if material.is_null() && !gui_material {
         color = (color * 2.0).min(Vec4::ONE);
     }
@@ -487,15 +655,28 @@ pub(super) fn draw_style(e: &Engine, vm: &mut Runtime, style: isize, content: &V
     draw_style_selection(e, vm, style, content, s, None)
 }
 
-struct Selection {
-    active: usize,
-    anchor: usize,
-    cursor_color: [f32;4],
-    highlight: [f32;4],
-    composition: bool,
+pub(super) struct Selection {
+    pub active: usize,
+    pub anchor: usize,
+    pub cursor_color: [f32;4],
+    pub highlight: [f32;4],
+    pub composition: bool,
 }
 
 fn draw_style_selection(e: &Engine, vm: &mut Runtime, style: isize, content: &Value,
+    s: StyleDraw, selection: Option<Selection>) -> R<()> {
+    let image = match content {
+        Value::Object(o) => {
+            let image = vm.get_field(*o, "m_Image")?;
+            e.world()?.try_id(&image)
+        }
+        _ => None,
+    };
+    draw_parts(e, vm, style, content, image, s, selection)
+}
+
+/// `content` is a GUIContent, or the bare text with its image beside it.
+pub(super) fn draw_parts(e: &Engine, vm: &mut Runtime, style: isize, content: &Value, image: Option<i32>,
     s: StyleDraw, selection: Option<Selection>) -> R<()> {
     let (in_gui, repaint, gui_color, background_color, content_color, enabled) = {
         let g = gui(e)?;
@@ -529,7 +710,7 @@ fn draw_style_selection(e: &Engine, vm: &mut Runtime, style: isize, content: &Va
         let polys = nine_slice(&g, h, r, [0.0, 0.0, 1.0, 1.0], border, size, color);
         record(&mut g, h, Some(tex), polys);
     }
-    if content.is_null() {
+    if content.is_null() && image.is_none() {
         return Ok(());
     }
     if let Some(sel) = selection.filter(|_| s.focus) {
@@ -538,13 +719,7 @@ fn draw_style_selection(e: &Engine, vm: &mut Runtime, style: isize, content: &Va
         }
         super::font::draw_cursor(e, vm, style, s.rect, content, sel.active, sel.cursor_color)?;
     }
-    let obj = content.as_object()?;
-    let label = match vm.get_field(obj, "m_Text")? {
-        Value::Null => String::new(),
-        t => crate::native::text(vm, &t)?,
-    };
-    let image = vm.get_field(obj, "m_Image")?;
-    let image = e.world()?.try_id(&image);
+    let label = String::from_utf16_lossy(&super::font::content_text(vm, content)?);
     let p = offset(e, style, 2)?;
     let shift = property(e, style, "contentOffset")?;
     let shift = if shift.is_null() { Vec2::ZERO } else { e.layouts.vec2(vm, &shift)? };
@@ -647,9 +822,7 @@ pub(super) fn control_flags(e: &Engine, rect: [f32; 4], id: i32) -> R<(bool, boo
     let h = screen_height(e);
     let mouse = e.input()?.mouse;
     let g = gui(e)?;
-    let offset = g.clips.last().map_or(Vec2::ZERO, |c| Vec2::new(c[0], c[1]));
-    let local = g.matrix.inverse().transform_point3(Vec3::new(mouse.x, h - mouse.y, 0.0)).truncate() - offset;
-    let inside = local.x >= rect[0] && local.y >= rect[1] && local.x < rect[0] + rect[2] && local.y < rect[1] + rect[3];
+    let inside = hit(&g, h, mouse, rect);
     Ok((inside && (g.hot == 0 || g.hot == id), g.hot == id, g.keyboard == id))
 }
 
@@ -687,14 +860,26 @@ pub(super) fn default_skin(e: &Engine, vm: &mut Runtime) -> R<Value> {
 
 mod painter;
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2019.4.9f1" {
+    if e.since(2019, 1) {
         install_painter_2019(vm, e);
     }
     painter::install(vm,e);
-    on(vm, e, "UnityEngine.Graphics", &["Internal_DrawTexture"], 1, true, |e, vm, a| {
+    on(vm, e, "UnityEngine.Graphics", if super::super::generated_wrappers::release(&e.unity_version) <= 5 { &["DrawTexture", "Internal_DrawTexture"] } else { &["Internal_DrawTexture"] }, 1, true, |e, vm, a| {
         draw_texture(e, vm, &a[0])?;
         Ok(None)
     });
+    // 2.0 has no colour operand; 2.1-2.6 pass every operand by value.
+    for arity in [8usize, 9] {
+        if crate::native::bind::native_entry(vm, crate::native::bind::engine_module(vm), "UnityEngine.Graphics", "DrawTexture", arity).is_none() {
+            continue;
+        }
+        on(vm, e, "UnityEngine.Graphics", &["DrawTexture"], arity, true, move |e, vm, a| {
+            let border = [a[3].as_i32()?, a[4].as_i32()?, a[5].as_i32()?, a[6].as_i32()?];
+            let color = (arity == 9).then(|| &a[7]);
+            draw_texture_parts(e, vm, [&a[0], &a[2]], border, color, &a[1], &a[arity - 1])?;
+            Ok(None)
+        });
+    }
     on(vm, e, "UnityEngine.GUIUtility", &["Internal_GetDefaultSkin"], 1, true, |e, vm, _| default_skin(e, vm).map(Some));
 
     const GS: &str = "UnityEngine.GUIStyle";
@@ -862,15 +1047,76 @@ pub(crate) fn parts(draws: &[Draw], screen: Vec2, label: &str) -> Vec<crate::nat
 pub(crate) mod test_hooks {
     use super::*;
 
+    pub(crate) fn clipped_quad(e:&Engine,rect:[f32;4],point:Vec2)->R<(Vec<Vec2>,bool)> {
+        let g=gui(e)?;
+        let q=quad(&g,100.,rect,[0.,0.,1.,1.],Vec4::ONE);
+        Ok((transformed_clip(&g,100.,q).into_iter().map(|v|v.p).collect(),hit(&g,100.,point,rect)))
+    }
+
     /// Run `f` as the OnGUI body of a script with instance id 0 through a
     /// Layout and a Repaint pass.
     pub(crate) fn layout_and_repaint(e: &Engine, vm: &mut Runtime, f: &mut dyn FnMut(&Engine, &mut Runtime) -> R<()>) -> R<()> {
         let m = passes(e, vm)?;
-        vm.invoke(m[2].clone(), &[Value::I32(0)])?;
-        let mut run = |e: &Engine, vm: &mut Runtime, _: i32| f(e, vm);
+        if let Bracket::Current(m) = &m {
+            let args = master_arguments(vm, &m[2])?;
+            vm.invoke(m[2].clone(), args)?;
+        }
+        let mut run = |e: &Engine, vm: &mut Runtime, _: i32| f(e, vm).map(|()| false);
+        queued_passes(e, vm, &[0], &m, &mut run)?;
         for ty in [LAYOUT, REPAINT] {
             pass(e, vm, &[0], &m, event::Delivery { raw_type: ty, ..Default::default() }, Vec2::ZERO, &mut run)?;
         }
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "requires original UnityEngine.CoreModule"]
+fn original_graphics_draw_texture_repaint() -> anyhow::Result<()> {
+    use crate::managed::{Fields, Value as Field};
+    use crate::native::{bind, session, world::{Kind, Asset}};
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let mut vm = Runtime::with_game_config(Default::default());
+    for name in [
+        "mscorlib", "netstandard", "UnityEngine.SharedInternalsModule",
+        "UnityEngine.ManagedKernelModule", "UnityEngine.ScriptingModule",
+        "UnityEngine.CoreModule", "UnityEngine.IMGUIModule",
+    ] {
+        let file = dir.join(format!("{name}.dll"));
+        if file.is_file() { vm.load_assembly(&std::fs::read(file)?)?; }
+    }
+    let e = session::empty_engine_for_target(
+        &std::env::var("UNITY_FRAMEWORK_VERSION")?, [640, 360], Some(24),
+    );
+    bind::install(&mut vm, &e);
+    let ty = e.managed_type(&vm, "UnityEngine.Texture2D")?;
+    let texture = vm.new_object(&ty)?;
+    let id = {
+        let mut w = e.world()?;
+        let id = w.allocate_id(false);
+        let fields = Fields(vec![("m_Width".into(), Field::Int(32)), ("m_Height".into(), Field::Int(32))]);
+        w.insert(&mut vm, id, texture, 28, ty.clone(), "Image".into(),
+            Kind::Asset(Asset { source: None, fields: Some(fields) }))?;
+        id
+    };
+    let draw = vm.find_method(ty.assembly, "UnityEngine.Graphics", "DrawTexture", 2)?;
+    let rect = e.layouts.new_rect(&mut vm, [20., 40., 150., 60.])?;
+    reset_draw_state(&e, 0)?;
+    gui(&e)?.in_gui = true;
+    for repaint in [false, true] {
+        gui(&e)?.repaint = repaint;
+        vm.invoke(draw.clone(), &[rect.clone(), Value::Object(texture)])?;
+        assert_eq!(gui(&e)?.draws.len(), usize::from(repaint));
+    }
+    let g = gui(&e)?;
+    let batch = &g.draws[0];
+    assert_eq!(batch.texture, Some(id));
+    assert_eq!(batch.polys.len(), 1);
+    let q = &batch.polys[0];
+    assert_eq!(q.len(), 4);
+    assert_eq!(q[0].p, Vec2::new(20., 320.));
+    assert_eq!(q[2].p, Vec2::new(170., 260.));
+    assert_eq!(q[0].uv, Vec2::new(0., 1.));
+    assert_eq!(q[2].uv, Vec2::new(1., 0.));
+    Ok(())
 }

@@ -23,6 +23,7 @@ pub mod debug;
 pub mod decompile;
 pub mod error;
 pub mod frontend;
+mod octpack;
 pub mod runtime;
 pub mod vm;
 

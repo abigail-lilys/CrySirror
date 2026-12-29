@@ -32,7 +32,7 @@
 //! and pulls `isTwoLines()`, `getMessage(i)`, `getIconResourceHandle(i)` and
 //! `getSelfSwitchId(i)` off it. The adapter supplies that object; the members it
 //! would need are among the `Open` rows of [`crate::host_api`]
-//! ([`SATD_EVENT_PARAMS`]).
+//! ([`GAP_EVENT_PARAMS`]).
 //!
 //! # The data records behind a command (06.7)
 //!
@@ -77,10 +77,10 @@
 
 use anyhow::{Context, Result, bail};
 
-/// Debt id: the command classes whose record layout or cycle class is unread —
+/// Gap: the command classes whose record layout or cycle class is unread —
 /// the ids the factory builds without a read `load`, and the one class whose
 /// `load` was read only as a prefix.
-pub const SATD_EVENT_PARAMS: &str = "SATD-srpgstudio-event-params";
+pub const GAP_EVENT_PARAMS: &str = "event params";
 
 /// Command type of `MessageShow`, the factory's zero case (`load` `0x486A60`).
 ///
@@ -1710,7 +1710,7 @@ pub fn command_class(type_id: u32) -> Result<&'static CommandClass> {
             "srpgstudio event: command type {type_id} (0x{type_id:X}) is built by the factory \
              at 0x4857E0, but no class entry carries it; the table is the measured factory's \
              case list, so a missing entry means the case list and the table disagree \
-             ({SATD_EVENT_PARAMS})"
+             ({GAP_EVENT_PARAMS})"
         );
     }
     bail!(
@@ -1822,7 +1822,7 @@ pub struct RecordList {
 /// The class is fixed for the whole list (`loadDataList`, `0x48F120`), so the
 /// caller names it by type id; a wrong class cannot be detected from the bytes
 /// alone, which is why the container that maps a list to its class has to be
-/// read before a section can be walked (see [`SATD_EVENT_PARAMS`]). A class
+/// read before a section can be walked (see [`GAP_EVENT_PARAMS`]). A class
 /// whose own field table is not carried fails by name; a class whose field
 /// order is carried is decoded field by field.
 pub fn decode_record_list(
@@ -2318,8 +2318,7 @@ pub struct LayoutRecord {
     /// The referenced `(kind, index)` pair a conditional record carries.
     ///
     /// Present exactly when the stored condition word is non-zero; the pair's
-    /// semantics are the decoder's open item (`docs/validation/…`, loader
-    /// report 2026-12-07).
+    /// semantics are the decoder's open item (loader report 2026-12-07).
     pub condition: Option<(u32, u32)>,
     /// `getName`, without the stored NUL terminator.
     pub name: String,

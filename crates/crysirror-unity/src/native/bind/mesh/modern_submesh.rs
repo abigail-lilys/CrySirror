@@ -112,8 +112,9 @@ pub(super) fn install(vm: &mut Runtime, engine: &Shared) {
                     }
                     return Ok(None);
                 }
-                let arg = match (lod_arg, rest) {
-                    (false, [s]) | (true, [s, Value::I32(0)]) => s,
+                let (arg, level) = match (lod_arg, rest) {
+                    (false, [s]) => (s, 0),
+                    (true, [s, Value::I32(level)]) => (s, *level),
                     _ => return Err(host("unsupported Mesh submesh or LOD route")),
                 };
                 let index = usize::try_from(arg.as_i32()?)
@@ -122,11 +123,19 @@ pub(super) fn install(vm: &mut Runtime, engine: &Shared) {
                     .submeshes
                     .get(index)
                     .ok_or_else(|| host("Mesh submesh index out of range"))?;
+                let [offset, count] = if level < 0 {
+                    [
+                        0,
+                        u32::try_from(submesh.indices.len())
+                            .map_err(|_| host("index count overflow"))?,
+                    ]
+                } else {
+                    data.lod_range(index, level as usize)
+                        .ok_or_else(|| host("invalid Mesh LOD index"))?
+                };
                 let value = match op {
-                    Op::IndexCount => u32::try_from(submesh.indices.len())
-                        .map_err(|_| host("Mesh index count overflow"))?
-                        as i32,
-                    Op::IndexStart => data.index_start(index) as i32,
+                    Op::IndexCount => count as i32,
+                    Op::IndexStart => data.index_start(index).wrapping_add(offset) as i32,
                     Op::BaseVertex => submesh.base_vertex as i32,
                     Op::Topology => submesh.topology,
                     _ => return Err(host("wrong Mesh submesh signature")),

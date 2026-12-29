@@ -27,7 +27,7 @@ use crate::native_vm::runtime::globals::{
 };
 use crate::native_vm::runtime::input::{VmKey, VmMouseButton};
 use crate::native_vm::runtime::wait::VmWait;
-use crate::native_vm::runtime::{CommandContext, FrameCaptureBackendRef, ProcKind, native_ui};
+use crate::native_vm::runtime::{CommandContext, FrameCaptureBackendRef, ProcKind, RuntimeSaveKind, native_ui};
 use crate::native_vm::scene_stream::SceneStream;
 use crate::native_vm::vm::{SceneVm, VmConfig};
 
@@ -91,6 +91,7 @@ enum ProcType {
     Script,
     StartWarning,
     SyscomWarning,
+    LoadError,
     MsgBack,
     ReturnToMenu,
     GameEndWipe,
@@ -112,6 +113,22 @@ struct ProcFlow {
     stack: Vec<ProcFrame>,
     booted_menu: bool,
     pending_syscom_proc: Option<SyscomPendingProc>,
+    load_wipe: Option<LoadWipe>,
+}
+
+#[derive(Debug)]
+struct LoadWipe {
+    timing: WipeState,
+    phase: LoadWipePhase,
+}
+
+#[derive(Debug)]
+enum LoadWipePhase {
+    // Consume the restore exactly once after presenting black.
+    Restore(SyscomPendingProc),
+    Reveal,
+    // The existing proc stack owns the title or exit continuation.
+    Leave,
 }
 
 impl ProcFlow {
@@ -254,6 +271,21 @@ impl SiglusHost {
     pub fn install_host_ui(&mut self, backend: Arc<dyn native_ui::NativeUiBackend>) {
         self.vm.ctx.set_native_ui_backend(Some(backend));
     }
+    pub(crate) fn cancel_host_input(&mut self) {
+        self.vm.ctx.cancel_host_input();
+        self.script_needs_pump = true;
+    }
+    pub(crate) fn editbox_target(&self) -> Option<((u32, usize), [i32; 4])> {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
+            return None;
+        }
+        let (x, y, width, height) = self.focused_editbox_ime_area()?;
+        Some((
+            self.vm.ctx.globals.focused_editbox?,
+            [x.max(0), y.max(0), width, height],
+        ))
+    }
+
     pub fn host_focus(&mut self, focused: bool) {
         self.vm.ctx.globals.system.active_flag = focused;
     }
@@ -450,9 +482,33 @@ impl SiglusHost {
             .unwrap_or(false)
     }
 
+    fn proc_top_needs_poll(top: Option<ProcType>, modal_open: bool, msg_back_open: bool) -> bool {
+        match top {
+            Some(
+                ProcType::GameEndWipe
+                | ProcType::TimeWait
+                | ProcType::StartWarning
+                | ProcType::Disp
+                | ProcType::ReturnToMenu
+                | ProcType::EndGame
+                | ProcType::GameTimerStart,
+            ) => true,
+            Some(ProcType::SyscomWarning | ProcType::LoadError) => !modal_open,
+            Some(ProcType::MsgBack) => !msg_back_open,
+            Some(ProcType::Script) | None => false,
+        }
+    }
+
+    fn proc_needs_poll(&self) -> bool {
+        Self::proc_top_needs_poll(
+            self.flow.top().map(|frame| frame.ty),
+            self.vm.ctx.globals.system.messagebox_modal.is_some(),
+            self.vm.ctx.globals.syscom.msg_back_open,
+        )
+    }
+
     /// Step one frame and present when needed. Returns true if the engine requested exit.
     pub fn step(&mut self, dt_ms: u32) -> Result<bool> {
-        let _ = dt_ms;
         self.last_step = Some(Instant::now());
         if self.pending_exit {
             return Ok(true);
@@ -460,7 +516,14 @@ impl SiglusHost {
         if self.native_messagebox_pending() {
             return Ok(false);
         }
-        if self.script_needs_pump || self.vm.ctx.wait.needs_runtime_poll() {
+        // Charge only the previously active wait. Multiple polls and a
+        // second TIMEWAIT started by this pump consume no extra frame time.
+        if self.flow.load_wipe.is_none() {
+            self.vm.ctx.advance_script_clock(dt_ms);
+        }
+        if self.flow.load_wipe.is_none()
+            && (self.script_needs_pump || self.vm.ctx.wait.needs_runtime_poll() || self.proc_needs_poll())
+        {
             #[cfg(target_os = "vita")]
             let start = Instant::now();
             self.pump_vm()?;
@@ -474,7 +537,7 @@ impl SiglusHost {
         if self.pending_exit {
             return Ok(true);
         }
-        self.redraw()?;
+        self.redraw(dt_ms)?;
         // An idle script/proc stack is not END_GAME. Platform hosts destroy
         // the session on true, so report only an explicit exit request.
         Ok(self.pending_exit)
@@ -491,7 +554,7 @@ impl SiglusHost {
     }
 
     pub fn mouse_down(&mut self, button: VmMouseButton) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.on_mouse_down(button);
@@ -507,7 +570,7 @@ impl SiglusHost {
     }
 
     pub fn mouse_wheel(&mut self, delta_y: i32) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.on_mouse_wheel(delta_y);
@@ -524,22 +587,41 @@ impl SiglusHost {
         }
     }
 
+    pub(crate) fn take_cursor_position(&mut self) -> Option<(i32, i32)> {
+        self.vm.ctx.pending_cursor_position.take()
+    }
+
+    pub(crate) fn host_message_copy(&self) -> Option<String> {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
+            return None;
+        }
+        self.vm.ctx.copy_message_text()
+    }
+
     pub fn key_down(&mut self, key: VmKey) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.on_key_down(key);
         self.script_needs_pump = true;
     }
 
-    #[cfg(target_os = "horizon")]
-    pub(crate) fn controller_key_down(&mut self, key: VmKey) -> bool {
-        if self.native_messagebox_pending() {
-            return true;
+    pub(crate) fn controller_button(&mut self, button: usize, down: bool, pointer: bool) {
+        if down && (self.flow.load_wipe.is_some() || self.native_messagebox_pending()) {
+            return;
         }
-        let consumed = self.vm.ctx.on_compatibility_key_down(key);
+        self.vm.ctx.controller_button(button, down, pointer);
         self.script_needs_pump = true;
-        consumed
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn controller_pointer_down(&self) -> bool {
+        self.vm.ctx.controller_pointer_down()
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn cancel_controller_pointer(&mut self) {
+        self.vm.ctx.cancel_controller_pointer();
     }
 
     #[cfg(target_os = "horizon")]
@@ -573,7 +655,7 @@ impl SiglusHost {
     /// activity. Platform backends may additionally send a compatibility key,
     /// but should call this last so JOYPAD remains the active input family.
     pub fn joypad_button(&mut self, button: usize, down: bool) {
-        if self.native_messagebox_pending() {
+        if (down && self.flow.load_wipe.is_some()) || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.on_joypad_button(button, down);
@@ -592,7 +674,7 @@ impl SiglusHost {
     /// back to the wait-key notification unless an editbox wants raw keyboard
     /// input, and editboxes that accept direct text also receive the typed text.
     pub fn key_event(&mut self, code: i32, text: Option<&str>, is_repeat: bool) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         match vm_key_from_platform_code(code) {
@@ -627,7 +709,7 @@ impl SiglusHost {
     }
 
     pub fn notify_wait_key(&mut self) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.notify_wait_key();
@@ -635,7 +717,7 @@ impl SiglusHost {
     }
 
     pub fn text_input(&mut self, text: &str) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.on_text_input(text);
@@ -643,7 +725,7 @@ impl SiglusHost {
     }
 
     pub fn ime_preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.on_ime_preedit(text, cursor);
@@ -651,7 +733,7 @@ impl SiglusHost {
     }
 
     pub fn ime_disabled(&mut self) {
-        if self.native_messagebox_pending() {
+        if self.flow.load_wipe.is_some() || self.native_messagebox_pending() {
             return;
         }
         self.vm.ctx.on_ime_disabled();
@@ -872,6 +954,10 @@ impl SiglusHost {
         self.vm.ctx.wait = saved_wait;
         self.vm.ctx.input.clear_all();
         self.vm.ctx.script_input.clear_all();
+        if key == "MSGBK.LOAD_CALL" {
+            self.vm.ctx.globals.syscom.msg_back_load_tid = -1;
+            self.vm.ctx.globals.syscom.msg_back_open = true;
+        }
         if key == "SAVE_SCENE" {
             crate::native_vm::runtime::forms::syscom::free_runtime_save_thumb_capture(
                 &mut self.vm.ctx,
@@ -936,81 +1022,49 @@ impl SiglusHost {
                 Ok(true)
             }
             SyscomPendingProcKind::ReturnToSel => {
-                if self.vm.restore_last_sel_point() {
-                    self.flow.stack.clear();
-                    self.flow.push(ProcType::GameTimerStart, 0);
-                    self.flow.push(ProcType::Script, 0);
-                    Ok(true)
-                } else {
+                if !self.vm.has_sel_point() {
                     self.vm.ctx.unknown.record_note(
-                        "SYSCOM.RETURN_TO_SEL requested without an in-memory SELPOINT snapshot",
+                        "SYSCOM.RETURN_TO_SEL requested without a SELPOINT snapshot",
                     );
-                    Ok(false)
+                    return Ok(false);
                 }
-            }
-            SyscomPendingProcKind::Save => {
                 if proc.warning {
                     self.begin_syscom_warning(proc);
                 } else {
-                    crate::native_vm::runtime::forms::syscom::menu_save_slot(
-                        &mut self.vm.ctx,
-                        false,
-                        proc.save_id.max(0) as usize,
-                    );
-                    crate::native_vm::runtime::forms::syscom::write_global_save(&self.vm.ctx);
+                    self.accept_save_or_restore(proc)?;
                 }
                 Ok(true)
             }
-            SyscomPendingProcKind::Load => {
+            SyscomPendingProcKind::Save
+            | SyscomPendingProcKind::Load
+            | SyscomPendingProcKind::QuickSave
+            | SyscomPendingProcKind::QuickLoad
+            | SyscomPendingProcKind::EndSave
+            | SyscomPendingProcKind::EndLoad => {
                 if proc.warning {
                     self.begin_syscom_warning(proc);
                 } else {
-                    crate::native_vm::runtime::forms::syscom::menu_load_slot(
-                        &mut self.vm.ctx,
-                        false,
-                        proc.save_id.max(0) as usize,
-                    );
-                }
-                Ok(true)
-            }
-            SyscomPendingProcKind::QuickSave => {
-                if proc.warning {
-                    self.begin_syscom_warning(proc);
-                } else {
-                    crate::native_vm::runtime::forms::syscom::menu_save_slot(
-                        &mut self.vm.ctx,
-                        true,
-                        proc.save_id.max(0) as usize,
-                    );
-                    crate::native_vm::runtime::forms::syscom::write_global_save(&self.vm.ctx);
-                }
-                Ok(true)
-            }
-            SyscomPendingProcKind::QuickLoad => {
-                if proc.warning {
-                    self.begin_syscom_warning(proc);
-                } else {
-                    crate::native_vm::runtime::forms::syscom::menu_load_slot(
-                        &mut self.vm.ctx,
-                        true,
-                        proc.save_id.max(0) as usize,
-                    );
+                    self.accept_save_or_restore(proc)?;
                 }
                 Ok(true)
             }
             SyscomPendingProcKind::BacklogLoad => {
-                if self.vm.restore_last_sel_point() {
-                    self.flow.stack.clear();
-                    self.flow.push(ProcType::GameTimerStart, 0);
-                    self.flow.push(ProcType::Script, 0);
-                    Ok(true)
-                } else {
-                    self.vm.ctx.unknown.record_note(&format!(
-                        "SYSCOM.MSG_BACK_LOAD requested but backlog save {} is not materialized without SAVE/LOAD support",
-                        proc.save_id
-                    ));
-                    Ok(false)
+                if !self.vm.ctx.backlog.contains(proc.save_id) {
+                    self.vm.ctx.unknown.record_note("SYSCOM.MSG_BACK_LOAD has no live message save");
+                    return Ok(false);
                 }
+                // The UI may call a custom confirmation command. Its own
+                // MSG_BACK_LOAD must not recursively enter the same callback.
+                if proc.leave_msgbk && self.vm.begin_backlog_callback()? {
+                    self.vm.ctx.globals.syscom.msg_back_load_tid = proc.save_id;
+                    self.ensure_requested_script_proc();
+                    self.suspend_wait_for_syscom_excall("MSGBK.LOAD_CALL");
+                } else if proc.warning {
+                    self.begin_syscom_warning(proc);
+                } else {
+                    self.accept_save_or_restore(proc)?;
+                }
+                Ok(true)
             }
             SyscomPendingProcKind::MsgBack => {
                 if self.vm.ctx.globals.syscom.msg_back_open {
@@ -1067,10 +1121,7 @@ impl SiglusHost {
                     self.suspend_wait_for_syscom_excall("CONFIG_SCENE");
                     Ok(true)
                 } else {
-                    syscom_form::open_fallback_dialog(
-                        &mut self.vm.ctx,
-                        SyscomPendingProcKind::OpenConfig,
-                    );
+                    syscom_form::open_fallback_dialog(&mut self.vm.ctx, proc.kind);
                     Ok(true)
                 }
             }
@@ -1098,9 +1149,8 @@ impl SiglusHost {
         }
     }
 
-    fn begin_syscom_warning(&mut self, mut proc: SyscomPendingProc) {
+    fn begin_syscom_warning(&mut self, proc: SyscomPendingProc) {
         let kind = proc.kind;
-        proc.warning = false;
         self.flow.pending_syscom_proc = Some(proc);
         self.vm.ctx.globals.system.messagebox_modal_result = None;
         let request_id = self.vm.ctx.native_ui.next_messagebox_request_id();
@@ -1172,11 +1222,11 @@ impl SiglusHost {
                 "#WARNINGINFO.SCENESTART_WARNING_STR",
                 "WARNINGINFO.SCENESTART_WARNING_STR",
             ],
-            SyscomPendingProcKind::Save | SyscomPendingProcKind::QuickSave => &[
+            SyscomPendingProcKind::Save | SyscomPendingProcKind::QuickSave | SyscomPendingProcKind::EndSave => &[
                 "#WARNINGINFO.SAVE_WARNING_STR",
                 "WARNINGINFO.SAVE_WARNING_STR",
             ],
-            SyscomPendingProcKind::Load | SyscomPendingProcKind::QuickLoad => &[
+            SyscomPendingProcKind::Load | SyscomPendingProcKind::QuickLoad | SyscomPendingProcKind::EndLoad | SyscomPendingProcKind::BacklogLoad => &[
                 "#WARNINGINFO.LOAD_WARNING_STR",
                 "WARNINGINFO.LOAD_WARNING_STR",
             ],
@@ -1189,10 +1239,10 @@ impl SiglusHost {
             SyscomPendingProcKind::EndGame => "終了してもよろしいですか？",
             SyscomPendingProcKind::ReturnToSel => "前の選択肢に戻ってもよろしいですか？",
             SyscomPendingProcKind::RestartScene => "途中から始めてもよろしいですか？",
-            SyscomPendingProcKind::Save | SyscomPendingProcKind::QuickSave => {
+            SyscomPendingProcKind::Save | SyscomPendingProcKind::QuickSave | SyscomPendingProcKind::EndSave => {
                 "セーブデータを上書きしてもよろしいですか？"
             }
-            SyscomPendingProcKind::Load | SyscomPendingProcKind::QuickLoad => {
+            SyscomPendingProcKind::Load | SyscomPendingProcKind::QuickLoad | SyscomPendingProcKind::EndLoad | SyscomPendingProcKind::BacklogLoad => {
                 "セーブデータをロードしてもよろしいですか？"
             }
             _ => "タイトルに戻ってもよろしいですか？",
@@ -1260,6 +1310,9 @@ impl SiglusHost {
         // the warning (if any) has been accepted, and before fade/scene return.
         crate::native_vm::runtime::forms::syscom::write_global_save(&self.vm.ctx);
         let option = if proc.leave_msgbk { 1 } else { 0 };
+        if proc.se_play {
+            self.vm.ctx.play_system_se(6);
+        }
         self.flow.pending_syscom_proc = Some(proc.clone());
         self.flow.push(ProcType::ReturnToMenu, option);
         if proc.fade_out {
@@ -1268,33 +1321,117 @@ impl SiglusHost {
         }
     }
 
-    fn start_game_end_wipe(&mut self) {
-        let (wipe_type, wipe_time) = self.load_wipe_params();
+    fn enabled_load_wipe(&self) -> Option<(i32, i32)> {
+        let params = self.load_wipe_params();
+        (params.1 > 0 && !syscom_form::wipe_animation_disabled(&self.vm.ctx)).then_some(params)
+    }
+
+    fn accept_save_or_restore(&mut self, proc: SyscomPendingProc) -> Result<()> {
+        if proc.fade_out && let Some((kind, duration)) = self.enabled_load_wipe() {
+            self.begin_load_wipe(kind, duration, LoadWipePhase::Restore(proc));
+            Ok(())
+        } else {
+            self.apply_save_or_restore(proc).map(|_| ())
+        }
+    }
+
+    fn begin_load_wipe(&mut self, kind: i32, duration: i32, phase: LoadWipePhase) {
         if self.vm.ctx.globals.wipe.is_some() {
             self.vm.ctx.finish_wipe_runtime();
         }
-        let stage_form_id = if self.vm.ctx.ids.form_global_stage != 0 {
-            self.vm.ctx.ids.form_global_stage
+        let timing = WipeState::new(
+            self.vm.ctx.ids.form_global_stage, None, None, kind, duration, 0, 0, Vec::new(),
+            i32::MIN, i32::MAX, i32::MIN, i32::MAX, false, 0, 0,
+        );
+        self.flow.load_wipe = Some(LoadWipe { timing, phase });
+    }
+
+    fn present_load_wipe(&mut self, dt_ms: u32) -> Result<()> {
+        // Use host time while the script, frame actions and waits are suspended.
+        let wipe = self.flow.load_wipe.as_mut().expect("active load wipe");
+        wipe.timing.advance(dt_ms.min(i32::MAX as u32) as i32);
+        let frame = self.vm.ctx.render_load_wipe(&wipe.timing, !matches!(wipe.phase, LoadWipePhase::Reveal));
+        self.renderer.borrow_mut().render_frame(&self.vm.ctx.images, &frame)?;
+        self.redraw_count = self.redraw_count.saturating_add(1);
+        if wipe.timing.is_done() {
+            let wipe = self.flow.load_wipe.take().unwrap();
+            if let LoadWipePhase::Restore(proc) = wipe.phase
+                && self.apply_save_or_restore(proc)?
+            {
+                self.begin_load_wipe(wipe.timing.wipe_type, wipe.timing.wipe_time_ms, LoadWipePhase::Reveal);
+            } else {
+                self.suppress_render_once = false;
+                self.script_needs_pump = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_save_or_restore(&mut self, proc: SyscomPendingProc) -> Result<bool> {
+        match self.perform_save_or_restore(&proc) {
+            Ok(()) => Ok(true),
+            Err(error) if proc.warning && error.is::<crate::native_vm::vm::LoadRejected>() => {
+                // The old script is still suspended at the confirmed command.
+                // Acknowledge the failure without returning an integer to LOAD
+                // or resuming a partially applied scene after a backend error.
+                log::error!("Siglus {:?} failed: {error:#}", proc.kind);
+                self.vm.ctx.request_system_messagebox_no_return(
+                    17,
+                    false,
+                    format!("{error:#}"),
+                    vec![SystemMessageBoxButton { label: "OK".into(), value: 0 }],
+                );
+                self.flow.push(ProcType::LoadError, i32::from(proc.leave_msgbk));
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn perform_save_or_restore(&mut self, proc: &SyscomPendingProc) -> Result<()> {
+        // Gameexe システム音の設定 reserves 4/5/7 for save/load/previous
+        // choice. Restore sound state first: restore_saved_sound stops all SE.
+        let sound = if proc.kind == SyscomPendingProcKind::ReturnToSel {
+            if !self.vm.restore_last_sel_point()? {
+                return Ok(());
+            }
+            self.finish_runtime_load();
+            7
+        } else if proc.kind == SyscomPendingProcKind::BacklogLoad {
+            self.vm.restore_backlog_point(proc.save_id)?;
+            self.finish_runtime_load();
+            5
         } else {
-            crate::native_vm::runtime::forms::codes::FORM_GLOBAL_STAGE
+            syscom_form::submit_slot_request(&mut self.vm.ctx, proc.kind, proc.save_id as usize);
+            let written = self.vm.drain_runtime_save_load_requests()?;
+            if let Some(kind) = self.vm.take_runtime_load_completed() {
+                self.finish_slot_load(kind)?;
+                5
+            } else if written {
+                4
+            } else {
+                return Ok(());
+            }
         };
-        self.vm.ctx.globals.start_wipe(WipeState::new(
-            stage_form_id,
-            None,
-            None,
-            wipe_type,
-            wipe_time,
-            0,
-            0,
-            Vec::new(),
-            i32::MIN,
-            i32::MAX,
-            i32::MIN,
-            i32::MAX,
-            false,
-            0,
-            0,
-        ));
+        if proc.se_play {
+            self.vm.ctx.play_system_se(sound);
+        }
+        Ok(())
+    }
+
+    fn finish_slot_load(&mut self, kind: RuntimeSaveKind) -> Result<()> {
+        self.finish_runtime_load();
+        // Gameexe ロード直後コールの設定 assigns the post-load scene. Enter
+        // through the system-call stack so its RETURN resumes the saved
+        // expression and its waits never replace the caller's wait.
+        if kind != RuntimeSaveKind::Inner
+            && self.vm.call_syscom_configured_scene("LOAD_AFTER_CALL")
+                .context("Siglus LOAD_AFTER_CALL")?
+        {
+            self.ensure_requested_script_proc();
+            self.suspend_wait_for_syscom_excall("LOAD_AFTER_CALL");
+        }
+        Ok(())
     }
 
     fn finish_runtime_load(&mut self) {
@@ -1397,7 +1534,7 @@ impl SiglusHost {
 
         // An empty stack is idle, not suspended: redraw can still queue a
         // return-to-menu after the script has halted.
-        while let Some(proc) = self.flow.top().cloned() {
+        while self.flow.load_wipe.is_none() && let Some(proc) = self.flow.top().cloned() {
             if env_is_set!("SG_PROC_FLOW_TRACE") {
                 eprintln!(
                     "[SG_PROC_FLOW] host pump_vm loop top proc={:?} scene={:?} line={} flow={:?}",
@@ -1412,8 +1549,8 @@ impl SiglusHost {
                 ProcType::Script => {
                     let proc_gen_before = self.vm.proc_generation();
                     let running = self.vm.run_script_proc_continue()?;
-                    if self.vm.take_runtime_load_completed() {
-                        self.finish_runtime_load();
+                    if let Some(kind) = self.vm.take_runtime_load_completed() {
+                        self.finish_slot_load(kind)?;
                         continue;
                     }
                     let proc_boundary = self.vm.proc_generation() != proc_gen_before;
@@ -1443,12 +1580,12 @@ impl SiglusHost {
                         continue;
                     }
                     if pending {
-                        if self.consume_syscom_pending_proc()? {
+                        // Even a declined request consumed the command. When no
+                        // proc or wait replaced it, resume the suspended script.
+                        if self.consume_syscom_pending_proc()? || !self.vm.is_blocked() {
                             continue;
                         }
-                        if self.vm.is_blocked() {
-                            break;
-                        }
+                        break;
                     } else if proc_boundary {
                         match boundary_kind {
                             ProcKind::Disp => {
@@ -1513,12 +1650,24 @@ impl SiglusHost {
                             if let Some(wait) = self.flow.top_mut() {
                                 wait.deadline_frame = Some(cur.saturating_add(60));
                             }
+                            self.script_resume_after_redraw = true;
                         }
                         _ => {
                             self.flow.pop();
                         }
                     }
                     break;
+                }
+                ProcType::LoadError => {
+                    if self.vm.ctx.globals.system.messagebox_modal.is_some() {
+                        break;
+                    }
+                    self.vm.ctx.globals.system.messagebox_modal_result = None;
+                    if proc.option != 0 {
+                        self.vm.ctx.globals.syscom.msg_back_open = true;
+                    }
+                    self.flow.pop();
+                    continue;
                 }
                 ProcType::SyscomWarning => {
                     if self.vm.ctx.globals.system.messagebox_modal.is_some() {
@@ -1546,43 +1695,23 @@ impl SiglusHost {
                                 SyscomPendingProcKind::RestartScene => {
                                     self.perform_restart_from_scene()?;
                                 }
-                                SyscomPendingProcKind::Save => {
-                                    crate::native_vm::runtime::forms::syscom::menu_save_slot(
-                                        &mut self.vm.ctx,
-                                        false,
-                                        proc.save_id.max(0) as usize,
-                                    );
-                                    crate::native_vm::runtime::forms::syscom::write_global_save(
-                                        &self.vm.ctx,
-                                    );
-                                }
-                                SyscomPendingProcKind::Load => {
-                                    crate::native_vm::runtime::forms::syscom::menu_load_slot(
-                                        &mut self.vm.ctx,
-                                        false,
-                                        proc.save_id.max(0) as usize,
-                                    );
-                                }
-                                SyscomPendingProcKind::QuickSave => {
-                                    crate::native_vm::runtime::forms::syscom::menu_save_slot(
-                                        &mut self.vm.ctx,
-                                        true,
-                                        proc.save_id.max(0) as usize,
-                                    );
-                                    crate::native_vm::runtime::forms::syscom::write_global_save(
-                                        &self.vm.ctx,
-                                    );
-                                }
-                                SyscomPendingProcKind::QuickLoad => {
-                                    crate::native_vm::runtime::forms::syscom::menu_load_slot(
-                                        &mut self.vm.ctx,
-                                        true,
-                                        proc.save_id.max(0) as usize,
-                                    );
+                                SyscomPendingProcKind::ReturnToSel
+                                | SyscomPendingProcKind::BacklogLoad
+                                | SyscomPendingProcKind::Save
+                                | SyscomPendingProcKind::Load
+                                | SyscomPendingProcKind::QuickSave
+                                | SyscomPendingProcKind::QuickLoad
+                                | SyscomPendingProcKind::EndSave
+                                | SyscomPendingProcKind::EndLoad => {
+                                    self.accept_save_or_restore(proc)?;
                                 }
                                 _ => {}
                             }
                         }
+                    } else if pending.as_ref().is_some_and(|proc|
+                        proc.kind == SyscomPendingProcKind::BacklogLoad && proc.leave_msgbk
+                    ) {
+                        self.vm.ctx.globals.syscom.msg_back_open = true;
                     } else if matches!(
                         pending.as_ref().map(|proc| proc.kind),
                         Some(SyscomPendingProcKind::RestartScene)
@@ -1590,12 +1719,14 @@ impl SiglusHost {
                         self.vm.ctx.pending_scene_restart = None;
                     } else if matches!(
                         pending.as_ref().map(|proc| proc.kind),
-                        Some(SyscomPendingProcKind::Save)
+                        Some(SyscomPendingProcKind::Save | SyscomPendingProcKind::QuickSave | SyscomPendingProcKind::EndSave)
                     ) {
-                        crate::native_vm::runtime::forms::syscom::free_runtime_save_thumb_capture(
-                            &mut self.vm.ctx,
-                            crate::native_vm::runtime::forms::syscom::CAPTURE_PRIOR_SAVE,
-                        );
+                        self.vm.ctx.wait.cancel_save_confirmation();
+                        if pending.is_some_and(|proc| proc.kind == SyscomPendingProcKind::Save) {
+                            syscom_form::free_runtime_save_thumb_capture(
+                                &mut self.vm.ctx, syscom_form::CAPTURE_PRIOR_SAVE,
+                            );
+                        }
                     }
                     continue;
                 }
@@ -1612,22 +1743,12 @@ impl SiglusHost {
                     break;
                 }
                 ProcType::GameEndWipe => {
-                    let mut start = false;
-                    if let Some(top) = self.flow.top_mut()
-                        && top.option == 0
-                    {
-                        top.option = 1;
-                        start = true;
-                    }
-                    if start {
-                        self.start_game_end_wipe();
+                    self.flow.pop();
+                    if let Some((kind, duration)) = self.enabled_load_wipe() {
+                        self.begin_load_wipe(kind, duration, LoadWipePhase::Leave);
                         break;
                     }
-                    if self.vm.ctx.globals.wipe_done() {
-                        self.flow.pop();
-                        continue;
-                    }
-                    break;
+                    continue;
                 }
                 ProcType::ReturnToMenu => {
                     let leave_msgbk = proc.option != 0;
@@ -1655,6 +1776,7 @@ impl SiglusHost {
                         self.flow.pop();
                         continue;
                     }
+                    self.script_resume_after_redraw = true;
                     break;
                 }
             }
@@ -1663,7 +1785,7 @@ impl SiglusHost {
         Ok(())
     }
 
-    fn redraw(&mut self) -> Result<()> {
+    fn redraw(&mut self, dt_ms: u32) -> Result<()> {
         #[cfg(target_os = "horizon")]
         let (switch_trace_frame, switch_trace_enabled) = {
             // Per-phase tracing was useful while locating the title-screen
@@ -1695,7 +1817,7 @@ impl SiglusHost {
         // element frame evaluation and rendering.  If an input event woke the script,
         // pump it here before tick_frame(), otherwise the redraw for the same input
         // can show stale pre-script object/event state for one frame.
-        if self.script_needs_pump {
+        if self.script_needs_pump && self.flow.load_wipe.is_none() {
             #[cfg(target_os = "horizon")]
             if switch_trace_enabled {
                 crate::native_vm::switch_host::report_switch_diagnostic(&format!(
@@ -1722,6 +1844,9 @@ impl SiglusHost {
         if self.pending_exit {
             return Ok(());
         }
+        if self.flow.load_wipe.is_some() {
+            return self.present_load_wipe(dt_ms);
+        }
         // eng_frame.cpp applies SCRIPT.SET_VSYNC_WAIT_OFF_FLAG after script
         // processing and before the frame is presented. Keep the VM flag as the
         // script state and let Renderer perform the display-side transition.
@@ -1738,7 +1863,7 @@ impl SiglusHost {
         }
         #[cfg(target_os = "vita")]
         let start = Instant::now();
-        self.vm.tick_frame()?;
+        self.vm.tick_frame(dt_ms)?;
         #[cfg(target_os = "vita")]
         crate::native_vm::render::vita_stats::phase(
             crate::native_vm::render::vita_stats::TICK,
@@ -1751,8 +1876,8 @@ impl SiglusHost {
                 switch_trace_frame
             ));
         }
-        if self.vm.take_runtime_load_completed() {
-            self.finish_runtime_load();
+        if let Some(kind) = self.vm.take_runtime_load_completed() {
+            self.finish_slot_load(kind)?;
             return Ok(());
         }
         if env_is_set!("SG_PROC_FLOW_TRACE") {
@@ -1869,6 +1994,9 @@ fn vm_key_from_platform_code(code: i32) -> Option<VmKey> {
         0x11 => Some(VmKey::Control),
         0x5B | 0x5C => Some(VmKey::Meta),
         0x12 => Some(VmKey::Alt),
+        0x21 => Some(VmKey::PageUp),
+        0x22 => Some(VmKey::PageDown),
+        0x2D => Some(VmKey::Insert),
         0x24 => Some(VmKey::Home),
         0x23 => Some(VmKey::End),
         0x25 => Some(VmKey::ArrowLeft),
@@ -1926,4 +2054,59 @@ pub fn parse_bool_exit(result: Result<bool>, context: &str) -> i32 {
 
 pub fn default_frame_interval_ms(dt_ms: u32) -> u32 {
     if dt_ms == 0 { FRAME_INTERVAL_MS } else { dt_ms }
+}
+
+#[cfg(test)]
+mod proc_poll_tests {
+    use super::*;
+
+    #[test]
+    fn host_proc_stack_polls_game_end_wipe_and_time_wait_without_input() {
+        assert!(SiglusHost::proc_top_needs_poll(
+            Some(ProcType::GameEndWipe),
+            false,
+            false
+        ));
+        assert!(SiglusHost::proc_top_needs_poll(
+            Some(ProcType::TimeWait),
+            false,
+            false
+        ));
+        assert!(SiglusHost::proc_top_needs_poll(
+            Some(ProcType::ReturnToMenu),
+            false,
+            false
+        ));
+        assert!(SiglusHost::proc_top_needs_poll(
+            Some(ProcType::EndGame),
+            false,
+            false
+        ));
+        assert!(!SiglusHost::proc_top_needs_poll(
+            Some(ProcType::SyscomWarning),
+            true,
+            false
+        ));
+        assert!(SiglusHost::proc_top_needs_poll(
+            Some(ProcType::SyscomWarning),
+            false,
+            false
+        ));
+        assert!(!SiglusHost::proc_top_needs_poll(
+            Some(ProcType::MsgBack),
+            false,
+            true
+        ));
+        assert!(SiglusHost::proc_top_needs_poll(
+            Some(ProcType::MsgBack),
+            false,
+            false
+        ));
+        assert!(!SiglusHost::proc_top_needs_poll(
+            Some(ProcType::Script),
+            false,
+            false
+        ));
+        assert!(!SiglusHost::proc_top_needs_poll(None, false, false));
+    }
 }

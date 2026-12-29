@@ -333,8 +333,9 @@ fn clipped_replace_copies_transparency_instead_of_blending_over_old_pixels() {
 }
 
 #[test]
-fn capture_preserves_add_and_isolates_opacity_but_rejects_external_crossfade() {
-    for mode in [0, 1, 2, 3] {
+fn capture_preserves_add_and_isolates_opacity() {
+    // A crossfade on the captured root is covered by the transition tests below.
+    for mode in [0, 1, 3] {
         let mut root = solid(100, None, [0., 0., 16., 16.], [255; 4], 0);
         let mut parent = solid(101, Some(100), [0., 0., 8., 8.], [255; 4], 1);
         let child = solid(102, Some(101), [0., 0., 4., 4.], [255; 4], 2);
@@ -352,28 +353,10 @@ fn capture_preserves_add_and_isolates_opacity_but_rejects_external_crossfade() {
         layers
             .install(CLIENT, &[root, parent, child, sibling])
             .unwrap();
-        if mode == 2 {
-            layers
-                .apply_batch(
-                    CLIENT,
-                    &[L::BeginCrossfade {
-                        id: 100,
-                        source: 200,
-                        duration_ms: 500,
-                        rule: None,
-                        external: false,
-                    }],
-                )
-                .unwrap();
-        }
         let mut c = destination(&mut layers);
         let result = c.apply_batch(CLIENT, &[copy(100)], &mut layers);
         if mode == 1 {
             assert!(result.unwrap_err().to_string().contains("requires bounded local clip"));
-            continue;
-        }
-        if mode == 2 {
-            assert!(result.unwrap_err().to_string().contains("active composite"));
             continue;
         }
         result.unwrap();
@@ -652,4 +635,50 @@ fn present_target_of_tie_order_subtree_can_be_recaptured_within_nesting_budget()
         layers: req.layers,
     };
     paint.validate().unwrap();
+}
+
+#[test]
+fn snapshot_of_a_transition_destination_freezes_the_nearest_page() {
+    for elapsed_ms in [0, 250] {
+        let front = solid(100, None, [1., 2., 16., 16.], [255, 0, 0, 255], 0);
+        let mut back = solid(200, Some(100), [3., 4., 16., 16.], [0, 0, 255, 255], 1);
+        back.visible = false;
+        let child = solid(201, Some(200), [2., 3., 4., 4.], [0, 255, 0, 255], 2);
+        let mut layers = LayerSystem::default();
+        layers.install(CLIENT, &[front, back, child]).unwrap();
+        layers.apply_batch(CLIENT, &[
+            L::BeginCrossfade { id: 100, source: 200, duration_ms: 500, rule: None, external: true },
+            L::SetCrossfadeElapsed { id: 100, elapsed_ms },
+        ]).unwrap();
+        let mut c = destination(&mut layers);
+        c.apply_batch(CLIENT, &[copy(100)], &mut layers).unwrap();
+        let (background, detail) = if elapsed_ms == 0 {
+            ([1., 0., 0., 1.], [1., 0., 0., 1.])
+        } else {
+            ([0., 0., 1., 1.], [0., 1., 0., 1.])
+        };
+        let Paint::Snapshot { layers: specs, .. } = snapshot_primitive(&layers).paint else {
+            unreachable!()
+        };
+        let mut frozen = LayerSystem::default();
+        frozen.install(CLIENT, &specs).unwrap();
+        assert_eq!(sample(&frozen, 0.5, 0.5), background);
+        assert_eq!(sample(&frozen, 2.5, 3.5), detail);
+        assert_eq!(layers.crossfade(CLIENT, 100).unwrap().elapsed_ms, elapsed_ms);
+    }
+}
+
+#[test]
+fn snapshot_rejects_a_crossfade_on_a_child_with_an_external_source() {
+    let root = solid(100, None, [0., 0., 16., 16.], [255; 4], 0);
+    let child = solid(101, Some(100), [0., 0., 16., 16.], [255; 4], 1);
+    let external = solid(200, None, [0., 0., 16., 16.], [255; 4], 2);
+    let mut layers = LayerSystem::default();
+    layers.install(CLIENT, &[root, child, external]).unwrap();
+    layers.apply_batch(CLIENT, &[L::BeginCrossfade {
+        id: 101, source: 200, duration_ms: 500, rule: None, external: false,
+    }]).unwrap();
+    let mut c = destination(&mut layers);
+    let error = c.apply_batch(CLIENT, &[copy(100)], &mut layers).unwrap_err();
+    assert!(error.to_string().contains("snapshot of active composite is unsupported"));
 }

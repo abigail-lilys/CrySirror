@@ -2,7 +2,9 @@
 //! Verified recent Mesh CPU triangle uploads from typed arrays and spans.
 //! Preserve the original whole-mesh (-1) replacement separately from
 //! the explicit submesh route. This is not a borrowed NativeArray path.
-use super::{CLASS_MESH, SubMesh, buffers, ints, managed_buffer, mesh, modern_native_geometry, update};
+use super::{
+    CLASS_MESH, SubMesh, buffers, ints, managed_buffer, mesh, modern_native_geometry, update,
+};
 use crate::native::{
     R, Shared,
     bind::{managed_utf16, props::mono6},
@@ -126,12 +128,17 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         else {
             return Err(host("unsupported typed Mesh triangle upload arguments"));
         };
-        if !matches!((has_lod, lod), (false, []) | (true, [Value::I32(0)])) {
-            return Err(host("unsupported Mesh index LOD"));
-        }
+        let level = match (has_lod, lod) {
+            (false, []) => 0,
+            (true, [Value::I32(n)]) if *n >= 0 => *n as usize,
+            _ => return Err(host("invalid Mesh index LOD")),
+        };
         let receiver = mono6::asset_receiver(&engine, vm, &owner, CLASS_MESH, raw)?;
         let id = engine.world()?.id(&receiver)?;
         let current = mesh(&engine, id)?;
+        if level >= current.lod_count() {
+            return Err(host("invalid Mesh index LOD"));
+        }
         let start = usize::try_from(start.as_i32()?).map_err(|_| host("invalid index start"))?;
         let count = usize::try_from(count.as_i32()?).map_err(|_| host("invalid index count"))?;
         let end = start
@@ -198,8 +205,21 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         if !whole {
             drop(current);
             return modern_native_geometry::publish_cpu_submesh(
-                &engine, id, *sub as usize, base, set, bounds,
-            ).map(|()| None);
+                &engine,
+                id,
+                *sub as usize,
+                base,
+                set,
+                bounds,
+                level,
+            )
+            .map(|()| None);
+        }
+        if current.lods.is_some() {
+            drop(current);
+            modern_native_geometry::publish_cpu_submesh(&engine, id, 0, base, set, bounds, level)?;
+            update(&engine, id, |m| m.submeshes.truncate(1))?;
+            return buffers::repack_existing(&engine, id).map(|()| None);
         }
         if current.index_format == 0 && set.iter().any(|&i| i > u32::from(u16::MAX)) {
             return Err(host("triangle index exceeds the Mesh UInt16 index format"));

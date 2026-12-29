@@ -3,7 +3,9 @@
 // License, v. 2.0. A copy is available at https://mozilla.org/MPL/2.0/.
 //! Shared bounded OPNA synthesis. No UK2 VM, Kira mixer, device or ambient I/O.
 //! `.pmd`/`.mmm` select the PMD-M OPNA profile; `.opna` is a schema-1 JSON
-//! register score. Decoders are worker-owned through the normal audio pipeline.
+//! register score. The same score in its packed form is known by its first
+//! bytes, so a VM can hand it over as encoded audio without a name. Decoders are
+//! worker-owned through the normal audio pipeline.
 pub(crate) mod midi;
 mod opna;
 mod pmd;
@@ -12,7 +14,9 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_WRITES: usize = 262_144;
+/// Every write of a full packed score.
+const MAX_WRITES: usize = 1 << 20;
+const PACKED: &[u8; 8] = b"OPNAREG\x01";
 const CLOCK: u64 = 7_987_200;
 /// A register write immediately before the given output sample. Input order
 /// resolves simultaneous writes. This clock is independent of render frames.
@@ -36,6 +40,45 @@ pub struct RegisterScore {
     pub writes: Vec<RegisterWrite>,
 }
 impl RegisterScore {
+    /// The packed form: tag, output rate, frames, then for each write the
+    /// frames since the one before, the port, the register and the value.
+    pub fn pack(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(20 + self.writes.len() * 7);
+        out.extend_from_slice(PACKED);
+        out.extend(self.output_rate.to_le_bytes());
+        out.extend(self.frames.to_le_bytes());
+        let mut at = 0;
+        for w in &self.writes {
+            let gap = u32::try_from(w.frame.saturating_sub(at)).unwrap_or(u32::MAX);
+            at = w.frame;
+            out.extend(gap.to_le_bytes());
+            out.extend([w.port, w.register, w.value]);
+        }
+        out
+    }
+    pub fn unpack(bytes: &[u8]) -> Result<Self> {
+        let body = bytes.strip_prefix(PACKED).context("packed OPNA score")?;
+        let (head, body) = body.split_at_checked(12).context("packed OPNA header")?;
+        ensure!(body.len() % 7 == 0, "packed OPNA writes are cut short");
+        let mut frame = 0u64;
+        Ok(Self {
+            schema: 1,
+            output_rate: u32::from_le_bytes(head[..4].try_into()?),
+            frames: u64::from_le_bytes(head[4..].try_into()?),
+            writes: body
+                .chunks_exact(7)
+                .map(|w| {
+                    frame += u64::from(u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+                    RegisterWrite {
+                        frame,
+                        port: w[4],
+                        register: w[5],
+                        value: w[6],
+                    }
+                })
+                .collect(),
+        })
+    }
     pub fn validate(&self) -> Result<()> {
         ensure!(self.schema == 1, "unknown OPNA score schema");
         ensure!(
@@ -294,10 +337,15 @@ pub fn is_extension(ext: Option<&str>) -> bool {
     ext.is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "opna" | "pmd" | "mmm"))
 }
 pub fn open(bytes: Arc<[u8]>, ext: Option<&str>) -> Result<Option<Box<dyn AudioSource>>> {
-    if !is_extension(ext) {
+    let packed = bytes.starts_with(PACKED);
+    if !packed && !is_extension(ext) {
         return Ok(None);
     }
     ensure!(bytes.len() <= MAX_BYTES, "synth encoded byte budget");
+    if packed {
+        let source = SynthSource::registers(RegisterScore::unpack(&bytes)?)?;
+        return Ok(Some(Box::new(source)));
+    }
     let source = if ext.context("synth extension")?.eq_ignore_ascii_case("opna") {
         SynthSource::registers(serde_json::from_slice(&bytes).context("OPNA register score")?)?
     } else {

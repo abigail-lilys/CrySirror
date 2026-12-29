@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A standalone SWF movie, played by the Ruffle player the BGI runtime
-//! embeds (`crysirror_bgi_integrated::flash`). An explicitly selected
+//! embeds (`crysirror_flash`). An explicitly selected
 //! `.swf` is always the entry; a folder no other engine claims plays its
 //! largest movie.
 use super::*;

@@ -15,7 +15,7 @@
 //!
 //! Engine effects go through [`World`]. Natives without an implementation
 //! return 0 and are counted in [`Runtime::missing`] so callers see every
-//! gap (SATD-nd-retail-runtime).
+//! gap.
 use crate::dc::{Dc, TYPE_STATE_SCRIPT, sid};
 use crate::native_names::NATIVES;
 use crate::script::{MAX_ARGS, Natives, Outcome, Status, Thread};
@@ -3422,7 +3422,7 @@ impl Natives for Ctx<'_> {
             }
             // 1423B0 -> 366730: optional blend, gain, hold, mode. The
             // fourth argument is NOT the lifetime; +1399C passes gain 1.
-            // SATD-nd-retail-runtime: gain smoothing and mode still pending.
+            // TODO: gain smoothing and mode still pending.
             "camera-animation-enable" => {
                 let clip = if n > 1 && a[1] != 0 { a[1] } else { a[0] };
                 let ticks = |i| (Self::arg_f(a, i) * 300.) as i32 as i64;

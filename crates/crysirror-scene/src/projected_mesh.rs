@@ -352,15 +352,72 @@ mod tests {
     }
 }
 
+/// The position of a vertex that no outer or no inner circle cuts.
+pub const NO_OUTER_ARC: [f32; 2] = [0., 0.];
+pub const NO_INNER_ARC: [f32; 2] = [2., 0.];
+
+/// Shade a part as the area inside one unit circle and outside another, for
+/// rounded fills and borders. `arcs` holds each vertex's position in the
+/// outer (xy) and inner (zw) circle's space.
+pub fn shade_unit_arcs(part: &mut Part, arcs: &[[f32; 4]]) -> Result<()> {
+    ensure!(arcs.len() == part.vertices.len(), "one arc position per vertex");
+    for (v, arc) in part.vertices.iter_mut().zip(arcs) {
+        v.varyings = vec![[v.uv[0], v.uv[1], 0., 0.], gamma(v.color), *arc];
+        v.color = [1.; 4];
+    }
+    part.program = Some(MeshProgram {
+        glsl: include_str!("unit_arc.glsl").into(),
+        varyings: vec!["fillUv".into(), "fillTint".into(), "arc".into()],
+        params: Vec::new(),
+        images: vec![MeshImage { asset: part.texture.take(), linear: part.linear, repeat: false }],
+    });
+    Ok(())
+}
+
+/// How a ramp continues past its ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RampAddress {
+    Wrap,
+    Clamp,
+    Mirror,
+}
+
+/// A colour ramp stored in a strip of the part's texture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ramp {
+    pub address: RampAddress,
+    /// The focus of a radial ramp, in the unit circle; `None` is linear.
+    pub focus: Option<[f32; 2]>,
+    /// Texture coordinates of the ramp's start, and from there to its end.
+    pub origin: [f32; 2],
+    pub extent: [f32; 2],
+}
+
+/// Fill a part with a ramp. Texture coordinates run along u for linear ramps
+/// and span the circle's square for radial ones; `arcs` as in
+/// [`shade_unit_arcs`].
+pub fn shade_ramp(part: &mut Part, ramp: &Ramp, arcs: &[[f32; 4]]) -> Result<()> {
+    shade_unit_arcs(part, arcs)?;
+    let program = part.program.as_mut().expect("arc program");
+    program.glsl = include_str!("ramp_fill.glsl").into();
+    program.varyings = vec!["rampUv".into(), "rampTint".into(), "arc".into()];
+    let [x, y] = ramp.focus.unwrap_or_default();
+    let shape = [f32::from(ramp.focus.is_some() as u8), ramp.address as u8 as f32, x, y];
+    let strip = [ramp.origin[0], ramp.origin[1], ramp.extent[0], ramp.extent[1]];
+    program.params = [shape, strip].into_iter().flatten().map(f32::to_bits).collect();
+    Ok(())
+}
+
+fn gamma([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    let convert = |x: f32| if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1. / 2.4) - 0.055 };
+    [convert(r), convert(g), convert(b), a]
+}
+
 /// Reconstruct the edge of a signed-distance alpha atlas at fragment scale.
 /// Call before publication. Vertex and stroke colors are linear, the mesh
 /// program accepts straight sRGB. Supply the image through program.images[0].
 pub fn shade_distance_glyphs(part: &mut Part, edge: f32, half_stroke: f32, softness: f32,
                              sharpness: f32, face: [f32;4], stroke: [f32;4]) {
-    fn gamma([r,g,b,a]:[f32;4]) -> [f32;4] {
-        let convert=|x:f32| if x<=0.0031308 {12.92*x} else {1.055*x.powf(1./2.4)-0.055};
-        [convert(r),convert(g),convert(b),a]
-    }
     for v in &mut part.vertices {
         v.varyings=vec![[v.uv[0], v.uv[1], 0., 0.], gamma(v.color)];
         v.color=[1.;4];

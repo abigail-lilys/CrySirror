@@ -1008,7 +1008,7 @@ pub(super) fn call(
         if e.name == "get_ValueType" {
             let ty = vm.builtin_type("System.String");
             return Ok(Some(Value::Object(
-                vm.reflection_object(RuntimeToken::Type(ty))?,
+                vm.reflection_object(RuntimeToken::Type(ty.into()))?,
             )));
         }
     }

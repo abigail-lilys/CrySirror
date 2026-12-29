@@ -28,8 +28,18 @@ fn unity_562_win64_guest_catches_native_unavailable() -> Result<()> {
     assert_eq!(caught, 15);
     for target in [5, 24, 27] {
         let error = check(data, &probe, target).expect_err("target lacks this Win64 configuration");
-        assert!(error.to_string().contains("UnityEngine.AndroidJNI::GetVersion"), "{error}");
-        assert!(error.to_string().contains("requires an explicit host binding"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("UnityEngine.AndroidJNI::GetVersion"),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("requires an explicit host binding"),
+            "{error}"
+        );
     }
     Ok(())
 }
@@ -46,11 +56,25 @@ fn unity_567_win64_all_146_original_unavailable_are_managed_errors() -> Result<(
     check_unavailable_tokens("5.6.7f1", "UNITY_567_DATA")
 }
 
+#[test]
+#[ignore = "set UNITY_538_DATA, UNITY_546_DATA and UNITY_556_DATA to original Win64 data directories"]
+fn earlier_win64_all_146_original_unavailable_are_managed_errors() -> Result<()> {
+    for (version, data) in [
+        ("5.3.8f2", "UNITY_538_DATA"),
+        ("5.4.6f3", "UNITY_546_DATA"),
+        ("5.5.6f1", "UNITY_556_DATA"),
+    ] {
+        check_unavailable_tokens(version, data)?;
+    }
+    Ok(())
+}
+
 fn check_unavailable_tokens(version: &str, data_env: &str) -> Result<()> {
-    use crate::native::bind::player_stubs::unavailable562::TOKENS;
+    let tokens = super::unavailable562::tokens(version);
     use crysirror_dotnet::clr::{Error, MethodHandle, metadata::TypeSig, value::ManagedByRef};
 
-    let data = std::env::var_os(data_env).with_context(|| format!("missing {version} framework"))?;
+    let data =
+        std::env::var_os(data_env).with_context(|| format!("missing {version} framework"))?;
     let md = Path::new(&data).join("Managed");
     let mut vm = Runtime::with_game_config(Default::default());
     vm.load_assembly(&fs::read(md.join("mscorlib.dll"))?)?;
@@ -62,10 +86,10 @@ fn check_unavailable_tokens(version: &str, data_env: &str) -> Result<()> {
     let asm = vm.assembly(module)?;
     assert_eq!(
         crate::native::bind::player_stubs::unavailable562::keys(&vm, &e).len(),
-        TOKENS.len()
+        tokens.len()
     );
     let mvid = asm.module_version_id;
-    for token in TOKENS {
+    for &token in tokens {
         let s = vm.assembly(module)?.method(token)?.signature.clone();
         assert!(!s.has_this);
         assert!(crate::native::bind::player_stubs::known_native_unavailable(
@@ -74,12 +98,14 @@ fn check_unavailable_tokens(version: &str, data_env: &str) -> Result<()> {
             mvid,
             token
         ));
-        assert!(!crate::native::bind::player_stubs::known_native_unavailable(
-            &win32,
-            "UnityEngine.dll",
-            mvid,
-            token
-        ));
+        assert!(
+            !crate::native::bind::player_stubs::known_native_unavailable(
+                &win32,
+                "UnityEngine.dll",
+                mvid,
+                token
+            )
+        );
         let mut argv = Vec::new();
         let mut roots = Vec::new();
         let mut refs = Vec::new();

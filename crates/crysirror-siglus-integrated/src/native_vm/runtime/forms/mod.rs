@@ -6,6 +6,16 @@
 //!
 //! This module provides explicit form dispatch aligned to the original engine structure.
 
+// Host budget for dynamic collections that must round-trip through saves.
+// Initial Gameexe counts and EXCALL allocation rules are independent.
+fn checked_index(index: i64) -> anyhow::Result<usize> {
+    anyhow::ensure!(
+        (0..crate::native_vm::original_save::MAX_SNAPSHOT_COUNT as i64).contains(&index),
+        "invalid Siglus collection index {index}"
+    );
+    Ok(index as usize)
+}
+
 pub mod bgm;
 pub mod bgm_table;
 pub mod codes;

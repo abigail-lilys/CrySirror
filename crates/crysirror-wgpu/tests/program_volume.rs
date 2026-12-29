@@ -96,7 +96,7 @@ fn pass(assets: &Path) -> ProgramSpec {
             depth_bias: 0,
             depth_bias_slope: 0.,
         },
-        skin: None,
+        shared: Vec::new(), skin: None,
     }
 }
 

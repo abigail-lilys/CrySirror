@@ -1,9 +1,6 @@
 # ADR 0005: pluggable script hosts — JS/TS by default, native VMs as peers
 
-Status: implemented (partial) on 2026-10-24 in `crates/crysirror-script-js`.
-This ADR supersedes ADR 0002's "no per-frame JS / no JS engine in the player"
-for the runtime JS/TS host. The desktop now links that host unconditionally;
-`scripting` is no longer a desktop feature flag.
+Status: accepted.
 
 ## Requirement
 
@@ -48,12 +45,3 @@ ES modules/imports, deterministic time/RNG policy, snapshot of the JS heap,
 hot reload, per-entity script components, type checking, and a VM peer
 written in JS. Adding another language means implementing `ScriptHost`. Adding
 another bytecode VM means implementing `VmAdapter` + `VmFactory`.
-
-## Evidence
-
-`crates/crysirror-script-js/tests/host.rs` covers: a TS behaviour driving the
-world, caught engine errors, a sloppy-mode read-only write rejected, an
-uncaught error faulting the App, a bounded runaway loop, TS parse errors, and
-a TS script importing a Blender-exported GLB. The desktop
-`render --script examples/engine/game.ts` run executed on Apple M5/Metal
-(see [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md)).

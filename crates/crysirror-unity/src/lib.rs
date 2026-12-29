@@ -60,6 +60,8 @@ mod player_prefs;
 mod player_paths;
 #[cfg(feature = "player")]
 pub mod burst;
+#[cfg(feature = "il2cpp-guest")]
+mod player_il2cpp;
 #[cfg(feature = "player")]
 mod player_init;
 #[cfg(feature = "player")]
@@ -325,7 +327,7 @@ impl SerializedFile {
             return builtin28::decode(self, info);
         }
         let tree = self.tree(info).with_context(|| format!("Unity object {} has no type tree", info.path_id))?;
-        self.decode_tree(info, tree)
+        self.decode_tree(info, tree, &self.ref_types)
     }
 
     /// Decode an object under its own type tree, else the registry's tree
@@ -341,20 +343,21 @@ impl SerializedFile {
         let tree = registry
             .lookup(info.class_id, ty.and_then(|t| t.script_id))
             .with_context(|| format!("Unity object {} (class {}) has no type tree in the file or the registry", info.path_id, info.class_id))?;
-        self.decode_tree(info, tree)
+        self.decode_tree(info, tree, registry.reference_types(self))
     }
 
-    fn decode_tree(&self, info: &ObjectInfo, tree: &typetree::TypeTree) -> Result<managed::Fields> {
-        if self.format >= 25 && matches!(info.class_id, -1 | class_id::MONO_BEHAVIOUR) {
-            // Script objects can insert a leading managed reference registry
-            // which is no longer represented in their ordinary type tree.
+    fn decode_tree(&self, info: &ObjectInfo, tree: &typetree::TypeTree, refs: &[typetree::RefType]) -> Result<managed::Fields> {
+        let references = || tree.nodes.iter().any(|n| n.type_name.starts_with("managedRef") || n.type_name == "ManagedReferencesRegistry");
+        if self.format >= 25 && matches!(info.class_id, -1 | class_id::MONO_BEHAVIOUR) && references() {
+            // Scripts with managed references insert a leading registry which
+            // is no longer represented in their ordinary type tree.
             anyhow::bail!("unsupported Unity script object layout (serialized format {})", self.format);
         }
         let bytes = self.bytes(info)?;
         if self.format <= 9 {
             tree.decode_legacy(&bytes, self.big_endian)
         } else {
-            tree.decode_with(&bytes, &self.ref_types)
+            tree.decode_with(&bytes, refs)
         }
     }
 
@@ -398,12 +401,14 @@ pub struct TreeRegistry {
     alternates: HashMap<[u8; 16], Vec<Arc<typetree::TypeTree>>>,
     /// Canonical script fingerprints from the player itself, not guest bundles.
     script_hashes_2017: HashMap<[u8; 16], [u8; 16]>,
+    /// Classes of `[SerializeReference]` data, for files without trees.
+    reference_types: Arc<Vec<typetree::RefType>>,
 }
 
 impl TreeRegistry {
     #[cfg(feature="player")]
     pub(crate) fn snapshot(&self)->Self{
-        Self{by_class:self.by_class.clone(),by_script:self.by_script.clone(),alternates:self.alternates.clone(),script_hashes_2017:self.script_hashes_2017.clone()}
+        Self{by_class:self.by_class.clone(),by_script:self.by_script.clone(),alternates:self.alternates.clone(),script_hashes_2017:self.script_hashes_2017.clone(),reference_types:self.reference_types.clone()}
     }
     #[cfg(feature = "player")]
     pub(crate) fn record_player_script_hashes(&mut self, file: &SerializedFile) {
@@ -420,6 +425,16 @@ impl TreeRegistry {
     #[cfg(feature = "player")]
     pub(crate) fn player_script_hash(&self, script: &[u8; 16]) -> [u8; 16] {
         self.script_hashes_2017.get(script).copied().unwrap_or_default()
+    }
+
+    #[cfg(feature = "player")]
+    pub(crate) fn set_reference_types(&mut self, types: Vec<typetree::RefType>) {
+        self.reference_types = Arc::new(types);
+    }
+
+    /// The reference types that decode objects of `file`.
+    pub(crate) fn reference_types<'a>(&'a self, file: &'a SerializedFile) -> &'a [typetree::RefType] {
+        if file.ref_types.is_empty() { &self.reference_types } else { &file.ref_types }
     }
 
     /// Record the trees of a file (the first tree of a key wins).

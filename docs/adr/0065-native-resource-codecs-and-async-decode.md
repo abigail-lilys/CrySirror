@@ -1,6 +1,6 @@
 # 0065 — Shared native resource codecs and owner-polled decode work
 
-Date: 2026-10-26. Status: implemented scope; per-format variant limits remain explicit.
+Status: accepted.
 
 ## Decision
 
@@ -57,12 +57,7 @@ holds a stable storage authority; provider contexts retain weak resolvers, so
 mounting does not introduce a provider/resolver/VFS reference cycle. Host paths,
 traversal, companion cycles/depth overflow, cross-client handles, missing key aliases and unsupported layouts fail
 visibly. Profiles and task handles are runtime configuration, not portable save
-content.
-
-## Validation and limits
-
-Implementation, compilation and behavior are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md)
-and the per-format ledgers. Self-authored fixtures test layouts, real cipher
+content. Self-authored fixtures test layouts, real cipher
 payloads, malformed inputs, limits and ownership. External pinned fixtures are
 read only at test runtime, require explicit ignored-test execution and are not
 committed. Pixel comparisons follow the original tests' hidden-RGB rule where

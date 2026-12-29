@@ -16,6 +16,8 @@ const ANIMATOR: &str = "UnityEngine.Animator";
 
 #[derive(Clone, Default)]
 pub(super) struct Extras {
+    vectors: HashMap<u32, Vec3>,
+    rotations: HashMap<u32, Quat>,
     goal_position: [Vec3; 4],
     goal_rotation: [Quat; 4],
     goal_position_weight: [f32; 4],
@@ -115,7 +117,7 @@ fn behaviours(e: &Engine, vm: &mut Runtime, id: i32) -> R<Vec<i32>> {
     if prepare(e, id)? {
         let source = e.animators()?.instances[&id].source;
         let pointers = {
-            let mut files = e.files()?;
+            let files = e.files()?;
             let fields = files.decode(source).map_err(anyhow_err)?;
             match props::field(&fields, "m_StateMachineBehaviours") {
                 Some(managed::Value::Array(items)) => items.iter().filter_map(|v| match v {
@@ -136,6 +138,7 @@ fn behaviours(e: &Engine, vm: &mut Runtime, id: i32) -> R<Vec<i32>> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    legacy_parameters(vm, e);
     props::table(vm, e, ANIMATOR, &[("applyRootMotion", "m_ApplyRootMotion", props::P::Bool(false))]);
     on(vm, e, ANIMATOR, &["get_hasRootMotion"], 0, false, |_, _, _| Ok(boolean(false)));
     on(vm, e, ANIMATOR, &["get_gravityWeight"], 0, false, |_, _, _| Ok(Some(Value::F32(0.0))));
@@ -235,13 +238,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, ANIMATOR, &["IsInIKPass", "CheckIfInIKPassInternal"], 0, false, |_, _, _| Ok(boolean(false)));
 
     // ---- Target matching: no matching runs, so none is active ----
-    on(vm, e, ANIMATOR, &["MatchTarget_Injected"], 6, false, |e, _, _| {
-        e.warn("Animator.MatchTarget: target matching is not evaluated");
-        Ok(None)
-    });
+    // 2021 added the completeMatch flag.
+    for arity in [6, 7] {
+        on(vm, e, ANIMATOR, &["MatchTarget_Injected"], arity, false, |e, _, _| {
+            e.warn("Animator.MatchTarget: target matching is not evaluated");
+            Ok(None)
+        });
+    }
     on(vm, e, ANIMATOR, &["InterruptMatchTarget"], 1, false, |_, _, _| Ok(None));
     on(vm, e, ANIMATOR, &["get_isMatchingTarget"], 0, false, |_, _, _| Ok(boolean(false)));
-    on(vm, e, ANIMATOR, &["IsParameterControlledByCurveString"], 1, false, |_, _, _| Ok(boolean(false)));
 
     // ---- Recorder: modes and time; recorded frames are not replayed ----
     on(vm, e, ANIMATOR, &["StartRecording"], 1, false, |e, _, a| {
@@ -548,7 +553,6 @@ fn install_more(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
-    on(vm, e, ANIMATOR, &["IsParameterControlledByCurveID"], 1, false, |_, _, _| Ok(boolean(false)));
     on(vm, e, ANIMATOR, &["get_isRootPositionOrRotationControlledByCurves"], 0, false, |_, _, _| Ok(boolean(false)));
     on(vm, e, ANIMATOR, &["IsBoneTransform"], 1, false, |e, _, a| {
         let id = e.world()?.id(&a[0])?;
@@ -594,6 +598,9 @@ fn install_more(vm: &mut Runtime, e: &Shared) {
         ("linearVelocityBlending", "m_LinearVelocityBlending", props::P::Bool(false)),
         ("stabilizeFeet", "m_StabilizeFeet", props::P::Bool(false)),
         ("keepAnimatorControllerStateOnDisable", "m_KeepAnimatorControllerStateOnDisable", props::P::Bool(false)),
+        // The 2020.3 name of the setting above, and its companion.
+        ("keepAnimatorStateOnDisable", "m_KeepAnimatorStateOnDisable", props::P::Bool(false)),
+        ("writeDefaultValuesOnDisable", "m_WriteDefaultValuesOnDisable", props::P::Bool(false)),
         ("allowConstantClipSamplingOptimization", "m_AllowConstantClipSamplingOptimization", props::P::Bool(true)),
         ("layersAffectMassCenter", "m_LayersAffectMassCenter", props::P::Bool(false)),
         ("feetPivotActive", "m_FeetPivotActive", props::P::Float(1.0)),
@@ -629,5 +636,83 @@ fn install_more(vm: &mut Runtime, e: &Shared) {
         let comps = e.world()?.go(go)?.components.clone();
         let receivers = crate::native::lifecycle::receivers(e, vm, "OnAnimatorMove")?;
         Ok(boolean(comps.iter().any(|c| receivers.contains(c))))
+    });
+}
+// The early Animator API pairs by-ref static setters with direct value
+// getters. Both the string and integer overloads address the same channel.
+fn legacy_parameters(vm: &mut Runtime, e: &Shared) {
+    for (setter, getter, rot) in [
+        ("INTERNAL_CALL_SetQuaternionString", "GetQuaternionString", true),
+        ("INTERNAL_CALL_SetQuaternionID", "GetQuaternionID", true),
+        ("INTERNAL_CALL_SetVectorString", "GetVectorString", false),
+        ("INTERNAL_CALL_SetVectorID", "GetVectorID", false),
+    ] {
+        for (name, set) in [(setter, true), (getter, false)] {
+            on(vm, e, ANIMATOR, &[name], if set {3} else {1}, set, move |e, vm, a| {
+                let id = e.world()?.id(&a[0])?;
+                let key = match &a[1] {
+                    Value::I32(i) => *i as u32,
+                    s => crc32(&text(vm, s)?),
+                };
+                if set {
+                    if rot {
+                        let q = e.layouts.quat(vm, &a[2])?;
+                        extras(e, id, |x| x.rotations.insert(key, q))?;
+                    } else {
+                        let v = e.layouts.vec3(vm, &a[2])?;
+                        extras(e, id, |x| x.vectors.insert(key, v))?;
+                    }
+                    Ok(None)
+                } else if rot {
+                    let q = extras(e, id, |x| x.rotations.get(&key).copied().unwrap_or(Quat::IDENTITY))?;
+                    e.layouts.new_quat(vm, q).map(Some)
+                } else {
+                    let v = extras(e, id, |x| x.vectors.get(&key).copied().unwrap_or_default())?;
+                    e.layouts.new_vec3(vm, v).map(Some)
+                }
+            });
+        }
+    }
+    on(vm, e, ANIMATOR, &["get_isInManagerList"], 0, false, |e, _, a| {
+        let w = e.world()?;
+        let Kind::Component(c) = &w.obj(w.id(&a[0])?)?.kind else {return Err(host("expected Animator"));};
+        Ok(boolean(c.enabled && w.active_in_hierarchy(c.go) && w.go(c.go)?.scene != loader::ASSET_SCENE))
+    });
+    on(vm, e, ANIMATOR, &["get_animatePhysics"], 0, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        Ok(boolean(props::get_num(e, id, "m_UpdateMode", 0.)? == 1.))
+    });
+    on(vm, e, ANIMATOR, &["set_animatePhysics"], 1, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        let mode = i64::from(a[1].as_i32()? != 0);
+        props::update_fields(e, id, |f| props::set_field(f, "m_UpdateMode", managed::Value::Int(mode)))?;
+        Ok(None)
+    });
+    on(vm, e, ANIMATOR, &["ForceStateNormalizedTime"], 1, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        let time = f32_arg(&a[1])?;
+        if prepare(e, id)? {
+            let mut state = e.animators()?;
+            let inst = state.instances.get_mut(&id).ok_or_else(|| host("Animator released"))?;
+            let motion = &inst.motion;
+            inst.playback.change_state(&motion.controller, &|i| motion.length(i, &inst.params),
+                crate::animator::StateChange {hash: 0, layer: 0, time, fixed_time: false, fade: None}
+            ).map_err(anyhow_err)?;
+        }
+        Ok(None)
+    });
+    on(vm, e, ANIMATOR, &["IsControlled"], 1, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        if a[1].is_null() || !prepare(e, id)? {return Ok(boolean(false));}
+        let (paths, target) = {
+            let w = e.world()?;
+            let Kind::Component(c) = &w.obj(id)?.kind else {return Err(host("expected Animator"));};
+            let Kind::Component(t) = &w.obj(w.id(&a[1])?)?.kind else {return Err(host("expected Transform"));};
+            (pose::targets(&w, c.go)?, t.go)
+        };
+        let state = e.animators()?;
+        Ok(boolean(state.instances.get(&id).is_some_and(|inst|
+            inst.motion.clips.iter().flatten().any(|clip| clip.bindings.iter()
+                .any(|b| paths.get(&b.path) == Some(&target))))))
     });
 }

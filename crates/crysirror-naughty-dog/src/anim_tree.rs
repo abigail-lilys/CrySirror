@@ -23,8 +23,7 @@
 //! overlay list, `no-weapon` 1, `long-gun` 3). A blend whose right side is
 //! an additive clip (ANIM resource flag bit 1, local deltas) adds it on top of the left
 //! side. The flags words are not interpreted. Inputs the adapter does not
-//! produce stay zero, which selects the default branches
-//! (SATD-nd-retail-runtime).
+//! produce stay zero, which selects the default branches.
 use crate::dc::{Dc, sid};
 use crate::script::{MAX_ARGS, Natives, Outcome, Status, Thread};
 use anyhow::{Context, Result, bail, ensure};

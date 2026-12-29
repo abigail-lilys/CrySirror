@@ -29,8 +29,8 @@ capabilities instead of hosting a second engine.
   evaluates every `.js` unit in store order, the next decrypts the data section,
   and the last addresses its first event page. A phase that outlives the tick's
   allowance yields `BudgetExhausted`; once ready, each frame boundary (`WaitUntil`)
-  runs one enter or move call of the addressed page (`SATD.md` records which page
-  is not yet chosen by the engine's own loader sequence).
+  runs one enter or move call of the addressed page (the page is not yet chosen by
+  the engine's own loader sequence).
 
 ## ABI profiles
 
@@ -71,21 +71,18 @@ tables (`localization.dat`, `language.dat`) are not read yet.
   section after the store run, checks its key copy against `system.dat[8..24]`,
   addresses the first structurally complete event page list, and runs its
   commands one enter or move call per frame. The page list is found by scanning
-  because the loader's own class sequence is not decoded
-  (`SATD-srpgstudio-event-loader-sequence`), so which page the engine would run
+  because the loader's own class sequence is not decoded, so which page the engine would run
   first is not established. `root.getEventCommandObject()` answers the running
   `MessageShow` record; the wrapper interfaces of the other command types are
-  unread (`SATD-srpgstudio-event-params`). Nothing is drawn.
-- `root.*` keeps its declared surface but 59 of the 98 rows are `Open`
-  (`SATD-srpgstudio-root-open`): those calls fail by name. The 39 answering rows
+  unread. Nothing is drawn.
+- `root.*` keeps its declared surface but 59 of the 98 rows are `Open`: those calls fail by name. The 39 answering rows
   read session state (pointer, game area, random stream, the running command) —
   the drawing, text and audio members reach no host service yet.
 - `root.getRandomNumber` answers from a fixed-seed session stream because the
-  retail range and seed are unestablished (`SATD-srpgstudio-random-number`).
-- The game area is the launch plan's placeholder, not the project's own record
-  (`SATD-srpgstudio-game-area`).
+  retail range and seed are unestablished.
+- The game area is the launch plan's placeholder, not the project's own record.
 - The declared host denominator is unknown; 98 exercised members are a lower
-  bound (`SATD-srpgstudio-host-denominator`).
+  bound.
 - Ogg, MP3, and WAV streams from both `runtime.rts` (set B slots 0/1) and
   `data.dts` (bulk groups 30/31, decrypted on demand) open through the shared
   `crysirror-audio` service.
@@ -104,7 +101,5 @@ tables (`localization.dat`, `language.dat`) are not read yet.
 | Web / wasm | not connected (the port opens a local file) | — | — | — |
 
 `—` in the first column means the platform is connected; every other `—` means
-the cell does not apply yet. Behaviour claims and their commands are in
-[`docs/validation/srpgstudio.md`](../../docs/validation/srpgstudio.md); the
-native contract is in
+the cell does not apply yet. The native contract is in
 [`docs/native-api/srpgstudio.md`](../../docs/native-api/srpgstudio.md).

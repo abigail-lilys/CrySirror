@@ -3,6 +3,7 @@ use std::fs;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::native_vm::runtime::globals::SaveSlotState;
 
@@ -15,6 +16,9 @@ pub const SAVE_COMMENT_MAX_LEN: usize = 256;
 pub const SAVE_COMMENT2_MAX_LEN: usize = 256;
 pub const SAVE_FLAG_MAX_CNT: usize = 256;
 
+pub(crate) const MAX_UNPACKED_BYTES: usize = 128 * 1024 * 1024;
+// Host allocation limit for each script-addressable snapshot table.
+pub(crate) const MAX_SNAPSHOT_COUNT: usize = 65536;
 const SAVE_FIXED_STRING_CNT: usize = 7;
 pub const SAVE_HEADER_SIZE: usize =
     10 * 4 + SAVE_FIXED_STRING_CNT * 256 * 2 + SAVE_FLAG_MAX_CNT * 4 + 4;
@@ -104,6 +108,20 @@ impl Default for OriginalSaveHeader {
 }
 
 impl OriginalSaveHeader {
+    /// The split generation addresses a scene by index. Both enveloped
+    /// generations store the UTF-16 scene name before line and bytecode PC.
+    pub(crate) fn validate_resume_position(&self, stream: &[u8]) -> Result<()> {
+        let mut rd = OriginalStreamReader::new(stream);
+        if matches!(self.layout, LocalSaveLayout::LegacySplit { .. }) {
+            anyhow::ensure!(rd.i32()? >= 0, "negative saved scene index");
+        } else {
+            anyhow::ensure!(!rd.string()?.is_empty(), "empty saved scene name");
+        }
+        let _line = rd.i32()?;
+        anyhow::ensure!(rd.i32()? >= 0, "negative saved script position");
+        Ok(())
+    }
+
     pub fn from_slot(slot: &SaveSlotState, packed_size: usize) -> Self {
         let mut flag = [0i32; SAVE_FLAG_MAX_CNT];
         for (idx, dst) in flag.iter_mut().enumerate() {
@@ -278,7 +296,7 @@ impl OriginalSaveHeader {
         self.layout.header_size()
     }
 
-    fn from_file_prefix(bytes: &[u8], file_len: usize) -> Result<Self> {
+    pub(crate) fn from_file_prefix(bytes: &[u8], file_len: usize) -> Result<Self> {
         // These layouts all use version 1.0. Validate the complete payload
         // boundary, including both compressed streams in the 3120-byte layout.
         for size in [
@@ -384,10 +402,23 @@ pub struct OriginalLocalSaveEnvelope {
     pub full_message: String,
     pub local_stream: Vec<u8>,
     pub local_ex_stream: Vec<u8>,
-    pub sel_saves: Vec<OriginalLocalSaveEnvelope>,
+    pub sel_saves: Vec<Arc<OriginalLocalSaveEnvelope>>,
+    // Frozen associations for a live RETURN_TO_SEL. These are not fields
+    // in write_envelope, nor inferred from an unrelated live slot on load.
+    pub(crate) session_inner: Option<Arc<crate::native_vm::runtime::InnerSelections>>,
 }
 
 impl OriginalLocalSaveEnvelope {
+    /// Seven time words, five UTF-16 lengths and two stream lengths.
+    /// Children are serialized only in the root table.
+    pub(crate) fn flat_save_bytes(&self) -> usize {
+        let strings = [&self.append_dir, &self.append_name, &self.title, &self.message, &self.full_message];
+        strings.into_iter().fold(
+            (7usize * 2 + 7 * 4).saturating_add(self.local_stream.len()).saturating_add(self.local_ex_stream.len()),
+            |n, text| n.saturating_add(text.encode_utf16().count().saturating_mul(2)),
+        )
+    }
+
     pub fn from_slot_with_streams(
         slot: &SaveSlotState,
         local_stream: Vec<u8>,
@@ -403,6 +434,7 @@ impl OriginalLocalSaveEnvelope {
             local_stream,
             local_ex_stream,
             sel_saves: Vec::new(),
+            session_inner: None,
         }
     }
 
@@ -478,15 +510,20 @@ fn read_envelope(
             rd.str_len()?,
         )
     };
-    let local_size = rd.i32()?.max(0) as usize;
+    let local_size = usize::try_from(rd.i32()?).context("negative local_size")?;
     let local_stream = rd.take(local_size)?.to_vec();
-    let local_ex_size = rd.i32()?.max(0) as usize;
+    let local_ex_size = usize::try_from(rd.i32()?).context("negative local_ex_size")?;
     let local_ex_stream = rd.take(local_ex_size)?.to_vec();
     let mut sel_saves = Vec::new();
     if include_sel_saves {
-        let sel_save_cnt = rd.i32()?.max(0) as usize;
+        let sel_save_cnt = usize::try_from(rd.i32()?).context("negative sel_save_cnt")?;
+        // A child has a seven-word ID and two stream lengths at minimum.
+        anyhow::ensure!(
+            sel_save_cnt <= (rd.data.len() - rd.pos) / 22 && sel_save_cnt <= MAX_SNAPSHOT_COUNT,
+            "invalid Siglus selection save count"
+        );
         for _ in 0..sel_save_cnt {
-            sel_saves.push(read_envelope(rd, false, legacy)?);
+            sel_saves.push(Arc::new(read_envelope(rd, false, legacy)?));
         }
     }
     Ok(OriginalLocalSaveEnvelope {
@@ -499,6 +536,7 @@ fn read_envelope(
         local_stream,
         local_ex_stream,
         sel_saves,
+        session_inner: None,
     })
 }
 
@@ -637,10 +675,18 @@ impl OriginalStreamWriter {
         patch_i32(&mut self.data, jump_pos, end);
     }
 
-    pub fn push_fixed_items<T, F>(&mut self, values: &[T], mut write_one: F)
+    pub fn push_fixed_items<T, F>(&mut self, values: &[T], write_one: F)
     where
         F: FnMut(&mut OriginalStreamWriter, &T),
     {
+        self.push_fixed_iter(values.iter(), write_one);
+    }
+
+    pub(crate) fn push_fixed_iter<T>(
+        &mut self,
+        values: impl ExactSizeIterator<Item = T>,
+        mut write_one: impl FnMut(&mut Self, T),
+    ) {
         let jump_pos = self.data.len();
         push_i32(&mut self.data, 0);
         push_i32(&mut self.data, values.len() as i32);
@@ -712,6 +758,8 @@ impl NativeLocalLayout {
 
 #[derive(Clone)]
 pub struct OriginalStreamReader<'a> {
+    // Native 360-byte settings accompany GAN work and wider choice records.
+    pub(crate) extended_native: bool,
     rd: Reader<'a>,
     pub(crate) layout: NativeLocalLayout,
 }
@@ -720,6 +768,7 @@ impl<'a> OriginalStreamReader<'a> {
     pub fn new(data: &'a [u8]) -> Self {
         Self {
             rd: Reader::new(data),
+            extended_native: false,
             layout: NativeLocalLayout::Current,
         }
     }
@@ -808,6 +857,13 @@ impl<'a> OriginalStreamReader<'a> {
                 };
                 return Ok(());
             }
+        }
+        // Keep existing formats first. The probe also validates all seven
+        // absolute flag-array boundaries before selecting this variant.
+        if self.check_local_layout(false, 360).is_ok() {
+            self.layout = NativeLocalLayout::Current;
+            self.extended_native = true;
+            return Ok(());
         }
         bail!(
             "unsupported or corrupt local save layout at byte {}",
@@ -911,7 +967,9 @@ impl<'a> OriginalStreamReader<'a> {
     pub fn fixed_i32_list(&mut self) -> Result<Vec<i64>> {
         let jump = self.rd.i32()?;
         let cnt = self.count(1)?;
-        let mut out = Vec::with_capacity(cnt);
+        // A byte bound alone cannot predict the heap size of a nested VM
+        // record. Grow as records decode instead of reserving the entire list.
+        let mut out = Vec::with_capacity(cnt.min(64));
         for _ in 0..cnt {
             out.push(self.rd.i32()? as i64);
         }
@@ -922,7 +980,9 @@ impl<'a> OriginalStreamReader<'a> {
     pub fn fixed_str_list(&mut self) -> Result<Vec<String>> {
         let jump = self.rd.i32()?;
         let cnt = self.count(1)?;
-        let mut out = Vec::with_capacity(cnt);
+        // A byte bound alone cannot predict the heap size of a nested VM
+        // record. Grow as records decode instead of reserving the entire list.
+        let mut out = Vec::with_capacity(cnt.min(64));
         for _ in 0..cnt {
             out.push(self.rd.str_len()?);
         }
@@ -932,10 +992,53 @@ impl<'a> OriginalStreamReader<'a> {
 
     pub fn extend_i32_list(&mut self) -> Result<Vec<i64>> {
         let cnt = self.count(1)?;
-        let mut out = Vec::with_capacity(cnt);
+        // A byte bound alone cannot predict the heap size of a nested VM
+        // record. Grow as records decode instead of reserving the entire list.
+        let mut out = Vec::with_capacity(cnt.min(64));
         for _ in 0..cnt {
             out.push(self.rd.i32()? as i64);
         }
+        Ok(out)
+    }
+
+    /// Inspect a uniform array without consuming its absolute end offset.
+    /// Empty arrays must end immediately after the count.
+    pub(crate) fn fixed_record_size(&self) -> Result<Option<usize>> {
+        let mut probe = self.clone();
+        let jump = probe.i32()?;
+        let count = probe.count(1)?;
+        let start = probe.rd.pos;
+        probe.finish_fixed_array(jump)?;
+        let bytes = probe.rd.pos - start;
+        if count == 0 {
+            anyhow::ensure!(bytes == 0, "unexpected data after empty array");
+            return Ok(None);
+        }
+        anyhow::ensure!(bytes.is_multiple_of(count), "unequal fixed record sizes");
+        Ok(Some(bytes / count))
+    }
+
+    /// Try a record layout without reading into the next section. Only
+    /// advance the caller when every byte up to the absolute jump is used.
+    pub(crate) fn exact_fixed_items<T>(
+        &mut self,
+        max_count: usize,
+        mut read_one: impl FnMut(&mut Self, usize) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut probe = self.clone();
+        let end = usize::try_from(probe.i32()?).context("negative fixed-array end")?;
+        probe.rd.data = self.rd.data.get(..end).context("fixed-array end beyond stream")?;
+        // Disabled slots still count even when their serialized size is zero.
+        let count = usize::try_from(probe.i32()?).context("negative fixed-array count")?;
+        anyhow::ensure!(count <= max_count, "fixed-array count {count} exceeds {max_count}");
+        let mut out = Vec::with_capacity(count.min(64));
+        for index in 0..count {
+            let offset = probe.rd.pos;
+            out.push(read_one(&mut probe, index)
+                .with_context(|| format!("item {index} at byte {offset}"))?);
+        }
+        anyhow::ensure!(probe.rd.pos == end, "array ends at {}, expected {end}", probe.rd.pos);
+        self.rd.pos = end;
         Ok(out)
     }
 
@@ -945,7 +1048,9 @@ impl<'a> OriginalStreamReader<'a> {
     {
         let jump = self.rd.i32()?;
         let cnt = self.count(1)?;
-        let mut out = Vec::with_capacity(cnt);
+        // A byte bound alone cannot predict the heap size of a nested VM
+        // record. Grow as records decode instead of reserving the entire list.
+        let mut out = Vec::with_capacity(cnt.min(64));
         for _ in 0..cnt {
             out.push(read_one(self)?);
         }
@@ -958,7 +1063,9 @@ impl<'a> OriginalStreamReader<'a> {
         F: FnMut(&mut OriginalStreamReader<'a>) -> Result<T>,
     {
         let cnt = self.count(1)?;
-        let mut out = Vec::with_capacity(cnt);
+        // A byte bound alone cannot predict the heap size of a nested VM
+        // record. Grow as records decode instead of reserving the entire list.
+        let mut out = Vec::with_capacity(cnt.min(64));
         for _ in 0..cnt {
             out.push(read_one(self)?);
         }
@@ -1060,7 +1167,88 @@ pub fn thumb_candidate_paths_with_counts(
     )
 }
 
+/// The integrated worker reads a single opened version. Header probes
+/// request only the native prefix, even for multi-megabyte save streams.
+fn read_prefix(reader: &dyn crysirror_core::service::AssetReader, len: usize) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; len];
+    let mut pos = 0;
+    while pos < len {
+        let n = reader.read_at(pos as u64, &mut bytes[pos..])?;
+        anyhow::ensure!(n > 0 && n <= len - pos, "short Siglus save read");
+        pos += n;
+    }
+    Ok(bytes)
+}
+
+/// Missing is distinct from inaccessible. In particular, a failed read
+/// during a swap must never cause deletion of the other side.
+pub(crate) fn read_slot_bytes(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
+    if let Some((storage, target)) = crate::host_scope::save_target(path)? {
+        let reader = match storage.open_read(&target) {
+            Ok(reader) => reader,
+            Err(crysirror_core::Error::NotFound) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let len = usize::try_from(reader.len()?)?;
+        anyhow::ensure!(len <= limit, "Siglus slot size limit");
+        return read_prefix(reader.as_ref(), len).map(Some);
+    }
+    let info = match fs::symlink_metadata(path) {
+        Ok(info) => info,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    anyhow::ensure!(
+        info.is_file() && info.len() <= limit as u64,
+        "invalid Siglus slot file"
+    );
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(info.len() + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 == info.len(),
+        "Siglus slot size changed during read"
+    );
+    Ok(Some(bytes))
+}
+
+pub(crate) fn remove_slot_file(path: &Path) -> Result<()> {
+    if let Some((storage, target)) = crate::host_scope::save_target(path)? {
+        storage.remove(&target)?;
+    } else {
+        fs::remove_file(path)?;
+    }
+    crate::native_vm::resource::invalidate_game_path_cache(path);
+    Ok(())
+}
+
+pub(crate) fn save_exists(path: &Path) -> Result<bool> {
+    if let Some((storage, target)) = crate::host_scope::save_target(path)? {
+        return match storage.open_read(&target) {
+            Ok(_) => Ok(true),
+            Err(crysirror_core::Error::NotFound) => Ok(false),
+            Err(error) => Err(error.into()),
+        };
+    }
+    Ok(crate::native_vm::resource::resolve_windows_case_insensitive_file(path)?.is_some())
+}
+
+fn read_user_data(path: &Path) -> Result<Vec<u8>> {
+    if let Some((storage, target)) = crate::host_scope::save_target(path)? {
+        return Ok(storage.read(&target)?);
+    }
+    crate::native_vm::resource::read_file_bytes(path)
+}
+
 pub fn read_header_from_path(path: &Path) -> Result<OriginalSaveHeader> {
+    if let Some((storage, target)) = crate::host_scope::save_target(path)? {
+        let reader = storage.open_read(&target)?;
+        let len = usize::try_from(reader.len()?)?;
+        let prefix = read_prefix(reader.as_ref(), len.min(SAVE_HEADER_SIZE))?;
+        return OriginalSaveHeader::from_file_prefix(&prefix, len);
+    }
     // Native C_tnm_save_cache::load_cache() reads only
     // sizeof(S_tnm_save_header). Do not pull the packed local-save payload
     // into memory just to answer LOAD_SCENE metadata queries.
@@ -1098,38 +1286,86 @@ pub fn read_slot_from_path(path: &Path) -> Option<SaveSlotState> {
     read_header_from_path(path).ok().map(|h| h.to_slot())
 }
 
-pub fn write_header_in_place(path: &Path, header: &OriginalSaveHeader) -> Result<()> {
-    // Callers rebuild metadata from SaveSlotState, which does not carry the
-    // on-disk layout. Retain the existing boundary and payload length.
-    let existing = read_header_from_path(path)?;
-    let mut header = header.clone();
-    header.layout = existing.layout;
-    header.data_size = existing.data_size;
-    // C_tnm_save_cache::save_cache() opens the existing file as rb+ and
-    // overwrites only S_tnm_save_header. Keep the packed payload untouched.
+/// Complete the encode before publishing. Desktop sessions use the same
+/// client save capability as the rest of the runtime.
+pub(crate) fn publish_save(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some((storage, target)) = crate::host_scope::save_target(path)? {
+        storage.write_atomic(&target, bytes)?;
+    } else {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, bytes)?;
+    }
+    crate::native_vm::resource::invalidate_game_path_cache(path);
+    Ok(())
+}
+
+/// Only the requested part of the current file may change. In particular,
+/// the cached slot may refer to an older file at the same number.
+pub(crate) enum HeaderEdit<'a> {
+    Comment(&'a str),
+    Flags(&'a [i64]),
+}
+
+impl HeaderEdit<'_> {
+    fn encode(self, header: &OriginalSaveHeader) -> Result<(usize, Vec<u8>)> {
+        anyhow::ensure!(
+            (header.major_version, header.minor_version) == (1, 0),
+            "unsupported Siglus slot version"
+        );
+        // All three layouts place the two comments and flag table directly
+        // before the packed length(s). The split layout has two lengths.
+        let sizes = match header.layout {
+            LocalSaveLayout::LegacySplit { .. } => 8,
+            _ => 4,
+        };
+        let flags = header.header_size() - sizes - SAVE_FLAG_MAX_CNT * 4;
+        let mut bytes = Vec::new();
+        let start = match self {
+            Self::Comment(text) => {
+                push_utf16_fixed(&mut bytes, text, SAVE_COMMENT_MAX_LEN);
+                flags - (SAVE_COMMENT_MAX_LEN + SAVE_COMMENT2_MAX_LEN) * 2
+            }
+            Self::Flags(values) => {
+                for &value in values.iter().take(SAVE_FLAG_MAX_CNT) {
+                    push_i32(&mut bytes, value as i32);
+                }
+                flags
+            }
+        };
+        Ok((start, bytes))
+    }
+}
+
+pub(crate) fn write_header_in_place(path: &Path, edit: HeaderEdit<'_>) -> Result<()> {
+    // Native unscoped sessions retain the original rb+ behavior.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    {
+    if crate::host_scope::save_target(path)?.is_none() {
+        use std::io::{Seek, SeekFrom};
+        let (start, bytes) = edit.encode(&read_header_from_path(path)?)?;
         let mut file = fs::OpenOptions::new()
             .write(true)
             .open(path)
             .with_context(|| format!("open save header for update {}", path.display()))?;
-        file.write_all(&header.to_bytes())
+        file.seek(SeekFrom::Start(start as u64))?;
+        file.write_all(&bytes)
             .with_context(|| format!("write save header {}", path.display()))?;
-        Ok(())
+        crate::native_vm::resource::invalidate_game_path_cache(path);
+        return Ok(());
     }
 
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    {
-        let mut data = crate::native_vm::resource::read_file_bytes(path)
-            .with_context(|| format!("read save file {}", path.display()))?;
-        if data.len() < header.header_size() {
-            bail!("save file too short for header update: {}", path.display());
-        }
-        data[..header.header_size()].copy_from_slice(&header.to_bytes());
-        fs::write(path, data).with_context(|| format!("write save file {}", path.display()))?;
-        crate::native_vm::resource::invalidate_game_path_cache(path);
-        Ok(())
+    // Client storage publishes complete files atomically.
+    let limit = MAX_UNPACKED_BYTES.min(crysirror_core::limits::LARGE_ASSET_BYTES as usize);
+    let mut data = read_slot_bytes(path, limit)?.context("missing Siglus slot")?;
+    let header = OriginalSaveHeader::from_file_prefix(&data, data.len())?;
+    let (start, bytes) = edit.encode(&header)?;
+    let field = &mut data[start..start + bytes.len()];
+    if field == bytes {
+        return Ok(());
     }
+    field.copy_from_slice(&bytes);
+    publish_save(path, &data)
 }
 
 pub fn write_local_save_file(
@@ -1137,18 +1373,38 @@ pub fn write_local_save_file(
     slot: &SaveSlotState,
     env: &OriginalLocalSaveEnvelope,
 ) -> Result<()> {
+    let out = encode_local_save(slot, env)?;
+    publish_save(path, &out).with_context(|| format!("write local save {}", path.display()))
+}
+
+pub(crate) fn encode_local_save(
+    slot: &SaveSlotState,
+    env: &OriginalLocalSaveEnvelope,
+) -> Result<Vec<u8>> {
+    // Refuse a slot that our reader cannot reopen. Count the streams before
+    // allocating the combined payload, then include strings and framing.
+    anyhow::ensure!(
+        env.sel_saves.len() <= MAX_SNAPSHOT_COUNT,
+        "too many Siglus selection saves"
+    );
+    let mut remaining = MAX_UNPACKED_BYTES - 4; // root child count
+    for entry in std::iter::once(env).chain(env.sel_saves.iter().map(Arc::as_ref)) {
+        remaining = remaining
+            .checked_sub(entry.flat_save_bytes())
+            .context("Siglus save streams exceed size limit")?;
+    }
     let payload = env.to_bytes();
+    debug_assert_eq!(payload.len(), MAX_UNPACKED_BYTES - remaining);
+    anyhow::ensure!(
+        payload.len() <= MAX_UNPACKED_BYTES,
+        "Siglus save exceeds size limit"
+    );
     let packed = pack_buffer(&payload);
     let header = OriginalSaveHeader::from_slot(slot, packed.len());
     let mut out = header.to_bytes();
     out.extend_from_slice(&packed);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create save dir {}", parent.display()))?;
-    }
-    fs::write(path, out).with_context(|| format!("write save file {}", path.display()))?;
-    crate::native_vm::resource::invalidate_game_path_cache(path);
-    Ok(())
+
+    Ok(out)
 }
 
 pub fn write_slot_file(path: &Path, slot: &SaveSlotState) -> Result<()> {
@@ -1159,21 +1415,25 @@ pub fn write_slot_file(path: &Path, slot: &SaveSlotState) -> Result<()> {
 pub fn read_local_save_file(
     path: &Path,
 ) -> Result<(OriginalSaveHeader, OriginalLocalSaveEnvelope)> {
-    let data = crate::native_vm::resource::read_file_bytes(path)
+    let data = read_user_data(path)
         .with_context(|| format!("read save file {}", path.display()))?;
+    parse_local_save(&data)
+}
+
+pub(crate) fn parse_local_save(data: &[u8]) -> Result<(OriginalSaveHeader, OriginalLocalSaveEnvelope)> {
     if data.len() < LEGACY_SAVE_HEADER_SIZE {
-        bail!("save file too short: {}", path.display());
+        bail!("save file too short: {} bytes", data.len());
     }
-    let header = OriginalSaveHeader::from_file_prefix(&data, data.len())?;
+    let header = OriginalSaveHeader::from_file_prefix(data, data.len())?;
     let env = match header.layout {
         LocalSaveLayout::LegacySplit { local_ex_data_size } => {
-            read_split_local_save(&data, &header, local_ex_data_size)
+            read_split_local_save(data, &header, local_ex_data_size)
         }
         LocalSaveLayout::CurrentEnvelope | LocalSaveLayout::LegacyEnvelope => {
-            read_enveloped_local_save(&data, &header)
+            read_enveloped_local_save(data, &header)
         }
     }
-    .with_context(|| format!("decode local save {} ({:?})", path.display(), header.layout))?;
+    .with_context(|| format!("decode local save ({:?})", header.layout))?;
     Ok((header, env))
 }
 
@@ -1228,23 +1488,22 @@ pub fn write_global_save_file(project_dir: &Path, global_stream: &[u8]) -> Resul
         global_data_size: packed.len() as i32,
     };
     let path = save_dir(project_dir).join("global.sav");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create save dir {}", parent.display()))?;
-    }
+
     let mut out = header.to_bytes();
     out.extend_from_slice(&packed);
-    fs::write(&path, out).with_context(|| format!("write global save file {}", path.display()))?;
-    crate::native_vm::resource::invalidate_game_path_cache(&path);
-    Ok(())
+    publish_save(&path, &out).with_context(|| format!("write global save {}", path.display()))
 }
 
 pub fn read_global_save_file(project_dir: &Path) -> Result<(OriginalGlobalSaveHeader, Vec<u8>)> {
     let path = save_dir(project_dir).join("global.sav");
-    let data = crate::native_vm::resource::read_file_bytes(&path)
+    let data = read_user_data(&path)
         .with_context(|| format!("read global save file {}", path.display()))?;
+    parse_global_save(&data)
+}
+
+pub(crate) fn parse_global_save(data: &[u8]) -> Result<(OriginalGlobalSaveHeader, Vec<u8>)> {
     if data.len() < GLOBAL_SAVE_HEADER_SIZE {
-        bail!("global save file too short: {}", path.display());
+        bail!("global save file too short: {} bytes", data.len());
     }
     let header = OriginalGlobalSaveHeader::from_bytes(&data[..GLOBAL_SAVE_HEADER_SIZE])?;
     let size = header.global_data_size.max(0) as usize;
@@ -1267,36 +1526,41 @@ pub fn read_global_save_file(project_dir: &Path) -> Result<(OriginalGlobalSaveHe
 /// C++ stores every scene row by scene name, followed by the exact byte count
 /// and one byte per read flag.  Keeping the scene name is important because
 /// scene indices can move when scripts are rebuilt.
-pub fn write_read_save_file(project_dir: &Path, scene_rows: &[(String, Vec<u8>)]) -> Result<()> {
+pub(crate) fn write_read_save_file(
+    project_dir: &Path,
+    scene_rows: &[(String, Vec<u8>)],
+    retained: &[(String, Vec<u8>)],
+) -> Result<()> {
+    let count = scene_rows.len() + retained.len();
+    anyhow::ensure!(count <= 1_000_000, "too many read flag rows: {count}");
     let mut stream = OriginalStreamWriter::new();
-    for (scene_name, flags) in scene_rows {
+    for (scene_name, flags) in scene_rows.iter().chain(retained) {
         stream.push_str(scene_name);
         stream.push_i32(flags.len().min(i32::MAX as usize) as i32);
         stream.push_raw(flags);
     }
     let packed = pack_buffer(&stream.into_inner());
     let path = save_dir(project_dir).join("read.sav");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create save dir {}", parent.display()))?;
-    }
+
     let mut out = Vec::with_capacity(16 + packed.len());
     push_i32(&mut out, 1);
     push_i32(&mut out, 0);
     push_i32(&mut out, packed.len().min(i32::MAX as usize) as i32);
-    push_i32(&mut out, scene_rows.len().min(i32::MAX as usize) as i32);
+    push_i32(&mut out, count as i32);
     out.extend_from_slice(&packed);
-    fs::write(&path, out).with_context(|| format!("write read save file {}", path.display()))?;
-    crate::native_vm::resource::invalidate_game_path_cache(&path);
-    Ok(())
+    publish_save(&path, &out).with_context(|| format!("write read save {}", path.display()))
 }
 
 /// Read `savedata/read.sav` without assigning rows to current scene indices.
 /// The caller performs the original name lookup and exact flag-count check.
 pub fn read_read_save_file(project_dir: &Path) -> Result<Vec<(String, Vec<u8>)>> {
     let path = save_dir(project_dir).join("read.sav");
-    let data = crate::native_vm::resource::read_file_bytes(&path)
+    let data = read_user_data(&path)
         .with_context(|| format!("read read save file {}", path.display()))?;
+    parse_read_save(&data)
+}
+
+pub(crate) fn parse_read_save(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     if data.len() < 16 {
         bail!("read save header too short: {}", data.len());
     }
@@ -1327,6 +1591,11 @@ pub fn read_read_save_file(project_dir: &Path) -> Result<Vec<(String, Vec<u8>)>>
     }
     let payload = unpack_buffer(&data[16..end])?;
     let mut rd = OriginalStreamReader::new(&payload);
+    // Every row needs at least a string length and a flag count.
+    anyhow::ensure!(
+        scene_count as usize <= payload.len() / 8 && scene_count <= 1_000_000,
+        "invalid read save scene count {scene_count}"
+    );
     let mut rows = Vec::with_capacity(scene_count as usize);
     for _ in 0..scene_count as usize {
         let scene_name = rd.string()?;
@@ -1352,23 +1621,22 @@ pub fn write_config_save_file(project_dir: &Path, config_stream: &[u8]) -> Resul
         config_data_size: packed.len() as i32,
     };
     let path = save_dir(project_dir).join("config.sav");
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create save dir {}", parent.display()))?;
-    }
+
     let mut out = header.to_bytes();
     out.extend_from_slice(&packed);
-    fs::write(&path, out).with_context(|| format!("write config save file {}", path.display()))?;
-    crate::native_vm::resource::invalidate_game_path_cache(&path);
-    Ok(())
+    publish_save(&path, &out).with_context(|| format!("write config save {}", path.display()))
 }
 
 pub fn read_config_save_file(project_dir: &Path) -> Result<(OriginalConfigSaveHeader, Vec<u8>)> {
     let path = save_dir(project_dir).join("config.sav");
-    let data = crate::native_vm::resource::read_file_bytes(&path)
+    let data = read_user_data(&path)
         .with_context(|| format!("read config save file {}", path.display()))?;
+    parse_config_save(&data)
+}
+
+pub(crate) fn parse_config_save(data: &[u8]) -> Result<(OriginalConfigSaveHeader, Vec<u8>)> {
     if data.len() < CONFIG_SAVE_HEADER_SIZE {
-        bail!("config save file too short: {}", path.display());
+        bail!("config save file too short: {} bytes", data.len());
     }
     let header = OriginalConfigSaveHeader::from_bytes(&data[..CONFIG_SAVE_HEADER_SIZE])?;
     if header.major_version != 1 || header.minor_version < 0 {
@@ -1422,7 +1690,15 @@ pub fn unpack_buffer(src: &[u8]) -> Result<Vec<u8>> {
     if arc_size > data.len() {
         bail!("lzss arc_size out of bounds: {} > {}", arc_size, data.len());
     }
-    let mut out = Vec::with_capacity(org_size);
+    // Two bytes encode at most 17 output bytes. Reject impossible sizes
+    // before reserving memory, including on 32-bit console builds.
+    anyhow::ensure!(
+        arc_size >= 8 && org_size <= (arc_size - 8).saturating_mul(9)
+            && org_size <= MAX_UNPACKED_BYTES,
+        "invalid Siglus save expansion size {org_size}"
+    );
+    let mut out = Vec::new();
+    out.try_reserve_exact(org_size)?;
     let mut p = 8usize;
     while out.len() < org_size {
         if p >= arc_size {
@@ -1639,6 +1915,51 @@ const TPC_ANGOU_TABLE: [u8; 256] = [
 mod local_layout_tests {
     use super::*;
 
+    #[test]
+    fn impossible_sizes_fail_before_allocating_native_records() {
+        let mut flags = Vec::new();
+        for field in [1i32, 0, 8, i32::MAX] {
+            flags.extend(field.to_le_bytes());
+        }
+        flags.extend(pack_buffer(&[]));
+        assert!(parse_read_save(&flags).is_err());
+
+        let mut payload = pack_buffer(&[]);
+        tpc_xor(&mut payload);
+        payload[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        tpc_xor(&mut payload);
+        assert!(unpack_buffer(&payload).is_err());
+
+        // Seven ID words and five empty strings precede the stream lengths.
+        for field in 0..3 {
+            let mut bytes = [0u8; 46];
+            bytes[34 + field * 4..38 + field * 4].copy_from_slice(&(-1i32).to_le_bytes());
+            assert!(OriginalLocalSaveEnvelope::from_bytes(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn resume_position_uses_the_header_generation() {
+        let mut h = OriginalSaveHeader::default();
+        let mut w = OriginalStreamWriter::new();
+        w.push_str("entry");
+        w.push_i32(88);
+        w.push_i32(4);
+        let mut bytes = w.into_inner();
+        h.validate_resume_position(&bytes).unwrap();
+        bytes.pop();
+        assert!(h.validate_resume_position(&bytes).is_err());
+        let mut pos = [0u8; 12];
+        assert!(h.validate_resume_position(&pos).is_err());
+        h.layout = LocalSaveLayout::LegacySplit { local_ex_data_size: 0 };
+        h.validate_resume_position(&pos).unwrap();
+        for field in [0, 8] {
+            pos[field..field+4].copy_from_slice(&(-1i32).to_le_bytes());
+            assert!(h.validate_resume_position(&pos).is_err());
+            pos[field..field+4].fill(0);
+        }
+    }
+
     fn local_prefix(legacy: bool, voice: i32, font: &str) -> (Vec<u8>, usize) {
         let mut w = OriginalStreamWriter::new();
         // Exercise absolute array jumps with a nonzero header length.
@@ -1736,17 +2057,15 @@ mod local_layout_tests {
         assert_eq!(env.save_id[..3], [2013, 7, 26]);
         assert_eq!(env.local_stream, local);
         assert_eq!(env.local_ex_stream, extra);
-        // Header caches reconstruct the latest header type. Preserve the
-        // original layout and both lengths when applying that metadata.
-        let mut updated = OriginalSaveHeader {
-            comment: "edited".into(),
-            ..Default::default()
-        };
-
-        write_header_in_place(&path, &updated).unwrap();
+        write_header_in_place(&path, HeaderEdit::Comment("edited")).unwrap();
+        write_header_in_place(&path, HeaderEdit::Flags(&[-2, 41])).unwrap();
         let after = fs::read(&path).unwrap();
         assert_eq!(after.len(), bytes.len());
-        assert_eq!(&after[3112..], &bytes[3112..]);
+        assert_eq!(&after[..1064], &bytes[..1064]);
+        assert_eq!(&after[1576..2088], &bytes[1576..2088]);
+        assert_eq!(&after[2088..2092], &(-2i32).to_le_bytes());
+        assert_eq!(&after[2092..2096], &41i32.to_le_bytes());
+        assert_eq!(&after[2096..], &bytes[2096..]);
         let (restored_header, env) = read_local_save_file(&path).unwrap();
         assert_eq!(restored_header.comment, "edited");
         assert_eq!(env.local_stream, local);
@@ -1813,16 +2132,15 @@ mod local_layout_tests {
         assert_eq!(env.sel_saves.len(), 1);
         assert_eq!(env.sel_saves[0].local_stream, [1, 7, 9]);
         assert_eq!(env.sel_saves[0].save_id[5], 1);
-        // Match the cache path: it reconstructs a current-format header.
-        let mut updated = OriginalSaveHeader {
-            comment: "edited".to_owned(),
-            ..Default::default()
-        };
-
-        write_header_in_place(&path, &updated).unwrap();
+        write_header_in_place(&path, HeaderEdit::Comment("edited")).unwrap();
+        write_header_in_place(&path, HeaderEdit::Flags(&[-2, 41])).unwrap();
         let after = fs::read(&path).unwrap();
         assert_eq!(after.len(), bytes.len());
-        assert_eq!(&after[3116..], &bytes[3116..]);
+        assert_eq!(&after[..1064], &bytes[..1064]);
+        assert_eq!(&after[1576..2088], &bytes[1576..2088]);
+        assert_eq!(&after[2088..2092], &(-2i32).to_le_bytes());
+        assert_eq!(&after[2092..2096], &41i32.to_le_bytes());
+        assert_eq!(&after[2096..], &bytes[2096..]);
         let (header, env) = read_local_save_file(&path).unwrap();
         assert_eq!(header.comment, "edited");
         assert_eq!(env.local_stream, [0, 7, 9]);

@@ -1,5 +1,5 @@
 // Third-person locomotion slice: the systems a Tomb Raider-style game
-// needs (ADR 0011/0012): skinned animation with cross-fades, a kinematic
+// needs (ADR 0012): skinned animation with cross-fades, a kinematic
 // capsule character with autostep/slopes, gravity and jumping, an orbit
 // camera that avoids walls by raycasting, input action maps, and PBR
 // lighting with cascaded shadows, SSAO and TAA.

@@ -1074,13 +1074,15 @@ impl Traversal<'_> {
                     //57A6B8 passes no morph target when source selects all.
                     morph_object:(sample.kind==19&&selected!=255).then_some(sample.model_morph_object as u32),
                     morph_weight:if sample.kind==19{sample.model_morph_weight}else{0.},
-                    //57A414 uses basis[1,-1,1] for the owner's platform flag1.
-                    //Ordinary ABMP geometry is Z-reflected by5A1418; the model
-                    //entry bypasses that final reflection. Convert the source
-                    //basis and the complete world pose explicitly, including
-                    //camera ancestors, before shared lighting and projection.
+                    // Both legacy (1000 - z) and v1.1 (-(z - 1000) + 1000 in
+                    // the model vertex transform) reflect Z identically to 2D
+                    // ABMP geometry. CrySirror's layer hierarchy already lives
+                    // in that post-reflection screen Z space (root z=1000,
+                    // child z=+sample.z, negated X/Y rotations), so conjugating
+                    // the native [1,-1,1] basis by Z reflection ([1,-1,-1])
+                    // lands directly in screen Z space without a second flip.
                     basis:[1.,-1.,-1.],view_origin:Some([self.canvas[0]as f32*0.5,self.canvas[1]as f32*0.5,0.]),
-                    post_transform:Some([1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,-1.,0.,0.,0.,2000.,1.]),
+                    post_transform:None,
                     culling:true,
                     light_direction:Some([model.scene.light_direction[0],-model.scene.light_direction[1],-model.scene.light_direction[2]]),
                     uv_offset:[sample.primary_rect[0]/100.,sample.primary_rect[1]/100.],
@@ -1104,6 +1106,7 @@ impl Traversal<'_> {
             let mut virtual_depth=0.;
             let mut virtual_size = None;
             let mut text_surface = false;
+            let mut raster_text_surface = false;
             let mut snapshot_view = false;
             let mut view_uv = serde_json::Value::Null;
             let mut direct_view_uv=false;
@@ -1222,14 +1225,31 @@ impl Traversal<'_> {
                         (json!({"kind":"image","asset":image.path.relative(),"tint":tint}),extent)
                     }else{
                         //Imported text remains one engine-owned reveal source.
-                        //Nonlinear bitmap operations need a raster view of the
-                        //complete source, not independently filtered glyphs.
+                        //Dual-texture blending still reads two decoded bitmaps
+                        //on the image worker; spatial rule masks, mattes and
+                        //mosaic distortion request an engine raster view of the
+                        //complete glyph surface via GlyphView::raster_size.
                         ensure!(!matches!(sample.kind,9|11|24)||amount==0,"QLIE glyph-surface dual drawing requires an engine raster view (kind {})",sample.kind);
-                        ensure!(sample.kind!=10||sample.mask_progress<=0.||sample.mask_progress>=255.||sample.mask_power==0.,"QLIE glyph-surface spatial rule mask requires an engine raster view");
-                        //The native minimum mosaic cell is2, including Value1=0.
-                        ensure!(sample.kind!=22||extent.iter().all(|v|*v<=1.),"QLIE glyph-surface mosaic requires an engine raster view");
+                        let needs_raster = (sample.kind == 10
+                            && sample.mask_progress > 0.
+                            && sample.mask_progress < 255.)
+                            || (sample.kind == 22 && extent.iter().any(|v| *v > 1.))
+                            || self.matte.is_some();
                         text_surface = true;
-                        (json!({"kind":"glyph_view","source":message.layer,"offset":[0.,0.]}),extent)
+                        if needs_raster {
+                            let raster = [
+                                extent[0].ceil().max(1.) as u32,
+                                extent[1].ceil().max(1.) as u32,
+                            ];
+                            ensure!(
+                                raster.iter().all(|v| (1..=8192).contains(v)),
+                                "QLIE glyph-surface raster extent {raster:?}"
+                            );
+                            raster_text_surface = true;
+                            (json!({"kind":"glyph_view","source":message.layer,"offset":[0.,0.],"raster_size":raster}),extent)
+                        } else {
+                            (json!({"kind":"glyph_view","source":message.layer,"offset":[0.,0.]}),extent)
+                        }
                     }
                 } else if let Some(child) = &member.nested {
                     nested = Some(child.as_ref());
@@ -1368,7 +1388,7 @@ impl Traversal<'_> {
                 } else {
                     serde_json::from_value(view_uv.clone())?
                 };
-                if text_surface {paint["offset"]=json!([-crop[0],-crop[1]]);} else if !direct_view_uv {
+                if text_surface && !raster_text_surface {paint["offset"]=json!([-crop[0],-crop[1]]);} else if !direct_view_uv {
                 view_uv = json!([
                     base_uv[0] + (base_uv[2] - base_uv[0]) * crop[0] / reference[0],
                     base_uv[1] + (base_uv[3] - base_uv[1]) * crop[1] / reference[1],
@@ -1393,7 +1413,7 @@ impl Traversal<'_> {
             //5A4350. Child canvas depth affects scaling, not the anchor.
             let zanchor=0.;
             let pivot_z=-((if sample.snap_anchor{queue_integer(zanchor)?as f32}else{zanchor})+image_offset[2]);
-            let scale=if matches!(sample.kind,1|14){sample.scale}
+            let mut scale=if matches!(sample.kind,1|14){sample.scale}
                 else if sample.kind==2{[1.,1.]}
                 else if absolute{std::array::from_fn(|i|if size[i]>0.{sample.scale[i]/size[i]}else{1.})}
                 else if nested.is_some(){std::array::from_fn(|i|sample.scale[i]/100.*if size[i]>0.{reference[i]/size[i]}else{1.})}
@@ -1434,19 +1454,43 @@ impl Traversal<'_> {
                     (0.0..=256.0).contains(&sample.mask_power),
                     "QLIE rule mask power"
                 );
+                let progress = sample.mask_progress.clamp(0.0, 255.0);
                 filter["mask"] = json!({"asset":mask.path.relative(),"channel":"red",
-                    "offset":sample.mask_progress*(sample.mask_power+1.0),
+                    "offset":progress*(sample.mask_power+1.0),
                     "scale":-sample.mask_power,"preserve_source_alpha":true});
             }
             // A nested ABMP can declare a zero logical canvas. It still
             // owns a transform for its children; Layers do not clip this
             // transparent container, so a unit backing rectangle preserves
             // the original zero reference/pivot without invalid geometry.
-            let node_size = if nested.is_some() {
+            let mut node_size = if nested.is_some() {
                 size.map(|v| v.max(1.))
             } else {
                 size
             };
+            if matches!(sample.kind, 1 | 14) {
+                // Solid fill layers store pixel width/height in `scale` on a
+                // unit quad, whereas `crysirror-scene` caps rect and transform
+                // scalars at 1_000_000. Factor oversized native extents (up to
+                // 0xFFFFFF from 59D50C) by powers of two into `node_size` and
+                // `pivot` so the transformed quad matches the exact native
+                // extent without violating `SpriteTransform::validate`.
+                for axis in 0..2 {
+                    while scale[axis].abs() > 1_000_000.
+                        && node_size[axis] <= 500_000.
+                        && (pivot[axis] * 2.).abs() <= 1_000_000.
+                        && (sample.position[axis] - pivot[axis] * 2.).abs() <= 1_000_000.
+                    {
+                        node_size[axis] *= 2.;
+                        pivot[axis] *= 2.;
+                        scale[axis] *= 0.5;
+                    }
+                    ensure!(
+                        scale[axis].abs() <= 1_000_000.,
+                        "QLIE solid fill exceeds scene bounds at pivot {pivot:?}"
+                    );
+                }
+            }
             if nested.is_some() {
                 paint["tint"]=json!([tint[0],tint[1],tint[2],255]);
                 paint["add"]=json!(sample.add);
@@ -1456,7 +1500,7 @@ impl Traversal<'_> {
             //that operation for live and frozen composition alike.
             let previous_coverage=self.coverage_write;
             self.coverage_write|=sample.kind==13;
-            let node=self.layer(json!({"parent":draw_parent,"rect":[sample.position[0]-pivot[0],sample.position[1]-pivot[1],node_size[0],node_size[1]],"order":[sample.order,0],"opacity":if snapshot_view||text_surface||nested.is_some() {tint[3]}else{255},"paint":paint,"uv":view_uv,"sampling":{"profile":"stored_byte128","linear":matches!(self.sampling(&sample),2|3)},"filter":if nested.is_some() {serde_json::Value::Null}else{filter.clone()},"source_crop":if text_surface{json!([0.,0.,size[0],size[1]])}else{serde_json::Value::Null},"transform":{"geometry_order":geometry_order(&sample,text_surface),"z":sample.z-pivot_z,"scale_x":scale[0],"scale_y":scale[1],"scale_z":scale_z,"pivot_x":pivot[0],"pivot_y":pivot[1],"pivot_z":pivot_z,"rotate":sample.rotation.to_radians(),"rotate_x":-sample.rotation_xy[0].to_radians(),"rotate_y":-sample.rotation_xy[1].to_radians(),"inherit_parent_basis":sample.kind!=23},"blend":sample.blend}))?;
+            let node=self.layer(json!({"parent":draw_parent,"rect":[sample.position[0]-pivot[0],sample.position[1]-pivot[1],node_size[0],node_size[1]],"order":[sample.order,0],"opacity":if snapshot_view||text_surface||nested.is_some() {tint[3]}else{255},"paint":paint,"uv":view_uv,"sampling":{"profile":"stored_byte128","linear":matches!(self.sampling(&sample),2|3)},"filter":if nested.is_some() {serde_json::Value::Null}else{filter.clone()},"source_crop":if text_surface && !raster_text_surface{json!([0.,0.,size[0],size[1]])}else{serde_json::Value::Null},"transform":{"geometry_order":geometry_order(&sample,text_surface),"z":sample.z-pivot_z,"scale_x":scale[0],"scale_y":scale[1],"scale_z":scale_z,"pivot_x":pivot[0],"pivot_y":pivot[1],"pivot_z":pivot_z,"rotate":sample.rotation.to_radians(),"rotate_x":-sample.rotation_xy[0].to_radians(),"rotate_y":-sample.rotation_xy[1].to_radians(),"inherit_parent_basis":sample.kind!=23},"blend":sample.blend}))?;
             if let Some(child) = nested {
                 let previous_priority=self.priority;
                 self.priority+=sample.order;
@@ -2363,6 +2407,7 @@ mod tests {
             parameters: Vec::new(),
             executable: None,
             loose_overrides: Vec::new(),
+            pc_system_data_path: None,
         };
         let mut vm = QlieVm::new(ClientId(1), config).unwrap();
         let program = Program::parse_text(script, "").unwrap();
@@ -2473,6 +2518,135 @@ mod tests {
         // Entering the animation traversal again would require its random state.
         vm.random = None;
         update(&mut vm, &mut host).unwrap();
+    }
+
+    #[test]
+    fn glyph_surface_rule_mask_and_mosaic_request_engine_raster_view() {
+        let mut vm = vm();
+        vm.objects.clear();
+        vm.random = Some(animation_clock::RandomTable::new(1));
+        let mut message = message::Message::new(42, [320, 80]);
+        message.created = true;
+
+        let make_key = |kind: i32, progress: i32, power: i32, crop: [i32; 4]| {
+            let mut key = [0; 115];
+            key[1] = kind;
+            key[9] = 0; // *MesSurface slot
+            key[10] = 1; // rule mask slot
+            key[20] = crop[0];
+            key[21] = crop[1];
+            key[22] = crop[2];
+            key[23] = crop[3];
+            key[36..39].fill(100);
+            key[48] = 0xffffff;
+            key[49] = 255;
+            key[50] = progress;
+            key[51] = power;
+            key
+        };
+        let motions = [
+            make_key(10, 128, 4, [80, 20, 160, 40]),
+            make_key(10, 255, 4, [0, 0, 0, 0]),
+            make_key(22, 64, 0, [0, 0, 0, 0]),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, key)| animation::Motion {
+            name: format!("m{i}"),
+            duration_ms: 1_000,
+            layers: vec![animation::Track {
+                name: "t".into(),
+                enabled: true,
+                channel: 0,
+                frames: vec![key],
+            }],
+        })
+        .collect();
+        let bundle = resources::Bundle {
+            id: 1,
+            animation: Arc::new(animation::Animation {
+                size: [320, 80],
+                depth: 1,
+                motions,
+                capture_both: false,
+                external: [0.; 32],
+                external_scale: [1.; 32],
+                external_aliases: Vec::new(),
+                memo: String::new(),
+            }),
+            images: vec![
+                resources::Member {
+                    name: "surface.png".into(),
+                    slot: 0,
+                    metadata: json!({"native_name": "*MesSurface"}),
+                    bytes: Arc::from([]),
+                    nested: None,
+                    model: None,
+                    scene_model: None,
+                },
+                resources::Member {
+                    name: "rule.png".into(),
+                    slot: 1,
+                    metadata: json!({}),
+                    bytes: Arc::from([]),
+                    nested: None,
+                    model: None,
+                    scene_model: None,
+                },
+            ],
+            sounds: Vec::new(),
+        };
+
+        let object = Object {
+            kind: "msg".into(),
+            layer: 7,
+            created: true,
+            visible: true,
+            message: Some(message),
+            bundle: Some(bundle),
+            images: vec![
+                None,
+                Some(UploadedImage {
+                    path: VfsPath::new(Mount::Asset, "rule.png").unwrap(),
+                    size: [64, 64],
+                    opaque: true,
+                }),
+            ],
+            ..Default::default()
+        };
+        // Spatial rule mask with an active sub-rect crop uses a raster GlyphView
+        // and maps primary_rect through UV instead of shifting glyph_view offset.
+        vm.objects.insert("msg".into(), object);
+        let mut host = Host::default();
+        update(&mut vm, &mut host).unwrap();
+        let layer = &vm.objects["msg"].published_children[0];
+        assert_eq!(layer["paint"]["kind"], "glyph_view");
+        assert_eq!(layer["paint"]["source"], 42);
+        assert_eq!(layer["paint"]["offset"], json!([0.0, 0.0]));
+        assert_eq!(layer["paint"]["raster_size"], json!([320, 80]));
+        assert!(layer["source_crop"].is_null());
+        assert_eq!(layer["uv"], json!([0.25, 0.25, 0.75, 0.75]));
+        assert_eq!(layer["filter"]["mask"]["asset"], "rule.png");
+        assert_eq!(layer["filter"]["mask"]["offset"], json!(640.0));
+        assert_eq!(layer["filter"]["mask"]["scale"], json!(-4.0));
+        assert_eq!(layer["filter"]["mask"]["preserve_source_alpha"], json!(true));
+
+        // At the fully visible endpoint (mask_progress == 255), stay on the
+        // lightweight non-raster GlyphView path.
+        vm.objects.get_mut("msg").unwrap().motion = 1;
+        update(&mut vm, &mut host).unwrap();
+        let layer = &vm.objects["msg"].published_children[0];
+        assert_eq!(layer["paint"]["kind"], "glyph_view");
+        assert!(layer["paint"]["raster_size"].is_null());
+        assert_eq!(layer["source_crop"], json!([0.0, 0.0, 320.0, 80.0]));
+
+        // Mosaic distortion (kind 22) on a glyph surface also uses raster_size.
+        vm.objects.get_mut("msg").unwrap().motion = 2;
+        update(&mut vm, &mut host).unwrap();
+        let layer = &vm.objects["msg"].published_children[0];
+        assert_eq!(layer["paint"]["kind"], "glyph_view");
+        assert_eq!(layer["paint"]["raster_size"], json!([320, 80]));
+        assert_eq!(layer["filter"]["distortion"]["kind"], "quantized");
     }
 
     fn set_value(vm: &mut QlieVm, host: &mut Host, value: i32, duration: i32) {
@@ -3128,6 +3302,324 @@ mod tests {
             super::update(&mut vm, &mut host).unwrap();
             assert_eq!(vm.objects["alias_obj"].published_children[1]["rect"][0], 0.0);
         }
+    }
+
+    #[test]
+    fn oversized_solid_fill_from_unrecognized_selector_validates_in_scene() {
+        let mut vm = vm();
+        vm.config.canvas = [1920, 1080];
+        vm.random = Some(animation_clock::RandomTable::new(1));
+
+        let mut f0 = [0i32; 115];
+        f0[0] = 0;
+        f0[1] = 1; // solid fill rect
+        f0[36] = 0x10000107; // internal viewport width
+        f0[37] = 0x10000108; // internal viewport height
+        f0[38] = 100;
+        f0[48] = 0xffffff;
+        f0[49] = 255;
+
+        let mut f1 = f0;
+        f1[0] = 120;
+        f1[28] = 50; // centered anchor to verify pivot scaling
+        f1[29] = 50;
+        f1[33] = 960;
+        f1[34] = 540;
+        f1[36] = 0x15000107; // unrecognized selector >= 0x10000000 -> clamps to 0xFFFFFF
+        f1[37] = 0x15000108;
+
+        let bundle = resources::Bundle {
+            id: 99,
+            animation: Arc::new(animation::Animation {
+                size: [1920, 1080],
+                depth: 0,
+                motions: vec![animation::Motion {
+                    name: "m0".into(),
+                    duration_ms: 500,
+                    layers: vec![animation::Track {
+                        name: "fill".into(),
+                        enabled: true,
+                        channel: 0,
+                        frames: vec![f0, f1],
+                    }],
+                }],
+                capture_both: false,
+                external: [0.; 32],
+                external_scale: [1.; 32],
+                external_aliases: Vec::new(),
+                memo: String::new(),
+            }),
+            images: Vec::new(),
+            sounds: Vec::new(),
+        };
+
+        vm.objects.insert(
+            "flash".into(),
+            Object {
+                kind: "img".into(),
+                layer: 50,
+                thread: ThreadKind::Game,
+                created: true,
+                visible: true,
+                gain: 1.,
+                bundle: Some(bundle),
+                ..Default::default()
+            },
+        );
+
+        let mut host = Host {
+            image_lookups: 0,
+            now: 0,
+            change: None,
+            ..Default::default()
+        };
+        let validate_child = |raw: &serde_json::Value| -> crysirror_scene::layer::LayerSpec {
+            let mut spec: crysirror_scene::layer::LayerSpec =
+                serde_json::from_value(raw.clone()).unwrap();
+            spec.parent = None;
+            spec.paint.validate().expect("paint valid");
+            spec.transform.validate().expect("transform valid");
+            assert!(
+                spec.rect.iter().all(|v| v.is_finite() && v.abs() <= 1_000_000.)
+                    && spec.rect[2] > 0.
+                    && spec.rect[3] > 0.,
+                "rect valid: {:?}",
+                spec.rect
+            );
+            spec
+        };
+
+        // Frame 0 also samples frame 1 as the lookahead key; must not fail.
+        super::update(&mut vm, &mut host).unwrap();
+        let child0 = validate_child(&vm.objects["flash"].published_children[0]);
+        assert_eq!(child0.rect[2] * child0.transform.scale_x, 1921.0);
+        assert_eq!(child0.rect[3] * child0.transform.scale_y, 1081.0);
+
+        // Frame 1 activates the 0xFFFFFF-clamped solid fill; factored quad must
+        // pass crysirror-scene validation and preserve exact native dimensions.
+        host.now = 150;
+        super::update(&mut vm, &mut host).unwrap();
+        let child1 = validate_child(&vm.objects["flash"].published_children[0]);
+        assert_eq!(child1.rect[2] * child1.transform.scale_x, 16_777_215.0);
+        assert_eq!(child1.rect[3] * child1.transform.scale_y, 16_777_215.0);
+        assert_eq!(child1.rect[0] + child1.transform.pivot_x, 960.0);
+        assert_eq!(child1.rect[1] + child1.transform.pivot_y, 540.0);
+    }
+
+    #[test]
+    fn legacy_model_shares_screen_z_space_without_double_reflection() {
+        use crysirror_scene::{
+            canvas_lens::CanvasLens,
+            layer::{Blend, SpriteTransform},
+            legacy_mesh::{self, Face, Material, Model, Object as MeshObject, Scene, Spec},
+            projection::sprite_model_matrix,
+        };
+
+        let mut vm = vm();
+        vm.config.canvas = [1280, 720];
+        vm.random = Some(animation_clock::RandomTable::new(1));
+
+        // Synthetic quad spanning X=[-100,100], Y=0, Z=[-100,100] after TQMO
+        // v1.0 legacy upgrade ([1,-1,1] basis + corner swap (1,3)).
+        let upgraded_verts = vec![
+            [-100., 0., -100.],
+            [100., 0., -100.],
+            [100., 0., 100.],
+            [-100., 0., 100.],
+        ];
+        let scene_model = Arc::new(Model {
+            scene: Scene {
+                ambient_argb: [1., 0.25, 0.25, 0.25],
+                light_direction: [0., 0., 1.],
+                specular_argb: [1.; 4],
+                fog_near: 100_000.,
+                fog_far: 100_000.,
+                fog_power: 1.,
+                fog_argb: [1., 0., 0., 0.],
+                fog_axes: [0., 0., 1.],
+                fog_origin: [0.; 3],
+            },
+            materials: vec![Material {
+                shader: 1,
+                vertex_color: false,
+                color_argb: [1.; 4],
+                diffuse: 1.,
+                ambient: 0.,
+                emission: 0.,
+                specular: 0.,
+                power: 0.,
+                blend: Blend::Normal,
+                linear: false,
+            }],
+            objects: vec![MeshObject {
+                visible: true,
+                vertices: upgraded_verts,
+                faces: vec![Face {
+                    corners: 4,
+                    material: 0,
+                    vertices: [0, 1, 2, 3],
+                    uvs: [[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                    color_argb: [1.; 4],
+                    normal: [0., -1., 0.],
+                }],
+            }],
+        });
+
+        let mut model_key = [0i32; 115];
+        model_key[1] = 18;
+        model_key[9] = 0;
+        model_key[36] = 100;
+        model_key[37] = 100;
+        model_key[38] = 100;
+        model_key[39] = -90;
+        model_key[49] = 255;
+        model_key[97] = 255;
+
+        let child = resources::Bundle {
+            id: 22,
+            animation: Arc::new(animation::Animation {
+                size: [0, 0],
+                depth: 0,
+                motions: vec![animation::Motion {
+                    name: "m0".into(),
+                    duration_ms: 1000,
+                    layers: vec![animation::Track {
+                        name: "model_track".into(),
+                        enabled: true,
+                        channel: 0,
+                        frames: vec![model_key],
+                    }],
+                }],
+                capture_both: false,
+                external: [0.; 32],
+                external_scale: [1.; 32],
+                external_aliases: Vec::new(),
+                memo: String::new(),
+            }),
+            images: vec![resources::Member {
+                name: "quad.mqo".into(),
+                metadata: serde_json::json!({"kind": 8}),
+                bytes: Arc::from([]),
+                slot: 1,
+                nested: None,
+                model: None,
+                scene_model: Some(scene_model),
+            }],
+            sounds: Vec::new(),
+        };
+
+        let mut parent_key = [0i32; 115];
+        parent_key[1] = 4;
+        parent_key[9] = 0;
+        parent_key[33] = 640;
+        parent_key[34] = 360;
+        parent_key[35] = -600;
+        parent_key[36] = 500;
+        parent_key[37] = 600;
+        parent_key[38] = 500;
+        parent_key[49] = 255;
+
+        let parent = resources::Bundle {
+            id: 21,
+            animation: Arc::new(animation::Animation {
+                size: [1280, 720],
+                depth: 0,
+                motions: vec![animation::Motion {
+                    name: "root".into(),
+                    duration_ms: 1000,
+                    layers: vec![animation::Track {
+                        name: "nested_track".into(),
+                        enabled: true,
+                        channel: 0,
+                        frames: vec![parent_key],
+                    }],
+                }],
+                capture_both: false,
+                external: [0.; 32],
+                external_scale: [1.; 32],
+                external_aliases: Vec::new(),
+                memo: String::new(),
+            }),
+            images: vec![resources::Member {
+                name: "backdrop".into(),
+                metadata: serde_json::json!({"kind": 6}),
+                bytes: Arc::from([]),
+                slot: 0,
+                nested: Some(Box::new(child)),
+                model: None,
+                scene_model: None,
+            }],
+            sounds: Vec::new(),
+        };
+
+        vm.objects.insert(
+            "model_obj".into(),
+            Object {
+                kind: "img".into(),
+                layer: 50,
+                thread: ThreadKind::Game,
+                created: true,
+                visible: true,
+                gain: 1.,
+                bundle: Some(parent),
+                ..Default::default()
+            },
+        );
+        let mut host = Host {
+            image_lookups: 0,
+            now: 0,
+            change: None,
+            ..Default::default()
+        };
+        super::update(&mut vm, &mut host).unwrap();
+
+        let published = &vm.objects["model_obj"].published_children;
+        assert_eq!(published.len(), 2);
+        let parent_layer = &published[0];
+        let model_layer = &published[1];
+        assert_eq!(model_layer["paint"]["kind"], "legacy_mesh");
+        let spec: Spec = serde_json::from_value(model_layer["paint"]["spec"].clone()).unwrap();
+        assert!(
+            spec.post_transform.is_none(),
+            "model must stay in screen Z space without a second Z reflection"
+        );
+        let parent_tf: SpriteTransform =
+            serde_json::from_value(parent_layer["transform"].clone()).unwrap();
+        let model_tf: SpriteTransform =
+            serde_json::from_value(model_layer["transform"].clone()).unwrap();
+        let root_tf = SpriteTransform {
+            z: 1000.,
+            canvas_projection: Some(CanvasLens {
+                model_rotation_offset: [0.; 3],
+                plane: 1000.,
+                near: 50.,
+                far: 5000.,
+                near_clamp: true,
+                affine_uv: true,
+                signed_16_xy: false,
+            }),
+            ..Default::default()
+        };
+        let parent_rect: [f32; 4] = serde_json::from_value(parent_layer["rect"].clone()).unwrap();
+        let model_rect: [f32; 4] = serde_json::from_value(model_layer["rect"].clone()).unwrap();
+        let world_matrix = sprite_model_matrix(&root_tf, 0., 0.)
+            * sprite_model_matrix(&parent_tf, parent_rect[0], parent_rect[1])
+            * sprite_model_matrix(&model_tf, model_rect[0], model_rect[1]);
+
+        let frame = legacy_mesh::evaluate(&spec, world_matrix, &root_tf, vm.config.canvas).unwrap();
+        assert_eq!(frame.parts.len(), 1, "front-facing quad must not be culled");
+        let xs: Vec<f32> = frame.parts[0]
+            .vertices
+            .iter()
+            .map(|v| v.position[0])
+            .collect();
+        let min_x = xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_x = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        // At z = 1000 + (-600) = 400 (plane=1000 -> scale 2.5), X=[-500,+500]
+        // projects to [-610, +1890], filling the 1280px canvas. A double Z flip
+        // would push z to 1600 and shrink X into [+327.5, +952.5].
+        assert!((min_x - -610.).abs() < 1e-2, "min_x={min_x}");
+        assert!((max_x - 1890.).abs() < 1e-2, "max_x={max_x}");
     }
 
 }
@@ -3996,6 +4488,7 @@ mod hardening_animation_tests {
             parameters: Vec::new(),
             executable: None,
             loose_overrides: Vec::new(),
+            pc_system_data_path: None,
         };
         let mut vm = QlieVm::new(ClientId(0), config.clone()).unwrap();
         vm.system_input_active = true;

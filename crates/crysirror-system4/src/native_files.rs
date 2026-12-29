@@ -1,6 +1,7 @@
 // Native v5 syscall policy from xsystem4 vm.c a85467d.
 // (C) 2019 Nunuhara Cabbage; Rust (C) 2026 CrySirror contributors.
 // Storage/capability IO and metadata are shared services, never ambient paths.
+use crate::code_page::CodePage;
 use crate::{
     adapter::Dispatch,
     bootstrap::Bootstrap,
@@ -25,6 +26,8 @@ pub(crate) struct NativeFiles {
     folder: String,
     folder_bytes: Vec<u8>,
     game_name: Option<Vec<u8>>,
+    program: String,
+    code_page: CodePage,
     pool: TaskPool,
     pending: Option<Pending>,
 }
@@ -35,10 +38,22 @@ impl NativeFiles {
     pub(crate) fn io_pool(&self) -> TaskPool {
         self.pool.clone()
     }
+    pub(crate) fn folder(&self) -> &str {
+        &self.folder
+    }
+    /// The program's file name without its extension: the first part of the
+    /// names of all archives.
+    pub(crate) fn base_name(&self) -> &str {
+        self.program.rsplit_once('.').map_or(self.program.as_str(), |(base, _)| base)
+    }
+    /// Takes over the encoding of the program, which names the files.
+    pub(crate) fn set_code_page(&mut self, code_page: CodePage) {
+        self.code_page = code_page;
+    }
     pub(crate) fn hll_path(&self, raw: &[u8], default: Mount) -> Result<(Mount, String)> {
         let raw = raw.split(|byte| *byte == 0).next().unwrap();
         ensure!(!raw.is_empty() && raw.len() < 260, "System4 File native filename extent");
-        let name = crysirror_resource::text_stream::decode_shift_jis(raw, 4096)?;
+        let name = self.code_page.text(raw, 4096)?;
         resolve(&self.folder, &name, default)
     }
     pub(crate) fn save_path(&self, bytes: &[u8]) -> Result<(VfsPath, VfsPath)> {
@@ -47,7 +62,7 @@ impl NativeFiles {
             !bytes.is_empty() && bytes.len() < 260,
             "System4 MsgSkip native filename profile"
         );
-        let name = crysirror_resource::text_stream::decode_shift_jis(bytes, 4096)?;
+        let name = self.code_page.text(bytes, 4096)?;
         let (mount, relative) = resolve(&self.folder, &name, Mount::Save)?;
         ensure!(
             mount == Mount::Save,
@@ -66,6 +81,8 @@ impl NativeFiles {
             folder: "SaveData".into(),
             folder_bytes: b"SaveData".to_vec(),
             game_name: None,
+            program: String::new(),
+            code_page: CodePage::default(),
             pool: TaskPool::new("system4-files", 1, 2)?,
             pending: None,
         })
@@ -79,11 +96,16 @@ impl NativeFiles {
             self.pending.is_none(),
             "System4 changed native root during file dependency"
         );
-        let folder = cp932(&bootstrap.save_folder)?;
-        let game = cp932(&bootstrap.game_name)?;
+        let encode = |text: &str| {
+            bootstrap.code_page.encode(text).context("System4 native metadata cannot be represented in the game's encoding")
+        };
+        let folder = encode(&bootstrap.save_folder)?;
+        let game = encode(&bootstrap.game_name)?;
         self.folder = bootstrap.save_folder.clone();
         self.folder_bytes = folder;
         self.game_name = Some(game);
+        self.program = bootstrap.program.clone();
+        self.code_page = bootstrap.code_page;
         Ok(())
     }
     pub(crate) fn dispatch(
@@ -190,7 +212,7 @@ impl NativeFiles {
                 machine.complete_system_owned_string(call, Some(0))?;
                 return Ok(Some(Dispatch::Completed));
             }
-            let path = crysirror_resource::text_stream::decode_shift_jis(bytes, 4096)?;
+            let path = self.code_page.text(bytes, 4096)?;
             let location = resolve(
                 &self.folder,
                 &path,
@@ -250,14 +272,6 @@ fn native_io_bool(result: crysirror_core::Result<()>) -> Result<bool> {
     }
 }
 
-fn cp932(text: &str) -> Result<Vec<u8>> {
-    let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(text);
-    ensure!(
-        !errors,
-        "System4 native metadata cannot be represented as CP932"
-    );
-    Ok(bytes.into_owned())
-}
 fn resolve(folder: &str, name: &str, default: Mount) -> Result<(Mount, String)> {
     let name = name.replace('\\', "/");
     let name = if name.is_empty() {
@@ -487,6 +501,7 @@ mod tests {
         let mut files = NativeFiles::new(ClientId(1)).unwrap();
         files
             .configure(&Bootstrap {
+                code_page: Default::default(),
                 program: "native.ain".into(),
                 canvas: [800, 600],
                 game_name: "戦国ランス".into(),
@@ -499,7 +514,7 @@ mod tests {
         let mut host = host();
         for (code, expected) in [
             (12, b"SaveData".to_vec()),
-            (14, cp932("戦国ランス").unwrap()),
+            (14, CodePage::ShiftJis.encode("戦国ランス").unwrap()),
         ] {
             let (mut m, call) = pending(code, None);
             m.stack.push(77);

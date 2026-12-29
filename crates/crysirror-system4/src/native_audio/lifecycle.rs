@@ -103,6 +103,14 @@ impl NativeAudio {
                     return Ok(Some(Dispatch::WaitUntil(host.now_ms().saturating_add(1))))
                 }
                 AudioPreparePhase::Failed if key.kind==Kind::Music => return self.failed_music(machine,call,key,status.error.as_deref().unwrap_or("missing failure"),bridge,host).map(Some),
+                AudioPreparePhase::Failed if self.loose.take().is_some() => {
+                    log::warn!("System4 sound: {}", status.error.as_deref().unwrap_or("it cannot be read"));
+                    host.release_audio_resource_preparation(owner, ticket)?;
+                    self.retire(key, host)?;
+                    self.pending = None;
+                    machine.complete_hll(call, HllReturn::Scalar(0))?;
+                    return Ok(Some(Dispatch::Completed));
+                }
                 AudioPreparePhase::Failed => anyhow::bail!("System4 shared audio resource: {}",status.error.as_deref().unwrap_or("missing failure")),
                 AudioPreparePhase::Ready => {}
             }
@@ -116,7 +124,7 @@ impl NativeAudio {
             if let Some(Pending::Prepare { resource: held, .. }) = self.pending.as_mut() {
                 *held = Some(resource);
             }
-            let channel = self.new_channel(
+            let mut channel = self.new_channel(
                 key,
                 number,
                 resource,
@@ -124,6 +132,16 @@ impl NativeAudio {
                     .info
                     .context("System4 prepared audio metadata absent")?,
             )?;
+            if let Some(loose) = self.loose.take() {
+                let frames = channel.loop_end;
+                channel.group = loose.group.min(self.groups.len().saturating_sub(1));
+                channel.count = loose.times;
+                if let Some([start, end]) = loose.range.map(|r| r.map(|n| (n.max(0) as u64).min(frames)))
+                    && start < end
+                {
+                    (channel.loop_start, channel.loop_end) = (start, end);
+                }
+            }
             // Prewarm a canonical source while silent. This is not a reopen on
             // every Play; the same scoped channel remains allocated until the
             // explicit native Unprepare/close transition.
@@ -331,6 +349,51 @@ impl NativeAudio {
         )?;
         Ok(Dispatch::WaitUntil(host.now_ms().saturating_add(1)))
     }
+    /// Move a prepared source and keep it playing or stopped as it was.
+    pub(super) fn seek(
+        &mut self,
+        key: Key,
+        milliseconds: i32,
+        paused: bool,
+        call: &ExternalCall,
+        host: &mut dyn HostServices,
+    ) -> Result<Dispatch> {
+        let channel = self
+            .channels
+            .get(&key)
+            .context("System4 canonical source absent")?;
+        let rate = u64::from(channel.info.source_rate);
+        let frame = milliseconds.max(0) as u64 * rate / 1000;
+        let frame = channel
+            .info
+            .source_frames
+            .map_or(frame, |frames| frame.min(frames.saturating_sub(1)));
+        let ticket = host.begin_audio_seek(self.owner, key.channel()?, frame)?;
+        self.pending = Some(Pending::Transport {
+            call: call.clone(),
+            key,
+            ticket: Some(ticket),
+            ready: false,
+            playing: channel.playing || paused,
+            reported_position: None,
+        });
+        Ok(Dispatch::WaitUntil(host.now_ms().saturating_add(1)))
+    }
+    /// Begins with [`Loose`] in place of a file.
+    pub(super) fn prepare_loose(&mut self, number: i32, call: &ExternalCall, host: &mut dyn HostServices) -> Result<Dispatch> {
+        let key = Key { kind: Kind::Sound, number };
+        key.channel()?;
+        let bytes = self.loose.as_ref().context("a sound without its bytes")?.bytes.clone();
+        let name = match bytes.get(..4) {
+            Some(b"RIFF") => "loose.wav",
+            Some(b"OggS") => "loose.ogg",
+            _ => "loose.mp3",
+        };
+        let ticket = host.begin_encoded_audio_resource(self.owner, name, crysirror_core::service::EncodedAudio { bytes, frame_limit: None }, true)?;
+        self.pending =
+            Some(Pending::Prepare { call: call.clone(), key, data_number: -1, ticket: Some(ticket), resource: None });
+        Ok(Dispatch::WaitUntil(host.now_ms().saturating_add(1)))
+    }
     pub(super) fn prepare_file(
         &mut self,
         machine: &mut Machine,
@@ -356,7 +419,7 @@ impl NativeAudio {
             "System4 audio filename bounds"
         );
         let name =
-            crysirror_resource::text_stream::decode_shift_jis(bytes, 4096)?.replace('\\', "/");
+            machine.program.code_page.text(bytes, 4096)?.replace('\\', "/");
         let requested = VfsPath::new(Mount::Asset, &name)?;
         let storage = host.storage(self.owner)?;
         let task = self._pool.spawn(move |cancel| {

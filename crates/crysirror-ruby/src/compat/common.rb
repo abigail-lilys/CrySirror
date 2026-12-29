@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: MPL-2.0
 # Library shared by the Ruby 1.8 and 1.9 dialects.
 
 $/ = "\n" unless $/

@@ -1,7 +1,7 @@
 //! Read-only census of one retail copy: container and script counts.
 //!
 //! The census never writes under the game directory and never stores game data;
-//! it reports `key=value` lines so a validation note can quote them verbatim.
+//! it reports `key=value` lines so a report can quote them verbatim.
 //! The record key travels with the game (`system.dat`), so the census also
 //! decrypts one record to prove the recovered transform against real bytes.
 //! The runtime pool (`runtime.rts`) belongs to the leaf that owns it.

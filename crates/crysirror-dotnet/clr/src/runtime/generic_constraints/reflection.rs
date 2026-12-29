@@ -175,7 +175,7 @@ impl Runtime {
         let result = (|| {
             let mut values = Vec::with_capacity(types.len());
             for ty in types {
-                let value = Value::Object(self.reflection_object(RuntimeToken::Type(ty))?);
+                let value = Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?);
                 self.transient_roots.push(value.clone());
                 values.push(value);
             }
@@ -302,7 +302,7 @@ impl Runtime {
                     "get_GenericParameterAttributes" => Ok(Some(Value::I32(info.flags as i32))),
                     "get_DeclaringMethod" => Ok(Some(match info.declaring_method {
                         Some(method) => {
-                            Value::Object(self.reflection_object(RuntimeToken::Method(method))?)
+                            Value::Object(self.reflection_object(RuntimeToken::Method(method.into()))?)
                         }
                         None => Value::Null,
                     })),
@@ -313,7 +313,7 @@ impl Runtime {
                 }
             }
             "get_DeclaringType" if parameter.is_some() => Ok(Some(Value::Object(
-                self.reflection_object(RuntimeToken::Type(parameter.unwrap().declaring_type))?,
+                self.reflection_object(RuntimeToken::Type((parameter.unwrap().declaring_type).into()))?,
             ))),
             "get_Name" if parameter.is_some() => {
                 Ok(Some(Value::Object(self.string(&parameter.unwrap().name)?)))
@@ -360,7 +360,7 @@ impl Runtime {
                     }
                 }
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(base))?,
+                    self.reflection_object(RuntimeToken::Type(base.into()))?,
                 )))
             }
             "GetGenericArguments" => {
@@ -394,7 +394,7 @@ impl Runtime {
                     constructed.generic_args.clear();
                 }
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(constructed))?,
+                    self.reflection_object(RuntimeToken::Type(constructed.into()))?,
                 )))
             }
             "MakePointerType" => {
@@ -410,7 +410,7 @@ impl Runtime {
                 }
                 let result = self.compound_type(ty.clone(), CompoundTypeKind::Pointer)?;
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(result))?,
+                    self.reflection_object(RuntimeToken::Type(result.into()))?,
                 )))
             }
             "MakeArrayType" => {
@@ -444,7 +444,7 @@ impl Runtime {
                 };
                 let result = self.compound_type(ty.clone(), kind)?;
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(result))?,
+                    self.reflection_object(RuntimeToken::Type(result.into()))?,
                 )))
             }
             "ToString" => {
@@ -491,7 +491,7 @@ impl Runtime {
                 let mut definition = method.clone();
                 definition.method_args.clear();
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Method(definition))?,
+                    self.reflection_object(RuntimeToken::Method(definition.into()))?,
                 )))
             }
             "MakeGenericMethod" => {
@@ -518,7 +518,7 @@ impl Runtime {
                     constructed.method_args.clear();
                 }
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Method(constructed))?,
+                    self.reflection_object(RuntimeToken::Method(constructed.into()))?,
                 )))
             }
             _ => Err(Error::Unsupported(format!("generic method reflection {name}")).into()),

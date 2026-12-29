@@ -1,7 +1,6 @@
 # 0059: Ray-traced irradiance probe updates
 
-Date: 2026-10-26. Status: implemented (Metal validated). Builds on ADR 0028
-(irradiance volume) and ADR 0058 (material atlas, corner attributes).
+Status: accepted.
 
 ## Context
 
@@ -35,11 +34,3 @@ the hardware RT path to a compute pass after this frame's RT scene is built:
 Local lights, specular and emissive textures are not part of the bounce;
 updates of probes in one dispatch read each other's previous values without
 ping-pong; no per-pixel RT GI (binding budget).
-
-## Evidence (Apple M5, Metal)
-
-`pbr_hardware_ray_traced_irradiance_probes_bounce_emissive_light`: in a
-closed room lit only by a red emissive wall the floor stays black without
-GI, is lit to (245, 60, 60) by raster probe captures and to (211, 50, 50)
-by ray-traced updates (1296 probe updates). Whole `crysirror-wgpu` ignored
-GPU suite, `--test-threads=1`: 43 passed. Relative cost was not measured.

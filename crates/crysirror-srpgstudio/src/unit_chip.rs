@@ -55,7 +55,7 @@
 //!
 //! Measured: the id/name correspondence above, the 3×5 grid, the per-division
 //! keystream restart, the four divisions (one empty on some records) and the
-//! `0x405FA0` slice arithmetic. Open (`SATD-srpgstudio-unit-chip`): the
+//! `0x405FA0` slice arithmetic. Open: the
 //! loader that places this bulk group into `[0x503270]+0x490` list `1` (the
 //! raw `+0x64` table's offsets name the UI groups, so the in-memory table is
 //! built elsewhere), the unit's per-frame direction cell `+0x1CC` (the
@@ -72,9 +72,9 @@ use crate::archive::sdts::{Sdts, read_group, read_group_parts};
 use crate::crypto::KeySchedule;
 use crate::draw::UnitChipSheet;
 
-/// Debt id: the loader that fills the unit chip list and the per-unit cells
+/// Gap: the loader that fills the unit chip list and the per-unit cells
 /// (`+0xE8` keyword, `+0x1CC` direction, animation phase).
-pub const SATD_UNIT_CHIP: &str = "SATD-srpgstudio-unit-chip";
+pub const GAP_UNIT_CHIP: &str = "unit chip";
 
 /// The original char-chip bulk group: the first of the data section's five
 /// graphics groups (`0x1C`'s 35-group table), the category whose record ids the
@@ -99,7 +99,7 @@ pub fn decode<R: Read + Seek>(
         .with_context(|| {
             format!(
                 "srpgstudio unit chip: the container declares no group {CHARCHIP_GROUP} \
-                 ({SATD_UNIT_CHIP})"
+                 ({GAP_UNIT_CHIP})"
             )
         })?;
     let end = header
@@ -113,7 +113,7 @@ pub fn decode<R: Read + Seek>(
     if group.records.is_empty() {
         bail!(
             "srpgstudio unit chip: bulk group {CHARCHIP_GROUP} at {start:#x} declares no record \
-             ({SATD_UNIT_CHIP})"
+             ({GAP_UNIT_CHIP})"
         );
     }
     let mut sheets = Vec::with_capacity(group.records.len());
@@ -143,7 +143,7 @@ pub fn decode<R: Read + Seek>(
                 None => grid = Some(size),
                 Some(expected) if expected != size => bail!(
                     "srpgstudio unit chip: record {:?} division {index} is {}x{}, the first \
-                     division is {}x{} ({SATD_UNIT_CHIP})",
+                     division is {}x{} ({GAP_UNIT_CHIP})",
                     record.name,
                     size.0,
                     size.1,
@@ -157,14 +157,14 @@ pub fn decode<R: Read + Seek>(
         let Some((width, height)) = grid else {
             bail!(
                 "srpgstudio unit chip: record {:?} carries no non-empty division \
-                 ({SATD_UNIT_CHIP})",
+                 ({GAP_UNIT_CHIP})",
                 record.name
             );
         };
         if width == 0 || height == 0 || width % 3 != 0 || height % 5 != 0 {
             bail!(
                 "srpgstudio unit chip: record {:?} is {width}x{height}, not a whole 3x5 grid of \
-                 char-chip cells ({SATD_UNIT_CHIP})",
+                 char-chip cells ({GAP_UNIT_CHIP})",
                 record.name
             );
         }
@@ -174,7 +174,7 @@ pub fn decode<R: Read + Seek>(
         {
             bail!(
                 "srpgstudio unit chip: bulk group {CHARCHIP_GROUP} carries record id {} twice \
-                 ({SATD_UNIT_CHIP})",
+                 ({GAP_UNIT_CHIP})",
                 record.index
             );
         }

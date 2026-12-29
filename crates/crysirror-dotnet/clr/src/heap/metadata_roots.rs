@@ -1,7 +1,7 @@
 //! Loader allocation ownership participates in the same fixed point as object
 //! references and ephemerons. Metadata identities are not native pointers.
 use super::*;
-use crate::value::{FieldHandle, ManagedByRef, MethodHandle, RuntimeToken, TypeHandle};
+use crate::value::{FieldHandle, ManagedByRef, MemoryView, MethodHandle, Reinterpreted, RuntimeToken, TypeHandle};
 
 #[derive(Default)]
 pub(crate) struct MetadataRoots {
@@ -108,10 +108,10 @@ impl MetadataRoots {
                 Part::ByRef(ManagedByRef::Field { field, .. })
                 | Part::ByRef(ManagedByRef::Static(field))
                 | Part::ByRef(ManagedByRef::ThreadStatic { field, .. }) => pending.push(Part::Field(field)),
-                Part::ByRef(ManagedByRef::MemoryView { source_element, target_element, .. }) => {
+                Part::ByRef(ManagedByRef::MemoryView(view)) => { let MemoryView { source_element, target_element, .. } = &**view;
                     pending.push(Part::Type(source_element)); pending.push(Part::Type(target_element));
                 }
-                Part::ByRef(ManagedByRef::Reinterpreted { base, source_element, target_element, .. }) => {
+                Part::ByRef(ManagedByRef::Reinterpreted(view)) => { let Reinterpreted { base, source_element, target_element, .. } = &**view;
                     pending.push(Part::ByRef(base)); pending.push(Part::Type(source_element)); pending.push(Part::Type(target_element));
                 }
                 Part::ByRef(ManagedByRef::Native { element, .. }) => pending.push(Part::Type(element)),

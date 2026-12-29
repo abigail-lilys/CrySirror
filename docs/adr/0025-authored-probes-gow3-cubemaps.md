@@ -1,10 +1,10 @@
 # 0025: Authored reflection probes and GoW III environment cubemaps
 
-Date: 2026-10-25. Status: implemented and locally validated.
+Status: accepted.
 
 ## Context
 
-GoW III materials bind a texture at sampler slot 22 that ADR 0017 reported as
+GoW III materials bind a texture at sampler slot 22 that was previously
 unmapped. Inspecting the OLY100 WAD (tool output, not guessed) shows:
 - 4 distinct slot-22 textures across 384 material bindings. One texture
   serves 339 materials, one serves 36, and the last two serve 5 and 4.
@@ -36,34 +36,6 @@ unmapped. Inspecting the OLY100 WAD (tool output, not guessed) shows:
   - A global mirror of the whole cube is not detectable by seams and is
     reported as unverified.
   - Output stays outside the repository.
-
-## Results (OLY100)
-
-| Texture | Materials | Seam error (D3D / best permutation) | Result |
-|---|---|---|---|
-| TX739B54CE | 339 | 19.5 / 38.4 | converted |
-| TX7993D701 | 36 | 0.73 / 4.18 | converted |
-| TX47C1E6DD | 4 | 1.30 / 11.6 | converted |
-| TX93C2CE91 | 5 | 15.5 / 20.8 | refused (margin too small) |
-
-The hall rendered with the dominant cube as a non-parallax probe changes 31%
-of pixels by more than 8/255 relative to the sky-only render. The engine's
-own capture (ADR 0024) of the same hall differs from the native cube render
-in only 0.7% of pixels at the import's roughness of 0.6. These are
-independent sources that agree. Per-material cube assignment is not used:
-the dominant cube is applied globally and the three minor cubes (45 material
-bindings) are reported.
-
-## Validation (2026-10-25, Apple M5 / Metal)
-
-- GPU `authored_equirect_probe_without_parallax_uses_the_prefilter_direction_convention`:
-  a synthetic `.hdr` that is red only around −Z. A mirror floor viewed toward
-  −Z reflects red; viewed toward +X it reflects blue.
-- Python `tests/test_gow3_cubemaps.py` (synthetic only):
-  - The seam check accepts a correct cube and rejects swapped faces.
-  - The equirect conversion uses the engine's direction convention.
-  - The face split checks size and caps and fails visibly on bad layouts.
-- Schema mirror for `source` and `parallax`.
 
 ## Gaps
 

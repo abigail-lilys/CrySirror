@@ -19,6 +19,7 @@ path = "src/lib.rs"
 
 
 [dependencies]
+crysirror-puppet-physics = { path = "../crysirror-puppet-physics" }
 flate2 = "1"
 lz4_flex = "0.11"
 rand = "0.9"

@@ -42,6 +42,11 @@ CrySirror checkpoints restore pending input. Permanent unlocks survive
 slot loads and restarts. CG, Scene and Music link to one another.
 Movie playback requires the corresponding assets.
 
+The [Fuyukuru 1.01 profile](../crates/crysirror-silky/FUYUKURU.md) uses the same
+MES interpreter for the opening and first choice. Its checkpoints replay
+validated movie and selection inputs in a separate store. They cannot import
+the original game's saves.
+
 ## KiriKiri
 
 KiriKiri 2, KiriKiri Z and KAG3 games use their original TJS scripts and XP3
@@ -213,7 +218,7 @@ containers may use a different scenario language.
 
 ## N-System
 
-Supports the 2015 *その花びらにくちづけを にゅーじぇね！* build (HANANYU.EXE).
+Supports the 2015 *A Kiss For The Petals - The New Generation!* build (HANANYU.EXE).
 Features include MSD decryption with the build's title key, layers, the
 original transitions (fade, rule wipe, rotate, bound, door flip), message
 window with name plates and glyph images, choices, scroll actions, BGM, voice,
@@ -241,8 +246,7 @@ ciphertext, `AOIEV8` event scripts. The crate is
   the shared decoder, and the adapter runs it once when `GameStart` ends and then
   waits for input instead of ending the session.
 * The syscall surface is the 63 `AGS.dll` exports the instruction handlers
-  reach, each with one status: 9 handled, 48 recorded, 1 open (Indeo 5 movies,
-  ADR 0105), 5 original no-ops.
+  reach, each with one status: 9 handled, 48 recorded, 1 open (Indeo 5 movies), 5 original no-ops.
 * Native saves (`dragon.sav/dragon.dat` + `dragon.red`) are read-only in this
   state: the field layout is not established, so no save is written.
 
@@ -264,9 +268,7 @@ runs the enter/move cycle over a decoded list. The event driver locates the reta
 `root.getEventCommandObject()` exposes the running command's decoded fields.
 Of the 98 exercised `root.*` members, 59 are still open and fail by name.
 Saves are refused in both directions. See
-[native-api/srpgstudio.md](native-api/srpgstudio.md) for the contract and
-[validation/srpgstudio.md](validation/srpgstudio.md) for what one copy was
-observed doing.
+[native-api/srpgstudio.md](native-api/srpgstudio.md) for the contract.
 
 ## Artemis
 
@@ -307,8 +309,7 @@ the 638 native targets are `Handled` and 635 are `Open` under ten registered
 keys. The engine image is stored and read for analysis only, never run: the
 copy carries no licence file, so the packer's self-check blocks even the
 emulated runtime. See [native-api/bishop.md](native-api/bishop.md), the
-[adapter README](../crates/crysirror-bishop/README.md) and the
-[validation note](validation/bishop.md).
+[adapter README](../crates/crysirror-bishop/README.md).
 
 ## Pasture
 `Pasture` is the private engine; `Prison` / `cabi` is its first implemented
@@ -336,9 +337,8 @@ Not yet: the per-scene dialogue flow that supplies pool segment ids, the
 examination flow, and the per-record update at `0x29480`. The original
 `save.dat` is imported byte-for-byte as 21 × `0xC18` records through
 `save::import_original`; mapping those records into the port state remains
-`SATD-pasture-save-import`. The original program is never executed; see
-[native-api/pasture.md](native-api/pasture.md) and the
-[validation note](validation/pasture.md).
+`save import`. The original program is never executed; see
+[native-api/pasture.md](native-api/pasture.md).
 
 ## LiveMaker
 

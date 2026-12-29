@@ -102,8 +102,8 @@ pictures at rest and the screen tone. 221 reads values (database cells
 included, flag 1 for an address held in a variable) from a record,
 Sys24 reports existence, and 222 writes values into one. A load parses
 the whole record before changing the live play. The original `.sav`
-body is not implemented, so original saves cannot be imported; SATD 1
-records the native formats and why 3.x saves stay unsupported.
+body is not implemented, so original saves cannot be imported; the wiki page's known gaps record the
+native formats and why 3.x saves stay unsupported.
 
 ## Platforms
 
@@ -114,5 +114,4 @@ records the native formats and why 3.x saves stay unsupported.
 
 Tests: `cargo test --release -p crysirror-wolf` (plus `-- --ignored` with
 the local packages: every sample parses, and every stored autotile
-matches the recomputation rule). Behaviour evidence:
-`docs/validation/wolf-2026-12-11.md`.
+matches the recomputation rule).

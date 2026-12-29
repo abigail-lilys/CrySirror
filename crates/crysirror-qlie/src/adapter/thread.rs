@@ -814,7 +814,7 @@ impl QlieVm {
                         let label = ins
                             .args
                             .get(1)
-                            .map(|s| m.eval(s).map(|v| v.text()))
+                            .map(|s| m.eval_label(s))
                             .transpose()?
                             .unwrap_or_default();
                         self.start_system_reader(h, m, &label, true)?;
@@ -854,7 +854,7 @@ impl QlieVm {
             }
             "tsub" => {
                 ensure!(!ins.args.is_empty(), "QLIE thread-subroutine ABI");
-                let label = m.eval(&ins.args[0])?.text();
+                let label = m.eval_label(&ins.args[0])?;
                 let file = ins
                     .args
                     .get(1)
@@ -1106,6 +1106,7 @@ mod tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -1223,6 +1224,7 @@ mod tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();

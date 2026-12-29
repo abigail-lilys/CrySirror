@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Application scene queries predating the managed SceneManager wrappers.
-//! Unity 1.6 calls private internal methods; 2.6–5.2 marks the getters
+//! Unity 1.x calls private internal methods; 2.6–5.2 marks the getters
 //! themselves InternalCall. 5.3 retains only get_levelCount as native.
 use super::{Engine, R, Runtime, Shared, Value, host, lifecycle, on, request};
 use crate::native::{
@@ -76,6 +76,19 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     else {
         return;
     };
+    if e.unity_version.starts_with("1.") {
+        // Standalone builds have no web download queue. The level is ready
+        // only when its build index and the corresponding player file exist.
+        for (method, progress) in [("Internal_GetProgressForLevelCustom", true), ("Internal_CanLevelBeLoadedCustom", false)] {
+            on(vm, e, "UnityEngine.UnityWebStream", &[method], 1, true, move |e, _, a| {
+                let ready = match super::SceneSource::index(e, a[0].as_i32()?) {
+                    None => false,
+                    Some(source) => source.file(e).is_ok(),
+                };
+                Ok(Some(if progress { Value::F32(if ready {1.} else {0.}) } else { Value::I32(i32::from(ready)) }))
+            });
+        }
+    }
     if historical_level_messages(e, vm)
         && let Ok(h) = vm.find_method(module, APP, "LoadLevelAsync", 4)
         && let Ok(a) = vm.assembly(module)
@@ -88,6 +101,33 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     {
         on(vm, e, APP, &["LoadLevelAsync"], 4, true, |e, vm, a| {
             request(e, vm, &a[0], a[1].as_i32()?, bool_arg(&a[2])?, bool_arg(&a[3])?)
+        });
+    }
+
+    if super::super::framework_before(vm, e, 3).is_some() {
+        // Through 2.6: by index or name, each replacing or adding. 1.x calls
+        // the private natives from a managed LoadLevel with two overloads.
+        let load = |e: &Engine, vm: &mut Runtime, a: &[Value], named: bool, additive: bool| -> R<Option<Value>> {
+            let (name, index) = if named { (a[0].clone(), -1) } else { (Value::Null, a[0].as_i32()?) };
+            request(e, vm, &name, index, additive, true)?;
+            Ok(None)
+        };
+        on(vm, e, APP, &["LoadLevel", "Internal_LoadLevelCustom"], 1, true, move |e, vm, a| {
+            // The public overloads differ only in type.
+            let named = matches!(a[0], Value::Object(_));
+            load(e, vm, a, named, false)
+        });
+        on(vm, e, APP, &["LoadLevelAdditive"], 1, true, move |e, vm, a| {
+            let named = matches!(a[0], Value::Object(_));
+            load(e, vm, a, named, true)
+        });
+        on(vm, e, APP, &["LoadLevelName", "Internal_LoadLevelName"], 1, true, move |e, vm, a| load(e, vm, a, true, false));
+        on(vm, e, APP, &["LoadLevelName"], 2, true, move |e, vm, a| {
+            let additive = bool_arg(&a[1])?;
+            load(e, vm, a, true, additive)
+        });
+        on(vm, e, APP, &["LoadLevelAsync"], 3, true, |e, vm, a| {
+            request(e, vm, &a[0], a[1].as_i32()?, bool_arg(&a[2])?, false)
         });
     }
 
@@ -147,7 +187,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
 }
 
 #[test]
-#[ignore = "set UNITY_FRAMEWORK_DIR and UNITY_FRAMEWORK_VERSION to an original standalone 1.6–5.5 Mono profile"]
+#[ignore = "set UNITY_FRAMEWORK_DIR and UNITY_FRAMEWORK_VERSION to an original standalone 1.2–5.5 Mono profile"]
 fn original_scene_queries() -> anyhow::Result<()> {
     use std::{env, fs, path::PathBuf, sync::Arc};
     let mut vm = Runtime::with_game_config(Default::default());
@@ -172,6 +212,10 @@ fn original_scene_queries() -> anyhow::Result<()> {
     for (handle, index, name) in [(active, 2, "広場"), (other, 0, "Boot")] {
         e.world()?.active_scene = handle;
         for getter in ["get_loadedLevel", "get_loadedLevelName", "get_levelCount"] {
+            if version == "1.2.2" && getter == "get_loadedLevelName" {
+                assert!(vm.find_method(module, APP, getter, 0).is_err());
+                continue;
+            }
             let method = vm.find_method(module, APP, getter, 0)?;
             if vm.assembly(module)?.method(method.token)?.body.is_some() {
                 assert!(!vm.has_any_binding(APP, getter, 0, true), "masked {getter}");

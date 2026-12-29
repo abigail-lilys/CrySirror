@@ -30,6 +30,12 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct Devices {
+    gyro_requests: std::collections::HashSet<i32>,
+    gyro_interval: HashMap<i32, f32>,
+    compass_requested: bool,
+    location_requested: bool,
+    pub(super) granted: i32,
+    pub(super) pending: Option<(i32, isize)>,
     axes: HashMap<String, f32>,
     buttons: HashMap<String, bool>,
     trackers: HashMap<String, (Vec3, Quat)>,
@@ -38,7 +44,7 @@ pub(crate) struct Devices {
     node: i32,
 }
 
-fn state(e: &Engine) -> R<std::sync::MutexGuard<'_, Devices>> {
+pub(super) fn state(e: &Engine) -> R<std::sync::MutexGuard<'_, Devices>> {
     e.devices.lock().map_err(|_| host("devices lock"))
 }
 
@@ -46,8 +52,44 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     // ---- Gyroscope / compass / location ----
     const G: &str = "UnityEngine.Gyroscope";
     on(vm, e, G, &["getEnabled_Internal"], 1, true, |_, _, _| Ok(boolean(false)));
-    on(vm, e, G, &["setEnabled_Internal"], 2, true, |_, _, _| Ok(None));
-    on(vm, e, G, &["getUpdateInterval_Internal"], 1, true, |_, _, _| Ok(Some(Value::F32(0.0))));
+    on(vm, e, G, &["setEnabled_Internal"], 2, true, |e, _, a| {
+        let index = a[0].as_i32()?;
+        if !(0..16).contains(&index) {return Err(host("invalid gyroscope index"));}
+        let enabled = a[1].as_i32()? != 0;
+        let mut devices = state(e)?;
+        if enabled {
+            if devices.gyro_requests.insert(index) {
+                drop(devices);
+                e.warn("Gyroscope.enabled: no host gyroscope available");
+            }
+        } else {
+            devices.gyro_requests.remove(&index);
+        }
+        Ok(None)
+    });
+    on(vm, e, G, &["getUpdateInterval_Internal"], 1, true, |e, _, a| {
+        Ok(Some(Value::F32(*state(e)?.gyro_interval.get(&a[0].as_i32()?).unwrap_or(&0.))))
+    });
+    on(vm, e, G, &["setUpdateInterval_Internal"], 2, true, |e, _, a| {
+        let (index, interval) = (a[0].as_i32()?, crate::native::math::f32_arg(&a[1])?);
+        if !(0..16).contains(&index) || !interval.is_finite() || interval <= 0. {
+            return Err(host("invalid gyroscope index or sample interval"));
+        }
+        state(e)?.gyro_interval.insert(index, interval);
+        Ok(None)
+    });
+    // Standalone Input deviceID names a tracker; no pose is synthesized
+    // from mouse movement when a device has not published a pose.
+    on(vm, e, "UnityEngine.Input", &["GetPosition"], 1, true, |e, vm, a| {
+        let id = a[0].as_i32()?.to_string();
+        let p = state(e)?.trackers.get(&id).map_or(Vec3::ZERO, |t| t.0);
+        e.layouts.new_vec3(vm, p).map(Some)
+    });
+    on(vm, e, "UnityEngine.Input", &["GetRotation"], 1, true, |e, vm, a| {
+        let id = a[0].as_i32()?.to_string();
+        let q = state(e)?.trackers.get(&id).map_or(Quat::IDENTITY, |t| t.1);
+        e.layouts.new_quat(vm, q).map(Some)
+    });
     on(vm, e, G, &["attitude_Internal_Injected", "INTERNAL_CALL_attitude_Internal"], 2, true, |e, vm, a| {
         e.layouts.put_quat(vm, &a[1], Quat::IDENTITY)?;
         Ok(None)
@@ -59,6 +101,15 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         });
     }
     const C: &str = "UnityEngine.Compass";
+    on(vm, e, C, &["set_enabled"], 1, false, |e, _, a| {
+        let requested = a[1].as_i32()? != 0;
+        let mut devices = state(e)?;
+        if requested && !devices.compass_requested {
+            e.warn("compass requested without a heading source");
+        }
+        devices.compass_requested = requested;
+        Ok(None)
+    });
     on(vm, e, C, &["get_enabled"], 0, false, |_, _, _| Ok(boolean(false)));
     on(vm, e, C, &["get_magneticHeading", "get_trueHeading", "get_headingAccuracy"], 0, false, |_, _, _| Ok(Some(Value::F32(0.0))));
     on(vm, e, C, &["get_timestamp"], 0, false, |_, _, _| Ok(Some(Value::F64(0.0))));
@@ -68,8 +119,18 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     });
     const L: &str = "UnityEngine.LocationService";
     on(vm, e, L, &["get_isEnabledByUser"], 0, false, |_, _, _| Ok(boolean(false)));
-    on(vm, e, L, &["Start"], 2, false, |_, _, _| Ok(None));
-    on(vm, e, L, &["Stop"], 0, false, |_, _, _| Ok(None));
+    on(vm, e, L, &["Start"], 2, false, |e, _, _| {
+        state(e)?.location_requested = true;
+        Ok(None)
+    });
+    on(vm, e, L, &["Stop"], 0, false, |e, _, _| {
+        state(e)?.location_requested = false;
+        Ok(None)
+    });
+    on(vm, e, L, &["get_status"], 0, false, |e, _, _| {
+        // No desktop location provider: Stopped -> Failed -> Stopped.
+        Ok(Some(Value::I32(if state(e)?.location_requested {3} else {0})))
+    });
     on(vm, e, L, &["SetHeadingUpdatesEnabled"], 1, true, |_, _, _| Ok(None));
     for (name, ty) in [("GetLastLocation_Injected", "UnityEngine.LocationInfo"), ("GetLastHeading_Injected", "UnityEngine.LocationService+HeadingInfo")] {
         on(vm, e, L, &[name], 1, true, move |e, vm, a| {
@@ -251,10 +312,16 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     });
 
     // ---- Windows photo/video capture ----
-    for (ty, returns_ptr) in [("UnityEngine.Windows.WebCam.PhotoCapture", true), ("UnityEngine.Windows.WebCam.VideoCapture", false)] {
+    // CoreModule 2019.4.9f1, RVAs 0x255bc and 0x25c84. The two
+    // managed relays have distinct delegate types and method names. Both
+    // publish a null resource to the callback when the native handle is zero.
+    for (ty, relay, returns_ptr) in [
+        ("UnityEngine.Windows.WebCam.PhotoCapture", "InvokeOnCreatedResourceDelegate", true),
+        ("UnityEngine.Windows.WebCam.VideoCapture", "InvokeOnCreatedVideoCaptureResourceDelegate", false),
+    ] {
         on(vm, e, ty, &["Instantiate_Internal"], 2, true, move |e, vm, a| {
             let t = e.managed_type(vm, ty)?;
-            let m = vm.find_method(t.assembly, ty, "InvokeOnCreatedResourceDelegate", 2)?;
+            let m = vm.find_method(t.assembly, ty, relay, 2)?;
             vm.invoke(m, &[a[1].clone(), Value::NativeInt(0)])?;
             Ok(returns_ptr.then_some(Value::NativeInt(0)))
         });
@@ -309,4 +376,54 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         e.layouts.put_rect(vm, &a[0], [0.0; 4])?;
         Ok(None)
     });
+}
+
+#[test]
+#[ignore = "requires 2019.4.9f1 Mono player CoreModule"]
+fn installed_2019_capture_creation_without_camera() -> anyhow::Result<()> {
+    use crysirror_dotnet::clr::{
+        runtime::MethodKey,
+        value::{DelegateTarget, ObjectData},
+    };
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_MODULES_2019")?);
+    let mut vm = Runtime::with_game_config(Default::default());
+    vm.load_assembly(&std::fs::read(dir.join("mscorlib.dll"))?)?;
+    let core = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.CoreModule.dll"))?)?;
+    let e = crate::native::session::empty_engine("2019.4.9f1", [640, 480]);
+    crate::native::bind::install(&mut vm, &e);
+
+    // A contravariant static delegate target accepts either resource class.
+    // Execute CreateAsync and the managed relays from the installed assembly.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    vm.bind(
+        MethodKey::new("UnityEngine.Debug", "Log", &["System.Object"], true),
+        move |_, args| {
+            assert_eq!(args, &[Value::Null]);
+            observed.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        },
+    );
+    for (class, delegate) in [
+        ("PhotoCapture", "OnCaptureResourceCreatedCallback"),
+        ("VideoCapture", "OnVideoCaptureResourceCreatedCallback"),
+    ] {
+        let name = format!("UnityEngine.Windows.WebCam.{class}");
+        let ty = vm.find_type(core, &format!("{name}+{delegate}"))?;
+        let method = vm.find_method(core, "UnityEngine.Debug", "Log", 1)?;
+        let cb = vm.heap.allocate(ObjectData::Delegate {
+            ty,
+            invocations: vec![DelegateTarget { method, target: Value::Null }],
+        })?;
+        let start = calls.load(Ordering::Relaxed);
+        vm.invoke_static(core, &name, "CreateAsync", &[Value::I32(0), Value::Object(cb)])?;
+        assert_eq!(calls.load(Ordering::Relaxed), start + 1, "{class}");
+        let err = vm.invoke_static(core, &name, "CreateAsync", &[Value::I32(1), Value::Null])
+            .unwrap_err();
+        assert!(err.to_string().contains("ArgumentNullException"), "{class}: {err}");
+        assert_eq!(calls.load(Ordering::Relaxed), start + 1);
+    }
+    Ok(())
 }

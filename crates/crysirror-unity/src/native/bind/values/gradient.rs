@@ -52,7 +52,7 @@ fn read_keys<T: Copy>(
     mut read: impl FnMut(&mut Runtime, &Value) -> R<T>,
 ) -> R<Vec<(T, f32)>> {
     let [value, time] = key_fields(e, vm, ty)?;
-    let items = vm.array_values(array)?;
+    let items = crate::native::bind::renamed6000::elements(vm, array)?;
     if items.len() > 8 {
         return Err(host("gradient exceeds eight keys"));
     }

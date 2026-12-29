@@ -39,8 +39,8 @@ evidence.
 
 Source: [crate and provenance](../../crates/crysirror-circus/),
 [step/Outcome](../../crates/crysirror-circus/src/machine.rs).
-Behavior receipts: [DC1](../validation/circus-dc1-2026-11-12.md),
-[DC4PH](../validation/circus-dc4ph-2026-11-09.md). These exercise named paths only.
+Behavior receipts: DC1,
+DC4PH. These exercise named paths only.
 
 <!-- BEGIN GENERATED DISPATCH TABLES -->
 
@@ -973,7 +973,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / Bridge<'_>::define_group
+### Adapter.rs / Bridge<'_>::define_group
 
 ```rust
 fn define_group(&mut self, slot: u8, group: &Group) -> Result<()>
@@ -983,7 +983,7 @@ fn define_group(&mut self, slot: u8, group: &Group) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(layer) = layers.iter_mut().rev().find(\|v\| v["layer"]["id"] == id)` | Local state/value operations | Handled | [809](../../crates/crysirror-circus/src/adapter.rs#L809) |
 
-### adapter.rs / Bridge<'_>::emit
+### Adapter.rs / Bridge<'_>::emit
 
 ```rust
 fn emit(&mut self, event: &Event) -> Result<bool>
@@ -996,7 +996,7 @@ fn emit(&mut self, event: &Event) -> Result<bool>
 | `kind; under event=Event::CenterAudioPan { kind }` | `2` | Local state/value operations | Handled | [1405](../../crates/crysirror-circus/src/adapter.rs#L1405) |
 | `kind; under event=Event::CenterAudioPan { kind }` | `_` | Local state/value operations | Unsupported: Circus native pan category | [1406](../../crates/crysirror-circus/src/adapter.rs#L1406) |
 
-### adapter/audio.rs / Bridge<'_>::native_balance
+### Adapter/audio.rs / Bridge<'_>::native_balance
 
 ```rust
 fn native_balance(&mut self,kind:u8,from:i32,to:i32,steps:u32) -> Result<()>
@@ -1009,7 +1009,7 @@ fn native_balance(&mut self,kind:u8,from:i32,to:i32,steps:u32) -> Result<()>
 | `kind` | `2` | Local state/value operations | Handled | [512](../../crates/crysirror-circus/src/adapter/audio.rs#L512) |
 | `kind` | `_` | Local state/value operations | Unsupported: Circus balance category | [512](../../crates/crysirror-circus/src/adapter/audio.rs#L512) |
 
-### adapter/audio.rs / Bridge<'_>::native_rate_group_ready
+### Adapter/audio.rs / Bridge<'_>::native_rate_group_ready
 
 ```rust
 fn native_rate_group_ready(&mut self,kind:u8,percent:i32) -> Result<()>
@@ -1022,7 +1022,7 @@ fn native_rate_group_ready(&mut self,kind:u8,percent:i32) -> Result<()>
 | `kind` | `2` | Local state/value operations | Handled | [586](../../crates/crysirror-circus/src/adapter/audio.rs#L586) |
 | `kind` | `_` | Local state/value operations | Unsupported: Circus native frequency category | [586](../../crates/crysirror-circus/src/adapter/audio.rs#L586) |
 
-### adapter/audio.rs / Bridge<'_>::play_audio_policy
+### Adapter/audio.rs / Bridge<'_>::play_audio_policy
 
 ```rust
 fn play_audio_policy(
@@ -1041,7 +1041,7 @@ fn play_audio_policy(
 | --- | --- | --- | --- | --- |
 | `condition` | `!self .services .mixer_controls .context("Circus native mixer controls missing")? .enabled[kind]` | Local state/value operations | Handled | [445](../../crates/crysirror-circus/src/adapter/audio.rs#L445) |
 
-### adapter/audio.rs / Bridge<'_>::play_native_music
+### Adapter/audio.rs / Bridge<'_>::play_native_music
 
 ```rust
 fn play_native_music(&mut self,asset:&crate::machine::MusicAsset,looping:bool,resident:bool) -> Result<bool>
@@ -1051,7 +1051,7 @@ fn play_native_music(&mut self,asset:&crate::machine::MusicAsset,looping:bool,re
 | --- | --- | --- | --- | --- |
 | `condition` | `!self.play_audio_policy(0,&asset.name,false,looping,if resident{0}else{asset.loop_start},if resident{None}else{asset.loop_end},resident)?` | Local state/value operations | Handled | [554](../../crates/crysirror-circus/src/adapter/audio.rs#L554) |
 
-### adapter/audio.rs / Bridge<'_>::publish_native_sound
+### Adapter/audio.rs / Bridge<'_>::publish_native_sound
 
 ```rust
 fn publish_native_sound(&mut self,declaration:&crate::machine::media_ops::AudioDeclaration) -> Result<Option<crate::machine::media_ops::AudioPublication>>
@@ -1064,7 +1064,7 @@ fn publish_native_sound(&mut self,declaration:&crate::machine::media_ops::AudioD
 | `condition` | `let Some(index)=self.services.sound_prefixes.as_ref().context("Circus native SFX prefixes")?.iter().position(\|prefix\|declaration.name.get(..prefix.len()).is_some_and(\|name\|name.eq_ignore_ascii_case(prefix)))` | Local state/value operations | Handled | [181](../../crates/crysirror-circus/src/adapter/audio.rs#L181) |
 | `condition` | `!self.play_audio(channel,&declaration.name,declaration.voice,declaration.looping,0,None)?` | Local state/value operations | Handled | [190](../../crates/crysirror-circus/src/adapter/audio.rs#L190) |
 
-### adapter/audio.rs / Bridge<'_>::release_native_group
+### Adapter/audio.rs / Bridge<'_>::release_native_group
 
 ```rust
 fn release_native_group(&mut self,kind:u8,forced:bool,steps:u32) -> Result<bool>
@@ -1078,7 +1078,7 @@ fn release_native_group(&mut self,kind:u8,forced:bool,steps:u32) -> Result<bool>
 | `kind` | `_` | Local state/value operations | Unsupported: Circus audio stop category | [98](../../crates/crysirror-circus/src/adapter/audio.rs#L98) |
 | `condition` | `kind==0&&!forced&&self.services.sound_stop_group.is_none()&&self.services.native_profile==Some(crate::Profile::Dc3WithYou)` | self.stop_dc3_music | Handled | [99](../../crates/crysirror-circus/src/adapter/audio.rs#L99) |
 
-### adapter/comments.rs / Bridge<'_>::comment_request
+### Adapter/comments.rs / Bridge<'_>::comment_request
 
 ```rust
 fn comment_request(
@@ -1104,7 +1104,7 @@ fn comment_request(
 | `condition` | `backend == 2 && selector == Some(2) && args[1] == -1 && c.force_finish && now.saturating_sub(c.last) > 10` | self.comment_page | Handled | [556](../../crates/crysirror-circus/src/adapter/comments.rs#L556) |
 | `condition` | `selector.is_none() && c.interval != 0 && now.saturating_sub(c.last) > u64::try_from(i64::from(c.interval) * 10).unwrap_or(0)` | self.comment_page | Handled | [597](../../crates/crysirror-circus/src/adapter/comments.rs#L597) |
 
-### adapter/comments.rs / Bridge<'_>::publish_comments
+### Adapter/comments.rs / Bridge<'_>::publish_comments
 
 ```rust
 fn publish_comments(&mut self, c: &mut NativeComments) -> Result<()>
@@ -1114,7 +1114,7 @@ fn publish_comments(&mut self, c: &mut NativeComments) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(layer) = layers.iter_mut().find(\|v\| v["layer"]["id"] == *id)` | Local state/value operations | Handled | [854](../../crates/crysirror-circus/src/adapter/comments.rs#L854) |
 
-### adapter/control_records.rs / declaration_attributes
+### Adapter/control_records.rs / declaration_attributes
 
 ```rust
 fn declaration_attributes(group:&Group,layers:&mut Vec<Value>,base:u32) -> Result<BTreeSet<u32>>
@@ -1124,7 +1124,7 @@ fn declaration_attributes(group:&Group,layers:&mut Vec<Value>,base:u32) -> Resul
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(layer)=layers.iter().find(\|command\|command["layer"]["id"]==id).map(\|command\|command["layer"].clone())` | Local state/value operations | Handled | [59](../../crates/crysirror-circus/src/adapter/control_records.rs#L59) |
 
-### adapter/dc1_story.rs / Dc1Vm::system_layers
+### Adapter/dc1_story.rs / Dc1Vm::system_layers
 
 ```rust
 fn system_layers(&mut self, host: &mut dyn HostServices, state: &mut StoryHost) -> Result<()>
@@ -1136,7 +1136,7 @@ fn system_layers(&mut self, host: &mut dyn HostServices, state: &mut StoryHost) 
 | `story.mode` | `27 \| 31 \| 32` | crate::dc1_story::SystemMenu::default | Handled | [887](../../crates/crysirror-circus/src/adapter/dc1_story.rs#L887) |
 | `story.mode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [888](../../crates/crysirror-circus/src/adapter/dc1_story.rs#L888) |
 
-### adapter/dc1_story.rs / Dc1Vm::visual_layers
+### Adapter/dc1_story.rs / Dc1Vm::visual_layers
 
 ```rust
 fn visual_layers(&self, visual: &Visual, base: u32, shake: [i32; 2], tables: &crate::dc1_frontend::Story) -> Result<Vec<Value>>
@@ -1149,7 +1149,7 @@ fn visual_layers(&self, visual: &Visual, base: u32, shake: [i32; 2], tables: &cr
 | `mode; under &visual.overlay=Some((name, mode, offset))` | `3` | Local state/value operations | Handled | [645](../../crates/crysirror-circus/src/adapter/dc1_story.rs#L645) |
 | `mode; under &visual.overlay=Some((name, mode, offset))` | `_` | Local state/value operations | Handled | [646](../../crates/crysirror-circus/src/adapter/dc1_story.rs#L646) |
 
-### adapter/dc2_menu_view.rs / View::tick
+### Adapter/dc2_menu_view.rs / View::tick
 
 ```rust
 fn tick(
@@ -1167,7 +1167,7 @@ fn tick(
 | `condition` | `events.iter().any(\|event\| { event["widget"]["id"].as_u64() == Some(u64::from(id)) && event["kind"] == "activate" })` | self.sounds.push_back, Sound::Id, Sound::Voice | Handled | [170](../../crates/crysirror-circus/src/adapter/dc2_menu_view.rs#L170) |
 | `condition` | `let Some(name) = &button.sounds[1]` | self.sounds.push_back, Sound::Voice | Handled | [181](../../crates/crysirror-circus/src/adapter/dc2_menu_view.rs#L181) |
 
-### adapter/dc3.rs / finish_frame
+### Adapter/dc3.rs / finish_frame
 
 ```rust
 fn finish_frame(
@@ -1183,7 +1183,7 @@ fn finish_frame(
 | --- | --- | --- | --- | --- |
 | `condition` | `!machine.publish_audio(bridge).with_context(\|\| { format!( "Circus DC3WY {} dispatch fence pc={:#x} opcode={:#04x}", machine.state.scene, machine.state.last_offset, machine.state.last_opcode.unwrap_or(0) ) })?` | Local state/value operations | Handled | [258](../../crates/crysirror-circus/src/adapter/dc3.rs#L258) |
 
-### adapter/dc3_music.rs / Bridge<'_>::play_dc3_music
+### Adapter/dc3_music.rs / Bridge<'_>::play_dc3_music
 
 ```rust
 fn play_dc3_music(&mut self, asset: &MusicAsset, looping: bool) -> Result<bool>
@@ -1193,7 +1193,7 @@ fn play_dc3_music(&mut self, asset: &MusicAsset, looping: bool) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `asset.name.is_empty() \|\| !self.services.mixer_controls.context("DC3 music mixer owner")?.enabled[0]` | Local state/value operations | Handled | [35](../../crates/crysirror-circus/src/adapter/dc3_music.rs#L35) |
 
-### adapter/effect_stage.rs / Bridge<'_>::stage_batch
+### Adapter/effect_stage.rs / Bridge<'_>::stage_batch
 
 ```rust
 fn stage_batch(
@@ -1212,7 +1212,7 @@ fn stage_batch(
 | `condition` | `operation.apply_view && ((0..=5).contains(&operation.selector) \|\| operation.selector == 255)` | i64::from, i32::try_from, self.visual_root, serde_json::from_slice, EngineQuery::Layer | Handled | [473](../../crates/crysirror-circus/src/adapter/effect_stage.rs#L473) |
 | `condition` | `i64::from(height) * i64::from(operation.zoom) / 100 < 720 && height != 0` | i32::try_from | Handled | [487](../../crates/crysirror-circus/src/adapter/effect_stage.rs#L487) |
 
-### adapter/effects.rs / drifting_spec
+### Adapter/effects.rs / drifting_spec
 
 ```rust
 fn drifting_spec(
@@ -1233,7 +1233,7 @@ fn drifting_spec(
 | `kind` | `14` | Local state/value operations | Handled | [514](../../crates/crysirror-circus/src/adapter/effects.rs#L514) |
 | `kind` | `_` | Local state/value operations | Handled | [515](../../crates/crysirror-circus/src/adapter/effects.rs#L515) |
 
-### adapter/effects.rs / Bridge<'_>::falling_effect
+### Adapter/effects.rs / Bridge<'_>::falling_effect
 
 ```rust
 fn falling_effect(&mut self, kind: i16, parameter: i16) -> Result<bool>
@@ -1259,7 +1259,7 @@ fn falling_effect(&mut self, kind: i16, parameter: i16) -> Result<bool>
 | `condition; under receiver=else: kind == 15` | `matches!(kind, 2 \| 3 \| 13 \| 14 \| 17)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [235](../../crates/crysirror-circus/src/adapter/effects.rs#L235) |
 | `condition` | `kind != 15 \|\| index == 0` | Local state/value operations | Handled | [280](../../crates/crysirror-circus/src/adapter/effects.rs#L280) |
 
-### adapter/history.rs / Bridge<'_>::native_history
+### Adapter/history.rs / Bridge<'_>::native_history
 
 ```rust
 fn native_history(
@@ -1278,7 +1278,7 @@ fn native_history(
 | `condition; under request=HistoryRequest::Poll { active, can_open, right_opens, }` | `events.iter().any(\|value\| value["kind"] == event)` | Local state/value operations | Handled | [532](../../crates/crysirror-circus/src/adapter/history.rs#L532) |
 | `condition; under request=HistoryRequest::Poll { active, can_open, right_opens, }` | `action.is_none() && events.iter().any(\|event\| event["kind"] == "history_select")` | HistoryAction::Row | Handled | [537](../../crates/crysirror-circus/src/adapter/history.rs#L537) |
 
-### adapter/images.rs / load_profile_image_origin
+### Adapter/images.rs / load_profile_image_origin
 
 ```rust
 fn load_profile_image_origin(
@@ -1293,7 +1293,7 @@ fn load_profile_image_origin(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = archive .resolve(basename) .or_else(\|\| archive.resolve(&format!("{basename}.crx")))` | Local state/value operations | Handled | [77](../../crates/crysirror-circus/src/adapter/images.rs#L77) |
 
-### adapter/inline.rs / Bridge<'_>::native_inline_event
+### Adapter/inline.rs / Bridge<'_>::native_inline_event
 
 ```rust
 fn native_inline_event(&mut self, event: &InlineEvent) -> Result<bool>
@@ -1309,7 +1309,7 @@ fn native_inline_event(&mut self, event: &InlineEvent) -> Result<bool>
 | `event.kind` | `13` | self.sound_name, u16::try_from | Handled | [88](../../crates/crysirror-circus/src/adapter/inline.rs#L88) |
 | `event.kind` | `kind` | Local state/value operations | Unsupported: Circus scheduled native inline effect{kind} requires its extracted engine operation | [103](../../crates/crysirror-circus/src/adapter/inline.rs#L103) |
 
-### adapter/menu.rs / menu_image_animations
+### Adapter/menu.rs / menu_image_animations
 
 ```rust
 fn menu_image_animations(
@@ -1325,7 +1325,7 @@ fn menu_image_animations(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(command) = layers .iter_mut() .find(\|v\| v["op"] == "begin_sequence" && v["id"] == id)` | u8::try_from | Handled | [830](../../crates/crysirror-circus/src/adapter/menu.rs#L830) |
 
-### adapter/menu.rs / Bridge<'_>::begin_menu
+### Adapter/menu.rs / Bridge<'_>::begin_menu
 
 ```rust
 fn begin_menu(&mut self, group: &Group) -> Result<bool>
@@ -1338,7 +1338,7 @@ fn begin_menu(&mut self, group: &Group) -> Result<bool>
 | `condition` | `let Some(command)=layers.iter_mut().rev().find(\|command\|command["layer"]["id"]==id)` | Local state/value operations | Handled | [355](../../crates/crysirror-circus/src/adapter/menu.rs#L355) |
 | `condition` | `let Some(last) = layers.iter_mut().rev().find(\|v\| v["layer"]["id"] == id)` | Local state/value operations | Handled | [362](../../crates/crysirror-circus/src/adapter/menu.rs#L362) |
 
-### adapter/menu.rs / Bridge<'_>::tick_menu_inner
+### Adapter/menu.rs / Bridge<'_>::tick_menu_inner
 
 ```rust
 fn tick_menu_inner(
@@ -1354,7 +1354,7 @@ fn tick_menu_inner(
 | `condition` | `!self.play_audio(2, &name, false, false, 0, None)?` | Local state/value operations | Handled | [683](../../crates/crysirror-circus/src/adapter/menu.rs#L683) |
 | `condition` | `!self.play_audio(8, name, true, false, 0, None)?` | Local state/value operations | Handled | [699](../../crates/crysirror-circus/src/adapter/menu.rs#L699) |
 
-### adapter/menu_values.rs / Bridge<'_>::poll_native_slider
+### Adapter/menu_values.rs / Bridge<'_>::poll_native_slider
 
 ```rust
 fn poll_native_slider(&mut self,menu:&mut NativeMenu,ordinal:usize,status:&Value,events:&[Value]) -> Result<bool>
@@ -1367,7 +1367,7 @@ fn poll_native_slider(&mut self,menu:&mut NativeMenu,ordinal:usize,status:&Value
 | `event["kind"].as_str()` | `Some("native_commit")` | Local state/value operations | Handled | [97](../../crates/crysirror-circus/src/adapter/menu_values.rs#L97) |
 | `event["kind"].as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [98](../../crates/crysirror-circus/src/adapter/menu_values.rs#L98) |
 
-### adapter/movie.rs / movie_asset
+### Adapter/movie.rs / movie_asset
 
 ```rust
 fn movie_asset(name: &str) -> Result<String>
@@ -1377,7 +1377,7 @@ fn movie_asset(name: &str) -> Result<String>
 | --- | --- | --- | --- | --- |
 | `condition` | `!name.to_ascii_lowercase().ends_with(".mpg")` | Local state/value operations | Handled | [194](../../crates/crysirror-circus/src/adapter/movie.rs#L194) |
 
-### adapter/movie.rs / Bridge<'_>::native_movie
+### Adapter/movie.rs / Bridge<'_>::native_movie
 
 ```rust
 fn native_movie(&mut self, request: &MovieRequest) -> Result<Option<TextReply>>
@@ -1387,7 +1387,7 @@ fn native_movie(&mut self, request: &MovieRequest) -> Result<Option<TextReply>>
 | --- | --- | --- | --- | --- |
 | `condition; under request=MovieRequest::Poll { now: _ }` | `events.iter().any(\|event\| event.kind == "movie_skip") \|\| matches!(status.phase, MediaPhase::Failed \| MediaPhase::Ended \| MediaPhase::Stopped)` | self.submit, NativeMovie::default | Handled | [146](../../crates/crysirror-circus/src/adapter/movie.rs#L146) |
 
-### adapter/packed.rs / open_pack_with_context
+### Adapter/packed.rs / open_pack_with_context
 
 ```rust
 fn open_pack_with_context(storage:&dyn ClientStorage,context:&DecodeContext,name:&str) -> Result<Arc<dyn Archive>>
@@ -1397,7 +1397,7 @@ fn open_pack_with_context(storage:&dyn ClientStorage,context:&DecodeContext,name
 | --- | --- | --- | --- | --- |
 | `condition` | `!name.to_ascii_lowercase().ends_with(".pck")` | Local state/value operations | Handled | [36](../../crates/crysirror-circus/src/adapter/packed.rs#L36) |
 
-### adapter/packed.rs / Bridge<'_>::prepare_packed_tick
+### Adapter/packed.rs / Bridge<'_>::prepare_packed_tick
 
 ```rust
 fn prepare_packed_tick(&mut self,fast:bool) -> Result<bool>
@@ -1407,7 +1407,7 @@ fn prepare_packed_tick(&mut self,fast:bool) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `next==playback.shown&&name==playback.name\|\|playback.pending.as_ref().is_some_and(\|pending\|pending.0==next&&pending.1==name)` | Local state/value operations | Handled | [258](../../crates/crysirror-circus/src/adapter/packed.rs#L258) |
 
-### adapter/panel.rs / Bridge<'_>::poll_panel_inner
+### Adapter/panel.rs / Bridge<'_>::poll_panel_inner
 
 ```rust
 fn poll_panel_inner(&mut self, panel: &mut NativePanel) -> Result<Option<PanelReply>>
@@ -1424,7 +1424,7 @@ fn poll_panel_inner(&mut self, panel: &mut NativePanel) -> Result<Option<PanelRe
 | `condition` | `!self.play_audio(2, &name, false, false, 0, None)?` | Local state/value operations | Handled | [822](../../crates/crysirror-circus/src/adapter/panel.rs#L822) |
 | `condition` | `!self.play_audio(8, name, true, false, 0, None)?` | Local state/value operations | Handled | [838](../../crates/crysirror-circus/src/adapter/panel.rs#L838) |
 
-### adapter/panel.rs / Bridge<'_>::publish_panel_bounds
+### Adapter/panel.rs / Bridge<'_>::publish_panel_bounds
 
 ```rust
 fn publish_panel_bounds(&mut self, build: &Build) -> Result<()>
@@ -1434,7 +1434,7 @@ fn publish_panel_bounds(&mut self, build: &Build) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(command) = layers .last_mut() .filter(\|command\| command["layer"]["id"] == THUMB)` | Local state/value operations | Handled | [337](../../crates/crysirror-circus/src/adapter/panel.rs#L337) |
 
-### adapter/profile.rs / Bridge<'_>::tick_player_input
+### Adapter/profile.rs / Bridge<'_>::tick_player_input
 
 ```rust
 fn tick_player_input(&mut self, state: &mut ProfileInput) -> Result<bool>
@@ -1447,7 +1447,7 @@ fn tick_player_input(&mut self, state: &mut ProfileInput) -> Result<bool>
 | `condition` | `event["kind"] == "dialog_result" && event["widget"]["id"].as_u64() == Some(u64::from(DIALOG))` | Local state/value operations | Handled | [176](../../crates/crysirror-circus/src/adapter/profile.rs#L176) |
 | `condition` | `event["kind"] == "activate" && event["widget"]["id"].as_u64() == Some(u64::from(SUBMIT))` | serde_json::from_slice, EngineQuery::UiWidget | Handled | [188](../../crates/crysirror-circus/src/adapter/profile.rs#L188) |
 
-### adapter/resource.rs / Bridge<'_>::native_resource
+### Adapter/resource.rs / Bridge<'_>::native_resource
 
 ```rust
 fn native_resource(
@@ -1462,7 +1462,7 @@ fn native_resource(
 | `condition; under request=ResourceRequest::PreserveTextureGeometry {object,crop,allocation,reference}` | `layer["paint"]["kind"]=="image"` | crysirror_scene::layer::crop::texel_center_quad, crate::machine::visual_ops::object_resource, super::sprite_resources::alias, self.dc3_image_origin, self.submit | Handled | [188](../../crates/crysirror-circus/src/adapter/resource.rs#L188) |
 | `condition; under request=ResourceRequest::PreserveTextureGeometry {object,crop,allocation,reference}` | `id==0x3e00_0000+u32::from(*object)` | self.set_packed_source_crop | Handled | [203](../../crates/crysirror-circus/src/adapter/resource.rs#L203) |
 
-### adapter/save_resources.rs / Bridge<'_>::falling_scene_special
+### Adapter/save_resources.rs / Bridge<'_>::falling_scene_special
 
 ```rust
 fn falling_scene_special(&mut self, kind: i16, parameter: i16) -> Result<bool>
@@ -1473,7 +1473,7 @@ fn falling_scene_special(&mut self, kind: i16, parameter: i16) -> Result<bool>
 | `condition` | `kind == 7` | Local state/value operations | Handled | [458](../../crates/crysirror-circus/src/adapter/save_resources.rs#L458) |
 | `condition` | `kind == 16` | self.native_scrolling_pair | Handled | [461](../../crates/crysirror-circus/src/adapter/save_resources.rs#L461) |
 
-### adapter/save_resources.rs / Bridge<'_>::finish_native_resource_restore
+### Adapter/save_resources.rs / Bridge<'_>::finish_native_resource_restore
 
 ```rust
 fn finish_native_resource_restore(&mut self, plan: &RestorePlan) -> Result<Option<SaveReply>>
@@ -1487,7 +1487,7 @@ fn finish_native_resource_restore(&mut self, plan: &RestorePlan) -> Result<Optio
 | `condition; under receiver=audio.kind == 0` | `!self.play_audio_policy( 0, &audio.name, false, true, bounds[0], (bounds[1] != 0).then_some(bounds[1]), false, ).with_context(\|\|format!("Circus425640 music reload path=Advdata/{}.PCM",audio.name.replace('\\',"/")))?` | Local state/value operations | Handled | [636](../../crates/crysirror-circus/src/adapter/save_resources.rs#L636) |
 | `condition; under receiver=else: audio.kind == 0` | `audio.kind == 1` | Local state/value operations | Handled | [661](../../crates/crysirror-circus/src/adapter/save_resources.rs#L661) |
 
-### adapter/save_resources.rs / Bridge<'_>::restore_native_resources
+### Adapter/save_resources.rs / Bridge<'_>::restore_native_resources
 
 ```rust
 fn restore_native_resources(
@@ -1501,7 +1501,7 @@ fn restore_native_resources(
 | `condition` | `mode == 4` | Local state/value operations | Handled | [334](../../crates/crysirror-circus/src/adapter/save_resources.rs#L334) |
 | `condition` | `mode == 4` | Local state/value operations | Handled | [432](../../crates/crysirror-circus/src/adapter/save_resources.rs#L432) |
 
-### adapter/sprite.rs / Bridge<'_>::native_sprite
+### Adapter/sprite.rs / Bridge<'_>::native_sprite
 
 ```rust
 fn native_sprite(&mut self, request: &SpriteRequest) -> Result<bool>
@@ -1512,7 +1512,7 @@ fn native_sprite(&mut self, request: &SpriteRequest) -> Result<bool>
 | `condition` | `object<150&&command.operations.iter().any(\|operation\|matches!(operation,SequenceOperation::Reset{..}))` | self.services.visual.filters.insert, self.services.primary.resources.remove, sprite_resources::alias, serde_json::from_slice, self.host.query_engine | Handled | [151](../../crates/crysirror-circus/src/adapter/sprite.rs#L151) |
 | `condition` | `object<150&&matches!(operation,SequenceOperation::Reset{..})` | Local state/value operations | Handled | [164](../../crates/crysirror-circus/src/adapter/sprite.rs#L164) |
 
-### adapter/sprite_masks.rs / Bridge<'_>::mask_target
+### Adapter/sprite_masks.rs / Bridge<'_>::mask_target
 
 ```rust
 fn mask_target(&mut self, object: u16) -> Result<Option<UploadedImage>>
@@ -1523,7 +1523,7 @@ fn mask_target(&mut self, object: u16) -> Result<Option<UploadedImage>>
 | `condition` | `layer["paint"]["kind"] != "image"` | serde_json::from_slice, self.host.query_engine, EngineQuery::Layer, u32::from | Handled | [233](../../crates/crysirror-circus/src/adapter/sprite_masks.rs#L233) |
 | `condition` | `layer["paint"]["kind"] != "image"` | Local state/value operations | Handled | [241](../../crates/crysirror-circus/src/adapter/sprite_masks.rs#L241) |
 
-### adapter/sprite_masks.rs / Bridge<'_>::mirror_sprite_mask_operations
+### Adapter/sprite_masks.rs / Bridge<'_>::mirror_sprite_mask_operations
 
 ```rust
 fn mirror_sprite_mask_operations(&mut self, request: &SpriteRequest) -> Result<()>
@@ -1537,7 +1537,7 @@ fn mirror_sprite_mask_operations(&mut self, request: &SpriteRequest) -> Result<(
 | `operation` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [177](../../crates/crysirror-circus/src/adapter/sprite_masks.rs#L177) |
 | `condition` | `matches!(op, SequenceOperation::Replay)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [183](../../crates/crysirror-circus/src/adapter/sprite_masks.rs#L183) |
 
-### adapter/sprite_masks.rs / Bridge<'_>::prepare_forced_sprite_masks
+### Adapter/sprite_masks.rs / Bridge<'_>::prepare_forced_sprite_masks
 
 ```rust
 fn prepare_forced_sprite_masks(
@@ -1550,7 +1550,7 @@ fn prepare_forced_sprite_masks(
 | --- | --- | --- | --- | --- |
 | `condition` | `!command.operations.iter().any(\|operation\|matches!(operation,SequenceOperation::Finish{cancel:false,lanes} if lanes.as_ref().is_none_or(\|lanes\|lanes.contains(&7))))` | Local state/value operations | Handled | [605](../../crates/crysirror-circus/src/adapter/sprite_masks.rs#L605) |
 
-### adapter/system.rs / Bridge<'_>::native_system
+### Adapter/system.rs / Bridge<'_>::native_system
 
 ```rust
 fn native_system(&mut self, request: SystemRequest) -> Result<Option<SystemReply>>
@@ -1562,7 +1562,7 @@ fn native_system(&mut self, request: SystemRequest) -> Result<Option<SystemReply
 | `condition; under request=SystemRequest::Panel { mode, .. } if mode != 1 && mode != 6` | `now != started && events.iter().any(\|event\| event.kind == "blank_advance")` | self.submit | Handled | [1268](../../crates/crysirror-circus/src/adapter/system.rs#L1268) |
 | `condition; under request=SystemRequest::CharacterPreview { name, position, auxiliary, scale, }` | `!self.native_sprite(&crate::machine::sprite_ops::SpriteRequest{commands:vec![crate::machine::sprite_ops::SpriteCommand{ seed:crate::native_live::NativeLiveState::sprite_reset_seed(149)?, operations:vec![crysirror_scene::layer::queued::SequenceOperation::Set{ channels:vec![0,1,3,4,12,13,14,15],values:vec![position[0] as f32,position[1] as f32,f32::from(scale),f32::from(scale),auxiliary[0] as f32,auxiliary[1] as f32,logical[0] as f32,logical[1] as f32],retained:false, }], }]})?` | Local state/value operations | Handled | [1306](../../crates/crysirror-circus/src/adapter/system.rs#L1306) |
 
-### adapter/system.rs / Bridge<'_>::system_metadata
+### Adapter/system.rs / Bridge<'_>::system_metadata
 
 ```rust
 fn system_metadata(&mut self) -> Result<Option<NativeMetadata>>
@@ -1573,7 +1573,7 @@ fn system_metadata(&mut self) -> Result<Option<NativeMetadata>>
 | `condition` | `id == -1` | Local state/value operations | Handled | [734](../../crates/crysirror-circus/src/adapter/system.rs#L734) |
 | `condition` | `key == 0` | Local state/value operations | Handled | [780](../../crates/crysirror-circus/src/adapter/system.rs#L780) |
 
-### adapter/system_cloud.rs / Bridge<'_>::tick_account
+### Adapter/system_cloud.rs / Bridge<'_>::tick_account
 
 ```rust
 fn tick_account(&mut self, job: &mut AccountJob) -> Result<Option<SystemReply>>
@@ -1586,7 +1586,7 @@ fn tick_account(&mut self, job: &mut AccountJob) -> Result<Option<SystemReply>>
 | `condition; under job.phase=Phase::Credentials` | `event["kind"] == "submit"` | Local state/value operations | Handled | [579](../../crates/crysirror-circus/src/adapter/system_cloud.rs#L579) |
 | `condition; under job.phase=Phase::Credentials` | `event["kind"] == "activate"` | u32::try_from | Handled | [581](../../crates/crysirror-circus/src/adapter/system_cloud.rs#L581) |
 
-### adapter/system_gestures.rs / Bridge<'_>::gesture_overlay
+### Adapter/system_gestures.rs / Bridge<'_>::gesture_overlay
 
 ```rust
 fn gesture_overlay(&mut self,group:Option<&Group>,position:[i32;2]) -> Result<()>
@@ -1597,7 +1597,7 @@ fn gesture_overlay(&mut self,group:Option<&Group>,position:[i32;2]) -> Result<()
 | `condition` | `let Some(command)=layers.iter_mut().rev().find(\|command\|command["layer"]["id"]==id)` | Local state/value operations | Handled | [52](../../crates/crysirror-circus/src/adapter/system_gestures.rs#L52) |
 | `condition` | `let Some(command)=layers.iter_mut().rev().find(\|command\|command["layer"]["id"]==id)` | Local state/value operations | Handled | [59](../../crates/crysirror-circus/src/adapter/system_gestures.rs#L59) |
 
-### adapter/system_gestures.rs / NativeGestures::observe_stock
+### Adapter/system_gestures.rs / NativeGestures::observe_stock
 
 ```rust
 fn observe_stock(&mut self,down:u64,pressed:u64,time_ms:u64,enabled:bool) -> ()
@@ -1608,7 +1608,7 @@ fn observe_stock(&mut self,down:u64,pressed:u64,time_ms:u64,enabled:bool) -> ()
 | `condition` | `!enabled\|\|down&key==0` | Local state/value operations | Handled | [26](../../crates/crysirror-circus/src/adapter/system_gestures.rs#L26) |
 | `condition` | `since.is_none()\|\|pressed&key!=0` | Local state/value operations | Handled | [27](../../crates/crysirror-circus/src/adapter/system_gestures.rs#L27) |
 
-### adapter/system_license.rs / Bridge<'_>::tick_native_license
+### Adapter/system_license.rs / Bridge<'_>::tick_native_license
 
 ```rust
 fn tick_native_license(&mut self, state: &mut LicenseDialog) -> Result<Option<SystemReply>>
@@ -1622,7 +1622,7 @@ fn tick_native_license(&mut self, state: &mut LicenseDialog) -> Result<Option<Sy
 | `event["kind"].as_str()` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [185](../../crates/crysirror-circus/src/adapter/system_license.rs#L185) |
 | `condition` | `event["kind"] == "activate"` | Local state/value operations | Handled | [187](../../crates/crysirror-circus/src/adapter/system_license.rs#L187) |
 
-### adapter/system_selection.rs / Bridge<'_>::rebuild_native_selection
+### Adapter/system_selection.rs / Bridge<'_>::rebuild_native_selection
 
 ```rust
 fn rebuild_native_selection(
@@ -1640,7 +1640,7 @@ fn rebuild_native_selection(
 | `condition` | `mode == 4 && missing` | Local state/value operations | Handled | [160](../../crates/crysirror-circus/src/adapter/system_selection.rs#L160) |
 | `condition` | `state == 99 \|\| mode == 4 && missing` | Local state/value operations | Handled | [172](../../crates/crysirror-circus/src/adapter/system_selection.rs#L172) |
 
-### adapter/text.rs / scheduled_control
+### Adapter/text.rs / scheduled_control
 
 ```rust
 fn scheduled_control(text:&str) -> bool
@@ -1651,7 +1651,7 @@ fn scheduled_control(text:&str) -> bool
 | `condition` | `["@t","@cmd","@d","@muf","@mu","@lse","@se","@ht","@hy","@re1"].iter().any(\|prefix\|text.starts_with(prefix))` | Local state/value operations | Handled | [114](../../crates/crysirror-circus/src/adapter/text.rs#L114) |
 | `condition` | `matches!(selector,b'c'\|b'f')` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [118](../../crates/crysirror-circus/src/adapter/text.rs#L118) |
 
-### adapter/text.rs / Bridge<'_>::finish_text_motion
+### Adapter/text.rs / Bridge<'_>::finish_text_motion
 
 ```rust
 fn finish_text_motion(&mut self, release44: bool) -> Result<()>
@@ -1661,7 +1661,7 @@ fn finish_text_motion(&mut self, release44: bool) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `layer["paint"]["kind"] == "image" && layer["paint"]["asset"] == image.path.relative()` | Local state/value operations | Handled | [719](../../crates/crysirror-circus/src/adapter/text.rs#L719) |
 
-### adapter/text.rs / Bridge<'_>::native_text
+### Adapter/text.rs / Bridge<'_>::native_text
 
 ```rust
 fn native_text(&mut self, request: &TextRequest) -> Result<Option<TextReply>>
@@ -1672,7 +1672,7 @@ fn native_text(&mut self, request: &TextRequest) -> Result<Option<TextReply>>
 | `condition; under request=TextRequest::ImmediateImage(part)` | `let Some(layer) = layers.iter_mut().rev().find(\|command\|command["layer"]["id"]==WINDOW)` | Local state/value operations | Handled | [461](../../crates/crysirror-circus/src/adapter/text.rs#L461) |
 | `condition; under request=TextRequest::Dialogue { speaker, body, body_template, name_template, body_group, name_group, speed, }` | `let Some(layer) = layers.iter_mut().rev().find(\|value\| value["layer"]["id"] == id)` | Local state/value operations | Handled | [575](../../crates/crysirror-circus/src/adapter/text.rs#L575) |
 
-### adapter/text_stream.rs / Bridge<'_>::advance_text_streams
+### Adapter/text_stream.rs / Bridge<'_>::advance_text_streams
 
 ```rust
 fn advance_text_streams(&mut self) -> Result<()>
@@ -1682,7 +1682,7 @@ fn advance_text_streams(&mut self) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `paused.iter().any(\|base\|id>=*base&&id<base.saturating_add(0x1_0000))` | Local state/value operations | Handled | [111](../../crates/crysirror-circus/src/adapter/text_stream.rs#L111) |
 
-### dc1_frontend.rs / image_path
+### Dc1_frontend.rs / image_path
 
 ```rust
 fn image_path(name: String) -> Result<String>
@@ -1692,7 +1692,7 @@ fn image_path(name: String) -> Result<String>
 | --- | --- | --- | --- | --- |
 | `condition` | `name.to_ascii_lowercase().ends_with(".crx")` | Local state/value operations | Handled | [164](../../crates/crysirror-circus/src/dc1_frontend.rs#L164) |
 
-### dc1_story.rs / Story::after_dispatch
+### Dc1_story.rs / Story::after_dispatch
 
 ```rust
 fn after_dispatch(&mut self, op: u8) -> Result<()>
@@ -1737,7 +1737,7 @@ fn after_dispatch(&mut self, op: u8) -> Result<()>
 | `op` | `124` | Local state/value operations | Handled | [2101](../../crates/crysirror-circus/src/dc1_story.rs#L2101) |
 | `op` | `other` | Local state/value operations | Unsupported: DC1 408F70 yielded opcode {other} is not ported | [2106](../../crates/crysirror-circus/src/dc1_story.rs#L2106) |
 
-### dc1_story.rs / Story::execute
+### Dc1_story.rs / Story::execute
 
 ```rust
 fn execute(&mut self, record: &Record) -> Result<Exec>
@@ -1752,7 +1752,7 @@ fn execute(&mut self, record: &Record) -> Result<Exec>
 | `condition; under record.opcode=125 \| 126` | `record.opcode == 125` | Local state/value operations | Handled | [1838](../../crates/crysirror-circus/src/dc1_story.rs#L1838) |
 | `record.opcode` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [1843](../../crates/crysirror-circus/src/dc1_story.rs#L1843) |
 
-### dc1_story.rs / Story::frame
+### Dc1_story.rs / Story::frame
 
 ```rust
 fn frame(&mut self, input: Input) -> Result<Step>
@@ -1763,7 +1763,7 @@ fn frame(&mut self, input: Input) -> Result<Step>
 | `condition; under self.day_state=2 \| 4` | `self.mode != -1` | Local state/value operations | Handled | [555](../../crates/crysirror-circus/src/dc1_story.rs#L555) |
 | `condition; under self.day_state=14` | `self.mode == -1` | Local state/value operations | Handled | [601](../../crates/crysirror-circus/src/dc1_story.rs#L601) |
 
-### dc1_story.rs / Story::overlay_slide
+### Dc1_story.rs / Story::overlay_slide
 
 ```rust
 fn overlay_slide(&mut self, click: bool) -> ()
@@ -1774,7 +1774,7 @@ fn overlay_slide(&mut self, click: bool) -> ()
 | `condition` | `self.mode == 8` | Local state/value operations | Handled | [2199](../../crates/crysirror-circus/src/dc1_story.rs#L2199) |
 | `condition` | `self.mode == 8` | Local state/value operations | Handled | [2206](../../crates/crysirror-circus/src/dc1_story.rs#L2206) |
 
-### dc1_story.rs / Story::reveal
+### Dc1_story.rs / Story::reveal
 
 ```rust
 fn reveal(&mut self) -> Result<bool>
@@ -1784,7 +1784,7 @@ fn reveal(&mut self) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `self.mode != 18` | Local state/value operations | Handled | [1217](../../crates/crysirror-circus/src/dc1_story.rs#L1217) |
 
-### dc1_story.rs / Story::scroll_step
+### Dc1_story.rs / Story::scroll_step
 
 ```rust
 fn scroll_step(&mut self, click: bool) -> ()
@@ -1797,7 +1797,7 @@ fn scroll_step(&mut self, click: bool) -> ()
 | `self.mode` | `6` | Local state/value operations | Handled | [2179](../../crates/crysirror-circus/src/dc1_story.rs#L2179) |
 | `self.mode` | `_` | Local state/value operations | Handled | [2180](../../crates/crysirror-circus/src/dc1_story.rs#L2180) |
 
-### dc1_story.rs / Story::tick
+### Dc1_story.rs / Story::tick
 
 ```rust
 fn tick(&mut self, input: Input) -> Result<bool>
@@ -1834,7 +1834,7 @@ fn tick(&mut self, input: Input) -> Result<bool>
 | `self.mode` | `other` | Local state/value operations | Unsupported: DC1 408F70 presentation mode {other} is not ported | [993](../../crates/crysirror-circus/src/dc1_story.rs#L993) |
 | `condition` | `matches!(self.mode, 0 \| 11 \| 15 \| 17 \| 18)` | self.place_step | Handled | [996](../../crates/crysirror-circus/src/dc1_story.rs#L996) |
 
-### dc1_system.rs / SystemData::parse
+### Dc1_system.rs / SystemData::parse
 
 ```rust
 fn parse(bytes: &[u8]) -> Result<Self>
@@ -1847,7 +1847,7 @@ fn parse(bytes: &[u8]) -> Result<Self>
 | `opcode` | `3` | Local state/value operations | Handled | [82](../../crates/crysirror-circus/src/dc1_system.rs#L82) |
 | `opcode` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [83](../../crates/crysirror-circus/src/dc1_system.rs#L83) |
 
-### dc2.rs / named_label
+### Dc2.rs / named_label
 
 ```rust
 fn named_label(program: &Program, name: &[u8]) -> Result<u32>
@@ -1857,7 +1857,7 @@ fn named_label(program: &Program, name: &[u8]) -> Result<u32>
 | --- | --- | --- | --- | --- |
 | `condition` | `instruction.opcode == 0x35 && program.literal_bytes(pc) == Some(name)` | Local state/value operations | Handled | [744](../../crates/crysirror-circus/src/dc2.rs#L744) |
 
-### dc2.rs / native_noop
+### Dc2.rs / native_noop
 
 ```rust
 fn native_noop(opcode: u8) -> bool
@@ -1867,7 +1867,7 @@ fn native_noop(opcode: u8) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!( opcode, 1 \| 2 \| 0x1f \| 0x24 \| 0x28 \| 0x29 \| 0x2f \| 0x35 \| 0x45 \| 0x4a \| 0x4d \| 0x4e \| 0x52 )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [223](../../crates/crysirror-circus/src/dc2.rs#L223) |
 
-### dc2.rs / skip_marker
+### Dc2.rs / skip_marker
 
 ```rust
 fn skip_marker(program: &Program, mut pc: u32, tag: u8) -> Result<u32>
@@ -1880,7 +1880,7 @@ fn skip_marker(program: &Program, mut pc: u32, tag: u8) -> Result<u32>
 | `condition` | `opcode < 47` | Local state/value operations | Handled | [766](../../crates/crysirror-circus/src/dc2.rs#L766) |
 | `condition` | `opcode == 0x1e && program.native_byte(next - 1) == Some(tag)` | Local state/value operations | Handled | [788](../../crates/crysirror-circus/src/dc2.rs#L788) |
 
-### dc2.rs / Machine::execute
+### Dc2.rs / Machine::execute
 
 ```rust
 fn execute(
@@ -1941,7 +1941,7 @@ fn execute(
 | `instruction.opcode` | `op if native_noop(op)` | Local state/value operations | Empty handler: Original no-op status not established | [715](../../crates/crysirror-circus/src/dc2.rs#L715) |
 | `instruction.opcode` | `_` | Local state/value operations | Unsupported: unsupported native DC2 instruction {:#04x} operands {a:?} text {text:?}; execution stopped without advancing | [716](../../crates/crysirror-circus/src/dc2.rs#L716) |
 
-### dc2_audio.rs / voice_request
+### Dc2_audio.rs / voice_request
 
 ```rust
 fn voice_request(settings: &crate::dc2_settings::SystemData, name: &str, balance_db100: i32) -> Result<Option<Request>>
@@ -1951,7 +1951,7 @@ fn voice_request(settings: &crate::dc2_settings::SystemData, name: &str, balance
 | --- | --- | --- | --- | --- |
 | `condition` | `dword(56)? == 0 \|\| dword(64)? == 0 \|\| name.is_empty()` | Local state/value operations | Handled | [166](../../crates/crysirror-circus/src/dc2_audio.rs#L166) |
 
-### dc2_audio.rs / Machine::execute_audio
+### Dc2_audio.rs / Machine::execute_audio
 
 ```rust
 fn execute_audio(
@@ -1967,7 +1967,7 @@ fn execute_audio(
 | --- | --- | --- | --- | --- |
 | `condition` | `instruction.opcode != 0x36` | Local state/value operations | Handled | [121](../../crates/crysirror-circus/src/dc2_audio.rs#L121) |
 
-### dc2_crossfade.rs / Machine::execute_crossfade
+### Dc2_crossfade.rs / Machine::execute_crossfade
 
 ```rust
 fn execute_crossfade(
@@ -1984,7 +1984,7 @@ fn execute_crossfade(
 | --- | --- | --- | --- | --- |
 | `condition` | `!(instruction.opcode == 0x0d && matches!(a[0], 20..=22))` | Local state/value operations | Handled | [167](../../crates/crysirror-circus/src/dc2_crossfade.rs#L167) |
 
-### dc2_crossfade.rs / Machine::execute_fade_in
+### Dc2_crossfade.rs / Machine::execute_fade_in
 
 ```rust
 fn execute_fade_in(
@@ -2001,7 +2001,7 @@ fn execute_fade_in(
 | --- | --- | --- | --- | --- |
 | `condition` | `!(instruction.opcode == 0x0d && a[0] == 1)` | Local state/value operations | Handled | [329](../../crates/crysirror-circus/src/dc2_crossfade.rs#L329) |
 
-### dc2_crossfade.rs / Machine::execute_flash
+### Dc2_crossfade.rs / Machine::execute_flash
 
 ```rust
 fn execute_flash(
@@ -2017,7 +2017,7 @@ fn execute_flash(
 | --- | --- | --- | --- | --- |
 | `condition` | `!(instruction.opcode == 0x0d && a[0] == 3)` | Local state/value operations | Handled | [103](../../crates/crysirror-circus/src/dc2_crossfade.rs#L103) |
 
-### dc2_crossfade.rs / Machine::execute_redraw
+### Dc2_crossfade.rs / Machine::execute_redraw
 
 ```rust
 fn execute_redraw(
@@ -2032,7 +2032,7 @@ fn execute_redraw(
 | --- | --- | --- | --- | --- |
 | `condition` | `!(instruction.opcode == 0x0d && matches!(a[0], 5 \| 12 \| 15))` | Local state/value operations | Handled | [42](../../crates/crysirror-circus/src/dc2_crossfade.rs#L42) |
 
-### dc2_crossfade.rs / Machine::execute_shake
+### Dc2_crossfade.rs / Machine::execute_shake
 
 ```rust
 fn execute_shake(
@@ -2049,7 +2049,7 @@ fn execute_shake(
 | --- | --- | --- | --- | --- |
 | `condition` | `!(instruction.opcode == 0x0d && matches!(a[0], 4 \| 6))` | Local state/value operations | Handled | [255](../../crates/crysirror-circus/src/dc2_crossfade.rs#L255) |
 
-### dc2_draw.rs / DrawState::apply_window_geometry
+### Dc2_draw.rs / DrawState::apply_window_geometry
 
 ```rust
 fn apply_window_geometry(
@@ -2064,7 +2064,7 @@ fn apply_window_geometry(
 | --- | --- | --- | --- | --- |
 | `condition` | `!visible \|\| record.kind != 20` | Local state/value operations | Handled | [155](../../crates/crysirror-circus/src/dc2_draw.rs#L155) |
 
-### dc2_draw.rs / DrawState::declare
+### Dc2_draw.rs / DrawState::declare
 
 ```rust
 fn declare(
@@ -2090,7 +2090,7 @@ fn declare(
 | `instruction.opcode` | `0x61` | Local state/value operations | Handled | [127](../../crates/crysirror-circus/src/dc2_draw.rs#L127) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [135](../../crates/crysirror-circus/src/dc2_draw.rs#L135) |
 
-### dc2_fade.rs / Machine::execute_fade
+### Dc2_fade.rs / Machine::execute_fade
 
 ```rust
 fn execute_fade(
@@ -2107,7 +2107,7 @@ fn execute_fade(
 | --- | --- | --- | --- | --- |
 | `condition` | `instruction.opcode != 0x0d \|\| a[0] != 2` | Local state/value operations | Handled | [25](../../crates/crysirror-circus/src/dc2_fade.rs#L25) |
 
-### dc2_map.rs / Machine::execute_map
+### Dc2_map.rs / Machine::execute_map
 
 ```rust
 fn execute_map(
@@ -2123,7 +2123,7 @@ fn execute_map(
 | `condition` | `instruction.opcode != 0x1c` | Local state/value operations | Handled | [36](../../crates/crysirror-circus/src/dc2_map.rs#L36) |
 | `a[0]` | `selector` | Local state/value operations | Unsupported: DC2 408560 selector {selector} is not connected | [45](../../crates/crysirror-circus/src/dc2_map.rs#L45) |
 
-### dc2_menu.rs / Machine::admit_rows
+### Dc2_menu.rs / Machine::admit_rows
 
 ```rust
 fn admit_rows(
@@ -2137,7 +2137,7 @@ fn admit_rows(
 | --- | --- | --- | --- | --- |
 | `condition` | `button.kind == 131` | Local state/value operations | Handled | [106](../../crates/crysirror-circus/src/dc2_menu.rs#L106) |
 
-### dc2_menu.rs / Machine::execute_menu
+### Dc2_menu.rs / Machine::execute_menu
 
 ```rust
 fn execute_menu(
@@ -2153,7 +2153,7 @@ fn execute_menu(
 | --- | --- | --- | --- | --- |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [44](../../crates/crysirror-circus/src/dc2_menu.rs#L44) |
 
-### dc2_movie.rs / Machine::execute_movie
+### Dc2_movie.rs / Machine::execute_movie
 
 ```rust
 fn execute_movie(
@@ -2169,7 +2169,7 @@ fn execute_movie(
 | --- | --- | --- | --- | --- |
 | `condition` | `instruction.opcode != 0x38` | Local state/value operations | Handled | [17](../../crates/crysirror-circus/src/dc2_movie.rs#L17) |
 
-### dc2_music.rs / Machine::execute_music
+### Dc2_music.rs / Machine::execute_music
 
 ```rust
 fn execute_music(
@@ -2195,7 +2195,7 @@ fn execute_music(
 | `condition` | `!host.direct_audio(&Request { name, channel: 0, voice: false, gain_db100, balance_db100: 0, looping: a[1] != 2, streamed: true, })?` | Local state/value operations | Handled | [108](../../crates/crysirror-circus/src/dc2_music.rs#L108) |
 | `condition` | `id < 100` | self.state.settings.set_byte | Handled | [120](../../crates/crysirror-circus/src/dc2_music.rs#L120) |
 
-### dc2_pan.rs / Machine::execute_pan
+### Dc2_pan.rs / Machine::execute_pan
 
 ```rust
 fn execute_pan(
@@ -2219,7 +2219,7 @@ fn execute_pan(
 | `condition` | `a[2] == 3` | Local state/value operations | Handled | [55](../../crates/crysirror-circus/src/dc2_pan.rs#L55) |
 | `condition` | `a[2] == 3` | Local state/value operations | Handled | [79](../../crates/crysirror-circus/src/dc2_pan.rs#L79) |
 
-### dc2_portrait.rs / Machine::execute_expression
+### Dc2_portrait.rs / Machine::execute_expression
 
 ```rust
 fn execute_expression(
@@ -2238,7 +2238,7 @@ fn execute_expression(
 | --- | --- | --- | --- | --- |
 | `condition` | `instruction.opcode != 0x2c` | Local state/value operations | Handled | [435](../../crates/crysirror-circus/src/dc2_portrait.rs#L435) |
 
-### dc2_portrait.rs / Machine::execute_motion
+### Dc2_portrait.rs / Machine::execute_motion
 
 ```rust
 fn execute_motion(
@@ -2255,7 +2255,7 @@ fn execute_motion(
 | --- | --- | --- | --- | --- |
 | `condition` | `!(instruction.opcode == 0x65 && (0..5).contains(&a[3]))` | Local state/value operations | Handled | [150](../../crates/crysirror-circus/src/dc2_portrait.rs#L150) |
 
-### dc2_portrait.rs / Machine::execute_portrait
+### Dc2_portrait.rs / Machine::execute_portrait
 
 ```rust
 fn execute_portrait(
@@ -2274,7 +2274,7 @@ fn execute_portrait(
 | --- | --- | --- | --- | --- |
 | `condition` | `instruction.opcode != 0x2b` | Local state/value operations | Handled | [217](../../crates/crysirror-circus/src/dc2_portrait.rs#L217) |
 
-### dc2_portrait.rs / Machine::load_native5
+### Dc2_portrait.rs / Machine::load_native5
 
 ```rust
 fn load_native5(&mut self, name: &str, host: &mut dyn NativeHost, control: bool) -> Result<bool>
@@ -2284,7 +2284,7 @@ fn load_native5(&mut self, name: &str, host: &mut dyn NativeHost, control: bool)
 | --- | --- | --- | --- | --- |
 | `condition` | `!self.load_portrait(4, name, None, host, control)?` | Local state/value operations | Handled | [352](../../crates/crysirror-circus/src/dc2_portrait.rs#L352) |
 
-### dc2_resources.rs / Machine::execute_resources
+### Dc2_resources.rs / Machine::execute_resources
 
 ```rust
 fn execute_resources(
@@ -2304,7 +2304,7 @@ fn execute_resources(
 | `condition; under instruction.opcode=0x30` | `!host.emit(&Event::LoadImage { slot: 1, name: text.into(), })?` | Local state/value operations | Handled | [207](../../crates/crysirror-circus/src/dc2_resources.rs#L207) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [252](../../crates/crysirror-circus/src/dc2_resources.rs#L252) |
 
-### dc2_scene.rs / Machine::execute_scene
+### Dc2_scene.rs / Machine::execute_scene
 
 ```rust
 fn execute_scene(
@@ -2325,7 +2325,7 @@ fn execute_scene(
 | `condition` | `mode != 2` | self.state.runtime.insert | Handled | [111](../../crates/crysirror-circus/src/dc2_scene.rs#L111) |
 | `condition` | `mode == 1 \|\| selector == 5` | Default::default, self.state.draw.planes.iter_mut, self.state.resources.display_base.clear | Handled | [118](../../crates/crysirror-circus/src/dc2_scene.rs#L118) |
 
-### dc2_shatter.rs / initialize
+### Dc2_shatter.rs / initialize
 
 ```rust
 fn initialize(kind: i16, rand: &mut dyn FnMut() -> Result<i32>) -> Result<TileScatter>
@@ -2344,7 +2344,7 @@ fn initialize(kind: i16, rand: &mut dyn FnMut() -> Result<i32>) -> Result<TileSc
 | `kind` | `10` | Local state/value operations | Handled | [130](../../crates/crysirror-circus/src/dc2_shatter.rs#L130) |
 | `kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [136](../../crates/crysirror-circus/src/dc2_shatter.rs#L136) |
 
-### dc2_shatter.rs / Machine::execute_shatter
+### Dc2_shatter.rs / Machine::execute_shatter
 
 ```rust
 fn execute_shatter(
@@ -2361,7 +2361,7 @@ fn execute_shatter(
 | `condition` | `!(instruction.opcode == 0x0d && a[0] == 14)` | Local state/value operations | Handled | [149](../../crates/crysirror-circus/src/dc2_shatter.rs#L149) |
 | `condition` | `!host.emit(&Event::LoadImage { slot: OVERLAY_SLOT, name: "system\\eff".into() })?` | Local state/value operations | Handled | [203](../../crates/crysirror-circus/src/dc2_shatter.rs#L203) |
 
-### dc2_sound.rs / Machine::execute_sound
+### Dc2_sound.rs / Machine::execute_sound
 
 ```rust
 fn execute_sound(
@@ -2383,7 +2383,7 @@ fn execute_sound(
 | `condition` | `!host.direct_audio(&Request { name, channel: host_channel(channel), voice: false, gain_db100, balance_db100: 0, looping: mode == 1, streamed: false, })?` | Local state/value operations | Handled | [100](../../crates/crysirror-circus/src/dc2_sound.rs#L100) |
 | `condition` | `mode != 0` | Local state/value operations | Handled | [113](../../crates/crysirror-circus/src/dc2_sound.rs#L113) |
 
-### dc2_stage.rs / Machine::default_composition
+### Dc2_stage.rs / Machine::default_composition
 
 ```rust
 fn default_composition(
@@ -2397,7 +2397,7 @@ fn default_composition(
 | --- | --- | --- | --- | --- |
 | `condition` | `button.kind == 131` | Local state/value operations | Handled | [37](../../crates/crysirror-circus/src/dc2_stage.rs#L37) |
 
-### dc2_stage.rs / Machine::execute_stage
+### Dc2_stage.rs / Machine::execute_stage
 
 ```rust
 fn execute_stage(
@@ -2415,7 +2415,7 @@ fn execute_stage(
 | `condition` | `instruction.opcode == 0x20 \|\| bake` | self.state.scene.clone, self.default_composition, host.bitmap_stage, self.state.draw.planes.iter_mut, Vec::new | Handled | [150](../../crates/crysirror-circus/src/dc2_stage.rs#L150) |
 | `condition` | `instruction.opcode == 0x4c && !self.clear_text(host)?` | Local state/value operations | Handled | [229](../../crates/crysirror-circus/src/dc2_stage.rs#L229) |
 
-### dc2_stage.rs / Machine::record_draw
+### Dc2_stage.rs / Machine::record_draw
 
 ```rust
 fn record_draw(&self, record: &draw::Record) -> Result<Option<crate::dc2_bitmap::Draw>>
@@ -2426,7 +2426,7 @@ fn record_draw(&self, record: &draw::Record) -> Result<Option<crate::dc2_bitmap:
 | `condition` | `kind & 128 != 0 && self.state.settings.prefix(10)?.unwrap_or(0) != 0` | self.state.settings.prefix | Handled | [91](../../crates/crysirror-circus/src/dc2_stage.rs#L91) |
 | `condition` | `kind & 64 != 0` | Local state/value operations | Handled | [99](../../crates/crysirror-circus/src/dc2_stage.rs#L99) |
 
-### dc2_text.rs / Machine::execute_message
+### Dc2_text.rs / Machine::execute_message
 
 ```rust
 fn execute_message(
@@ -2443,7 +2443,7 @@ fn execute_message(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.state.last_opcode != Some(0x4b)` | self.state.text.name.clear | Handled | [288](../../crates/crysirror-circus/src/dc2_text.rs#L288) |
 
-### dc2_text.rs / Machine::execute_text
+### Dc2_text.rs / Machine::execute_text
 
 ```rust
 fn execute_text(
@@ -2461,7 +2461,7 @@ fn execute_text(
 | `condition; under instruction.opcode=0x07` | `self.state.last_opcode != Some(0x4c)` | self.advance | Handled | [249](../../crates/crysirror-circus/src/dc2_text.rs#L249) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [273](../../crates/crysirror-circus/src/dc2_text.rs#L273) |
 
-### dc2_text.rs / Machine::window_draws
+### Dc2_text.rs / Machine::window_draws
 
 ```rust
 fn window_draws(&mut self, host: &mut dyn NativeHost) -> Result<Option<Vec<Draw>>>
@@ -2471,7 +2471,7 @@ fn window_draws(&mut self, host: &mut dyn NativeHost) -> Result<Option<Vec<Draw>
 | --- | --- | --- | --- | --- |
 | `condition` | `record.kind == 20` | Local state/value operations | Handled | [196](../../crates/crysirror-circus/src/dc2_text.rs#L196) |
 
-### dc2_ui.rs / Machine::execute_ui
+### Dc2_ui.rs / Machine::execute_ui
 
 ```rust
 fn execute_ui(
@@ -2493,7 +2493,7 @@ fn execute_ui(
 | `condition; under instruction.opcode=0x18` | `a[0] == 1 && self.state.runtime.get(&3).copied().unwrap_or(0) == 0` | Local state/value operations | Handled | [113](../../crates/crysirror-circus/src/dc2_ui.rs#L113) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [261](../../crates/crysirror-circus/src/dc2_ui.rs#L261) |
 
-### dc2_wait.rs / Machine::execute_wait
+### Dc2_wait.rs / Machine::execute_wait
 
 ```rust
 fn execute_wait(
@@ -2514,7 +2514,7 @@ fn execute_wait(
 | `condition` | `a[1] & 8 != 0` | Local state/value operations | Handled | [43](../../crates/crysirror-circus/src/dc2_wait.rs#L43) |
 | `condition` | `a[0] == 0` | Local state/value operations | Handled | [44](../../crates/crysirror-circus/src/dc2_wait.rs#L44) |
 
-### dc2_weather.rs / texture_name
+### Dc2_weather.rs / texture_name
 
 ```rust
 fn texture_name(kind: i32) -> &'static str
@@ -2528,7 +2528,7 @@ fn texture_name(kind: i32) -> &'static str
 | `kind` | `1` | Local state/value operations | Handled | [88](../../crates/crysirror-circus/src/dc2_weather.rs#L88) |
 | `kind` | `_` | Local state/value operations | Handled | [89](../../crates/crysirror-circus/src/dc2_weather.rs#L89) |
 
-### dc2_weather.rs / Machine::start_weather
+### Dc2_weather.rs / Machine::start_weather
 
 ```rust
 fn start_weather(&mut self, kind: i32, density: i32, host: &mut dyn NativeHost, now: u64) -> Result<bool>
@@ -2542,7 +2542,7 @@ fn start_weather(&mut self, kind: i32, density: i32, host: &mut dyn NativeHost, 
 | `kind` | `3` | Local state/value operations | Handled | [234](../../crates/crysirror-circus/src/dc2_weather.rs#L234) |
 | `kind` | `_` | Local state/value operations | Unsupported: DC2 weather profile {kind} (417CE0/4198C0/4199B0) is not connected | [235](../../crates/crysirror-circus/src/dc2_weather.rs#L235) |
 
-### dc2_wipe.rs / field
+### Dc2_wipe.rs / field
 
 ```rust
 fn field(mode: u8, x: i32, y: i32) -> Option<i32>
@@ -2555,7 +2555,7 @@ fn field(mode: u8, x: i32, y: i32) -> Option<i32>
 | `mode` | `2` | Local state/value operations | Handled | [32](../../crates/crysirror-circus/src/dc2_wipe.rs#L32) |
 | `mode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [33](../../crates/crysirror-circus/src/dc2_wipe.rs#L33) |
 
-### dc2_wipe.rs / Machine::execute_wipe
+### Dc2_wipe.rs / Machine::execute_wipe
 
 ```rust
 fn execute_wipe(
@@ -2573,7 +2573,7 @@ fn execute_wipe(
 | `condition` | `!(instruction.opcode == 0x0d && a[0] == 13)` | Local state/value operations | Handled | [49](../../crates/crysirror-circus/src/dc2_wipe.rs#L49) |
 | `condition` | `!host.bitmap_stage(&Request::Wipe { owner: wipe.owner.clone(), slot: 1, mode: wipe.mode, offset: wipe.offset, })?` | Local state/value operations | Handled | [143](../../crates/crysirror-circus/src/dc2_wipe.rs#L143) |
 
-### dc3.rs / native_noop
+### Dc3.rs / native_noop
 
 ```rust
 fn native_noop(opcode: u8) -> bool
@@ -2583,7 +2583,7 @@ fn native_noop(opcode: u8) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!( opcode, 0x01 \| 0x02 \| 0x0c \| 0x0d \| 0x11 \| 0x17 \| 0x1d \| 0x21 \| 0x24 \| 0x26 \| 0x28 \| 0x29 \| 0x2a \| 0x2b \| 0x2c \| 0x2d \| 0x2e \| 0x2f \| 0x30 \| 0x38 \| 0x39 \| 0x40 \| 0x42 \| 0x44 \| 0x47 \| 0x4c \| 0x50 \| 0x55 \| 0x56 \| 0x59 \| 0x5b \| 0x5f \| 0x60 \| 0x63 \| 0x64 \| 0x6d \| 0x72 \| 0x80 \| 0x87 \| 0x88 \| 0x89 \| 0x8d \| 0x8e \| 0x99 )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [364](../../crates/crysirror-circus/src/dc3.rs#L364) |
 
-### dc3.rs / skip_marker
+### Dc3.rs / skip_marker
 
 ```rust
 fn skip_marker(program: &Program, mut pc: u32, tag: i16) -> Result<u32>
@@ -2596,7 +2596,7 @@ fn skip_marker(program: &Program, mut pc: u32, tag: i16) -> Result<u32>
 | `condition` | `opcode >= 0x64` | Local state/value operations | Handled | [1221](../../crates/crysirror-circus/src/dc3.rs#L1221) |
 | `condition` | `opcode < 0x42` | Local state/value operations | Handled | [1224](../../crates/crysirror-circus/src/dc3.rs#L1224) |
 
-### dc3.rs / template_slot
+### Dc3.rs / template_slot
 
 ```rust
 fn template_slot(selector: i16, finalizing: bool) -> Option<u8>
@@ -2621,7 +2621,7 @@ fn template_slot(selector: i16, finalizing: bool) -> Option<u8>
 | `selector` | `16` | Local state/value operations | Handled | [1269](../../crates/crysirror-circus/src/dc3.rs#L1269) |
 | `selector` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1270](../../crates/crysirror-circus/src/dc3.rs#L1270) |
 
-### dc3.rs / Machine::execute
+### Dc3.rs / Machine::execute
 
 ```rust
 fn execute(
@@ -2683,7 +2683,7 @@ fn execute(
 | `instruction.opcode` | `opcode if native_noop(opcode)` | Local state/value operations | Empty handler: Original no-op status not established | [1146](../../crates/crysirror-circus/src/dc3.rs#L1146) |
 | `instruction.opcode` | `opcode` | Local state/value operations | Unsupported: unsupported original DC3WY instruction {opcode:#04x}; execution stopped without advancing | [1147](../../crates/crysirror-circus/src/dc3.rs#L1147) |
 
-### dc3_advmenu.rs / Machine::execute_return
+### Dc3_advmenu.rs / Machine::execute_return
 
 ```rust
 fn execute_return(&mut self, instruction: &Instruction, a: [i16; 8], host: &mut dyn NativeHost) -> Result<Option<Outcome>>
@@ -2694,7 +2694,7 @@ fn execute_return(&mut self, instruction: &Instruction, a: [i16; 8], host: &mut 
 | `condition` | `instruction.opcode != 0x1b` | Local state/value operations | Handled | [110](../../crates/crysirror-circus/src/dc3_advmenu.rs#L110) |
 | `condition` | `a[1] == 0` | Local state/value operations | Handled | [120](../../crates/crysirror-circus/src/dc3_advmenu.rs#L120) |
 
-### dc3_advmenu.rs / Machine::execute_rollback
+### Dc3_advmenu.rs / Machine::execute_rollback
 
 ```rust
 fn execute_rollback(
@@ -2715,7 +2715,7 @@ fn execute_rollback(
 | `instruction.opcode` | `0x3a if (1..=22).contains(&a[0])` | self.return_name, self.execute_resources | Handled | [170](../../crates/crysirror-circus/src/dc3_advmenu.rs#L170) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [226](../../crates/crysirror-circus/src/dc3_advmenu.rs#L226) |
 
-### dc3_audio.rs / Machine::execute_audio
+### Dc3_audio.rs / Machine::execute_audio
 
 ```rust
 fn execute_audio(
@@ -2741,7 +2741,7 @@ fn execute_audio(
 | `instruction.opcode` | `0x68 if a[0] == -1` | host.emit, Default::default | Handled | [172](../../crates/crysirror-circus/src/dc3_audio.rs#L172) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [192](../../crates/crysirror-circus/src/dc3_audio.rs#L192) |
 
-### dc3_audio.rs / Machine::publish_audio
+### Dc3_audio.rs / Machine::publish_audio
 
 ```rust
 fn publish_audio(&mut self, host: &mut dyn NativeHost) -> Result<bool>
@@ -2751,7 +2751,7 @@ fn publish_audio(&mut self, host: &mut dyn NativeHost) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `controls.enabled[0] && !sound.name.is_empty()` | Local state/value operations | Handled | [215](../../crates/crysirror-circus/src/dc3_audio.rs#L215) |
 
-### dc3_body.rs / Machine::execute_snapshot
+### Dc3_body.rs / Machine::execute_snapshot
 
 ```rust
 fn execute_snapshot(
@@ -2766,7 +2766,7 @@ fn execute_snapshot(
 | --- | --- | --- | --- | --- |
 | `condition` | `instruction.opcode != 0x1a` | Local state/value operations | Handled | [286](../../crates/crysirror-circus/src/dc3_body.rs#L286) |
 
-### dc3_callbacks.rs / Machine::execute_handlers
+### Dc3_callbacks.rs / Machine::execute_handlers
 
 ```rust
 fn execute_handlers(
@@ -2787,7 +2787,7 @@ fn execute_handlers(
 | `condition` | `instruction.opcode == 0x41 && a[0] == 6` | Local state/value operations | Handled | [75](../../crates/crysirror-circus/src/dc3_callbacks.rs#L75) |
 | `condition` | `instruction.opcode == 0x41 && a[0] == 16` | Local state/value operations | Handled | [79](../../crates/crysirror-circus/src/dc3_callbacks.rs#L79) |
 
-### dc3_controls.rs / Machine::dialogue_action
+### Dc3_controls.rs / Machine::dialogue_action
 
 ```rust
 fn dialogue_action(&mut self, host: &mut dyn NativeHost, action: &str, now: u64) -> Result<Outcome>
@@ -2817,7 +2817,7 @@ fn dialogue_action(&mut self, host: &mut dyn NativeHost, action: &str, now: u64)
 | `name.as_bytes()` | `[b'a', ..]` | self.toggle_auto | Handled | [196](../../crates/crysirror-circus/src/dc3_controls.rs#L196) |
 | `name.as_bytes()` | `_` | Local state/value operations | Unsupported: DC3WY 421AD0 dialogue control action {action:?} is not connected | [200](../../crates/crysirror-circus/src/dc3_controls.rs#L200) |
 
-### dc3_effects.rs / Machine::execute_effects
+### Dc3_effects.rs / Machine::execute_effects
 
 ```rust
 fn execute_effects(
@@ -2846,7 +2846,7 @@ fn execute_effects(
 | `condition` | `self.value(99, 10)? != 0 && !host.effect_control(&EffectRequest::TileMask { pattern: a[1], color: self.state.resources.transition_color, })?` | Local state/value operations | Handled | [228](../../crates/crysirror-circus/src/dc3_effects.rs#L228) |
 | `condition` | `a[0] == 16` | host.emit, self.stop_fog, self.assign | Handled | [238](../../crates/crysirror-circus/src/dc3_effects.rs#L238) |
 
-### dc3_effects.rs / Machine::execute_spawn_window
+### Dc3_effects.rs / Machine::execute_spawn_window
 
 ```rust
 fn execute_spawn_window(&mut self, instruction: &Instruction, a: [i16; 8], host: &mut dyn NativeHost) -> Result<Option<Outcome>>
@@ -2856,7 +2856,7 @@ fn execute_spawn_window(&mut self, instruction: &Instruction, a: [i16; 8], host:
 | --- | --- | --- | --- | --- |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [274](../../crates/crysirror-circus/src/dc3_effects.rs#L274) |
 
-### dc3_effects.rs / Machine::execute_weather
+### Dc3_effects.rs / Machine::execute_weather
 
 ```rust
 fn execute_weather(
@@ -2879,7 +2879,7 @@ fn execute_weather(
 | `condition` | `a[0] == 2` | Local state/value operations | Handled | [420](../../crates/crysirror-circus/src/dc3_effects.rs#L420) |
 | `condition` | `a[0] == 0` | Local state/value operations | Handled | [423](../../crates/crysirror-circus/src/dc3_effects.rs#L423) |
 
-### dc3_effects.rs / Machine::flat_fade
+### Dc3_effects.rs / Machine::flat_fade
 
 ```rust
 fn flat_fade(
@@ -2895,7 +2895,7 @@ fn flat_fade(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.skip_for(instruction.offset) && self.value(9, 99)? == 0` | self.advance | Handled | [69](../../crates/crysirror-circus/src/dc3_effects.rs#L69) |
 
-### dc3_effects.rs / Machine::mask_fade
+### Dc3_effects.rs / Machine::mask_fade
 
 ```rust
 fn mask_fade(
@@ -2915,7 +2915,7 @@ fn mask_fade(
 | `condition` | `a[0] == 17` | Local state/value operations | Handled | [126](../../crates/crysirror-circus/src/dc3_effects.rs#L126) |
 | `condition` | `!host.effect_control(&EffectRequest::MaskFade { reverse: a[0] != 20, ticks, color })?` | Local state/value operations | Handled | [128](../../crates/crysirror-circus/src/dc3_effects.rs#L128) |
 
-### dc3_load.rs / Machine::execute_load
+### Dc3_load.rs / Machine::execute_load
 
 ```rust
 fn execute_load(
@@ -2935,7 +2935,7 @@ fn execute_load(
 | `condition` | `progress.mode == 1` | self.adjusted_ticks, host.effect_control | Handled | [170](../../crates/crysirror-circus/src/dc3_load.rs#L170) |
 | `condition` | `progress.mode == 0` | Outcome::WaitUntil | Handled | [185](../../crates/crysirror-circus/src/dc3_load.rs#L185) |
 
-### dc3_menu.rs / Machine::execute_menu
+### Dc3_menu.rs / Machine::execute_menu
 
 ```rust
 fn execute_menu(
@@ -2952,7 +2952,7 @@ fn execute_menu(
 | `instruction.opcode` | `0x09 if a[0] == 0` | self.state.choice.as_ref, host.emit, Event::BeginMenu, self.advance | Handled | [94](../../crates/crysirror-circus/src/dc3_menu.rs#L94) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [112](../../crates/crysirror-circus/src/dc3_menu.rs#L112) |
 
-### dc3_menu.rs / Machine::poll_menu
+### Dc3_menu.rs / Machine::poll_menu
 
 ```rust
 fn poll_menu(&mut self, program: &Program, host: &mut dyn NativeHost) -> Result<Option<Outcome>>
@@ -2962,7 +2962,7 @@ fn poll_menu(&mut self, program: &Program, host: &mut dyn NativeHost) -> Result<
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(target) = program .instructions .iter() .take_while(\|item\| item.opcode != 0) .find(\|item\| item.opcode == 0x44 && matches!(&item.arguments, Arguments::String(label) if *label == action))` | Local state/value operations | Handled | [124](../../crates/crysirror-circus/src/dc3_menu.rs#L124) |
 
-### dc3_motion.rs / Machine::execute_motion
+### Dc3_motion.rs / Machine::execute_motion
 
 ```rust
 fn execute_motion(
@@ -2986,7 +2986,7 @@ fn execute_motion(
 | `a[2]` | `0x63` | i32::from | Handled | [105](../../crates/crysirror-circus/src/dc3_motion.rs#L105) |
 | `a[2]` | `_` | i32::from | Handled | [106](../../crates/crysirror-circus/src/dc3_motion.rs#L106) |
 
-### dc3_motion.rs / Machine::portrait_transition
+### Dc3_motion.rs / Machine::portrait_transition
 
 ```rust
 fn portrait_transition(
@@ -3004,7 +3004,7 @@ fn portrait_transition(
 | `condition` | `!self.camera_zoom(host, i32::from(a[1]), x, y)?` | Local state/value operations | Handled | [227](../../crates/crysirror-circus/src/dc3_motion.rs#L227) |
 | `condition` | `a[1] == 100` | Local state/value operations | Handled | [231](../../crates/crysirror-circus/src/dc3_motion.rs#L231) |
 
-### dc3_movie.rs / Machine::execute_movie
+### Dc3_movie.rs / Machine::execute_movie
 
 ```rust
 fn execute_movie(
@@ -3021,7 +3021,7 @@ fn execute_movie(
 | `condition` | `i.opcode != 0x4b` | Local state/value operations | Handled | [24](../../crates/crysirror-circus/src/dc3_movie.rs#L24) |
 | `condition` | `!host.emit(&Event::ReleaseAudioGroup { kind: pending.phase - 1, forced: true, steps: 0, })?` | Local state/value operations | Handled | [72](../../crates/crysirror-circus/src/dc3_movie.rs#L72) |
 
-### dc3_music_policy.rs / Machine::execute_music
+### Dc3_music_policy.rs / Machine::execute_music
 
 ```rust
 fn execute_music(
@@ -3040,7 +3040,7 @@ fn execute_music(
 | `condition` | `a[0] == 255` | host.emit, self.state.audio.pending.remove, self.state.audio.music_name.clear | Handled | [48](../../crates/crysirror-circus/src/dc3_music_policy.rs#L48) |
 | `condition` | `a[1] != 1 \|\| self.state.audio.music_index != i32::from(a[0])` | self.state.audio.pending.insert | Handled | [54](../../crates/crysirror-circus/src/dc3_music_policy.rs#L54) |
 
-### dc3_original.rs / map
+### Dc3_original.rs / map
 
 ```rust
 fn map(opcode: u8) -> Option<u8>
@@ -3050,7 +3050,7 @@ fn map(opcode: u8) -> Option<u8>
 | --- | --- | --- | --- | --- |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [87](../../crates/crysirror-circus/src/dc3_original.rs#L87) |
 
-### dc3_original_effects.rs / Machine::begin_original_effect
+### Dc3_original_effects.rs / Machine::begin_original_effect
 
 ```rust
 fn begin_original_effect(&mut self, e: &mut OriginalEffect, host: &mut dyn NativeHost) -> Result<bool>
@@ -3068,7 +3068,7 @@ fn begin_original_effect(&mut self, e: &mut OriginalEffect, host: &mut dyn Nativ
 | `condition` | `e.selector == 16 && !self.publish_texture(host, CRACK_SLOT, "SYSTEM\\EFF")?` | Local state/value operations | Handled | [258](../../crates/crysirror-circus/src/dc3_original_effects.rs#L258) |
 | `condition` | `e.selector == 17` | Local state/value operations | Handled | [261](../../crates/crysirror-circus/src/dc3_original_effects.rs#L261) |
 
-### dc3_original_effects.rs / Machine::execute_original_effects
+### Dc3_original_effects.rs / Machine::execute_original_effects
 
 ```rust
 fn execute_original_effects(
@@ -3085,7 +3085,7 @@ fn execute_original_effects(
 | `condition` | `!self.state.original \|\| instruction.opcode != 0x0e` | Local state/value operations | Handled | [137](../../crates/crysirror-circus/src/dc3_original_effects.rs#L137) |
 | `condition` | `matches!(a[0], 5 \| 7 \| 9 \| 10 \| 11 \| 13 \| 14 \| 30 \| 31 \| 32 \| 51 \| 52)` | Local state/value operations | Handled | [141](../../crates/crysirror-circus/src/dc3_original_effects.rs#L141) |
 
-### dc3_original_effects.rs / Machine::original_call
+### Dc3_original_effects.rs / Machine::original_call
 
 ```rust
 fn original_call(&mut self, e: &mut OriginalEffect) -> Result<After>
@@ -3105,7 +3105,7 @@ fn original_call(&mut self, e: &mut OriginalEffect) -> Result<After>
 | `e.selector` | `21` | After::Wait | Handled | [417](../../crates/crysirror-circus/src/dc3_original_effects.rs#L417) |
 | `e.selector` | `_` | Local state/value operations | Handled | [438](../../crates/crysirror-circus/src/dc3_original_effects.rs#L438) |
 
-### dc3_original_effects.rs / Machine::original_effect_ahead
+### Dc3_original_effects.rs / Machine::original_effect_ahead
 
 ```rust
 fn original_effect_ahead(&self, program: &Program) -> bool
@@ -3117,7 +3117,7 @@ fn original_effect_ahead(&self, program: &Program) -> bool
 | `(program.original_opcode(instruction), &instruction.arguments)` | `(Some(0x00 \| 0x07 \| 0x0f), _) \| (None, _)` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [108](../../crates/crysirror-circus/src/dc3_original_effects.rs#L108) |
 | `(program.original_opcode(instruction), &instruction.arguments)` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [109](../../crates/crysirror-circus/src/dc3_original_effects.rs#L109) |
 
-### dc3_original_effects.rs / Machine::original_reads_presented
+### Dc3_original_effects.rs / Machine::original_reads_presented
 
 ```rust
 fn original_reads_presented(selector: i16) -> bool
@@ -3127,7 +3127,7 @@ fn original_reads_presented(selector: i16) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(selector, 0 \| 2 \| 3 \| 4 \| 6 \| 16 \| 17 \| 20 \| 21)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [90](../../crates/crysirror-circus/src/dc3_original_effects.rs#L90) |
 
-### dc3_original_effects.rs / Machine::original_tile_field
+### Dc3_original_effects.rs / Machine::original_tile_field
 
 ```rust
 fn original_tile_field(&mut self, kind: i32) -> Result<TileScatter>
@@ -3146,7 +3146,7 @@ fn original_tile_field(&mut self, kind: i32) -> Result<TileScatter>
 | `kind` | `10` | Local state/value operations | Handled | [541](../../crates/crysirror-circus/src/dc3_original_effects.rs#L541) |
 | `kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [547](../../crates/crysirror-circus/src/dc3_original_effects.rs#L547) |
 
-### dc3_original_effects.rs / Machine::run_original_effect
+### Dc3_original_effects.rs / Machine::run_original_effect
 
 ```rust
 fn run_original_effect(
@@ -3163,7 +3163,7 @@ fn run_original_effect(
 | `e.selector` | `21` | Local state/value operations | Handled | [196](../../crates/crysirror-circus/src/dc3_original_effects.rs#L196) |
 | `e.selector` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [197](../../crates/crysirror-circus/src/dc3_original_effects.rs#L197) |
 
-### dc3_original_weather.rs / Machine::execute_original_pan_target
+### Dc3_original_weather.rs / Machine::execute_original_pan_target
 
 ```rust
 fn execute_original_pan_target(&mut self, program: &Program, instruction: &Instruction, a: [i16; 8]) -> Result<Option<Outcome>>
@@ -3173,7 +3173,7 @@ fn execute_original_pan_target(&mut self, program: &Program, instruction: &Instr
 | --- | --- | --- | --- | --- |
 | `condition` | `!self.state.original \|\| instruction.opcode != 0x7f \|\| program.original_opcode(instruction) != Some(0x69) \|\| a[2] != 2` | Local state/value operations | Handled | [354](../../crates/crysirror-circus/src/dc3_original_weather.rs#L354) |
 
-### dc3_original_weather.rs / Machine::execute_original_weather
+### Dc3_original_weather.rs / Machine::execute_original_weather
 
 ```rust
 fn execute_original_weather(&mut self, instruction: &Instruction, a: [i16; 8], host: &mut dyn NativeHost) -> Result<Option<Outcome>>
@@ -3189,7 +3189,7 @@ fn execute_original_weather(&mut self, instruction: &Instruction, a: [i16; 8], h
 | `kind` | `6` | self.state.original_pan.context, u32::try_from, i64::from, host.sprite, self.state.sprites.entry | Handled | [439](../../crates/crysirror-circus/src/dc3_original_weather.rs#L439) |
 | `kind` | `_` | Local state/value operations | Unsupported: D.C.III 0x27 {kind} ({parameter}) is not connected (40AB30 default branch) | [466](../../crates/crysirror-circus/src/dc3_original_weather.rs#L466) |
 
-### dc3_original_weather.rs / Machine::finish_original_pan
+### Dc3_original_weather.rs / Machine::finish_original_pan
 
 ```rust
 fn finish_original_pan(&mut self, host: &mut dyn NativeHost) -> Result<bool>
@@ -3199,7 +3199,7 @@ fn finish_original_pan(&mut self, host: &mut dyn NativeHost) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.sprite(&SpriteRequest { commands: vec![SpriteCommand { seed: self.object_seed(0), operations: vec![SequenceOperation::Finish { cancel: false, lanes: None }] }], })?` | Local state/value operations | Handled | [482](../../crates/crysirror-circus/src/dc3_original_weather.rs#L482) |
 
-### dc3_original_weather.rs / Machine::original_fog
+### Dc3_original_weather.rs / Machine::original_fog
 
 ```rust
 fn original_fog(&mut self, host: &mut dyn NativeHost, mode: i32) -> Result<bool>
@@ -3210,7 +3210,7 @@ fn original_fog(&mut self, host: &mut dyn NativeHost, mode: i32) -> Result<bool>
 | `condition` | `mode == 0` | self.publish_texture, self.stop_fog | Handled | [502](../../crates/crysirror-circus/src/dc3_original_weather.rs#L502) |
 | `condition` | `mode == 3` | u32::try_from, self.start_cloud_scroll | Handled | [513](../../crates/crysirror-circus/src/dc3_original_weather.rs#L513) |
 
-### dc3_original_weather.rs / OriginalWeather::start_petals
+### Dc3_original_weather.rs / OriginalWeather::start_petals
 
 ```rust
 fn start_petals(&mut self, kind: i32, parameter: i32, rng: &mut crysirror_vfx::xorshift::Xorshift128) -> ()
@@ -3230,7 +3230,7 @@ fn start_petals(&mut self, kind: i32, parameter: i32, rng: &mut crysirror_vfx::x
 | `mode` | `2` | Local state/value operations | Handled | [184](../../crates/crysirror-circus/src/dc3_original_weather.rs#L184) |
 | `mode` | `_` | Local state/value operations | Handled | [185](../../crates/crysirror-circus/src/dc3_original_weather.rs#L185) |
 
-### dc3_original_weather.rs / OriginalWeather::start_rain
+### Dc3_original_weather.rs / OriginalWeather::start_rain
 
 ```rust
 fn start_rain(&mut self, mode: i32, rng: &mut crysirror_vfx::xorshift::Xorshift128) -> ()
@@ -3246,7 +3246,7 @@ fn start_rain(&mut self, mode: i32, rng: &mut crysirror_vfx::xorshift::Xorshift1
 | `mode` | `1` | Local state/value operations | Handled | [268](../../crates/crysirror-circus/src/dc3_original_weather.rs#L268) |
 | `mode` | `_` | Local state/value operations | Handled | [269](../../crates/crysirror-circus/src/dc3_original_weather.rs#L269) |
 
-### dc3_original_weather.rs / OriginalWeather::step_rain
+### Dc3_original_weather.rs / OriginalWeather::step_rain
 
 ```rust
 fn step_rain(&mut self, rng: &mut crysirror_vfx::xorshift::Xorshift128) -> ()
@@ -3261,7 +3261,7 @@ fn step_rain(&mut self, rng: &mut crysirror_vfx::xorshift::Xorshift128) -> ()
 | `condition` | `mode == 1` | Local state/value operations | Handled | [292](../../crates/crysirror-circus/src/dc3_original_weather.rs#L292) |
 | `condition` | `mode == 2` | Local state/value operations | Handled | [299](../../crates/crysirror-circus/src/dc3_original_weather.rs#L299) |
 
-### dc3_portrait.rs / tint_rewrite
+### Dc3_portrait.rs / tint_rewrite
 
 ```rust
 fn tint_rewrite(name: &str, mode: i32) -> String
@@ -3274,7 +3274,7 @@ fn tint_rewrite(name: &str, mode: i32) -> String
 | `(name.find(','), mode)` | `(Some(comma), 2)` | Local state/value operations | Handled | [253](../../crates/crysirror-circus/src/dc3_portrait.rs#L253) |
 | `(name.find(','), mode)` | `_` | Local state/value operations | Handled | [254](../../crates/crysirror-circus/src/dc3_portrait.rs#L254) |
 
-### dc3_portrait.rs / Machine::execute_portrait
+### Dc3_portrait.rs / Machine::execute_portrait
 
 ```rust
 fn execute_portrait(
@@ -3304,7 +3304,7 @@ fn execute_portrait(
 | `instruction.opcode` | `0x81 if a[3] & 0x10 != 0` | u16::try_from, f32::from, self.state.sprites.get, self.portrait_operations, self.state.sprites.entry | Handled | [165](../../crates/crysirror-circus/src/dc3_portrait.rs#L165) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [203](../../crates/crysirror-circus/src/dc3_portrait.rs#L203) |
 
-### dc3_portrait.rs / Machine::settle_portrait
+### Dc3_portrait.rs / Machine::settle_portrait
 
 ```rust
 fn settle_portrait(&mut self, host: &mut dyn NativeHost, slot: u8, object: u16, name: &str, logical: [u32; 2]) -> Result<bool>
@@ -3314,7 +3314,7 @@ fn settle_portrait(&mut self, host: &mut dyn NativeHost, slot: u8, object: u16, 
 | --- | --- | --- | --- | --- |
 | `condition` | `upper.starts_with("BST\\MRK") && !name.contains(',')` | i32::try_from | Handled | [225](../../crates/crysirror-circus/src/dc3_portrait.rs#L225) |
 
-### dc3_reset.rs / Machine::execute_reset
+### Dc3_reset.rs / Machine::execute_reset
 
 ```rust
 fn execute_reset(
@@ -3329,7 +3329,7 @@ fn execute_reset(
 | `condition` | `instruction.opcode != 0x10` | Local state/value operations | Handled | [10](../../crates/crysirror-circus/src/dc3_reset.rs#L10) |
 | `condition` | `a[0] == 0` | self.state.script_bytes.fill | Handled | [24](../../crates/crysirror-circus/src/dc3_reset.rs#L24) |
 
-### dc3_resources.rs / b_rewrite
+### Dc3_resources.rs / b_rewrite
 
 ```rust
 fn b_rewrite(name: &str) -> String
@@ -3339,7 +3339,7 @@ fn b_rewrite(name: &str) -> String
 | --- | --- | --- | --- | --- |
 | `condition` | `name.contains("_B,")` | Local state/value operations | Handled | [443](../../crates/crysirror-circus/src/dc3_resources.rs#L443) |
 
-### dc3_resources.rs / Machine::execute_resources
+### Dc3_resources.rs / Machine::execute_resources
 
 ```rust
 fn execute_resources(
@@ -3363,7 +3363,7 @@ fn execute_resources(
 | `i.opcode` | `0x3a if matches!(a[0], 20 \| 21)` | self.publish_texture | Handled | [127](../../crates/crysirror-circus/src/dc3_resources.rs#L127) |
 | `i.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [216](../../crates/crysirror-circus/src/dc3_resources.rs#L216) |
 
-### dc3_resources.rs / Machine::release_scene_resources
+### Dc3_resources.rs / Machine::release_scene_resources
 
 ```rust
 fn release_scene_resources(&mut self, host: &mut dyn NativeHost) -> Result<bool>
@@ -3373,7 +3373,7 @@ fn release_scene_resources(&mut self, host: &mut dyn NativeHost) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.emit(&Event::FallingEffect { kind: 0, parameter: 0 })?` | Local state/value operations | Handled | [417](../../crates/crysirror-circus/src/dc3_resources.rs#L417) |
 
-### dc3_scene.rs / Machine::execute_scene
+### Dc3_scene.rs / Machine::execute_scene
 
 ```rust
 fn execute_scene(
@@ -3399,7 +3399,7 @@ fn execute_scene(
 | `condition` | `instruction.opcode == 0x48` | self.state.audio.last_voice.clear, Builder::default, self.state.sprites.values_mut | Handled | [119](../../crates/crysirror-circus/src/dc3_scene.rs#L119) |
 | `condition` | `instruction.opcode == 0x49` | Local state/value operations | Handled | [129](../../crates/crysirror-circus/src/dc3_scene.rs#L129) |
 
-### dc3_settings.rs / prefix_index
+### Dc3_settings.rs / prefix_index
 
 ```rust
 fn prefix_index(selector: i16) -> Option<usize>
@@ -3452,7 +3452,7 @@ fn prefix_index(selector: i16) -> Option<usize>
 | `selector` | `237` | Local state/value operations | Handled | [412](../../crates/crysirror-circus/src/dc3_settings.rs#L412) |
 | `selector` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [413](../../crates/crysirror-circus/src/dc3_settings.rs#L413) |
 
-### dc3_settings.rs / SystemData::prefix_value
+### Dc3_settings.rs / SystemData::prefix_value
 
 ```rust
 fn prefix_value(&self, selector: i16) -> Result<Option<i32>>
@@ -3463,7 +3463,7 @@ fn prefix_value(&self, selector: i16) -> Result<Option<i32>>
 | `condition` | `selector == 217` | self.checkbox, self.dword | Handled | [64](../../crates/crysirror-circus/src/dc3_settings.rs#L64) |
 | `condition` | `selector == 11` | self.dword | Handled | [67](../../crates/crysirror-circus/src/dc3_settings.rs#L67) |
 
-### dc3_settings.rs / SystemData::register_source
+### Dc3_settings.rs / SystemData::register_source
 
 ```rust
 fn register_source(&mut self, name: &[u8], count: &mut u8) -> Result<()>
@@ -3473,7 +3473,7 @@ fn register_source(&mut self, name: &[u8], count: &mut u8) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `self.0[at..at + name.len()].eq_ignore_ascii_case(name)` | Local state/value operations | Handled | [135](../../crates/crysirror-circus/src/dc3_settings.rs#L135) |
 
-### dc3_settings.rs / SystemData::set_prefix_value
+### Dc3_settings.rs / SystemData::set_prefix_value
 
 ```rust
 fn set_prefix_value(&mut self, selector: i16, value: i32) -> Result<bool>
@@ -3484,7 +3484,7 @@ fn set_prefix_value(&mut self, selector: i16, value: i32) -> Result<bool>
 | `condition` | `selector == 217` | self.set_checkbox, self.dword | Handled | [75](../../crates/crysirror-circus/src/dc3_settings.rs#L75) |
 | `condition` | `selector == 11` | self.put_dword | Handled | [79](../../crates/crysirror-circus/src/dc3_settings.rs#L79) |
 
-### dc3_system.rs / Machine::execute_system
+### Dc3_system.rs / Machine::execute_system
 
 ```rust
 fn execute_system(
@@ -3504,7 +3504,7 @@ fn execute_system(
 | `a[0]` | `selector if !matches!( selector, 0 \| 2 \| 3 \| 4 \| 5 \| 6 \| 7 \| 8 \| 10 \| 15 \| 18 \| 20 \| 22 \| 23 \| 24 \| 25 \| 26 \| 27 )` | Local state/value operations | Empty handler: Original no-op status not established | [183](../../crates/crysirror-circus/src/dc3_system.rs#L183) |
 | `a[0]` | `selector` | Local state/value operations | Unsupported: unsupported original DC3WY system selector {selector}; native call remains unacknowledged | [188](../../crates/crysirror-circus/src/dc3_system.rs#L188) |
 
-### dc3_text.rs / parse_markup
+### Dc3_text.rs / parse_markup
 
 ```rust
 fn parse_markup(text: &str, names: &[String; 2], speed: i32) -> Result<(String, Vec<TextEvent>)>
@@ -3514,7 +3514,7 @@ fn parse_markup(text: &str, names: &[String; 2], speed: i32) -> Result<(String, 
 | --- | --- | --- | --- | --- |
 | `condition` | `events[index - 1].at_ms == events[index].at_ms && events[index - 1].kind == events[index].kind` | Local state/value operations | Handled | [155](../../crates/crysirror-circus/src/dc3_text.rs#L155) |
 
-### dc3_text.rs / Machine::execute_text
+### Dc3_text.rs / Machine::execute_text
 
 ```rust
 fn execute_text(
@@ -3531,7 +3531,7 @@ fn execute_text(
 | --- | --- | --- | --- | --- |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [240](../../crates/crysirror-circus/src/dc3_text.rs#L240) |
 
-### dc3_text.rs / Machine::run_text_event
+### Dc3_text.rs / Machine::run_text_event
 
 ```rust
 fn run_text_event(&mut self, host: &mut dyn NativeHost, event: &TextEvent) -> Result<bool>
@@ -3549,7 +3549,7 @@ fn run_text_event(&mut self, host: &mut dyn NativeHost, event: &TextEvent) -> Re
 | `event.kind` | `29 \| 30` | self.native_skipping, self.shake_objects | Handled | [372](../../crates/crysirror-circus/src/dc3_text.rs#L372) |
 | `event.kind` | `kind` | Local state/value operations | Unsupported: DC3WY 41F1D0 inline event kind {kind} is not connected | [379](../../crates/crysirror-circus/src/dc3_text.rs#L379) |
 
-### dc3_ui.rs / Machine::execute_ui
+### Dc3_ui.rs / Machine::execute_ui
 
 ```rust
 fn execute_ui(
@@ -3571,7 +3571,7 @@ fn execute_ui(
 | `instruction.opcode` | `0x7d if a[2] == 0` | Local state/value operations | Empty handler: Original no-op status not established | [65](../../crates/crysirror-circus/src/dc3_ui.rs#L65) |
 | `instruction.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [141](../../crates/crysirror-circus/src/dc3_ui.rs#L141) |
 
-### dc3_value_reads.rs / Machine::prepare_value_reads
+### Dc3_value_reads.rs / Machine::prepare_value_reads
 
 ```rust
 fn prepare_value_reads(
@@ -3592,7 +3592,7 @@ fn prepare_value_reads(
 | `selector` | `21` | host.resource, i32::from | Handled | [102](../../crates/crysirror-circus/src/dc3_value_reads.rs#L102) |
 | `selector` | `_` | Local state/value operations | Handled | [110](../../crates/crysirror-circus/src/dc3_value_reads.rs#L110) |
 
-### lib.rs / Program::native_byte
+### Lib.rs / Program::native_byte
 
 ```rust
 fn native_byte(&self, pc:u32) -> Option<u8>
@@ -3605,7 +3605,7 @@ fn native_byte(&self, pc:u32) -> Option<u8>
 | `&instruction.arguments` | `Arguments::SlotString{slot,..} if relative==1` | Local state/value operations | Handled | [233](../../crates/crysirror-circus/src/lib.rs#L233) |
 | `&instruction.arguments` | `Arguments::SlotString{..}\|Arguments::String(_)` | self.literal_bytes | Handled | [234](../../crates/crysirror-circus/src/lib.rs#L234) |
 
-### machine.rs / skip
+### Machine.rs / skip
 
 ```rust
 fn skip(program: &Program, mut pc: u32, marker: u8) -> Result<u32>
@@ -3616,7 +3616,7 @@ fn skip(program: &Program, mut pc: u32, marker: u8) -> Result<u32>
 | `condition` | `i.opcode == 0` | Local state/value operations | Unsupported: Circus branch marker {marker} not found before end | [2363](../../crates/crysirror-circus/src/machine.rs#L2363) |
 | `condition` | `i.opcode == 0x20 && matches!(i.arguments,Arguments::Bytes([_,id]) if id==marker)` | Local state/value operations | Handled | [2366](../../crates/crysirror-circus/src/machine.rs#L2366) |
 
-### machine.rs / Machine::execute
+### Machine.rs / Machine::execute
 
 ```rust
 fn execute(
@@ -3699,7 +3699,7 @@ fn execute(
 | `condition` | `i.opcode==0x18` | self.state.native_live.syscall_completed | Handled | [2201](../../crates/crysirror-circus/src/machine.rs#L2201) |
 | `condition` | `i.opcode==0x1e` | self.state.native_live.system_function_completed | Handled | [2202](../../crates/crysirror-circus/src/machine.rs#L2202) |
 
-### machine.rs / Machine::step_without_history_preview
+### Machine.rs / Machine::step_without_history_preview
 
 ```rust
 fn step_without_history_preview(&mut self,host:&mut dyn NativeHost,now:u64,pressed:bool) -> Result<Outcome>
@@ -3709,7 +3709,7 @@ fn step_without_history_preview(&mut self,host:&mut dyn NativeHost,now:u64,press
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.emit(&Event::ReleaseAudioGroup{kind:2,forced:true,steps:0})?\|\|!self.poll_text_events_mode(host,u64::MAX,2)?\|\|host.text(&text_ops::TextRequest::ClearDialogue)?.is_none()` | Local state/value operations | Handled | [885](../../crates/crysirror-circus/src/machine.rs#L885) |
 
-### machine.rs / Machine::sync_native_event
+### Machine.rs / Machine::sync_native_event
 
 ```rust
 fn sync_native_event(&mut self, host: &mut dyn NativeHost, event: &Event) -> Result<()>
@@ -3727,7 +3727,7 @@ fn sync_native_event(&mut self, host: &mut dyn NativeHost, event: &Event) -> Res
 | `condition; under event=Event::FallingEffect { kind, parameter }` | `*kind==15` | Local state/value operations | Handled | [2274](../../crates/crysirror-circus/src/machine.rs#L2274) |
 | `condition; under event=Event::FallingEffect { kind, parameter }` | `*kind==16 && *parameter!=0` | host.image_dimensions, self.state.native_live.reset_object, self.state.native_live.bind_resource, self.sync_sprite_states, self.sync_effect_frame | Handled | [2281](../../crates/crysirror-circus/src/machine.rs#L2281) |
 
-### machine/builder_ops.rs / Machine::finalize_panel_owner
+### Machine/builder_ops.rs / Machine::finalize_panel_owner
 
 ```rust
 fn finalize_panel_owner(
@@ -3741,7 +3741,7 @@ fn finalize_panel_owner(
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.emit(&Event::FinalizePanel { declarations: declarations.clone(), scroll: self.state.value(99, 246)?, selected: self.state.value(99, 254)?, focus: self.state.value(99, 245)?, ticket: (self.state.instructions, phase), })?` | Local state/value operations | Handled | [110](../../crates/crysirror-circus/src/machine/builder_ops.rs#L110) |
 
-### machine/comment_ops.rs / Machine::execute_comment
+### Machine/comment_ops.rs / Machine::execute_comment
 
 ```rust
 fn execute_comment(
@@ -3761,7 +3761,7 @@ fn execute_comment(
 | `a[0]` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [83](../../crates/crysirror-circus/src/machine/comment_ops.rs#L83) |
 | `condition` | `backend == 1 && a[0] == 1` | self.state.media.clear_playlist | Handled | [86](../../crates/crysirror-circus/src/machine/comment_ops.rs#L86) |
 
-### machine/effect_ops.rs / Machine::execute_effects
+### Machine/effect_ops.rs / Machine::execute_effects
 
 ```rust
 fn execute_effects(
@@ -3799,7 +3799,7 @@ fn execute_effects(
 | `i.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [414](../../crates/crysirror-circus/src/machine/effect_ops.rs#L414) |
 | `condition` | `matches!(i.opcode, 0x9a..=0x9d)` | Local state/value operations | Handled | [454](../../crates/crysirror-circus/src/machine/effect_ops.rs#L454) |
 
-### machine/effect_ops.rs / Machine::prepare_effects_frame
+### Machine/effect_ops.rs / Machine::prepare_effects_frame
 
 ```rust
 fn prepare_effects_frame(&mut self, host: &mut dyn NativeHost) -> Result<bool>
@@ -3812,7 +3812,7 @@ fn prepare_effects_frame(&mut self, host: &mut dyn NativeHost) -> Result<bool>
 | `condition` | `operation.mode >= 2` | self.state.native_live.stage_reference_cache, self.state.native_live.stage_reference_commit | Handled | [598](../../crates/crysirror-circus/src/machine/effect_ops.rs#L598) |
 | `condition` | `operation.mode == 3` | self.state.native_live.stage_reference_cache | Handled | [604](../../crates/crysirror-circus/src/machine/effect_ops.rs#L604) |
 
-### machine/framebuffer_ops.rs / Machine::execute_framebuffer
+### Machine/framebuffer_ops.rs / Machine::execute_framebuffer
 
 ```rust
 fn execute_framebuffer(
@@ -3862,7 +3862,7 @@ fn execute_framebuffer(
 | `kind` | `15 \| 16` | host.emit, self.state.image_names.insert, self.state.native_live.load_image, self.state.value, host.effect_control | Handled | [320](../../crates/crysirror-circus/src/machine/framebuffer_ops.rs#L320) |
 | `kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [365](../../crates/crysirror-circus/src/machine/framebuffer_ops.rs#L365) |
 
-### machine/gesture_ops.rs / Machine::poll_native_gestures
+### Machine/gesture_ops.rs / Machine::poll_native_gestures
 
 ```rust
 fn poll_native_gestures(&mut self,host:&mut dyn NativeHost,now:u64) -> Result<bool>
@@ -3880,7 +3880,7 @@ fn poll_native_gestures(&mut self,host:&mut dyn NativeHost,now:u64) -> Result<bo
 | `condition; under action=7\|8\|9\|11` | `complete&&matches!(kind,2\|3)&&host.system(SystemRequest::WindowTransitionFlag(Some(self.state.system_ops.gestures.saved_window_gate)))?.is_none()` | Local state/value operations | Handled | [180](../../crates/crysirror-circus/src/machine/gesture_ops.rs#L180) |
 | `condition; under action=7\|8\|9\|11` | `matches!(kind,2\|3)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [180](../../crates/crysirror-circus/src/machine/gesture_ops.rs#L180) |
 
-### machine/history_ops.rs / Machine::begin_history_replay
+### Machine/history_ops.rs / Machine::begin_history_replay
 
 ```rust
 fn begin_history_replay(&mut self,host:&mut dyn NativeHost,flat:i32,_now:u64,preview:bool) -> Result<bool>
@@ -3890,7 +3890,7 @@ fn begin_history_replay(&mut self,host:&mut dyn NativeHost,flat:i32,_now:u64,pre
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.emit(&Event::ReleaseAudioGroup{kind,forced:true,steps:0})?` | Local state/value operations | Handled | [368](../../crates/crysirror-circus/src/machine/history_ops.rs#L368) |
 
-### machine/history_ops.rs / Machine::history_row
+### Machine/history_ops.rs / Machine::history_row
 
 ```rust
 fn history_row(&mut self,host:&mut dyn NativeHost,flat:i32) -> Result<Option<Option<HistoryRow>>>
@@ -3904,7 +3904,7 @@ fn history_row(&mut self,host:&mut dyn NativeHost,flat:i32) -> Result<Option<Opt
 | `(&instruction.arguments,instruction.opcode)` | `(_,0\|0x16)` | Local state/value operations | Handled | [292](../../crates/crysirror-circus/src/machine/history_ops.rs#L292) |
 | `(&instruction.arguments,instruction.opcode)` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [293](../../crates/crysirror-circus/src/machine/history_ops.rs#L293) |
 
-### machine/history_ops.rs / Machine::open_history
+### Machine/history_ops.rs / Machine::open_history
 
 ```rust
 fn open_history(&mut self,host:&mut dyn NativeHost,now:u64) -> Result<bool>
@@ -3915,7 +3915,7 @@ fn open_history(&mut self,host:&mut dyn NativeHost,now:u64) -> Result<bool>
 | `condition` | `self.state.history.opening_sound&&host.publish_audio(&media_ops::AudioDeclaration{name:"se\\201".into(),voice:false,looping:false,voice_volume:None})?.is_none()` | Local state/value operations | Handled | [112](../../crates/crysirror-circus/src/machine/history_ops.rs#L112) |
 | `condition` | `!host.emit(&Event::ReleaseAudioGroup{kind:2,forced:true,steps:0})?` | Local state/value operations | Handled | [116](../../crates/crysirror-circus/src/machine/history_ops.rs#L116) |
 
-### machine/history_ops.rs / Machine::poll_history
+### Machine/history_ops.rs / Machine::poll_history
 
 ```rust
 fn poll_history(&mut self,host:&mut dyn NativeHost,now:u64) -> Result<bool>
@@ -3925,7 +3925,7 @@ fn poll_history(&mut self,host:&mut dyn NativeHost,now:u64) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition; under action=HistoryAction::Row(row_index)` | `self.history_reply(host,HistoryRequest::Confirm{kind:1,row,template,warp_pointer:self.state.system_data.dword(33)!=0})?.is_none()` | Local state/value operations | Handled | [259](../../crates/crysirror-circus/src/machine/history_ops.rs#L259) |
 
-### machine/input_prefix.rs / Machine::poll_native_prefix
+### Machine/input_prefix.rs / Machine::poll_native_prefix
 
 ```rust
 fn poll_native_prefix(
@@ -3941,7 +3941,7 @@ fn poll_native_prefix(
 | `condition` | `host .publish_audio(&media_ops::AudioDeclaration { name: "se\\201".into(), voice: false, looping: false, voice_volume: None, })? .is_none()` | Local state/value operations | Handled | [221](../../crates/crysirror-circus/src/machine/input_prefix.rs#L221) |
 | `condition` | `input.released & key != 0` | Local state/value operations | Handled | [261](../../crates/crysirror-circus/src/machine/input_prefix.rs#L261) |
 
-### machine/macro_ops.rs / Machine::record_macro
+### Machine/macro_ops.rs / Machine::record_macro
 
 ```rust
 fn record_macro(
@@ -3960,7 +3960,7 @@ fn record_macro(
 | `condition` | `i16::from(self.state.macros.group) != a[1]` | Local state/value operations | Handled | [121](../../crates/crysirror-circus/src/machine/macro_ops.rs#L121) |
 | `condition` | `matches!(i.opcode, 0x6a \| 0x6b)` | Local state/value operations | Handled | [130](../../crates/crysirror-circus/src/machine/macro_ops.rs#L130) |
 
-### machine/macro_ops.rs / Machine::replay_macro
+### Machine/macro_ops.rs / Machine::replay_macro
 
 ```rust
 fn replay_macro(
@@ -3979,7 +3979,7 @@ fn replay_macro(
 | `condition` | `command.opcode == 0` | Local state/value operations | Handled | [247](../../crates/crysirror-circus/src/machine/macro_ops.rs#L247) |
 | `condition` | `id != 0` | Local state/value operations | Handled | [262](../../crates/crysirror-circus/src/machine/macro_ops.rs#L262) |
 
-### machine/macro_ops.rs / NativeCommand::instruction
+### Machine/macro_ops.rs / NativeCommand::instruction
 
 ```rust
 fn instruction(&self, pc: u32) -> Instruction
@@ -3992,7 +3992,7 @@ fn instruction(&self, pc: u32) -> Instruction
 | `self.opcode` | `0x48..=0x6d` | Arguments::String | Handled | [293](../../crates/crysirror-circus/src/machine/macro_ops.rs#L293) |
 | `self.opcode` | `_` | Arguments::Words | Handled | [294](../../crates/crysirror-circus/src/machine/macro_ops.rs#L294) |
 
-### machine/media_ops.rs / Machine::execute_media
+### Machine/media_ops.rs / Machine::execute_media
 
 ```rust
 fn execute_media(
@@ -4027,7 +4027,7 @@ fn execute_media(
 | `i.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [279](../../crates/crysirror-circus/src/machine/media_ops.rs#L279) |
 | `condition` | `i.opcode==0x05` | self.state.native_live.music_volume_backup | Handled | [281](../../crates/crysirror-circus/src/machine/media_ops.rs#L281) |
 
-### machine/media_ops.rs / Machine::prepare_restore_audio
+### Machine/media_ops.rs / Machine::prepare_restore_audio
 
 ```rust
 fn prepare_restore_audio(&self,plan:&mut crate::native_save::RestorePlan) -> Result<()>
@@ -4037,7 +4037,7 @@ fn prepare_restore_audio(&self,plan:&mut crate::native_save::RestorePlan) -> Res
 | --- | --- | --- | --- | --- |
 | `condition` | `audio.kind==2` | self.state.native_voice_volume | Handled | [313](../../crates/crysirror-circus/src/machine/media_ops.rs#L313) |
 
-### machine/menu_ops.rs / image_visible
+### Machine/menu_ops.rs / image_visible
 
 ```rust
 fn image_visible(mode:i16,state:i16) -> bool
@@ -4051,7 +4051,7 @@ fn image_visible(mode:i16,state:i16) -> bool
 | `mode` | `100..` | Local state/value operations | Handled | [24](../../crates/crysirror-circus/src/machine/menu_ops.rs#L24) |
 | `mode` | `_` | Local state/value operations | Handled | [24](../../crates/crysirror-circus/src/machine/menu_ops.rs#L24) |
 
-### machine/menu_ops.rs / Machine::declare_button_image
+### Machine/menu_ops.rs / Machine::declare_button_image
 
 ```rust
 fn declare_button_image(&mut self,a:[i16;8],host:&mut dyn NativeHost) -> Result<bool>
@@ -4067,7 +4067,7 @@ fn declare_button_image(&mut self,a:[i16;8],host:&mut dyn NativeHost) -> Result<
 | `a[7]` | `11` | Local state/value operations | Handled | [40](../../crates/crysirror-circus/src/machine/menu_ops.rs#L40) |
 | `a[7]` | `value` | Local state/value operations | Handled | [40](../../crates/crysirror-circus/src/machine/menu_ops.rs#L40) |
 
-### machine/movie_ops.rs / Machine::execute_movie
+### Machine/movie_ops.rs / Machine::execute_movie
 
 ```rust
 fn execute_movie(
@@ -4086,7 +4086,7 @@ fn execute_movie(
 | `condition` | `i.opcode != 0x52` | Local state/value operations | Handled | [36](../../crates/crysirror-circus/src/machine/movie_ops.rs#L36) |
 | `condition` | `!protected && !host.emit(&Event::ReleaseAudioGroup { kind, forced: true, steps: 0, })?` | Local state/value operations | Handled | [79](../../crates/crysirror-circus/src/machine/movie_ops.rs#L79) |
 
-### machine/packed_ops.rs / Machine::execute_packed
+### Machine/packed_ops.rs / Machine::execute_packed
 
 ```rust
 fn execute_packed(
@@ -4114,7 +4114,7 @@ fn execute_packed(
 | `i.opcode` | `0x95 if matches!(a[3], 4 \| 6)` | u8::try_from, self.state.native_live.sprite_seed, host.packed, self.state.native_live.reset_object, self.packed_publication_receipt | Handled | [132](../../crates/crysirror-circus/src/machine/packed_ops.rs#L132) |
 | `i.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [171](../../crates/crysirror-circus/src/machine/packed_ops.rs#L171) |
 
-### machine/portrait_ops.rs / Machine::execute_portrait
+### Machine/portrait_ops.rs / Machine::execute_portrait
 
 ```rust
 fn execute_portrait(
@@ -4152,7 +4152,7 @@ fn execute_portrait(
 | `condition` | `a[3] & 0x10 != 0` | self.state.native_flags.get, self.state.native_live.sprite_seed | Handled | [209](../../crates/crysirror-circus/src/machine/portrait_ops.rs#L209) |
 | `condition` | `i.opcode == 0x8c \|\| self.state.native_flags.get(&66513).copied().unwrap_or(0) == 0` | self.state.native_live.sprite_seed | Handled | [210](../../crates/crysirror-circus/src/machine/portrait_ops.rs#L210) |
 
-### machine/resource_ops.rs / retarget_inline_name
+### Machine/resource_ops.rs / retarget_inline_name
 
 ```rust
 fn retarget_inline_name(old:&str,staged:&str) -> Result<String>
@@ -4165,7 +4165,7 @@ fn retarget_inline_name(old:&str,staged:&str) -> Result<String>
 | `condition` | `mode==1` | Local state/value operations | Handled | [1126](../../crates/crysirror-circus/src/machine/resource_ops.rs#L1126) |
 | `condition` | `mode==2` | Local state/value operations | Handled | [1126](../../crates/crysirror-circus/src/machine/resource_ops.rs#L1126) |
 
-### machine/resource_ops.rs / Machine::execute_resource
+### Machine/resource_ops.rs / Machine::execute_resource
 
 ```rust
 fn execute_resource(
@@ -4194,7 +4194,7 @@ fn execute_resource(
 | `i.opcode` | `_` | Local state/value operations | Handled | [913](../../crates/crysirror-circus/src/machine/resource_ops.rs#L913) |
 | `condition` | `matches!(i.opcode, 0x3f \| 0x40 \| 0x41)` | self.state.native_live.resource_opcode_completed | Handled | [916](../../crates/crysirror-circus/src/machine/resource_ops.rs#L916) |
 
-### machine/resource_ops.rs / Machine::flush_framebuffer_background
+### Machine/resource_ops.rs / Machine::flush_framebuffer_background
 
 ```rust
 fn flush_framebuffer_background(&mut self,host:&mut dyn NativeHost) -> Result<bool>
@@ -4204,7 +4204,7 @@ fn flush_framebuffer_background(&mut self,host:&mut dyn NativeHost) -> Result<bo
 | --- | --- | --- | --- | --- |
 | `condition` | `!self.resource_load(host,1,&name,true)?` | Local state/value operations | Handled | [927](../../crates/crysirror-circus/src/machine/resource_ops.rs#L927) |
 
-### machine/resource_ops.rs / Machine::publish_resources
+### Machine/resource_ops.rs / Machine::publish_resources
 
 ```rust
 fn publish_resources(
@@ -4219,7 +4219,7 @@ fn publish_resources(
 | `condition` | `!host.sprite(&sprite_ops::SpriteRequest { commands: vec![sprite_ops::SpriteCommand { seed, operations: vec![SequenceOperation::Set { channels: vec![3, 4], values: vec![sx, sy], retained: true, }], }], })?` | Local state/value operations | Handled | [974](../../crates/crysirror-circus/src/machine/resource_ops.rs#L974) |
 | `condition` | `!host.sprite(&sprite_ops::SpriteRequest { commands: vec![sprite_ops::SpriteCommand { seed, operations: vec![SequenceOperation::Set { channels: vec![0, 1], values: position.iter().map(\|v\| *v as f32).collect(), retained: true, }], }], })?` | Local state/value operations | Handled | [1017](../../crates/crysirror-circus/src/machine/resource_ops.rs#L1017) |
 
-### machine/resource_ops.rs / Machine::resource_copy_object
+### Machine/resource_ops.rs / Machine::resource_copy_object
 
 ```rust
 fn resource_copy_object(
@@ -4237,7 +4237,7 @@ fn resource_copy_object(
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.sprite(&sprite_ops::SpriteRequest { commands: vec![sprite_ops::SpriteCommand { seed, operations: vec![SequenceOperation::RestoreControl { state, seed_missing: vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 10], }], }], })?` | Local state/value operations | Handled | [437](../../crates/crysirror-circus/src/machine/resource_ops.rs#L437) |
 
-### machine/resource_ops.rs / Machine::resource_rollback
+### Machine/resource_ops.rs / Machine::resource_rollback
 
 ```rust
 fn resource_rollback(
@@ -4253,7 +4253,7 @@ fn resource_rollback(
 | `condition` | `!host.packed(&packed_ops::PackedRequest::Load { slot: load_slot, name: name[3..].to_owned(), })?` | Local state/value operations | Handled | [302](../../crates/crysirror-circus/src/machine/resource_ops.rs#L302) |
 | `condition` | `!host.sprite(&sprite_ops::SpriteRequest { commands: vec![sprite_ops::SpriteCommand { seed, operations: vec![SequenceOperation::RestoreControl { state: control, seed_missing: vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 10], }], }], })?` | Local state/value operations | Handled | [342](../../crates/crysirror-circus/src/machine/resource_ops.rs#L342) |
 
-### machine/resource_ops.rs / Machine::resource_variant
+### Machine/resource_ops.rs / Machine::resource_variant
 
 ```rust
 fn resource_variant(&self,slot:u8,name:&str) -> String
@@ -4266,7 +4266,7 @@ fn resource_variant(&self,slot:u8,name:&str) -> String
 | `condition` | `mode==1` | Local state/value operations | Handled | [194](../../crates/crysirror-circus/src/machine/resource_ops.rs#L194) |
 | `condition` | `let Some(at)=name.find(if variant==1{'*'}else{'@'})` | Local state/value operations | Handled | [214](../../crates/crysirror-circus/src/machine/resource_ops.rs#L214) |
 
-### machine/restore_ops.rs / Machine::execute_native_restore
+### Machine/restore_ops.rs / Machine::execute_native_restore
 
 ```rust
 fn execute_native_restore(
@@ -4283,7 +4283,7 @@ fn execute_native_restore(
 | `condition` | `i.opcode == 0x1d` | Local state/value operations | Handled | [28](../../crates/crysirror-circus/src/machine/restore_ops.rs#L28) |
 | `condition` | `!host.emit(&Event::ReleaseAudioGroup { kind, forced: true, steps: 0 })?` | Local state/value operations | Handled | [110](../../crates/crysirror-circus/src/machine/restore_ops.rs#L110) |
 
-### machine/save_ops.rs / Machine::execute_save
+### Machine/save_ops.rs / Machine::execute_save
 
 ```rust
 fn execute_save(
@@ -4307,7 +4307,7 @@ fn execute_save(
 | `i.opcode` | `0x18 if a[0] == 0` | self.execute_native_restore | Handled | [195](../../crates/crysirror-circus/src/machine/save_ops.rs#L195) |
 | `i.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [197](../../crates/crysirror-circus/src/machine/save_ops.rs#L197) |
 
-### machine/save_ops.rs / Machine::native_quick_slot
+### Machine/save_ops.rs / Machine::native_quick_slot
 
 ```rust
 fn native_quick_slot(&mut self,host:&mut dyn NativeHost,write:bool) -> Result<bool>
@@ -4317,7 +4317,7 @@ fn native_quick_slot(&mut self,host:&mut dyn NativeHost,write:bool) -> Result<bo
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.sprite(&sprite_ops::SpriteRequest{commands:vec![sprite_ops::SpriteCommand{seed:sprite_ops::SpriteSeed{object:150,values:seed.clone(),retained:seed},operations:vec![SequenceOperation::Finish{cancel:false,lanes:None}]}]})?` | Local state/value operations | Handled | [321](../../crates/crysirror-circus/src/machine/save_ops.rs#L321) |
 
-### machine/sprite_ops.rs / Machine::execute_decoration
+### Machine/sprite_ops.rs / Machine::execute_decoration
 
 ```rust
 fn execute_decoration(
@@ -4343,7 +4343,7 @@ fn execute_decoration(
 | `condition; under a[0]=3 \| 4` | `a[0] == 3` | Local state/value operations | Handled | [901](../../crates/crysirror-circus/src/machine/sprite_ops.rs#L901) |
 | `a[0]` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [926](../../crates/crysirror-circus/src/machine/sprite_ops.rs#L926) |
 
-### machine/sprite_ops.rs / Machine::execute_sprite
+### Machine/sprite_ops.rs / Machine::execute_sprite
 
 ```rust
 fn execute_sprite(
@@ -4398,7 +4398,7 @@ fn execute_sprite(
 | `condition` | `i.opcode == 0xb1 && (0..=100).contains(&a[0])` | self.state.native_live.blur_immediate | Handled | [730](../../crates/crysirror-circus/src/machine/sprite_ops.rs#L730) |
 | `condition` | `i.opcode == 0x39 && a[0] > 100` | Local state/value operations | Handled | [733](../../crates/crysirror-circus/src/machine/sprite_ops.rs#L733) |
 
-### machine/sprite_ops.rs / Machine::native_skip_notice
+### Machine/sprite_ops.rs / Machine::native_skip_notice
 
 ```rust
 fn native_skip_notice(&mut self, host: &mut dyn NativeHost, mode: i16) -> Result<bool>
@@ -4409,7 +4409,7 @@ fn native_skip_notice(&mut self, host: &mut dyn NativeHost, mode: i16) -> Result
 | `condition` | `!(0..=2).contains(&mode)` | Local state/value operations | Handled | [107](../../crates/crysirror-circus/src/machine/sprite_ops.rs#L107) |
 | `condition` | `mode == 2` | Local state/value operations | Handled | [108](../../crates/crysirror-circus/src/machine/sprite_ops.rs#L108) |
 
-### machine/system_ops.rs / Machine::execute_system
+### Machine/system_ops.rs / Machine::execute_system
 
 ```rust
 fn execute_system(
@@ -4472,7 +4472,7 @@ fn execute_system(
 | `condition` | `i.opcode==0x1e && self.state.native_flags.get(&272075).copied().unwrap_or(0)!=0` | self.state.dialogue.panel.finalized, host.system, self.state.value, self.state.native_flags.insert | Handled | [1366](../../crates/crysirror-circus/src/machine/system_ops.rs#L1366) |
 | `condition` | `i.opcode==0xa9` | self.state.native_live.audio_transport_completed | Handled | [1374](../../crates/crysirror-circus/src/machine/system_ops.rs#L1374) |
 
-### machine/system_ops.rs / Machine::poll_preference_reset
+### Machine/system_ops.rs / Machine::poll_preference_reset
 
 ```rust
 fn poll_preference_reset(
@@ -4486,7 +4486,7 @@ fn poll_preference_reset(
 | --- | --- | --- | --- | --- |
 | `condition` | `selector == 29 && parameter == 1` | self.state.assign, self.state.system_data.dword | Handled | [278](../../crates/crysirror-circus/src/machine/system_ops.rs#L278) |
 
-### machine/system_ops.rs / Machine::poll_system_callbacks
+### Machine/system_ops.rs / Machine::poll_system_callbacks
 
 ```rust
 fn poll_system_callbacks(
@@ -4506,7 +4506,7 @@ fn poll_system_callbacks(
 | `condition` | `trigger.is_none()&&!music_enabled && idle && self .state .callbacks .get(&11352) .is_some_and(\|name\| !name.is_empty() && name != "-")` | host.system, SystemRequest::CallbackTimer | Handled | [633](../../crates/crysirror-circus/src/machine/system_ops.rs#L633) |
 | `condition` | `let Some(target) = program.instructions.iter().find(\|i\| { i.opcode == 0x4b && matches!(&i.arguments,Arguments::String(label)if label==name) })` | Local state/value operations | Handled | [673](../../crates/crysirror-circus/src/machine/system_ops.rs#L673) |
 
-### machine/text_ops.rs / Machine::execute_text
+### Machine/text_ops.rs / Machine::execute_text
 
 ```rust
 fn execute_text(
@@ -4547,7 +4547,7 @@ fn execute_text(
 | `condition; under i.opcode=0x87` | `a[2] < 99 && a[2] != 0` | Local state/value operations | Handled | [748](../../crates/crysirror-circus/src/machine/text_ops.rs#L748) |
 | `i.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [758](../../crates/crysirror-circus/src/machine/text_ops.rs#L758) |
 
-### machine/text_ops.rs / Machine::finish_native_dialogue_wait
+### Machine/text_ops.rs / Machine::finish_native_dialogue_wait
 
 ```rust
 fn finish_native_dialogue_wait(&mut self,host:&mut dyn NativeHost) -> Result<bool>
@@ -4557,7 +4557,7 @@ fn finish_native_dialogue_wait(&mut self,host:&mut dyn NativeHost) -> Result<boo
 | --- | --- | --- | --- | --- |
 | `condition` | `self.state.value(99,208)?!=0&&!host.emit(&Event::ReleaseAudioGroup{kind:2,forced:true,steps:0})?` | Local state/value operations | Handled | [178](../../crates/crysirror-circus/src/machine/text_ops.rs#L178) |
 
-### machine/text_ops.rs / Machine::poll_text_events_mode
+### Machine/text_ops.rs / Machine::poll_text_events_mode
 
 ```rust
 fn poll_text_events_mode(
@@ -4589,7 +4589,7 @@ fn poll_text_events_mode(
 | `condition` | `event.kind == 11` | u16::try_from, self.state.native_live.music | Handled | [958](../../crates/crysirror-circus/src/machine/text_ops.rs#L958) |
 | `condition; under receiver=else: event.kind == 11` | `event.kind == 12` | self.state.native_live.music | Handled | [967](../../crates/crysirror-circus/src/machine/text_ops.rs#L967) |
 
-### machine/text_ops/inline.rs / deferred_in_mode_two
+### Machine/text_ops/inline.rs / deferred_in_mode_two
 
 ```rust
 fn deferred_in_mode_two(kind: u8) -> bool
@@ -4599,7 +4599,7 @@ fn deferred_in_mode_two(kind: u8) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind,14..=17\|19..=22\|34\|35)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [7](../../crates/crysirror-circus/src/machine/text_ops/inline.rs#L7) |
 
-### machine/text_ops/inline.rs / Machine::execute_inline_effect
+### Machine/text_ops/inline.rs / Machine::execute_inline_effect
 
 ```rust
 fn execute_inline_effect(
@@ -4625,7 +4625,7 @@ fn execute_inline_effect(
 | `condition` | `!host.effect_control(&crate::machine::effect_ops::EffectRequest::SpriteMask { seed: self.state.native_live.sprite_seed(object)?, mode: kind < 29, ticks: 60, })?` | Local state/value operations | Handled | [84](../../crates/crysirror-circus/src/machine/text_ops/inline.rs#L84) |
 | `condition` | `matches!(kind, 14..=17 \| 35)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [93](../../crates/crysirror-circus/src/machine/text_ops/inline.rs#L93) |
 
-### machine/text_ops/menu_entry.rs / Machine::execute_menu_entry
+### Machine/text_ops/menu_entry.rs / Machine::execute_menu_entry
 
 ```rust
 fn execute_menu_entry(
@@ -4642,7 +4642,7 @@ fn execute_menu_entry(
 | --- | --- | --- | --- | --- |
 | `condition` | `!host.emit(&Event::ReleaseAudioGroup { kind: 1, forced: false, steps: 30, })?` | Local state/value operations | Handled | [117](../../crates/crysirror-circus/src/machine/text_ops/menu_entry.rs#L117) |
 
-### machine/visual_ops.rs / Machine::execute_visual
+### Machine/visual_ops.rs / Machine::execute_visual
 
 ```rust
 fn execute_visual(
@@ -4674,7 +4674,7 @@ fn execute_visual(
 | `i.opcode` | `0x95 if matches!(a[3], 0..=3)` | f32::from | Handled | [97](../../crates/crysirror-circus/src/machine/visual_ops.rs#L97) |
 | `i.opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [145](../../crates/crysirror-circus/src/machine/visual_ops.rs#L145) |
 
-### native_control.rs / alignment_maps
+### Native_control.rs / alignment_maps
 
 ```rust
 fn alignment_maps(record:&[u8]) -> Result<[crysirror_scene::layer::queued::ValueMap;2]>
@@ -4685,7 +4685,7 @@ fn alignment_maps(record:&[u8]) -> Result<[crysirror_scene::layer::queued::Value
 | `condition` | `mode==0` | Local state/value operations | Handled | [311](../../crates/crysirror-circus/src/native_control.rs#L311) |
 | `condition` | `mode==2` | Local state/value operations | Handled | [313](../../crates/crysirror-circus/src/native_control.rs#L313) |
 
-### native_control.rs / from_record
+### Native_control.rs / from_record
 
 ```rust
 fn from_record(record: &[u8], current: &SequenceStatus) -> Result<SequenceStatus>
@@ -4695,7 +4695,7 @@ fn from_record(record: &[u8], current: &SequenceStatus) -> Result<SequenceStatus
 | --- | --- | --- | --- | --- |
 | `condition` | `id == 7` | Local state/value operations | Handled | [216](../../crates/crysirror-circus/src/native_control.rs#L216) |
 
-### native_live.rs / NativeLiveState::audit_completed
+### Native_live.rs / NativeLiveState::audit_completed
 
 ```rust
 fn audit_completed(&mut self, opcode: u8, scene: &str, pc: u32) -> Result<()>
@@ -4708,7 +4708,7 @@ fn audit_completed(&mut self, opcode: u8, scene: &str, pc: u32) -> Result<()>
 | `condition` | `!projected && !matches!(opcode,0x00..=0x04\|0x06\|0x08\|0x0b\|0x0d\|0x0e\|0x11\|0x12\|0x13\|0x14\|0x15\|0x16\|0x17\|0x19\|0x1a\|0x1c\|0x1f\|0x20\|0x23\|0x24\|0x25\|0x27\| 0x29..=0x31\|0x3a\|0x3b\|0x42\|0x48\|0x4b\|0x53\|0x54\|0x57\|0x5d\|0x60\|0x61\|0x62\|0x64\|0x66\|0x69\|0x6c\|0x6e\|0x8b..=0x8d\| 0x32\|0x34\|0x35\|0x43\|0x46\|0x47\|0x51\|0x63\|0x65\|0x68\|0x70\|0x72\|0x73\|0x76\|0x78\|0x7a\|0x7b\|0x82\|0x83\|0x85\|0x86\|0x87\|0x90\|0x91\|0x92\|0x93\|0x97\|0x98\|0x99\|0x9e\|0xa3\|0xa4\|0xa5\|0xa6\|0xaa\|0xae\|0xaf\|0xb0)` | self.gap | Handled | [2430](../../crates/crysirror-circus/src/native_live.rs#L2430) |
 | `condition` | `matches!(opcode,0x00..=0x04\|0x06\|0x08\|0x0b\|0x0d\|0x0e\|0x11\|0x12\|0x13\|0x14\|0x15\|0x16\|0x17\|0x19\|0x1a\|0x1c\|0x1f\|0x20\|0x23\|0x24\|0x25\|0x27\| 0x29..=0x31\|0x3a\|0x3b\|0x42\|0x48\|0x4b\|0x53\|0x54\|0x57\|0x5d\|0x60\|0x61\|0x62\|0x64\|0x66\|0x69\|0x6c\|0x6e\|0x8b..=0x8d\| 0x32\|0x34\|0x35\|0x43\|0x46\|0x47\|0x51\|0x63\|0x65\|0x68\|0x70\|0x72\|0x73\|0x76\|0x78\|0x7a\|0x7b\|0x82\|0x83\|0x85\|0x86\|0x87\|0x90\|0x91\|0x92\|0x93\|0x97\|0x98\|0x99\|0x9e\|0xa3\|0xa4\|0xa5\|0xa6\|0xaa\|0xae\|0xaf\|0xb0)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [2431](../../crates/crysirror-circus/src/native_live.rs#L2431) |
 
-### native_live.rs / NativeLiveState::dialogue_nonzero_completed
+### Native_live.rs / NativeLiveState::dialogue_nonzero_completed
 
 ```rust
 fn dialogue_nonzero_completed(&mut self, selector: i16, dispatch: i32, forced: bool, label_replay: bool) -> ()
@@ -4718,7 +4718,7 @@ fn dialogue_nonzero_completed(&mut self, selector: i16, dispatch: i32, forced: b
 | --- | --- | --- | --- | --- |
 | `condition` | `selector != 0 && dispatch == 0 && !forced && !label_replay` | self.projection_receipts.insert | Handled | [660](../../crates/crysirror-circus/src/native_live.rs#L660) |
 
-### native_live.rs / NativeLiveState::falling_effect
+### Native_live.rs / NativeLiveState::falling_effect
 
 ```rust
 fn falling_effect(&mut self, kind: i16, parameter: i16) -> Result<()>
@@ -4738,7 +4738,7 @@ fn falling_effect(&mut self, kind: i16, parameter: i16) -> Result<()>
 | `condition; under receiver=else: kind == 0` | `matches!(kind, 7 \| 16)` | u32::from | Handled | [2372](../../crates/crysirror-circus/src/native_live.rs#L2372) |
 | `condition; under receiver=else: kind == 0` | `matches!(kind, 7 \| 16)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [2372](../../crates/crysirror-circus/src/native_live.rs#L2372) |
 
-### native_live.rs / NativeLiveState::framebuffer_color_effect
+### Native_live.rs / NativeLiveState::framebuffer_color_effect
 
 ```rust
 fn framebuffer_color_effect(&mut self, kind: i16) -> ()
@@ -4749,7 +4749,7 @@ fn framebuffer_color_effect(&mut self, kind: i16) -> ()
 | `condition` | `matches!(kind, 0 \| 1 \| 2 \| 3 \| 9 \| 15 \| 16 \| 17 \| 20 \| 21)` | self.projection_receipts.insert | Handled | [1277](../../crates/crysirror-circus/src/native_live.rs#L1277) |
 | `condition` | `matches!(kind, 0 \| 1 \| 2 \| 3 \| 9 \| 15 \| 16 \| 17 \| 20 \| 21)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1277](../../crates/crysirror-circus/src/native_live.rs#L1277) |
 
-### native_live.rs / NativeLiveState::framebuffer_queue_effect
+### Native_live.rs / NativeLiveState::framebuffer_queue_effect
 
 ```rust
 fn framebuffer_queue_effect(&mut self, kind: i16) -> ()
@@ -4760,7 +4760,7 @@ fn framebuffer_queue_effect(&mut self, kind: i16) -> ()
 | `condition` | `matches!(kind, 4 \| 5 \| 6 \| 51 \| 52) && self.known_queues.is_some()` | self.projection_receipts.insert | Handled | [1313](../../crates/crysirror-circus/src/native_live.rs#L1313) |
 | `condition` | `matches!(kind, 4 \| 5 \| 6 \| 51 \| 52)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1313](../../crates/crysirror-circus/src/native_live.rs#L1313) |
 
-### native_live.rs / NativeLiveState::ignored_framebuffer_effect
+### Native_live.rs / NativeLiveState::ignored_framebuffer_effect
 
 ```rust
 fn ignored_framebuffer_effect(&mut self, kind: i16) -> ()
@@ -4771,7 +4771,7 @@ fn ignored_framebuffer_effect(&mut self, kind: i16) -> ()
 | `condition` | `matches!(kind, 7 \| 10 \| 11 \| 13 \| 14 \| 23 \| 24 \| 25 \| 30 \| 31 \| 32)` | self.projection_receipts.insert | Handled | [1165](../../crates/crysirror-circus/src/native_live.rs#L1165) |
 | `condition` | `matches!(kind, 7 \| 10 \| 11 \| 13 \| 14 \| 23 \| 24 \| 25 \| 30 \| 31 \| 32)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1165](../../crates/crysirror-circus/src/native_live.rs#L1165) |
 
-### native_live.rs / NativeLiveState::media_completed
+### Native_live.rs / NativeLiveState::media_completed
 
 ```rust
 fn media_completed(&mut self, opcode: u8, selector: i16) -> ()
@@ -4781,7 +4781,7 @@ fn media_completed(&mut self, opcode: u8, selector: i16) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x6f \|\| opcode == 0x71 \|\| opcode == 0x05 && selector != 254` | self.projection_receipts.insert | Handled | [746](../../crates/crysirror-circus/src/native_live.rs#L746) |
 
-### native_live.rs / NativeLiveState::object_position
+### Native_live.rs / NativeLiveState::object_position
 
 ```rust
 fn object_position(
@@ -4796,7 +4796,7 @@ fn object_position(
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode != 0xa1` | self.remember_position, usize::from | Handled | [1663](../../crates/crysirror-circus/src/native_live.rs#L1663) |
 
-### native_live.rs / NativeLiveState::object_track_target
+### Native_live.rs / NativeLiveState::object_track_target
 
 ```rust
 fn object_track_target(
@@ -4816,7 +4816,7 @@ fn object_track_target(
 | `kind` | `3` | Local state/value operations | Handled | [1738](../../crates/crysirror-circus/src/native_live.rs#L1738) |
 | `kind` | `_` | Local state/value operations | Handled | [1739](../../crates/crysirror-circus/src/native_live.rs#L1739) |
 
-### native_live.rs / NativeLiveState::runtime_system_value
+### Native_live.rs / NativeLiveState::runtime_system_value
 
 ```rust
 fn runtime_system_value(&self,selector:i16) -> Option<i32>
@@ -4830,7 +4830,7 @@ fn runtime_system_value(&self,selector:i16) -> Option<i32>
 | `selector` | `241` | Local state/value operations | Handled | [546](../../crates/crysirror-circus/src/native_live.rs#L546) |
 | `selector` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [546](../../crates/crysirror-circus/src/native_live.rs#L546) |
 
-### native_live.rs / NativeLiveState::stage_opcode_completed
+### Native_live.rs / NativeLiveState::stage_opcode_completed
 
 ```rust
 fn stage_opcode_completed(&mut self, opcode: u8, noop: bool) -> Result<()>
@@ -4840,7 +4840,7 @@ fn stage_opcode_completed(&mut self, opcode: u8, noop: bool) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x88 \|\| opcode == 0x28 \|\| noop \|\| self.known_queues.is_some()` | self.projection_receipts.insert | Handled | [1880](../../crates/crysirror-circus/src/native_live.rs#L1880) |
 
-### native_live.rs / NativeLiveState::syscall_completed
+### Native_live.rs / NativeLiveState::syscall_completed
 
 ```rust
 fn syscall_completed(&mut self, selector: i16) -> ()
@@ -4852,7 +4852,7 @@ fn syscall_completed(&mut self, selector: i16) -> ()
 | `condition` | `matches!(selector,1..=29\|99)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1128](../../crates/crysirror-circus/src/native_live.rs#L1128) |
 | `condition` | `matches!(selector,0..=29\|99)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1128](../../crates/crysirror-circus/src/native_live.rs#L1128) |
 
-### native_live.rs / NativeLiveState::system_function_completed
+### Native_live.rs / NativeLiveState::system_function_completed
 
 ```rust
 fn system_function_completed(&mut self, selector: i16, parameter: i16) -> ()
@@ -4863,7 +4863,7 @@ fn system_function_completed(&mut self, selector: i16, parameter: i16) -> ()
 | `condition` | `matches!( selector, 1 \| 2 \| 6 \| 7 \| 9 \| 18 \| 19 \| 20 \| 98 \| 99 \| 105 \| 200 \| 201 \| 202 \| 204 \| 206 \| 211 ) \|\| selector == 51 && parameter != 1` | self.projection_receipts.insert | Handled | [1156](../../crates/crysirror-circus/src/native_live.rs#L1156) |
 | `condition` | `matches!( selector, 1 \| 2 \| 6 \| 7 \| 9 \| 18 \| 19 \| 20 \| 98 \| 99 \| 105 \| 200 \| 201 \| 202 \| 204 \| 206 \| 211 )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1156](../../crates/crysirror-circus/src/native_live.rs#L1156) |
 
-### native_live.rs / NativeLiveState::transfer_scene
+### Native_live.rs / NativeLiveState::transfer_scene
 
 ```rust
 fn transfer_scene(
@@ -4885,7 +4885,7 @@ fn transfer_scene(
 | `condition` | `opcode == 0x4f` | self.known_queues.as_ref, self.gap | Handled | [1564](../../crates/crysirror-circus/src/native_live.rs#L1564) |
 | `condition` | `opcode == 0x4f` | self.sprites.iter_mut, self.unload_image, self.read32, self.write32 | Handled | [1582](../../crates/crysirror-circus/src/native_live.rs#L1582) |
 
-### native_live.rs / NativeLiveState::voice_timing
+### Native_live.rs / NativeLiveState::voice_timing
 
 ```rust
 fn voice_timing(&mut self, mode: i16, name: &str) -> Result<()>
@@ -4897,7 +4897,7 @@ fn voice_timing(&mut self, mode: i16, name: &str) -> Result<()>
 | `condition` | `mode == 255` | self.write32 | Handled | [875](../../crates/crysirror-circus/src/native_live.rs#L875) |
 | `condition` | `mode > 100` | i32::from | Handled | [891](../../crates/crysirror-circus/src/native_live.rs#L891) |
 
-### settings.rs / prefix_index
+### Settings.rs / prefix_index
 
 ```rust
 fn prefix_index(selector: u8) -> Option<usize>
@@ -4956,7 +4956,7 @@ fn prefix_index(selector: u8) -> Option<usize>
 | `selector` | `237` | Local state/value operations | Handled | [283](../../crates/crysirror-circus/src/settings.rs#L283) |
 | `selector` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [284](../../crates/crysirror-circus/src/settings.rs#L284) |
 
-### settings.rs / SystemData::assign
+### Settings.rs / SystemData::assign
 
 ```rust
 fn assign(&mut self, selector: u8, value: i32) -> Result<bool>
@@ -4967,7 +4967,7 @@ fn assign(&mut self, selector: u8, value: i32) -> Result<bool>
 | `condition` | `selector == 11` | self.set_dword | Handled | [212](../../crates/crysirror-circus/src/settings.rs#L212) |
 | `condition` | `selector == 217` | self.dword, self.set_dword | Handled | [216](../../crates/crysirror-circus/src/settings.rs#L216) |
 
-### settings.rs / SystemData::value
+### Settings.rs / SystemData::value
 
 ```rust
 fn value(&self, selector: u8) -> Result<Option<i32>>

@@ -16,6 +16,17 @@ pub(super) fn width_multiplier(f: &Fields) -> f32 {
         .unwrap_or(1.) as f32
 }
 
+pub(super) fn width_line(start: f32, end: f32) -> values::Curve {
+    let slope = end - start;
+    let key = |time, value| values::Key { time, value, in_tangent: slope, out_tangent: slope, mode: 0, in_weight: 0., out_weight: 0. };
+    values::Curve { keys: vec![key(0., start), key(1., end)], ..Default::default() }
+}
+
+pub(super) fn color_line(start: &[f32], end: &[f32]) -> GradientData {
+    let rgb = |c: &[f32]| [c[0], c[1], c[2]];
+    GradientData { colors: vec![(rgb(start), 0.), (rgb(end), 1.)], alphas: vec![(start[3], 0.), (end[3], 1.)], mode: 0 }
+}
+
 struct Ribbon {
     width: f32,
     curve: values::Curve,
@@ -40,10 +51,19 @@ impl Ribbon {
         let curve = parameters
             .and_then(|p| p.fields("widthCurve"))
             .map(values::curve_from_fields)
+            .or_else(|| {
+                // Through 5.4 a line had two widths, not a curve.
+                let width = |name| props::num(parameters.and_then(|p| p.get(name))).map(|w| w as f32);
+                Some(width_line(width("startWidth")?, width("endWidth")?))
+            })
             .unwrap_or_default();
         let color = parameters
             .and_then(|p| p.fields("colorGradient"))
             .map(values::gradient_from_fields)
+            .or_else(|| {
+                let color = |name| parameters.and_then(|p| props::floats(p.get(name), 4)).filter(|c| c.len() == 4);
+                Some(color_line(&color("m_StartColor")?, &color("m_EndColor")?))
+            })
             .unwrap_or_default();
         Self {
             width: width_multiplier(f),
@@ -57,7 +77,24 @@ impl Ribbon {
             round: n("numCornerVertices", 0.).clamp(0., 256.) as usize,
         }
     }
-    fn mesh(&self, mut pts: Vec<Vec3>, facing: Vec3, transform: Mat4) -> R<MeshData> {
+    fn mesh(&self, pts: Vec<Vec3>, facing: Vec3, transform: Mat4) -> R<MeshData> {
+        self.mesh_with(pts, facing, transform, |t| {
+            let factor = if self.curve.keys.is_empty() {
+                1.
+            } else {
+                self.curve.evaluate(t)
+            };
+            (self.width * factor, self.color.evaluate(t))
+        })
+    }
+
+    fn mesh_with(
+        &self,
+        mut pts: Vec<Vec3>,
+        facing: Vec3,
+        transform: Mat4,
+        profile: impl Fn(f32) -> (f32, [f32; 4]),
+    ) -> R<MeshData> {
         let mut data = MeshData::default();
         if pts.iter().any(|p| !p.is_finite()) || !transform.is_finite() {
             return Err(host("invalid line geometry"));
@@ -115,14 +152,8 @@ impl Ribbon {
             } else {
                 before
             };
-            let width = self.width
-                * 0.5
-                * if self.curve.keys.is_empty() {
-                    1.
-                } else {
-                    self.curve.evaluate(t)
-                };
-            let color = self.color.evaluate(t);
+            let (width, color) = profile(t);
+            let width = width * 0.5;
             let start = i == 0 && !self.closed;
             let end = i == segments && !self.closed;
             let caps = (start || end) && self.caps > 0;
@@ -180,6 +211,22 @@ impl Ribbon {
         Ok(data)
     }
 }
+/// Particle trails share topology with TrailRenderer but use the system's
+/// MinMax curves for width and colour, evaluated along each individual strip.
+pub(in crate::native::bind) fn particle_strip(
+    points: Vec<Vec3>,
+    facing: Vec3,
+    transform: Mat4,
+    texture_mode: i32,
+    light: bool,
+    profile: impl Fn(f32) -> (f32, [f32; 4]),
+) -> R<MeshData> {
+    let mut strip = Ribbon::read(&Fields::default(), true);
+    strip.mode = texture_mode;
+    strip.light = light;
+    strip.mesh_with(points, facing, transform, profile)
+}
+
 pub(super) fn bake(
     e: &Engine,
     id: i32,

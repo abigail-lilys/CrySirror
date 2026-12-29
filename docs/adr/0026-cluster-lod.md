@@ -1,7 +1,6 @@
-# 0026: Cluster LOD (virtualized geometry, step 1)
+# 0026: Cluster LOD (virtualized geometry)
 
-Date: 2026-10-25. Status: implemented and locally validated, with CPU
-selection (step 1) and GPU selection and frustum culling (step 2, below).
+Status: accepted.
 
 ## Context
 
@@ -48,37 +47,6 @@ simplifier).
   model loaded earlier without one is reloaded. Statistics are in
   `PbrRenderer::lod_stats()` and in the desktop `render` JSON (`stats`).
 
-## Validation (2026-10-25)
-
-- Unit (`crysirror-asset`):
-  - Split size bound and triangle conservation.
-  - The simplifier keeps a closed sphere closed and manifold at half size.
-  - Borders are locked on an open grid.
-  - DAG on a 9k-triangle welded sphere: errors grow and spheres enclose
-    upward; a zero threshold gives exactly full detail; triangle counts
-    decrease with the threshold; there are no odd-count (open) edges at any
-    threshold or viewpoint.
-  - An unwelded UV sphere with seams simplifies to under 1/10 and has no
-    position-space cracks.
-- Known property: two neighbouring groups can independently create the same
-  chord between locked border vertices. The cut then has an edge used 4
-  times (0–2 such edges per cut in the test). The surface stays closed, with
-  no open edges.
-- DAG shape on a 36k-triangle seamed sphere: about 2× fewer triangles per
-  level over 10 levels, with a single 76-triangle root and no premature
-  roots. Before the island folding and singleton regrouping, 39% of leaves
-  were premature roots.
-- GPU `cluster_lod_draws_fewer_triangles_far_away_with_matching_pixels`
-  (36,672-triangle sphere at 1 px):
-  - Full-screen view draws 4,112 triangles; at 40 m it draws 920.
-  - Without LOD, no primitive is clustered.
-  - The far LOD and full images differ (>24/255) in fewer than 10% of covered
-    pixels.
-- OLY100 hall at 1 px: 574,234 of 999,296 source triangles drawn in 10,932
-  clusters. 4.9% of pixels differ from the full-detail render by more than
-  8/255, and 1.2% by more than 24/255. The whole headless render including
-  DAG builds took 3.25 s. No per-pass GPU timing was measured.
-
 ## Gaps (next steps)
 
 - GPU-driven cluster culling and selection (compute plus indirect draws).
@@ -91,7 +59,7 @@ simplifier).
 - Skinned meshes.
 - Virtual shadow maps, which pair with this hierarchy and are not started.
 
-## Step 2: GPU selection and culling (2026-10-25)
+## GPU selection and culling
 
 - `geometry_lod.gpu` defaults to true; false keeps the CPU reference path.
 - **Selection.** `lod_select.wgsl` runs one dispatch per clustered draw and

@@ -44,6 +44,11 @@ tempfile = "3.12"
 [target.'cfg(all(unix, not(any(target_os = "horizon", target_os = "vita"))))'.dependencies]
 rustix = { version = "=1.1.6", features = ["fs"] }
 
+# Large generated uploads are content-addressed; hash them on all cores
+# where threads exist. The digest is identical to the serial one.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "horizon", target_os = "vita")))'.dependencies]
+blake3 = { workspace = true, features = ["rayon"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "=0.31.4", default-features = false, features = ["time"] }
 

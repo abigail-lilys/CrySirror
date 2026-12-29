@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Inspect Need for Speed: Carbon (PC) chunked BUN/BIN files (ADR 0042).
+"""Inspect Need for Speed: Carbon (PC) chunked BUN/BIN files.
 
 Reads the owner's installer archives (`0compressed.zip`/`1compressed.zip` on
 the mounted disc) directly; nothing is extracted to disk. This is CrySirror's

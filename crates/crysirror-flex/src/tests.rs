@@ -252,3 +252,42 @@ fn align_baseline_row() {
     t.calculate_layout(root, f32::NAN, f32::NAN, Direction::Ltr, &mut NoCallbacks).unwrap();
     assert_eq!(rect(&t, b), (50.0, 30.0, 50.0, 20.0));
 }
+
+#[test]
+fn gaps_separate_items_and_lines() {
+    let mut t = Tree::new();
+    let root = node(&mut t, |s| {
+        s.flex_direction = FlexDirection::Row;
+        s.flex_wrap = Wrap::Wrap;
+        s.dimensions = [Value::point(80.0), Value::point(100.0)];
+        s.gap = [Value::point(10.0), Value::point(20.0)];
+    });
+    let kids: Vec<_> = (0..3).map(|_| node(&mut t, size(20.0, 20.0))).collect();
+    for &k in &kids {
+        add(&mut t, root, k);
+    }
+    t.calculate_layout(root, f32::NAN, f32::NAN, Direction::Ltr, &mut NoCallbacks).unwrap();
+    assert_eq!(kids.iter().map(|&k| rect(&t, k).0).collect::<Vec<_>>(), [0.0, 30.0, 60.0]);
+    // 75 no longer holds three items and two gaps.
+    t.update_style(root, |s| s.dimensions[0] = Value::point(75.0)).unwrap();
+    t.calculate_layout(root, f32::NAN, f32::NAN, Direction::Ltr, &mut NoCallbacks).unwrap();
+    assert_eq!(rect(&t, kids[1]), (30.0, 0.0, 20.0, 20.0));
+    assert_eq!(rect(&t, kids[2]), (0.0, 40.0, 20.0, 20.0));
+}
+
+#[test]
+fn growing_items_share_what_the_gaps_leave() {
+    let mut t = Tree::new();
+    let root = node(&mut t, |s| {
+        s.flex_direction = FlexDirection::Row;
+        s.dimensions = [Value::point(110.0), Value::point(10.0)];
+        s.gap = [Value::point(10.0), Value::UNDEFINED];
+    });
+    let kids: Vec<_> = (0..2).map(|_| node(&mut t, |s| s.flex_grow = 1.0)).collect();
+    for &k in &kids {
+        add(&mut t, root, k);
+    }
+    t.calculate_layout(root, f32::NAN, f32::NAN, Direction::Ltr, &mut NoCallbacks).unwrap();
+    assert_eq!(rect(&t, kids[0]), (0.0, 0.0, 50.0, 10.0));
+    assert_eq!(rect(&t, kids[1]), (60.0, 0.0, 50.0, 10.0));
+}

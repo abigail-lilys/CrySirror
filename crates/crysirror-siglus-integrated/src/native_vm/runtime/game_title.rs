@@ -8,27 +8,6 @@ use std::path::Path;
 
 use crate::native_assets::gameexe::{GameexeConfig, decode_gameexe_dat_bytes};
 
-const GAMEEXE_CANDIDATES: &[&str] = &[
-    "Gameexe.dat",
-    "Gameexe.ini",
-    "gameexe.dat",
-    "gameexe.ini",
-    "GameexeEN.dat",
-    "GameexeEN.ini",
-    "GameexeZH.dat",
-    "GameexeZH.ini",
-    "GameexeZHTW.dat",
-    "GameexeZHTW.ini",
-    "GameexeDE.dat",
-    "GameexeDE.ini",
-    "GameexeES.dat",
-    "GameexeES.ini",
-    "GameexeFR.dat",
-    "GameexeFR.ini",
-    "GameexeID.dat",
-    "GameexeID.ini",
-];
-
 /// Return the display title for a game directory.
 ///
 /// This is intended for platform/bundle UI code as well as runtime dialogs. It
@@ -75,7 +54,7 @@ pub fn game_title_from_config(cfg: &GameexeConfig) -> Option<String> {
 }
 
 fn load_gameexe_config(project_dir: &Path) -> Option<GameexeConfig> {
-    let gameexe_path = find_gameexe_path(project_dir)?;
+    let gameexe_path = crate::native_vm::resource::find_initial_gameexe_path(project_dir).ok()?;
     let raw = crate::native_vm::resource::read_file_bytes(&gameexe_path).ok()?;
     let text = if gameexe_path
         .extension()
@@ -90,15 +69,6 @@ fn load_gameexe_config(project_dir: &Path) -> Option<GameexeConfig> {
     Some(GameexeConfig::from_text(&text))
 }
 
-fn find_gameexe_path(project_dir: &Path) -> Option<std::path::PathBuf> {
-    for name in GAMEEXE_CANDIDATES {
-        let p = project_dir.join(name);
-        if let Some(path) = crate::native_vm::resource::resolve_game_file(&p).ok().flatten() {
-            return Some(path);
-        }
-    }
-    None
-}
 
 fn normalize_game_title(raw: &str) -> String {
     raw.trim().trim_matches('"').trim().to_string()

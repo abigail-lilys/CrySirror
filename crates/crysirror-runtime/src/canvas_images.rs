@@ -99,6 +99,7 @@ impl Drop for TargetImageCapture {
 }
 
 struct FrameCapture {
+    omit: Option<(ClientId, u32)>,
     photo: Option<(crysirror_scene::view::PbrScene, [u32; 2])>,
     response: Weak<Completion>,
 }
@@ -234,6 +235,7 @@ impl Broker {
     pub(crate) fn begin_frame(
         &mut self,
         photo: Option<crysirror_scene::view::PbrScene>,
+        omit: Option<u32>,
         owner: ClientId,
         size: [u32; 2],
         tasks: &TaskPool,
@@ -259,6 +261,7 @@ impl Broker {
         let response = Arc::new(Mutex::new(None));
         self.frames.retain(|f| f.response.strong_count() != 0);
         self.frames.push(FrameCapture {
+            omit: omit.map(|id| (owner,id)),
             photo: photo.map(|p| (p, size)),
             response: Arc::downgrade(&response),
         });
@@ -340,10 +343,18 @@ fn validate_layers(layers: &[LayerSpec], pages: &mut BTreeMap<usize, usize>, dep
             Paint::LegacyMesh { spec } => {
                 for asset in spec.textures.iter().flatten() { validate_asset(asset)?; }
             }
-            Paint::Backdrop { .. } => return Err(Error::Unsupported("Backdrop in a Canvas capture")),
+            // The isolated compositor can sample earlier draws in this same
+            // immutable page. It has no captured history or external mip canvas.
+            Paint::Backdrop { history: false, mip_canvas: None } => (),
+            Paint::Backdrop { .. } => return Err(Error::Unsupported("history or mipmapped Backdrop in a Canvas capture")),
             Paint::WorldView => return Err(Error::Unsupported("WorldView in a Canvas capture")),
             Paint::Puppet { .. } => return Err(Error::Unsupported("live Puppet Canvas capture")),
-            Paint::Group { .. } | Paint::OrderedState { .. } | Paint::Solid { .. } | Paint::Text { .. } | Paint::GlyphRun { .. } => (),
+            Paint::GlyphRun { glyphs, .. } => {
+                for glyph in glyphs {
+                    if let Some(image) = &glyph.image { validate_asset(&image.asset)?; }
+                }
+            }
+            Paint::Group { .. } | Paint::OrderedState { .. } | Paint::Solid { .. } | Paint::Text { .. } => (),
         }
     }
     Ok(child_depth)
@@ -543,22 +554,34 @@ impl Runtime {
         &mut self,
         capture: impl FnOnce(&mut Self) -> anyhow::Result<Vec<u8>>,
     ) -> anyhow::Result<()> {
-        self.host
-            .canvas_images
-            .frames
-            .retain(|f| f.response.strong_count() != 0);
-        let frames: Vec<_> = self.host.canvas_images.frames.extract_if(.., |f| f.photo.is_none()).collect();
-        if frames.is_empty() {
-            return Ok(());
+        let mut capture = Some(capture);
+        self.prepare_scoped_frame_captures(|rt, omit| {
+            anyhow::ensure!(omit.is_none(), "presenter cannot exclude an output layer");
+            capture.take().expect("one unfiltered frame group")(rt)
+        })
+    }
+
+    /// Requests share pixels only when they exclude exactly the same layer
+    /// of the same client. A screenshot never reuses a device input image.
+    pub fn prepare_scoped_frame_captures(
+        &mut self,
+        mut capture: impl FnMut(&mut Self, Option<(ClientId,u32)>) -> anyhow::Result<Vec<u8>>,
+    ) -> anyhow::Result<()> {
+        let frames = &mut self.host.canvas_images.frames;
+        frames.retain(|f| f.response.strong_count() != 0);
+        let mut groups = BTreeMap::<_,Vec<_>>::new();
+        for frame in frames.extract_if(.., |f| f.photo.is_none()) {
+            groups.entry(frame.omit).or_default().push(frame);
         }
-        let result = capture(self);
-        let reader: Reply = match result {
-            Ok(rgba) => Ok(Arc::new(FrameReader(rgba))),
-            Err(reason) => Err(format!("frame capture: {reason:#}")),
-        };
-        for frame in &frames {
-            if let Some(response) = frame.response.upgrade() {
-                if let Ok(mut value) = response.lock() {
+        for (omit, requests) in groups {
+            let reader: Reply = match capture(self, omit) {
+                Ok(rgba) => Ok(Arc::new(FrameReader(rgba))),
+                Err(reason) => Err(format!("frame capture: {reason:#}")),
+            };
+            for frame in requests {
+                if let Some(response) = frame.response.upgrade()
+                    && let Ok(mut value) = response.lock()
+                {
                     *value = Some(reader.clone());
                 }
             }

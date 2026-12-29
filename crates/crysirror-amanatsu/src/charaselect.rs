@@ -5,7 +5,7 @@
 //! through the item toggles, 登録 (`_enters`) registering the selected card
 //! in the left `MainSelectChara` list, 閉じる closing the UI.
 //!
-//! SATD-amanatsu-port: the 自作/他作 sources (`UserData/chara`), sorting,
+//! TODO: the 自作/他作 sources (`UserData/chara`), sorting,
 //! pair editing, release/delete dialogs, the personality text and the
 //! selected heroine's parameter panel are not ported.
 use crate::level::Level;

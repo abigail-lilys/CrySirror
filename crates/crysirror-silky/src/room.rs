@@ -27,7 +27,7 @@ pub(crate) mod canvas_effect;
 pub(crate) mod floating_lights;
 pub(crate) mod impact;
 pub(crate) mod text_effect;
-pub(crate) use surface::{read_rule, RuleMask};
+pub(crate) use surface::{read_rule, RuleMask, SurfaceTask, SurfaceTween};
 mod voice;
 pub(crate) use highlight::ActiveHighlight;
 pub(crate) use voice::VoiceTrack;
@@ -525,6 +525,12 @@ impl Room {
                 "outgoing_rgb":c.channel(128,255),"incoming_rgb":c.channel(255,128)
             }))
         });
+        if let Some(track) = self.voice_track.as_ref().filter(|t| t.transfers_speech()) {
+            state["voice_track"] = serde_json::json!({
+                "cursor": track, "standing_exit": track.standing_exit(),
+                "message_alpha": track.message_alpha(),
+            });
+        }
         if let Some(soot) = &self.soot {
             state["surface_particles"] = serde_json::json!({
                 "style":soot.style,"ticks":soot.ticks,
@@ -760,11 +766,12 @@ impl Room {
         } else {
             answer
         };
-        self.acknowledged = matches!(self.wait, Wait::Message);
-        if self.acknowledged {
+        let acknowledged = matches!(self.wait, Wait::Message);
+        if acknowledged {
             self.finish_voice_track()?;
             self.last_page = self.page.take();
         }
+        self.acknowledged = acknowledged;
         if self.acknowledged
             && let Some(label) = self.vm.label
         {
@@ -1540,6 +1547,7 @@ impl Room {
             matches!(&self.wait, Wait::LoadVoice(member) if member == track.member()),
             "unexpected room VO completion"
         );
+        track.validate_handoff(self)?;
         self.voice_track = Some(track);
         self.vm.complete(3, None)?;
         self.drive(script, library)

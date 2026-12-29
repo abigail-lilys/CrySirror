@@ -1148,7 +1148,7 @@ pub fn lower_hir_program(
         None,
         lowerer.add_span(program.span),
     );
-    top.predeclare_global_functions(&mut lowerer, &program.statements)?;
+    top.predeclare_globals(&mut lowerer, &program.statements)?;
     top.lower_statements(&mut lowerer, &program.statements)?;
     lowerer.lower_pending_objects()?;
     lowerer.module.objects.push(top.finish());
@@ -1846,6 +1846,7 @@ enum DictionaryKeyPlan {
 enum HoistedGlobalDeclaration<'a> {
     Function(&'a syntax::FunctionDecl),
     Class(&'a syntax::ClassDecl),
+    Property(&'a syntax::PropertyDecl),
 }
 
 fn collect_hoisted_global_declarations<'a>(
@@ -1864,6 +1865,7 @@ fn collect_hoisted_global_declaration<'a>(
     match &statement.kind {
         syntax::StmtKind::FunctionDecl(decl) => out.push(HoistedGlobalDeclaration::Function(decl)),
         syntax::StmtKind::ClassDecl(decl) => out.push(HoistedGlobalDeclaration::Class(decl)),
+        syntax::StmtKind::PropertyDecl(decl) => out.push(HoistedGlobalDeclaration::Property(decl)),
         syntax::StmtKind::Block(statements) => collect_hoisted_global_declarations(statements, out),
         syntax::StmtKind::If {
             then_branch,
@@ -1895,7 +1897,6 @@ fn collect_hoisted_global_declaration<'a>(
         syntax::StmtKind::Empty
         | syntax::StmtKind::Expr(_)
         | syntax::StmtKind::Var { .. }
-        | syntax::StmtKind::PropertyDecl(_)
         | syntax::StmtKind::Return(_)
         | syntax::StmtKind::Throw(_)
         | syntax::StmtKind::Break
@@ -1947,7 +1948,7 @@ impl ObjectBuilder {
         }
     }
 
-    fn predeclare_global_functions(
+    fn predeclare_globals(
         &mut self,
         lowerer: &mut Lowerer,
         statements: &[syntax::Stmt],
@@ -1988,6 +1989,9 @@ impl ObjectBuilder {
                         value: Some(value),
                         change_this: false,
                     });
+                }
+                HoistedGlobalDeclaration::Property(decl) => {
+                    self.lower_property_decl(lowerer, decl)?;
                 }
             }
         }
@@ -2311,7 +2315,9 @@ impl ObjectBuilder {
                 self.lower_class_decl(lowerer, decl)?;
             }
             syntax::StmtKind::PropertyDecl(decl) => {
-                self.lower_property_decl(lowerer, decl)?;
+                if self.object.context != ContextType::TopLevel {
+                    self.lower_property_decl(lowerer, decl)?;
+                }
             }
             syntax::StmtKind::Return(value) => {
                 let value = value
@@ -2701,17 +2707,21 @@ impl ObjectBuilder {
         lowerer.module.objects.push(property_object.finish());
 
         let value = Value::Const(lowerer.add_const(MirConst::CodeObject(property_id)));
-        let place = self.ident_declaration_place(lowerer, &decl.name, decl.span);
-        match &place {
-            Place::Slot(slot) => self.emit(MirInst::Copy {
-                dst: *slot,
-                src: value,
-            }),
-            _ => self.emit(MirInst::Assign {
-                place,
-                value,
-                result: None,
-            }),
+        // The native top-level prologue uses SPDS (ignore-property); ordinary
+        // assignment here would invoke a previously installed setter.
+        if self.object.context != ContextType::TopLevel {
+            let place = self.ident_declaration_place(lowerer, &decl.name, decl.span);
+            match &place {
+                Place::Slot(slot) => self.emit(MirInst::Copy {
+                    dst: *slot,
+                    src: value,
+                }),
+                _ => self.emit(MirInst::Assign {
+                    place,
+                    value,
+                    result: None,
+                }),
+            }
         }
         self.emit(MirInst::RegisterDeclaration {
             name: property_name,
@@ -3478,7 +3488,7 @@ impl ObjectBuilder {
                 values.push(Value::Slot(dst));
             }
             syntax::ExprKind::Identifier(ident) => {
-                values.push(self.read_ident(lowerer, ident, expr.span)?);
+                values.push(self.read_ident(lowerer, ident, FLAGS_DEFAULT_GET)?);
             }
             syntax::ExprKind::This => values.push(Value::Slot(SlotId::This)),
             syntax::ExprKind::Super => values.push(self.lower_super_expr(lowerer)?),
@@ -3548,7 +3558,9 @@ impl ObjectBuilder {
             }
             syntax::ExprKind::Unary { op, expr: inner } => match op {
                 syntax::UnaryOp::IgnoreProp => {
-                    if is_member_read_candidate(inner) {
+                    if let syntax::ExprKind::Identifier(ident) = &inner.kind {
+                        values.push(self.read_ident(lowerer, ident, FLAGS_IGNORE_PROP_GET)?);
+                    } else if is_member_read_candidate(inner) {
                         tasks.push(ExprTask::ReadPlaceToValue);
                         self.push_member_read_place_task(
                             lowerer,
@@ -4047,7 +4059,7 @@ impl ObjectBuilder {
         &mut self,
         lowerer: &mut Lowerer,
         ident: &syntax::Ident,
-        _span: Span,
+        flags: DispatchFlags,
     ) -> Result<Value> {
         if let Some(slot) = self.resolve_local_ident_slot(lowerer, ident)? {
             return Ok(Value::Slot(slot));
@@ -4061,7 +4073,7 @@ impl ObjectBuilder {
         let place = Place::Member {
             object,
             key: MemberKey::Direct(lowerer.intern_string(&ident.name)),
-            flags: FLAGS_DEFAULT_GET,
+            flags,
         };
         Ok(self.read_place(place))
     }

@@ -10,7 +10,8 @@ use super::*;
 /// same public registry/mount route as the existing LIBP and LIBU plugins.
 pub(crate) static ADDITIONAL_FORMATS: &[Legacy] = &[Legacy {
     id: "malie/lib",
-    probe: Some(|s| magic(s, 0, b"LIB\0")),
+    // KISS PLG has a more specific eight-byte signature with the same prefix.
+    probe: Some(|s| Ok(magic(s, 0, b"LIB\0")? && !magic(s, 0, b"LIB\0\0\0\x01\0")?)),
     open: lib,
 }];
 

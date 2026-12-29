@@ -42,6 +42,32 @@ fn singleton_node(e: &Engine, node: i32, what: &str) -> bool {
 }
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
+    // The enum predates LoadDeviceByName. A request cannot make a
+    // device active on the desktop backend with no VR provider.
+    if e.unity_version.starts_with("5.") {
+        const OLD: &str = "UnityEngine.VR.VRSettings";
+        on(vm, e, OLD, &["get_loadedDevice"], 0, true, |_, _, _| {
+            Ok(Some(Value::I32(0)))
+        });
+        on(vm, e, OLD, &["set_loadedDevice"], 1, true, |e, _, a| {
+            let device = a[0].as_i32()?;
+            if device != 0 {
+                e.warn(format!("VR device {device} unavailable on this host"));
+            }
+            Ok(None)
+        });
+        // VRStats in 5.4 at 6fd840 returns zero when the timing
+        // provider is missing. Do not report the desktop frame time.
+        on(
+            vm,
+            e,
+            "UnityEngine.VR.VRStats",
+            &["get_gpuTimeLastFrame"],
+            0,
+            true,
+            |_, _, _| Ok(Some(Value::F32(0.0))),
+        );
+    }
     // ---- XRSettings ----
     const S: &str = "UnityEngine.XR.XRSettings";
     on(vm, e, S, &["get_enabled", "get_isDeviceActive", "get_showDeviceView", "get_useOcclusionMesh"], 0, true, |_, _, _| Ok(boolean(false)));

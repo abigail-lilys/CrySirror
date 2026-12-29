@@ -7,6 +7,7 @@ use crysirror_resource::{pe::PeData, read_all};
 use sha2::{Digest, Sha256};
 
 pub(crate) mod scenarios;
+pub mod fuyukuru;
 
 const EXE: &str = "5cd4c8839bf90546fa229c05e04d8b7c987c2691bcbdf454374ed7719e7bfa0f";
 const START: &str = "2614377a87df6a99153fe839ff735d4ff2148b9f95e3e868a0807e85bcd3a86b";
@@ -121,15 +122,19 @@ impl Button {
 }
 
 fn buttons(area: &[u8], positions: &[u8], sizes: &[u8], atlas: [u32; 2]) -> Result<Vec<Button>> {
+    button_group(area, positions, sizes, atlas, 0, BUTTONS)
+}
+
+fn button_group(area: &[u8], positions: &[u8], sizes: &[u8], atlas: [u32; 2], first: usize, count: usize) -> Result<Vec<Button>> {
     ensure!(
-        le32(area, 0)? as usize == BUTTONS && area.len() == 4 + 20 * BUTTONS,
+        le32(area, 0)? as usize == count && area.len() == 4 + 20 * count,
         "Silky title AREA count"
     );
-    let mut buttons = vec![None; BUTTONS];
+    let mut buttons = vec![None; count];
     for rec in area[4..].chunks_exact(20) {
-        let id = le32(rec, 0)? as usize;
+        let id = (le32(rec, 0)? as usize).checked_sub(first).context("invalid Silky button group")?;
         ensure!(
-            id < BUTTONS && buttons[id].is_none(),
+            id < count && buttons[id].is_none(),
             "invalid Silky title AREA ID"
         );
         let [l, t, r, b] = [le32(rec, 4)?, le32(rec, 8)?, le32(rec, 12)?, le32(rec, 16)?];
@@ -270,7 +275,7 @@ pub struct Title {
 }
 
 impl Title {
-    // SATD-silky-mes-boot. Enter the native title controller at a reviewed
+    // mes boot. Enter the native title controller at a reviewed
     // checkpoint. This does not execute the preceding configuration and splash code.
     pub fn load(storage: &dyn ClientStorage, executable: &str) -> Result<Self> {
         let bytes = read(storage, executable, 8 << 20)?;

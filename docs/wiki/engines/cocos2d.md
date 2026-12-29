@@ -6,11 +6,11 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| Simple Plane Game | [Gameplay](../../validation/cocos2d-lua-2026-12-01.md) | Opened settings and entered play with movement and collision events. |
-| FlappyCoco | [Gameplay](../../validation/cocos2d-lua-2026-12-01.md) | Repeated taps reached Game Over and the restart button. |
-| GuanDan Card Game | [Gameplay](../../validation/cocos2d-lua-2026-12-01.md) | Dealt 27 cards and played a round with three AI responses. |
-| Cocos2d-x Lua Snake | [Gameplay](../../validation/cocos2d-lua-2026-12-01.md) | Advanced from the title to the game board on quick 3.5. |
-| Quick Cocos2d-x 2048 | [Gameplay](../../validation/cocos2d-lua-2026-12-01.md) | Ten scripted swipes merged tiles on the board. |
+| Simple Plane Game | Gameplay | Opened settings and entered play with movement and collision events. |
+| FlappyCoco | Gameplay | Repeated taps reached Game Over and the restart button. |
+| GuanDan Card Game | Gameplay | Dealt 27 cards and played a round with three AI responses. |
+| Cocos2d-x Lua Snake | Gameplay | Advanced from the title to the game board on quick 3.5. |
+| Quick Cocos2d-x 2048 | Gameplay | Ten scripted swipes merged tiles on the board. |
 
 <!-- vndb:begin -->
 
@@ -206,6 +206,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-cocos2d/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/cocos2d.rs)
 
-## Validation
-
-- [Cocos2d lua (2026-12-01)](../../validation/cocos2d-lua-2026-12-01.md)

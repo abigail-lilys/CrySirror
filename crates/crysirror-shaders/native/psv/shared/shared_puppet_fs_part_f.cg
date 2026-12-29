@@ -56,21 +56,76 @@ struct Out {
     float4 position : WPOS;
     float2 uv : TEXCOORD0;
     float4 color : TEXCOORD1;
+    float3 screen : TEXCOORD2;
+    float2 alpha_transfer : TEXCOORD3;
 };
+
+static const bool stored_channels = false;
+static const bool saturate_source = false;
 
 uniform sampler2D image : TEXUNIT0;
 uniform float4 cg_size_image;
 
 struct FragmentInput_fs_part {
-    float2 uv : TEXCOORD0;
+    float2 uv_1 : TEXCOORD0;
     float4 color : TEXCOORD1;
+    float3 screen_1 : TEXCOORD2;
+    float2 alpha_transfer : TEXCOORD3;
     float4 position : WPOS;
 };
 
+float4 stored_tap(int2 pixel, int2 size)
+{
+    float4 _e10 = cg_load(image,int3(clamp(pixel, (int(0)).xx, asint(asuint(size) - asuint((int(1)).xx))), int(0)),cg_size_image);
+    return float4(((_e10.xyz <= (0.0031308).xxx) ? (_e10.xyz * 12.92) : ((1.055 * pow(_e10.xyz, (0.41666666).xxx)) - (0.055).xxx)), _e10.w);
+}
+
+int2 naga_f2i32(float2 value) {
+    return int2(clamp(value, -2147483600.0, 2147483500.0));
+}
+
+
+float4 part_sample(float2 uv)
+{
+    if (true) {
+        float4 _e7 = tex2Dlod(image,float4(uv,0,0.0));
+        return _e7;
+    }
+    int2 _e11 = int2(int2(cg_size_image.xy));
+    float2 _e16 = ((uv * float2(_e11)) - (0.5).xx);
+    int2 _e18 = naga_f2i32(floor(_e16));
+    float2 _e19 = frac(_e16);
+    const float4 _e20 = stored_tap(_e18, _e11);
+    const float4 _e25 = stored_tap(asint(asuint(_e18) + asuint(int2(int(1), int(0)))), _e11);
+    const float4 _e32 = stored_tap(asint(asuint(_e18) + asuint(int2(int(0), int(1)))), _e11);
+    const float4 _e36 = stored_tap(asint(asuint(_e18) + asuint((int(1)).xx)), _e11);
+    return lerp(lerp(_e20, _e25, _e19.x), lerp(_e32, _e36, _e19.x), _e19.y);
+}
+
+float4 screened(float4 c, float3 screen)
+{
+    return float4(((c.xyz + screen) - (c.xyz * screen)), c.w);
+}
+
+float4 transfer_alpha(float4 c_1, float2 ab)
+{
+    return float4(c_1.xyz, clamp(((c_1.w * ab.x) + ab.y), 0.0, 1.0));
+}
+
+float4 part_color(Out i_1)
+{
+    const float4 _e2 = part_sample(i_1.uv);
+    const float4 _e6 = screened((_e2 * i_1.color), i_1.screen);
+    const float4 _e8 = transfer_alpha(_e6, i_1.alpha_transfer);
+    if (saturate_source) {
+        return clamp(_e8, (0.0).xxxx, (1.0).xxxx);
+    }
+    return _e8;
+}
+
 float4 main(FragmentInput_fs_part fragmentinput_fs_part) : COLOR
 {
-    Out i = { fragmentinput_fs_part.position, fragmentinput_fs_part.uv, fragmentinput_fs_part.color };
-    float4 _e4 = tex2D(image,i.uv);
-    float4 _e6 = (_e4 * i.color);
-    return float4((_e6.xyz * _e6.w), _e6.w);
+    Out i = { fragmentinput_fs_part.position, fragmentinput_fs_part.uv_1, fragmentinput_fs_part.color, fragmentinput_fs_part.screen_1, fragmentinput_fs_part.alpha_transfer };
+    const float4 _e1 = part_color(i);
+    return float4((_e1.xyz * _e1.w), _e1.w);
 }

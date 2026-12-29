@@ -17,7 +17,7 @@ const ADS: &str = "UnityEngine.Advertisements.UnityAdsSettings";
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     settings(vm, e);
-    if e.unity_version == "2019.4.9f1" {
+    if e.since(2019, 1) {
         connect_2019::install(vm, e);
     }
     attachments(vm, e);
@@ -162,7 +162,7 @@ fn attachments(vm: &mut Runtime, e: &Shared) {
 fn buffers(vm: &mut Runtime, e: &Shared) {
     // See rendertexture::buffer. Copies alias the same surface, but depth
     // and colour actions remain independent even on one RenderTexture.
-    if e.unity_version == "2017.4.24f1" {
+    if e.unity_version == "2017.4.24f1" || e.unity_version.starts_with("5.") {
         // EC UnityPlayer RVA 0x645900 resolves a surface with the active
         // graphics device and writes its identity to an explicit out slot.
         // CrySirror keeps that identity opaque; no host graphics pointer
@@ -245,7 +245,11 @@ fn buffers(vm: &mut Runtime, e: &Shared) {
 
 // These are local settings, not a connection to an ad provider. Load the
 // serialized class 310 before the first write as well as before the first read.
+mod services5;
 fn settings(vm: &mut Runtime, e: &Shared) {
+    if e.unity_version.starts_with("5.") {
+        services5::install(vm, e);
+    }
     if e.unity_version == "2017.4.24f1" {
         // The retail platform gate at 0x56DD00 always returns true and
         // SetPlatformEnabled (0x8B98A0) leaves it unchanged. The separate

@@ -275,6 +275,35 @@ fn stage(f: &WaveFilter, rate: u32, ch: usize, input: &[f32], cancel: &Cancellat
             }
             (1, out)
         }
+        WaveFilter::IirRamp { kind, family, structure, from, params, start, frames } => {
+            let design = |mut p: [f64; 8]| {
+                p[0] = f64::from(rate);
+                iir_design::design(*kind, *family, &p).context("invalid interpolated DSP design")
+            };
+            let mut stages = design(*from)?;
+            let mut state = vec![iir_design::State::new(*structure, stages.len()); ch];
+            let mut out = Vec::with_capacity(input.len());
+            for (n, frame) in input.chunks_exact(ch).enumerate() {
+                if n % 1024 == 0 { cancel.check()?; }
+                if let Some(step) = (n as u64).checked_sub(*start)
+                    && step < u64::from(*frames)
+                {
+                    let t = (step + 1) as f64 / f64::from(*frames);
+                    let p = if step + 1 == u64::from(*frames) {
+                        *params
+                    } else {
+                        std::array::from_fn(|i| from[i] * (1. - t) + params[i] * t)
+                    };
+                    stages = design(p)?;
+                }
+                for (channel, &x) in frame.iter().enumerate() {
+                    let y = state[channel].process(f64::from(x), &stages) as f32;
+                    ensure!(y.is_finite(), "non-finite interpolated IIR output");
+                    out.push(y);
+                }
+            }
+            (ch, out)
+        }
         WaveFilter::Iir { kind, family, structure, params } => {
             let mut p = *params;
             p[0] = rate as f64;
@@ -370,6 +399,28 @@ mod tests {
         }
         assert!(peak < 9.5, "{peak}");
     }
+    #[test]
+    fn connected_iir_interpolates_per_frame_with_persistent_state() {
+        let kind = IirKind::LowPass;
+        let family = IirFamily::Rbj;
+        let structure = IirStructure::DirectFormII;
+        let from = [0., 300., 0.7, 0., 0., 0., 0., 0.];
+        let mut params = from;
+        params[1] = 2100.;
+        let f = WaveFilter::IirRamp { kind, family, structure, from, params, start: 4, frames: 1024 };
+        let (_, data) = apply(&[f], 48000, 2, vec![0.25; 2080], &Cancellation::default()).unwrap();
+        let mut reference = iir_design::State::new(structure, 1);
+        for (n, pair) in data.chunks_exact(2).enumerate() {
+            let mut p = from;
+            p[0] = 48000.;
+            p[1] += 1800. * n.saturating_sub(3).min(1024) as f64 / 1024.;
+            let stages = iir_design::design(kind, family, &p).unwrap();
+            let expected = reference.process(0.25, &stages) as f32;
+            assert!((pair[0] - expected).abs() < 1e-6);
+            assert_eq!(pair[0], pair[1]);
+        }
+    }
+
     #[test]
     fn iir_low_pass_attenuates_high_frequencies() {
         let f = WaveFilter::Iir {

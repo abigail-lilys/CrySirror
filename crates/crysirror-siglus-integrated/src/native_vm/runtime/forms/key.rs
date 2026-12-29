@@ -54,13 +54,8 @@ fn query_ex(ctx: &mut CommandContext, decide: bool, op: i64) -> i64 {
 }
 
 fn query_vk(ctx: &mut CommandContext, vk: u8, op: i64) -> i64 {
-    if !key_enabled(ctx, vk) {
-        return if op == ctx.ids.key_op_is_up as i64 {
-            1
-        } else {
-            0
-        };
-    }
+    // SET_KEY_DISABLE masks system shortcuts. The manual's typing-game
+    // example still polls KEY[79].ON_DOWN for the disabled O shortcut.
     match op {
         o if o == ctx.ids.key_op_dir as i64 => dir_mask_filtered(ctx),
         o if o == ctx.ids.key_op_on_down as i64 => bool_i64(ctx.script_input.vk_down_stock(vk)),
@@ -89,7 +84,7 @@ fn key_enabled(ctx: &CommandContext, vk: u8) -> bool {
     if matches!(vk, VK_LBUTTON | VK_RBUTTON | 0x04) {
         return true;
     }
-    !ctx.globals.script.key_disable.contains(&vk)
+    !ctx.globals.script.key_disable.contains(&vk) && !ctx.script_input.script_only(vk)
 }
 
 fn dir_mask_filtered(ctx: &CommandContext) -> i64 {

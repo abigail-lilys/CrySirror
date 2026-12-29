@@ -147,8 +147,8 @@ impl Runtime {
         parameters: &[TypeHandle],
     ) -> Result<MethodHandle> {
         let mark = self.transient_roots.len();
-        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone())));
-        self.transient_roots.extend(parameters.iter().cloned().map(|ty| Value::Token(RuntimeToken::Type(ty))));
+        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone().into())));
+        self.transient_roots.extend(parameters.iter().cloned().map(|ty| Value::Token(RuntimeToken::Type(ty.into()))));
         let result = self.find_method_by_signature_rooted(ty, name, parameters);
         self.transient_roots.truncate(mark);
         result
@@ -428,7 +428,17 @@ impl Runtime {
             6 if self.corlib_il == Some(a) && {
                 let m = self.assembly(a)?.method(token)?;
                 let owner = self.assembly(a)?.type_name(0x0200_0000 | (m.owner & 0x00ff_ffff))?;
-                !self.corlib_il_allowed(&owner)
+                // Unity Mono ships an identity body for messages embedded
+                // directly in mscorlib (ldarg.0; ret). Keep that exact IL,
+                // without exposing any host environment operation.
+                let literal_message = owner == "System.Environment"
+                    && m.name == "GetResourceString"
+                    && !m.signature.has_this && m.signature.generic_arity == 0
+                    && m.signature.params == [TypeSig::String]
+                    && m.signature.return_type == TypeSig::String
+                    && m.body.as_ref().is_some_and(|body| body.code == [0x02, 0x2a]
+                        && body.exception_clauses.is_empty());
+                !literal_message && !self.corlib_il_allowed(&owner)
             } =>
             {
                 // A core-library member outside the selected IL types is the
@@ -525,6 +535,9 @@ impl Runtime {
                             break;
                         }
                         let def = self.assembly(t.assembly)?.type_def(t.token)?.clone();
+                        // Conversion operators may differ in nothing but the
+                        // return type.
+                        let mut other_result = None;
                         for mt in def.methods {
                             let candidate = self.assembly(t.assembly)?.method(mt)?.clone();
                             if candidate.name == member.name
@@ -544,13 +557,22 @@ impl Runtime {
                                     },
                                 )?
                             {
-                                return Ok(CallTarget::Managed(MethodHandle {
+                                let target = CallTarget::Managed(MethodHandle {
                                     assembly: t.assembly,
                                     token: mt,
-                                    type_args: (t.generic_args).into(),
+                                    type_args: t.generic_args.clone().into(),
                                     method_args: (vec![]).into(),
-                                }));
+                                });
+                                if !member.name.starts_with("op_")
+                                    || self.return_types_match(a, &sig.return_type, &reference_type_context, t.assembly, &candidate.signature.return_type, &declaration_type_context)
+                                {
+                                    return Ok(target);
+                                }
+                                other_result.get_or_insert(target);
                             }
+                        }
+                        if let Some(target) = other_result {
+                            return Ok(target);
                         }
                         current = match def.extends {
                             Some(b) => {
@@ -579,6 +601,12 @@ impl Runtime {
                 })))
             }
             _ => Err(invalid(format!("invalid method token {token:08x}"))),
+        }
+    }
+    fn return_types_match(&mut self, a: usize, left: &TypeSig, lt: &[TypeHandle], b: usize, right: &TypeSig, rt: &[TypeHandle]) -> bool {
+        match (self.resolve_sig(a, left, lt, &[]), self.resolve_sig(b, right, rt, &[])) {
+            (Ok(x), Ok(y)) => x == y,
+            _ => false,
         }
     }
     fn declaration_signatures_match(
@@ -640,11 +668,11 @@ impl Runtime {
     }
     pub(crate) fn site_field(&mut self, serial: u64, method: &MethodHandle, token: u32) -> Result<FieldHandle> {
         if let Some(SiteEntry::Field(field)) = self.site_cache.get(&(serial, token)) {
-            return Ok(field.clone());
+            return Ok(field.as_ref().clone());
         }
         let field = self.resolve_field(method.assembly, token, &method.type_args, &method.method_args)?;
         if self.binding_frozen {
-            self.site_cache.insert((serial, token), SiteEntry::Field(field.clone()));
+            self.site_cache.insert((serial, token), SiteEntry::Field(field.clone().into()));
         }
         Ok(field)
     }
@@ -1009,6 +1037,15 @@ impl Runtime {
                     && self.assembly(a)?.generic_params.iter().any(|p| p.owner == owner_token)
                 {
                     owner.generic_args = (ta.to_vec()).into();
+                }
+                // Only the selected corlib's own instance FieldDefs may
+                // project MonoString fields. Guest MemberRefs never gain
+                // an address to a Rust object or to a fabricated header.
+                if owner == TypeHandle::builtin(14) && f.flags & 0x10 == 0
+                    && matches!((f.name.as_str(), &f.ty),
+                        ("m_firstChar", TypeSig::Char) | ("m_stringLength", TypeSig::I4))
+                {
+                    return Ok(FieldHandle::new(a, token, owner));
                 }
                 let m = MemberRef { token, parent: 0x0200_0000 | (f.owner & 0x00ff_ffff), name: f.name.clone(), signature: MemberRefSig::Field(f.ty.clone()) };
                 self.resolve_member_field(a, m, owner, ta, ma)
@@ -1908,7 +1945,7 @@ impl Runtime {
         params.sort_by_key(|p| p.number);
         Ok(params.into_iter().map(|p| TypeHandle::new(ty.assembly, p.token)).collect())
     }
-    pub(crate) fn is_value_type(&mut self, ty: &TypeHandle) -> Result<bool> {
+    pub fn is_value_type(&mut self, ty: &TypeHandle) -> Result<bool> {
         if let Some(&known) = self.value_type_kinds.get(ty) {
             return Ok(known);
         }
@@ -2159,7 +2196,7 @@ impl Runtime {
     }
     fn default_value_uncached(&mut self, ty: &TypeHandle) -> Result<Value> {
         let mark = self.transient_roots.len();
-        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone())));
+        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone().into())));
         let result = (|| {
             self.validate_runtime_instantiation(ty)?;
             // Even an unboxed struct returned to the host retains its policy.
@@ -2346,7 +2383,7 @@ impl Runtime {
     }
     pub fn new_object(&mut self, ty: &TypeHandle) -> Result<ObjectRef> {
         let mark = self.transient_roots.len();
-        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone())));
+        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone().into())));
         let result = self.new_object_rooted(ty);
         self.transient_roots.truncate(mark);
         result
@@ -2534,7 +2571,7 @@ impl Runtime {
     pub(crate) fn static_field_address(&mut self, field: &FieldHandle) -> VmResult<ManagedByRef> {
         self.ensure_initialized(&field.owner)?;
         if !self.field_is_thread_static(field)? {
-            return Ok(ManagedByRef::Static(field.clone()));
+            return Ok(ManagedByRef::Static(field.clone().into()));
         }
         let thread_id = self.thread_id;
         if !self
@@ -2554,7 +2591,7 @@ impl Runtime {
         }
         Ok(ManagedByRef::ThreadStatic {
             thread_id,
-            field: field.clone(),
+            field: field.clone().into(),
         })
     }
 
@@ -2585,11 +2622,11 @@ impl Runtime {
 
     pub fn get_field(&mut self, object: ObjectRef, name: &str) -> Result<Value> {
         let field = self.instance_field_handle(object, name)?;
-        self.read_byref(&ManagedByRef::Field { object, field })
+        self.read_byref(&ManagedByRef::Field { object, field: field.into() })
     }
     pub fn set_field(&mut self, object: ObjectRef, name: &str, value: Value) -> Result<()> {
         let field = self.instance_field_handle(object, name)?;
-        self.write_byref(&ManagedByRef::Field { object, field }, value)
+        self.write_byref(&ManagedByRef::Field { object, field: field.into() }, value)
     }
     pub(crate) fn object_type_data(&self, data: &ObjectData) -> TypeHandle {
         match data {
@@ -2643,6 +2680,10 @@ impl Runtime {
             }
             _ => return Err(invalid("value has no runtime type")),
         })
+    }
+    /// Whether a location of type `to` can hold `value`, interfaces included.
+    pub fn is_assignable(&mut self, value: &Value, to: &TypeHandle) -> Result<bool> {
+        self.assignable(value, to)
     }
     pub(crate) fn assignable(&mut self, value: &Value, to: &TypeHandle) -> Result<bool> {
         if matches!(value, Value::Null) {
@@ -3669,6 +3710,7 @@ impl Runtime {
             }
             "System.Collections.Generic.Dictionary`2+Enumerator"
             | "System.Collections.Generic.SortedDictionary`2+Enumerator"
+            | "System.Collections.Generic.SortedList`2+Enumerator"
                 if args.len() == 2 =>
             {
                 let mut pair = self.builtin_type("System.Collections.Generic.KeyValuePair`2");
@@ -3702,6 +3744,22 @@ impl Runtime {
                     ));
                     parents.push(("System.Collections.ICollection", vec![]));
                 }
+            }
+            "System.Collections.Generic.SortedList`2+KeyList"
+            | "System.Collections.Generic.SortedList`2+ValueList"
+                if args.len() == 2 =>
+            {
+                let element = args[usize::from(name.ends_with("ValueList"))].clone();
+                parents.push(("System.Collections.Generic.IList`1", vec![element]));
+                parents.push(("System.Collections.ICollection", vec![]));
+            }
+            "System.Collections.Generic.SortedList`2+KeyList+Enumerator"
+            | "System.Collections.Generic.SortedList`2+ValueList+Enumerator"
+                if args.len() == 2 =>
+            {
+                let element = args[usize::from(name.contains("+ValueList"))].clone();
+                parents.push(("System.ValueType", vec![]));
+                parents.push(("System.Collections.Generic.IEnumerator`1", vec![element]));
             }
             "System.Collections.IDictionaryEnumerator" => {
                 parents.push(("System.Collections.IEnumerator", vec![]))

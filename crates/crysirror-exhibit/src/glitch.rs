@@ -21,7 +21,7 @@
 //! then draws that CG as the background (sub_100C0710).
 //!
 //! The native random generator is not reproduced: frames use the shared
-//! effect's seeded stream (SATD-exhibit-rld).
+//! effect's seeded stream.
 use anyhow::{Context, Result, bail, ensure};
 use crysirror_image::channel_shift::{ChannelShiftBlocks, ChannelShiftLayout};
 

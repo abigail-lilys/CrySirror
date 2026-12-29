@@ -121,10 +121,11 @@ fn rotate_z(v: Vec3, angle: f32) -> Vec3 {
     Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
 }
 
-fn uses_3d(sprite: &Sprite) -> bool {
+pub(crate) fn uses_3d(sprite: &Sprite) -> bool {
     !sprite.matrix_is_2d()
         || sprite.billboard
         || sprite.camera_enabled
+        || sprite.canvas_projection.is_some()
         || sprite.z.abs() > f32::EPSILON
         || sprite.pivot_z.abs() > f32::EPSILON
         || (sprite.scale_z - 1.0).abs() > 1e-6

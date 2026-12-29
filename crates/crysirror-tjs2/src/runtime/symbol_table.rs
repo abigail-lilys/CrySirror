@@ -170,6 +170,7 @@ enum Slot {
 #[derive(Clone, Debug)]
 struct Symbol {
     name: String,
+    attributes: u32,
     hash: u32,
     value: Variant,
 }
@@ -191,21 +192,28 @@ struct Table {
     /// `RebuildHashMagic` (`tjsObject.h:482`), compared against
     /// [`rebuild_hash_magic`] on every read.
     rebuild_magic: u32,
+    hash_bits: u8,
 }
 
 impl Table {
     fn new(hashbits: u32) -> Self {
         let hashbits = hashbits.min(HASH_BITS_LIMIT).min(HASH_BITS_ALLOCATION_CAP);
-        let size = 1usize << hashbits;
         Self {
-            buckets: vec![Bucket::default(); size],
+            buckets: Vec::new(),
             count: 0,
             rebuild_magic: rebuild_hash_magic(),
+            hash_bits: hashbits as u8,
         }
     }
 
+    /// Empty objects and reclaimed slots retain their logical hash size
+    /// without allocating storage before the first member insertion.
+    fn hash_size(&self) -> usize {
+        1usize << self.hash_bits
+    }
+
     fn mask(&self) -> usize {
-        self.buckets.len() - 1
+        self.hash_size() - 1
     }
 
     fn bucket_of(&self, hash: u32) -> usize {
@@ -214,6 +222,9 @@ impl Table {
 
     /// `tTJSCustomObject::Find` (`tjsObject.cpp:1131-1184`), hint-less path.
     fn find_slot(table: &mut Table, name: &str) -> Option<Slot> {
+        if table.count == 0 {
+            return None;
+        }
         let hash = hash_name(name);
         let bucket = table.bucket_of(hash);
         if table.buckets[bucket].head.is_none() && table.buckets[bucket].chain.is_empty() {
@@ -282,9 +293,13 @@ impl Table {
             }
             return;
         }
+        if table.buckets.is_empty() {
+            let size = table.hash_size();
+            table.buckets.resize_with(size, Bucket::default);
+        }
         let hash = hash_name(&name);
         let bucket = table.bucket_of(hash);
-        let symbol = Symbol { name, hash, value };
+        let symbol = Symbol { name, hash, value, attributes: 0 };
         if table.buckets[bucket].head.is_some() {
             // `make a chain and insert it after lv1` -- the front of the chain.
             table.buckets[bucket].chain.push(symbol);
@@ -296,6 +311,9 @@ impl Table {
 
     /// `DeleteByName` (`tjsObject.cpp:856-891`).
     fn delete(table: &mut Table, name: &str) -> bool {
+        if table.count == 0 {
+            return false;
+        }
         let hash = hash_name(name);
         let bucket = table.bucket_of(hash);
         if table.buckets[bucket].head.is_none() && table.buckets[bucket].chain.is_empty() {
@@ -330,6 +348,9 @@ impl Table {
     /// `InternalEnumMembers` (`tjsObject.cpp:1207-1240`): bucket order, each
     /// bucket's chain front-to-back, then the head.
     fn for_each<F: FnMut(&Symbol)>(&self, mut visit: F) {
+        if self.count == 0 {
+            return;
+        }
         for bucket in &self.buckets {
             for symbol in bucket.chain.iter().rev() {
                 visit(symbol);
@@ -359,11 +380,16 @@ impl Table {
     /// again on every later read.
     fn rebuild(table: &mut Table, requestcount: i64) {
         table.rebuild_magic = rebuild_hash_magic();
-        let hashbits = hash_bits_for_count(requestcount).min(HASH_BITS_ALLOCATION_CAP);
-        let new_size = 1usize << hashbits;
-        if new_size == table.buckets.len() {
+        let hash_bits = hash_bits_for_count(requestcount).min(HASH_BITS_ALLOCATION_CAP) as u8;
+        if hash_bits == table.hash_bits {
             return;
         }
+        table.hash_bits = hash_bits;
+        if table.count == 0 {
+            table.buckets = Vec::new();
+            return;
+        }
+        let new_size = table.hash_size();
         let mask = new_size - 1;
         let mut buckets = vec![Bucket::default(); new_size];
         let mut symbols = Vec::with_capacity(table.count);
@@ -379,6 +405,7 @@ impl Table {
 #[derive(Clone, Debug)]
 pub struct SymbolTable {
     table: RefCell<Table>,
+    content_revision: Cell<u64>,
 }
 
 impl Default for SymbolTable {
@@ -393,6 +420,7 @@ impl SymbolTable {
     pub fn with_hash_bits(hashbits: u32) -> Self {
         Self {
             table: RefCell::new(Table::new(hashbits)),
+            content_revision: Cell::new(0),
         }
     }
 
@@ -402,9 +430,18 @@ impl SymbolTable {
         Self::with_hash_bits(hash_bits_for_count(count))
     }
 
+    /// Changes after a write to the member table, independent of bucket order.
+    pub(crate) fn content_revision(&self) -> u64 {
+        self.content_revision.get()
+    }
+
+    fn note_write(&self) {
+        self.content_revision.set(self.content_revision.get().wrapping_add(1));
+    }
+
     /// The number of buckets, for diagnostics and tests.
     pub fn hash_size(&self) -> usize {
-        self.table.borrow().buckets.len()
+        self.table.borrow().hash_size()
     }
 
     /// `Count` (`tjsObject.h:478`): the number of live members.
@@ -426,6 +463,25 @@ impl SymbolTable {
         Some(Table::slot_value(&table, slot))
     }
 
+    // Metadata queries during enumeration must not reorder a bucket.
+    pub(crate) fn attributes(&self, name: &str) -> u32 {
+        let table = self.table.borrow();
+        if table.buckets.is_empty() { return 0; }
+        let bucket = &table.buckets[table.bucket_of(hash_name(name))];
+        bucket.head.as_deref().into_iter().chain(&bucket.chain).find(|s| s.name == name)
+            .map_or(0, |s| s.attributes)
+    }
+
+    pub(crate) fn set_attributes(&self, name: &str, bits: u32) {
+        let mut table = self.table.borrow_mut();
+        if table.buckets.is_empty() { return; }
+        let i = table.bucket_of(hash_name(name));
+        let bucket = &mut table.buckets[i];
+        if let Some(symbol) = bucket.head.as_deref_mut().into_iter().chain(&mut bucket.chain).find(|s| s.name == name) {
+            symbol.attributes = bits & 0x11000;
+        }
+    }
+
     /// A read that only asks whether the member is there.  The reference has
     /// no separate test -- a probe is a `PropGet` -- so this is a `Find` with
     /// the same rebuild and move-to-front effects.
@@ -440,13 +496,16 @@ impl SymbolTable {
     pub fn insert(&self, name: impl Into<String>, value: Variant) {
         let mut table = self.table.borrow_mut();
         Table::add(&mut table, name.into(), value);
+        self.note_write();
     }
 
     /// `DeleteMember` / `DeleteByName` (`tjsObject.cpp:856-891`).  Answers
     /// whether the member was there, like the reference's `bool` result.
     pub fn remove(&self, name: &str) -> bool {
         let mut table = self.table.borrow_mut();
-        Table::delete(&mut table, name)
+        let removed = Table::delete(&mut table, name);
+        if removed { self.note_write(); }
+        removed
     }
 
     /// `Clear()` (`tjsObject.h:566`) is `DeleteAllMembers()`
@@ -459,6 +518,7 @@ impl SymbolTable {
             bucket.chain.clear();
         }
         table.count = 0;
+        self.note_write();
     }
 
     /// Visit every live member value without cloning (collector marking).
@@ -523,6 +583,22 @@ mod tests {
 
     fn order(table: &SymbolTable) -> Vec<String> {
         table.entries().into_iter().map(|(name, _)| name).collect()
+    }
+
+    #[test]
+    fn empty_table_defers_buckets_and_uses_the_rebuilt_size_on_first_insert() {
+        let table = SymbolTable::with_hash_bits(0);
+        assert_eq!(table.hash_size(), 1);
+        assert!(table.get("missing").is_none());
+        assert!(!table.remove("missing"));
+        assert!(table.table.borrow().buckets.is_empty());
+
+        table.rebuild(16);
+        assert_eq!(table.hash_size(), 64);
+        assert!(table.table.borrow().buckets.is_empty());
+        table.insert("sample", Variant::Integer(1));
+        assert_eq!(table.table.borrow().buckets.len(), 64);
+        assert_eq!(table.get("sample"), Some(Variant::Integer(1)));
     }
 
     /// Hash values produced by the reference function itself, run over the

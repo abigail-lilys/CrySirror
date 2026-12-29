@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 const MAX_STACK: usize = 256;
 const MAX_DEPTH: usize = 32;
 const MAX_SLOT: usize = 16_384;
+const MAX_RECORDS: usize = 512;
+// The separate byte bank used by 0x11 includes computed slots above 24,900.
+const EXTENDED_LIMIT: usize = 65_536;
 const MAX_STRING: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +81,18 @@ pub(crate) struct Library {
 }
 
 impl Library {
+    #[cfg(test)]
+    pub(super) fn registration_count(&self) -> usize {
+        self.functions.len()
+    }
+
+    pub(crate) fn unregistered() -> Self {
+        Self {
+            module: Module::parse("<unregistered>", vec![0; 9]).expect("empty module"),
+            functions: BTreeMap::new(),
+        }
+    }
+
     pub(crate) fn load(module: Module) -> Result<Self> {
         let mut functions = BTreeMap::new();
         let mut pc = 0;
@@ -131,8 +146,28 @@ pub(crate) struct Variables {
 }
 
 impl Variables {
+    pub(crate) fn clear_bytes(&mut self, start: usize, count: usize) -> Result<()> {
+        let end = start.checked_add(count).filter(|end| *end <= MAX_SLOT)
+            .context("invalid byte clear range")?;
+        self.bytes.retain(|i, _| !(start..end).contains(i));
+        Ok(())
+    }
+
+    pub(crate) fn clear_secondary(&mut self) {
+        self.values[1].clear();
+    }
     pub(crate) fn clear_record_group(&mut self, group: u16) {
         self.records.retain(|key, _| key >> 16 != u32::from(group));
+    }
+
+    pub(crate) fn record(&self, group: u16, slot: u16) -> Option<&[Value]> {
+        self.records
+            .get(&(u32::from(group) << 16 | u32::from(slot)))
+            .map(Vec::as_slice)
+    }
+
+    pub(crate) fn record_space(&self) -> usize {
+        MAX_RECORDS.saturating_sub(self.records.len())
     }
 
     pub(crate) fn replace_record(
@@ -145,7 +180,7 @@ impl Variables {
         if let Some(values) = values {
             ensure!(
                 values.len() <= 128
-                    && (self.records.len() < 512 || self.records.contains_key(&key)),
+                    && (self.record_space() > 0 || self.records.contains_key(&key)),
                 "record capacity exceeded"
             );
             self.records.insert(key, values);
@@ -192,6 +227,8 @@ pub(crate) struct Machine {
     pub(crate) pc: usize,
     pub(crate) label: Option<i32>,
     pub(crate) vars: Variables,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) random_seed: Option<u32>,
     stack: Vec<Value>,
     frames: Vec<Frame>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -214,6 +251,11 @@ enum Suspension<'a> {
 }
 
 impl Machine {
+    pub(crate) fn bootstrap(seed: u32) -> Self {
+        let mut vm = Self::new(0);
+        vm.random_seed = Some(seed);
+        vm
+    }
     /// Bound diagnostics even for an untrusted script that fills every stack slot.
     pub(crate) fn context(&self) -> serde_json::Value {
         use serde_json::json;
@@ -243,6 +285,7 @@ impl Machine {
             pc,
             label: None,
             vars: Variables::default(),
+            random_seed: None,
             stack: Vec::new(),
             frames: Vec::new(),
             pending: None,
@@ -361,14 +404,14 @@ impl Machine {
                     .bytes
                     .keys()
                     .chain(self.vars.words.keys())
-                    .chain(self.vars.extended_bytes.keys())
                     .all(|&i| i < MAX_SLOT)
+                && self.vars.extended_bytes.keys().all(|&i| i < EXTENDED_LIMIT)
                 && self
                     .vars
                     .values
                     .iter()
                     .all(|bank| bank.iter().all(|(&i, v)| i < MAX_SLOT && valid_value(v)))
-                && self.vars.records.len() <= 512
+                && self.vars.records.len() <= MAX_RECORDS
                 && self
                     .vars
                     .records
@@ -473,8 +516,12 @@ impl Machine {
     }
 
     fn index(&mut self) -> Result<usize> {
+        self.index_below(MAX_SLOT)
+    }
+
+    fn index_below(&mut self, limit: usize) -> Result<usize> {
         let n = usize::try_from(self.pop()?.number()?).context("negative variable slot")?;
-        ensure!(n < MAX_SLOT, "variable slot {n} exceeds limit");
+        ensure!(n < limit, "variable slot {n} exceeds limit");
         Ok(n)
     }
 
@@ -513,7 +560,7 @@ impl Machine {
                     "record exceeds variable bank"
                 );
                 ensure!(
-                    self.vars.records.contains_key(&key) || self.vars.records.len() < 512,
+                    self.vars.records.contains_key(&key) || self.vars.record_space() > 0,
                     "record count exceeds limit"
                 );
                 let values = (base..base + count)
@@ -694,7 +741,11 @@ impl Machine {
                 }));
             }
             0x0c..=0x11 => {
-                let i = self.index()?;
+                let i = if ins.op == 0x11 {
+                    self.index_below(EXTENDED_LIMIT)?
+                } else {
+                    self.index()?
+                };
                 let val = self.pop()?;
                 match ins.op {
                     0x0c => {
@@ -768,6 +819,16 @@ impl Machine {
             }
             0x32 => self.push(Value::Int(ins.integer))?,
             0x33 => self.push(Value::Bytes(ins.string.to_vec()))?,
+            0x39 => {
+                // The reviewed 0x39 handler constructs MT from the environment on
+                // each call and uses unsigned DIV on its first tempered word.
+                // Keep the seed optional until the host supplies a session value.
+                let bound = self.pop()?.number()? as u32;
+                ensure!(bound != 0, "zero MES random bound");
+                let seed = self.random_seed.context("missing MES session seed")?;
+                let word = crysirror_core::random::Mt19937::new(seed).next_u32();
+                self.push(Value::Int((word % bound) as i32))?;
+            }
             0x34..=0x38 | 0x3a..=0x43 => {
                 let right = self.pop()?;
                 let left = self.pop()?;

@@ -1,0 +1,11 @@
+[package]
+name = "crysirror-sqlite-vfs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+crysirror-core.workspace = true
+turso_core = { version = "=0.6.1", default-features = false, features = ["uuid", "fs", "pure-rust-crypto", "json", "time"] }
+turso_parser = "=0.6.1"

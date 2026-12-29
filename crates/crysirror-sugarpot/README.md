@@ -105,7 +105,7 @@ stage once below its order-999 boundary (4383B0). `filter` loads only
 retired with the decoded-image cache rule.
 
 Incomplete paths include the slot-menu save/load UI (quick save/load is
-exercised; see docs/validation/sugarpot-2026-11-07.md), BGM
+exercised), BGM
 album dialogs and remaining settings controls, remaining EF/raster/particle/filter
 families, nondefault movie flags, full text escape/novel/backlog policy and
 animated/percentage-add gauges. Unsupported branches fail with their native

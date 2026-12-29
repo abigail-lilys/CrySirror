@@ -52,6 +52,37 @@ pub fn texture_2d(f: &Fields, resolve: StreamResolver) -> Result<ImageSurface> {
     TextureLevel::select(f, 0)?.decode(resolve)
 }
 
+/// Texels of the 16-bit, half and float formats; colours outside the unit
+/// range clamp to the 8-bit surface.
+fn numeric_texels(data: &[u8], format: i32) -> Vec<u8> {
+    let (channels, size, channel): (usize, usize, fn(&[u8]) -> f32) = match format {
+        9 | 72 | 73 | 74 => ([1, 2, 3, 4][(format - 71).max(0) as usize], 2, |b| f32::from(u16::from_le_bytes([b[0], b[1]])) / 65535.),
+        15..=17 => (1 << (format - 15), 2, |b| half::f16::from_le_bytes([b[0], b[1]]).to_f32()),
+        18..=20 => (1 << (format - 18), 4, |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+        _ => (2, 1, |b| f32::from(b[0]) / 255.),
+    };
+    let mut out = Vec::with_capacity(data.len() / (channels * size) * 4);
+    for texel in data.chunks_exact(channels * size) {
+        let mut pixel = [0, 0, 0, 255];
+        for (to, from) in pixel.iter_mut().zip(texel.chunks_exact(size)) {
+            *to = (channel(from).clamp(0., 1.) * 255.).round() as u8;
+        }
+        out.extend(pixel);
+    }
+    out
+}
+
+#[test]
+fn numeric_texels_convert_every_channel_layout() {
+    let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<_>>();
+    assert_eq!(numeric_texels(&floats(&[1., 0.5, -1., 2.]), 20), [255, 128, 0, 255]);
+    assert_eq!(numeric_texels(&floats(&[1., 0.]), 18), [255, 0, 0, 255, 0, 0, 0, 255]);
+    assert_eq!(numeric_texels(&half::f16::ONE.to_le_bytes(), 15), [255, 0, 0, 255]);
+    assert_eq!(numeric_texels(&[255, 255], 9), [255, 0, 0, 255]);
+    assert_eq!(numeric_texels(&[255, 255, 0, 0, 255, 255], 73), [255, 0, 255, 255]);
+    assert_eq!(numeric_texels(&[7, 9], 62), [7, 9, 0, 255]);
+}
+
 pub(crate) fn decode_texture_level(w: u32, h: u32, format: i32, data: Vec<u8>) -> Result<ImageSurface> {
     let block = |b: Block| -> Result<ImageSurface> { crysirror_image::block_compressed::decode(b, w, h, &data) };
     let mut surface = match format {
@@ -80,6 +111,7 @@ pub(crate) fn decode_texture_level(w: u32, h: u32, format: i32, data: Vec<u8>) -
         }
         14 => ImageSurface { width: w, height: h, rgba: data.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect() },
         63 => ImageSurface { width: w, height: h, rgba: data.iter().flat_map(|&r| [r, 0, 0, 255]).collect() },
+        9 | 15..=20 | 62 | 72..=74 => ImageSurface { width: w, height: h, rgba: numeric_texels(&data, format) },
         24 => block(Block::Bc6hUnsigned)?,
         25 => block(Block::Bc7)?,
         26 => block(Block::Bc4)?,
@@ -354,9 +386,13 @@ fn decode_mesh(f: &Fields, resolve: StreamResolver, major: u32, runtime_uv: Opti
     }
     m.weights = take4(read(12)?, 0.);
     m.joints = read(13)?.into_iter().map(|c| [0, 1, 2, 3].map(|i| c.get(i).copied().unwrap_or(0.) as u16)).collect();
-    // Unity stores only the weights of the used influences: the remainder
-    // belongs to the first bone when fewer than four weights are stored.
-    if channels.get(12).is_some_and(|c| c.3 > 0 && c.3 < 4) {
+    // One influence per vertex has an implicit unit weight. Its joint
+    // index still varies between vertices, even with several bind poses.
+    if m.weights.is_empty() && channels.get(13).is_some_and(|c| c.3 == 1)
+        && !array(f.get("m_BindPose")).is_empty() && array(f.get("m_Skin")).is_empty()
+    {
+        m.weights.resize(m.joints.len(), [1., 0., 0., 0.]);
+    } else if channels.get(12).is_some_and(|c| c.3 > 0 && c.3 < 4) {
         for w in &mut m.weights {
             let used: f32 = w.iter().sum();
             if used < 1. {
@@ -413,28 +449,36 @@ fn decode_mesh(f: &Fields, resolve: StreamResolver, major: u32, runtime_uv: Opti
     m.bone_name_hashes = array(f.get("m_BoneNameHashes")).iter().filter_map(|v| if let Value::Int(i) = v { Some(*i as u32) } else { None }).collect();
     m.root_bone_name_hash = f.int("m_RootBoneNameHash").unwrap_or(0) as u32;
     if let Some(Value::Struct(shapes)) = f.get("m_Shapes") {
-        let verts: Vec<BlendDelta> = array(shapes.get("vertices"))
-            .iter()
-            .filter_map(|v| if let Value::Struct(s) = v { Some(BlendDelta { index: s.int("index").unwrap_or(0) as u32, position: vec3(s.get("vertex")), normal: vec3(s.get("normal")), tangent: vec3(s.get("tangent")) }) } else { None })
-            .collect();
-        let frames: Vec<(usize, usize)> = array(shapes.get("shapes"))
-            .iter()
-            .filter_map(|v| if let Value::Struct(s) = v { Some((s.int("firstVertex").unwrap_or(0) as usize, s.int("vertexCount").unwrap_or(0) as usize)) } else { None })
-            .collect();
-        let weights = floats(shapes.get("fullWeights"));
-        for ch in array(shapes.get("channels")) {
-            let Value::Struct(c) = ch else { continue };
-            let (frame, n) = (c.int("frameIndex").unwrap_or(0) as usize, c.int("frameCount").unwrap_or(0) as usize);
-            let mut shape = BlendShape { name: c.string("name").unwrap_or("").to_owned(), frames: Vec::new() };
-            for i in frame..frame + n {
-                let (first, cnt) = *frames.get(i).context("blend shape frame")?;
-                let deltas = verts.get(first..first + cnt).context("blend shape vertices")?.to_vec();
-                shape.frames.push((weights.get(i).copied().unwrap_or(100.), deltas));
-            }
-            m.blend_shapes.push(shape);
-        }
+        m.blend_shapes = blend_shapes(shapes)?;
     }
     Ok(m)
+}
+
+/// Mesh.m_Shapes and Sprite.m_RD.m_BlendShapes share the serialized
+/// BlendShapeData record. Its vertex index comes *after* the three deltas.
+pub(crate) fn blend_shapes(shapes: &Fields) -> Result<Vec<BlendShape>> {
+    let mut out = Vec::new();
+    let verts: Vec<BlendDelta> = array(shapes.get("vertices"))
+        .iter()
+        .filter_map(|v| if let Value::Struct(s) = v { Some(BlendDelta { index: s.int("index").unwrap_or(0) as u32, position: vec3(s.get("vertex")), normal: vec3(s.get("normal")), tangent: vec3(s.get("tangent")) }) } else { None })
+        .collect();
+    let frames: Vec<(usize, usize)> = array(shapes.get("shapes"))
+        .iter()
+        .filter_map(|v| if let Value::Struct(s) = v { Some((s.int("firstVertex").unwrap_or(0) as usize, s.int("vertexCount").unwrap_or(0) as usize)) } else { None })
+        .collect();
+    let weights = floats(shapes.get("fullWeights"));
+    for ch in array(shapes.get("channels")) {
+        let Value::Struct(c) = ch else { continue };
+        let (frame, n) = (c.int("frameIndex").unwrap_or(0) as usize, c.int("frameCount").unwrap_or(0) as usize);
+        let mut shape = BlendShape { name: c.string("name").unwrap_or("").to_owned(), frames: Vec::new() };
+        for i in frame..frame + n {
+            let (first, cnt) = *frames.get(i).context("blend shape frame")?;
+            let deltas = verts.get(first..first + cnt).context("blend shape vertices")?.to_vec();
+            shape.frames.push((weights.get(i).copied().unwrap_or(100.), deltas));
+        }
+        out.push(shape);
+    }
+    Ok(out)
 }
 
 pub(crate) fn atlas_entry<'a>(atlas: &'a Fields, key: &Value) -> Option<&'a Fields> {
@@ -476,6 +520,33 @@ pub fn sprite_render(sprite: &Fields, atlas: &dyn Fn(crate::PPtr) -> Option<Fiel
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_influence_preserves_each_vertex_joint() {
+        let mut channels = vec![Value::Struct(Fields::default()); 14];
+        channels[0] = Value::Struct(Fields(vec![("dimension".into(), Value::Int(3))]));
+        channels[13] = Value::Struct(Fields(vec![
+            ("offset".into(), Value::Int(12)),
+            ("format".into(), Value::Int(10)),
+            ("dimension".into(), Value::Int(1)),
+        ]));
+        let mut data = vec![0; 32];
+        data[12] = 1;
+        let fields = Fields(vec![
+            ("m_BindPose".into(), Value::Array(vec![Value::Struct(Fields::default()); 2])),
+            ("m_VertexData".into(), Value::Struct(Fields(vec![
+                ("m_VertexCount".into(), Value::Int(2)),
+                ("m_Channels".into(), Value::Array(channels)),
+                ("m_DataSize".into(), Value::Bytes(data)),
+            ]))),
+        ]);
+        let (m, _) = mesh_for_version(&fields, &|_| None, "2020.3.33f1").unwrap();
+        assert_eq!(m.joints, [[1, 0, 0, 0], [0; 4]]);
+        assert_eq!(m.weights, [[1., 0., 0., 0.]; 2]);
+        let mut rigid = fields;
+        rigid.0.remove(0);
+        assert!(mesh(&rigid, &|_| None).unwrap().weights.is_empty());
+    }
 
     #[test]
     fn texture_array_slices() {

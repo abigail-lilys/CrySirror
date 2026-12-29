@@ -24,6 +24,20 @@ fn main() -> Result<()> {
     let layers = [crysirror_asset::anim::PoseLayer { clip: anim, time: 0., weight: 1., looping: true, layer: 0, additive: false }];
     let local = crysirror_asset::anim::local_pose_with_joint_deltas(&model, &layers, &[]);
     let global = crysirror_asset::anim::global_pose(&model, &local);
+    if args.get(3).is_some_and(|a| a == "--rig-delta") {
+        // Joint positions with the ICE programs against plain glTF composition.
+        let plain = crysirror_asset::pbr::PbrModel { joint_rig: None, ..model.clone() };
+        let g0 = crysirror_asset::anim::global_pose(&plain, &local);
+        let mut rows: Vec<_> = skel.names.iter().enumerate().filter_map(|(j, name)| {
+            let i = model.nodes.iter().position(|n| &n.name == name)?;
+            let d = (global[i].w_axis - g0[i].w_axis).truncate().length();
+            let a = (global[i].x_axis.truncate().normalize() - g0[i].x_axis.truncate().normalize()).length();
+            Some((d.max(a * 0.1), j, name, d, a))
+        }).collect();
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, j, name, d, a) in rows.iter().take(25) { println!("{j:4} {name:28} position {d:.4} m  x-axis {a:.4}"); }
+        return Ok(());
+    }
     let rest = crysirror_asset::anim::global_pose(&model, &crysirror_asset::anim::local_pose_with_joint_deltas(&model, &[], &[]));
     let r = |v: glam::Vec3| v.to_array().map(|v| (v * 1000.).round() / 1000.);
     for (j, name) in skel.names.iter().enumerate() {

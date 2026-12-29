@@ -87,6 +87,14 @@ pub(crate) fn sjis(bytes: &[u8]) -> Result<String> {
     ensure!(!errors, "invalid CP932 archive filename");
     Ok(text.into_owned())
 }
+/// A name of an AliceSoft archive. The Chinese releases write theirs in GBK.
+pub(crate) fn sjis_or_gbk(bytes: &[u8]) -> Result<String> {
+    if let Ok(text) = sjis(bytes) {
+        return Ok(text);
+    }
+    let text = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes);
+    Ok(text.context("invalid CP932 or GBK archive filename")?.into_owned())
+}
 pub(crate) fn utf16(bytes: &[u8]) -> Result<String> {
     ensure!(bytes.len().is_multiple_of(2), "odd UTF16 filename size");
     let units: Vec<_> = bytes

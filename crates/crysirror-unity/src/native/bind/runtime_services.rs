@@ -21,22 +21,26 @@ use crate::native::{Engine, R, Shared, host, text};
 use crysirror_dotnet::clr::{Runtime, Value};
 use std::collections::BTreeMap;
 
+mod async_reads;
+pub(super) mod content;
 mod memory_2019;
 mod network_address_2019;
+mod sockets;
 mod pages_2019;
+mod file_io;
 mod registered_net_2019;
 
-/// Per-session state: GC mode, incremental slice and async read statuses.
+/// Per-session state: GC mode, incremental slice and async reads.
 pub(crate) struct Services {
     gc_mode: i32,
     slice_ns: u64,
-    next_read: isize,
-    reads: BTreeMap<isize, i32>,
+    files: async_reads::Reads,
+    content: content::State,
 }
 
 impl Default for Services {
     fn default() -> Self {
-        Self { gc_mode: 1, slice_ns: 3_000_000, next_read: 0, reads: BTreeMap::new() }
+        Self { gc_mode: 1, slice_ns: 3_000_000, files: Default::default(), content: Default::default() }
     }
 }
 
@@ -80,11 +84,14 @@ fn install_coverage(vm: &mut Runtime, e: &Shared) {
     });
 }
 
-pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
+pub(super) fn install(vm: &mut Runtime, e: &Shared, spans: Option<&super::binding_spans::Allocator>, arrays: Option<&super::mesh::ArrayCapsule>) {
+    content::install(vm, e, spans, arrays);
     memory_2019::install(vm, e);
     network_address_2019::install(vm, e);
-    pages_2019::install(vm, e);
-    registered_net_2019::install(vm, e);
+    let transport = sockets::install(vm, e);
+    let pages = pages_2019::install(vm, e);
+    file_io::install(vm, e);
+    registered_net_2019::install(vm, e, transport, pages);
     install_coverage(vm, e);
     // ---- Samplers ----
     const S: &str = "UnityEngine.Profiling.Sampler";
@@ -98,12 +105,12 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     }
     on(vm, e, CS, &["CreateInternal"], 1, true, |e, vm, a| {
         let name = text(vm, &a[0])?;
-        let ptr = super::instrument::marker(&name);
+        let ptr = super::instrument::marker_pointer(e, vm, super::instrument::marker(&name))?;
         if e.unity_version.starts_with("2017.") { wrap(e, vm, CS, ptr) } else { Ok(Some(Value::NativeInt(ptr))) }
     });
     on(vm, e, S, &["GetSamplerInternal"], 1, true, |e, vm, a| {
         let name = text(vm, &a[0])?;
-        let ptr = super::instrument::find_marker(&name).unwrap_or(0);
+        let ptr = super::instrument::marker_pointer(e, vm, super::instrument::find_marker(&name).unwrap_or(0))?;
         if e.unity_version.starts_with("2017.") {
             if ptr == 0 { Ok(Some(Value::Null)) } else { wrap(e, vm, S, ptr) }
         } else {
@@ -112,7 +119,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     });
     on(vm, e, S, &["GetSamplerName", "get_name"], 0, false, |e, vm, a| {
         let ptr = vm.get_field(a[0].as_object()?, "m_Ptr")?.as_native_int()?;
-        e.string(vm, &super::instrument::marker_name(ptr))
+        e.string(vm, &super::instrument::marker_name(super::instrument::marker_handle(e, ptr)))
     });
     // The recorder of a sampler: a disabled Recorder (`instrument.rs`).
     on(vm, e, S, &["GetRecorderInternal"], 1, true, |_, _, a| Ok(Some(Value::NativeInt(if a[0].as_native_int()? == 0 { 0 } else { 1 }))));
@@ -127,6 +134,10 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     });
     on(vm, e, CS, &["Begin", "End"], 0, false, |_, _, _| Ok(None));
     on(vm, e, CS, &["BeginWithObject"], 1, false, |_, _, _| Ok(None));
+
+    if e.unity_version.starts_with("5.5.") {
+        super::instrument::sampler55::install(vm, e);
+    }
 
     // ---- Garbage collector ----
     const GC: &str = "UnityEngine.Scripting.GarbageCollector";
@@ -153,6 +164,13 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, FT, &["GetCpuTimerFrequency", "GetGpuTimerFrequency"], 0, true, |_, _, _| Ok(Some(Value::I64(0))));
     on(vm, e, FT, &["GetVSyncsPerSecond"], 0, true, |_, _, _| Ok(Some(Value::F32(60.0))));
 
+    // The state block of a profiler nothing listens to.
+    if let Ok(state) = vm.allocate_domain_storage(256, 16) {
+        if vm.write_native(state, &[0; 256]).is_ok() {
+            on(vm, e, "Unity.Profiling.LowLevel.Unsafe.ProfilerUnsafeUtility", &["GetProfilerState"], 0, true, move |_, _, _| Ok(Some(Value::NativeInt(state as isize))));
+        }
+    }
+
     // ---- Burst ----
     const B: &str = "Unity.Burst.LowLevel.BurstCompilerService";
     on(vm, e, B, &["get_IsInitialized"], 0, true, |_, _, _| Ok(boolean(false)));
@@ -164,65 +182,23 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, B, &["GetDisassembly"], 2, true, |_, _, _| Ok(Some(Value::Null)));
     on(vm, e, B, &["GetMethodSignature"], 1, true, |_, _, _| Ok(Some(Value::Null)));
 
-    // ---- Async reads ----
-    const ARM: &str = "Unity.IO.LowLevel.Unsafe.AsyncReadManager";
-    const RH: &str = "Unity.IO.LowLevel.Unsafe.ReadHandle";
-    // ReadCommand: void* Buffer, long Offset, long Size.
-    on(vm, e, ARM, &["ReadInternal_Injected"], 4, true, |e, vm, a| {
-        let name = text(vm, &a[0])?;
-        let (base, count) = (a[1].as_native_int()? as usize, a[2].as_i32()? as u32 as usize);
-        let status = (|| -> R<i32> {
-            let (m, rel) = crate::player_paths::scope_read(&*e.storage, &name)?;
-            let p = crysirror_core::path::VfsPath::new(m, &rel).map_err(|err| host(err.to_string()))?;
-            let reader = e.storage.open_read(&p).map_err(|err| host(err.to_string()))?;
-            for i in 0..count {
-                let cmd = vm.read_native(base + i * 24, 24)?;
-                let buffer = usize::from_le_bytes(cmd[0..8].try_into().unwrap());
-                let offset = i64::from_le_bytes(cmd[8..16].try_into().unwrap());
-                let size = i64::from_le_bytes(cmd[16..24].try_into().unwrap());
-                if offset < 0 || !(0..=256 << 20).contains(&size) {
-                    return Ok(2);
+    on(vm, e, B, &["LoadBurstLibrary"], 1, true, |_, _, _| Ok(boolean(false)));
+    on(vm, e, B, &["Log", "RuntimeLog"], 5, true, |e, vm, a| {
+        let mut read = |v: &Value| -> R<String> {
+            let mut at = v.as_native_int()? as usize;
+            let mut bytes = Vec::new();
+            while at != 0 && bytes.len() < 4096 {
+                match vm.read_native(at, 1)?[0] {
+                    0 => break,
+                    b => bytes.push(b),
                 }
-                let mut data = vec![0u8; size as usize];
-                let n = reader.read_at(offset as u64, &mut data).map_err(|err| host(err.to_string()))?;
-                if n < data.len() {
-                    return Ok(2);
-                }
-                vm.write_native(buffer, &data)?;
+                at += 1;
             }
-            Ok(0)
-        })()
-        .unwrap_or(2);
-        let id = {
-            let mut s = lock(e)?;
-            s.next_read += 1;
-            let id = s.next_read;
-            s.reads.insert(id, status);
-            id
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
         };
-        put_fields(vm, &a[3], &[("ptr", Value::NativeInt(id)), ("version", Value::I32(0))])?;
+        let (message, file) = (read(&a[2])?, read(&a[3])?);
+        e.warn(format!("{message} ({file}:{})", a[4].as_i32()?));
         Ok(None)
     });
-    fn read_id(vm: &mut Runtime, h: &Value) -> R<isize> {
-        crate::native::bind::extras::get_field(vm, h, "ptr")?.as_native_int()
-    }
-    on(vm, e, RH, &["GetReadStatus_Injected"], 1, true, |e, vm, a| {
-        let id = read_id(vm, &a[0])?;
-        Ok(Some(Value::I32(lock(e)?.reads.get(&id).copied().unwrap_or(2))))
-    });
-    on(vm, e, RH, &["IsReadHandleValid_Injected"], 1, true, |e, vm, a| {
-        let id = read_id(vm, &a[0])?;
-        Ok(boolean(lock(e)?.reads.contains_key(&id)))
-    });
-    on(vm, e, RH, &["ReleaseReadHandle_Injected"], 1, true, |e, vm, a| {
-        let id = read_id(vm, &a[0])?;
-        lock(e)?.reads.remove(&id);
-        Ok(None)
-    });
-    // The read is complete: its job handle is the completed one.
-    on(vm, e, RH, &["GetJobHandle_Injected"], 2, true, |_, vm, a| {
-        put_fields(vm, &a[1], &[("jobGroup", Value::NativeInt(0)), ("version", Value::I32(0))])?;
-        Ok(None)
-    });
-    let _ = put;
+    async_reads::install(vm, e);
 }

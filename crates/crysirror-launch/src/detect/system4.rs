@@ -79,7 +79,7 @@ fn native_plan(
                 fallback: false,
                 source: source.clone(),
                 target,
-                options: json!({"format":"alice-soft/ald","profile":"game"}),
+                options: json!({"format":crysirror_system4::assets::format(source),"profile":"game"}),
             });
         }
     }

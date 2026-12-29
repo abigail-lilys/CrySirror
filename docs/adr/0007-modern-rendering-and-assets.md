@@ -1,8 +1,6 @@
 # ADR 0007: modern rendering features and Blender/glTF assets
 
-Status: implemented initial asset-import scope, extended by ADRs 0010/0012/0015/
-0054. Hardware ray queries are implemented in ADRs 0051–0060. Vendor upscalers
-remain contract-only; this record does not establish their implementation.
+Status: accepted.
 
 ## Requirement
 
@@ -60,14 +58,3 @@ ADRs 0051–0060 add dynamic geometry, alpha tests, shadows, reflections and GI.
 The workspace's current wgpu baseline is declared in Cargo.toml. Logical scenes
 and saves do not contain acceleration-structure/device handles. The initial
 prototype captures below predate those changes and are not hardware-RT evidence.
-
-## Evidence
-
-- `crysirror-asset` unit tests: hierarchy/TRS/material/external buffer and
-  visible failures.
-- `script_imports_blender_gltf_model`: a Blender 5.2.2-exported GLB with 3
-  nodes and 3 primitives, nothing dropped, hierarchy preserved, and the roof
-  apex at y=1.6 after the Z-up to Y-up conversion.
-- GPU captures `dist/engine-api-raster.png` and
-  `dist/engine-api-compute-raytrace.png`, made on Apple M5/Metal with
-  hardware_raytracing=false.

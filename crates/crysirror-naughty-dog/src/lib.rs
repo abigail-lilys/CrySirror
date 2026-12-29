@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Native data from the BCAS20097 01.00 disc build. SATD-nd-retail-runtime.
+//! Native data from the BCAS20097 01.00 disc build. retail runtime.
 #![forbid(unsafe_code)]
 #[cfg(feature = "runtime")]
 pub use adapter::register;
@@ -81,6 +81,7 @@ pub mod title_glow;
 pub mod rsx;
 pub mod save;
 pub mod scene;
+pub mod joint_rig;
 pub mod skeleton;
 pub mod sound;
 mod motion_sound;

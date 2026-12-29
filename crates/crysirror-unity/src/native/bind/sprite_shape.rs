@@ -421,12 +421,12 @@ pub(crate) fn refresh(e: &Engine, vm: &mut Runtime) -> R<()> {
     Ok(())
 }
 
-fn install_2019(vm: &mut Runtime, e: &Shared) {
-    const R2019: &str = "UnityEngine.U2D.SpriteShapeRenderer";
+/// Mesh buffers which package code fills (2019.1+).
+fn install_2019(vm: &mut Runtime, e: &Shared, renderer: &'static str) {
     fn me(e: &Engine, a: &[Value]) -> R<i32> {
         e.world()?.id(&a[0])
     }
-    on(vm, e, R2019, &["Prepare_Injected"], 3, false, |e, vm, a| {
+    on(vm, e, renderer, &["Prepare_Injected"], 3, false, |e, vm, a| {
         let id = me(e, a)?;
         let params = crate::native::math::deref(vm, &a[2])?;
         let fill = member(vm, &params, "fillTexture")?;
@@ -438,17 +438,17 @@ fn install_2019(vm: &mut Runtime, e: &Shared) {
         b.fill = fill;
         Ok(None)
     });
-    on(vm, e, R2019, &["SetMeshDataCount"], 2, false, |e, vm, a| {
+    on(vm, e, renderer, &["SetMeshDataCount"], 2, false, |e, vm, a| {
         let id = me(e, a)?;
         reformat(e, vm, id, a[1].as_i32()?.max(0) as usize, a[2].as_i32()?.max(0) as usize, 0)?;
         Ok(None)
     });
-    on(vm, e, R2019, &["SetMeshChannelInfo"], 3, false, |e, vm, a| {
+    on(vm, e, renderer, &["SetMeshChannelInfo"], 3, false, |e, vm, a| {
         let id = me(e, a)?;
         reformat(e, vm, id, a[1].as_i32()?.max(0) as usize, a[2].as_i32()?.max(0) as usize, a[3].as_i32()?)?;
         Ok(None)
     });
-    on(vm, e, R2019, &["SetSegmentCount"], 1, false, |e, vm, a| {
+    on(vm, e, renderer, &["SetSegmentCount"], 1, false, |e, vm, a| {
         let id = me(e, a)?;
         let n = a[1].as_i32()?.max(0) as usize;
         let old = e.gfx()?.shape_buffers.get(&id).map(|b| b.segments).unwrap_or_default();
@@ -465,7 +465,7 @@ fn install_2019(vm: &mut Runtime, e: &Shared) {
         }
         Ok(None)
     });
-    on(vm, e, R2019, &["GetDataInfo_Injected"], 2, false, |e, vm, a| {
+    on(vm, e, renderer, &["GetDataInfo_Injected"], 2, false, |e, vm, a| {
         let id = me(e, a)?;
         if e.gfx()?.shape_buffers.get(&id).is_none_or(|b| b.bounds == 0) {
             reformat(e, vm, id, 0, 0, 0)?;
@@ -486,7 +486,7 @@ fn install_2019(vm: &mut Runtime, e: &Shared) {
         }
         Ok(None)
     });
-    on(vm, e, R2019, &["GetChannelInfo_Injected"], 2, false, |e, vm, a| {
+    on(vm, e, renderer, &["GetChannelInfo_Injected"], 2, false, |e, vm, a| {
         let id = me(e, a)?;
         let (mask, vertices) = e.gfx()?.shape_buffers.get(&id).map(|b| (b.mask, b.vertices)).unwrap_or((0x11, (0, 0)));
         let bit = match a[1].as_i32()? {
@@ -503,8 +503,11 @@ fn install_2019(vm: &mut Runtime, e: &Shared) {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2019.4.9f1" {
-        install_2019(vm, e);
+    // The namespace lost its `Experimental` part in 2019.3.
+    if e.since(2019, 1) {
+        for renderer in ["UnityEngine.U2D.SpriteShapeRenderer", "UnityEngine.Experimental.U2D.SpriteShapeRenderer"] {
+            install_2019(vm, e, renderer);
+        }
     }
     for (name, renderer) in [
         ("Generate_Injected", false),

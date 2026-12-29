@@ -31,10 +31,22 @@ fn appended_subtrees_keep_root_transform_group_alpha_and_painter_order() {
         )
         .unwrap();
     let surface = engine.canvases.surface(owner, 3).unwrap();
-    assert_eq!(surface.nodes.len(), 2);
-    let CanvasNode::Draw { layer: first } = &surface.nodes[0] else {
-        panic!("expected first retained draw")
+    let [
+        CanvasNode::Draw { layer: background },
+        CanvasNode::Draw { layer: first },
+        CanvasNode::Draw { layer: second },
+    ] = surface.nodes.as_slice()
+    else {
+        panic!("expected the initial canvas fill followed by two retained draws")
     };
+    assert_eq!(background.rect, [0., 0., 64., 64.]);
+    assert_eq!(background.opacity, 255);
+    assert!(matches!(
+        background.paint,
+        Paint::Solid {
+            color: [0, 0, 0, 255]
+        }
+    ));
     assert_eq!(first.rect, roots[0].rect);
     assert_eq!(first.opacity, 128);
     assert_eq!(first.transform, roots[0].transform);
@@ -43,9 +55,18 @@ fn appended_subtrees_keep_root_transform_group_alpha_and_painter_order() {
     };
     assert_eq!(layers[0].rect, [0., 0., 20., 10.]);
     assert_eq!(layers[0].opacity, 255);
-    assert_eq!(serde_json::to_value(&layers[0].paint).unwrap(),serde_json::to_value(&roots[0].paint).unwrap());
-    let CanvasNode::Draw { layer: second } = &surface.nodes[1] else {
-        panic!("expected second retained draw")
-    };
+    assert_eq!(
+        serde_json::to_value(&layers[0].paint).unwrap(),
+        serde_json::to_value(&roots[0].paint).unwrap()
+    );
     assert_eq!(second.rect, roots[1].rect);
+    let Paint::Snapshot { layers, .. } = &second.paint else {
+        panic!("expected second isolated source")
+    };
+    assert!(matches!(
+        layers[0].paint,
+        Paint::Solid {
+            color: [0, 255, 0, 128]
+        }
+    ));
 }

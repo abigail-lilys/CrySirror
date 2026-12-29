@@ -90,13 +90,13 @@ self-identifying entry.
   (exempt entry vs. wrong pad) instead of returning decrypted garbage.
 - **Six duplicate tag names.** `goto`, `stop`, `jump`, `call`, `wait` and
   `trans` exist in both the native catalogue and `tags.*`. The interim order
-  dispatches the native entry; the original precedence is recorded in
-  `SATD.md` and in the reference's Dynamic dispatch section.
+  dispatches the native entry; the original precedence is in the
+  reference's Dynamic dispatch section.
 - **Unknown native denominator.** `macroadd`/`macrodel` and luabind register at
   run time, so the 152 native tags (146 contiguous + `var`, `skip`, `lua`,
   `print`, `rp`, `font` registered separately by constructor RVA 0x148a70) and
   49 `CLua` methods are a lower bound.
-  Contract state per name is `src/host_map.rs`; gaps are `SATD.md`.
+  Contract state per name is `src/host_map.rs`.
 - **Native save schema.** `BOWG`/`BOWX` values (version 1003, zlib-inflated
   payload) are a `[u32 name length][name][u32 length][value]` record stream.
   The Pluto value grammar inside the records is recovered (above), and
@@ -110,7 +110,7 @@ self-identifying entry.
 - **`lyshader`.** D3DX9 pixel/vertex effects have no shared equivalent yet.
 - **Shared Lua 5.1 escape gap (resolved elsewhere, ships with this PR).** The
   shared `crysirror-lua` lexer rejected a Lua 5.1 dialect escape (`\!`) in
-  `system/adv/system.lua:84`. ADR 0105's fix
+  `system/adv/system.lua:84`. the fix
   (`lua: keep unknown string escapes in the 5.1 and LuaJIT dialects`) is part
   of this branch's one `crysirror-lua` commit; the adapter still neither
   rewrites nor normalizes script bytes.

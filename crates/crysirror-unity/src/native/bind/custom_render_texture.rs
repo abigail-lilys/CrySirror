@@ -87,21 +87,40 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("updateZoneSpace", "m_UpdateZoneSpace", P::Int(0)),
         ("shaderPass", "m_ShaderPass", P::Int(0)),
         ("cubemapFaceMask", "m_CubemapFaceMask", P::Int(-1)),
+        ("updatePeriod", "m_UpdatePeriod", P::Float(0.0)),
         ("doubleBuffered", "m_DoubleBuffered", P::Bool(false)),
         ("wrapUpdateZones", "m_WrapUpdateZones", P::Bool(false)),
     ]);
-    on(vm, e, CRT, &["Initialize"], 0, false, |e, vm, a| {
+    on(vm, e, CRT, &["Initialize", "TriggerInitialization"], 0, false, |e, vm, a| {
         let id = register(e, vm, &a[0])?;
         initialize(e, vm, id)?;
         Ok(None)
     });
-    on(vm, e, CRT, &["Update"], 1, false, |e, vm, a| {
+    on(vm, e, CRT, &["Update", "TriggerUpdate"], 1, false, |e, vm, a| {
         let id = register(e, vm, &a[0])?;
         super::rendertexture::ensure_pixels(e, id)?;
         if a[1].as_i32()? > 0 {
             let material = props::object_id(e, vm, id, "m_Material")?;
             super::graphics::note_shader(e, material);
         }
+        Ok(None)
+    });
+    // Updates never run, so both halves of a double buffer stay the same.
+    on(vm, e, CRT, &["EnsureDoubleBufferConsistency"], 0, false, |_, _, _| Ok(None));
+    on(vm, e, CRT, &["GetDoubleBufferRenderTexture"], 0, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        let doubled = props::get_num(e, id, "m_DoubleBuffered", 0.0)? != 0.0;
+        Ok(Some(if doubled { a[0].clone() } else { Value::Null }))
+    });
+    on(vm, e, "UnityEngine.CustomRenderTextureManager", &["GetAllCustomRenderTextures"], 1, true, |e, vm, a| {
+        let all = {
+            let w = e.world()?;
+            let class = super::rendertexture::CLASS_CUSTOM_RENDER_TEXTURE;
+            let mut ids: Vec<i32> = w.objects.iter().filter(|(_, o)| o.class == class).map(|(id, _)| *id).collect();
+            ids.sort_unstable();
+            ids.into_iter().map(|id| w.wrapper(id)).collect::<R<Vec<_>>>()?
+        };
+        vm.list_assign(a[0].as_object()?, all)?;
         Ok(None)
     });
     on(vm, e, CRT, &["ClearUpdateZones"], 0, false, |e, _, a| {

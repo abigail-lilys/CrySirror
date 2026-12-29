@@ -1,4 +1,4 @@
-//! Native controllers for a reviewed Silky MES build. See README and SATD.
+//! Native controllers for a reviewed Silky MES build. See README.
 #![forbid(unsafe_code)]
 mod gallery;
 pub mod dynamic_cg;
@@ -15,7 +15,9 @@ mod ui;
 mod viewer;
 use play::{Play, Screen};
 mod profile;
-pub use profile::verify_executable;
+mod scenario;
+mod voice_events;
+pub use profile::{fuyukuru, verify_executable};
 
 use anyhow::{Result, ensure};
 use crysirror_core::{
@@ -43,6 +45,11 @@ struct Factory;
 impl VmFactory for Factory {
     fn create(&self, client: ClientId, spec: &ClientSpec) -> Result<Box<dyn VmAdapter>> {
         let cfg: Config = serde_json::from_value(spec.config.clone())?;
+        if cfg.profile == fuyukuru::PROFILE {
+            ensure!(spec.program.is_empty() && fuyukuru::matches_name(&cfg.executable),
+                "invalid Silky 1.01 configuration");
+            return Ok(Box::new(scenario::Controller::new(client, cfg.executable)?));
+        }
         ensure!(
             spec.program.is_empty() && cfg.profile == "kimaten-patch-title",
             "unsupported Silky execution profile"
@@ -91,6 +98,17 @@ struct TitleController {
 
 fn put(id: u32, rect: [u32; 4], paint: Value, uv: Option<[f32; 4]>) -> Value {
     json!({"op":"put","layer":{"id":id,"order":[id,0],"rect":rect,"paint":paint,"uv":uv}})
+}
+
+fn released(input: InputFrame, pressed: &mut Option<usize>, hover: Option<usize>) -> Option<usize> {
+    if input.buttons_pressed & buttons::MOUSE_LEFT != 0 {
+        *pressed = hover;
+    }
+    if input.buttons_down & buttons::MOUSE_LEFT != 0 {
+        None
+    } else {
+        pressed.take().filter(|id| Some(*id) == hover)
+    }
 }
 
 impl TitleController {
@@ -151,15 +169,7 @@ impl TitleController {
             .iter()
             .position(|b| b.contains(input.pointer_x, input.pointer_y))
             .filter(|&id| id != 1 && (id != 2 || self.play.has_save()));
-        let down = input.buttons_down & buttons::MOUSE_LEFT != 0;
-        if input.buttons_pressed & buttons::MOUSE_LEFT != 0 {
-            self.pressed = hover;
-        }
-        let selected = if down {
-            None
-        } else {
-            self.pressed.take().filter(|id| Some(*id) == hover)
-        };
+        let selected = released(input, &mut self.pressed, hover);
         let now = h.now_ms();
         let elapsed = now.saturating_sub(*self.first_frame.get_or_insert(now));
         let rows = std::array::from_fn(|id| {

@@ -5,7 +5,7 @@ Shared formats: `livemaker/vf`, `livemaker/gal`, `livemaker/galx` in
 `crates/crysirror-formats-arc/src/livemaker.rs`.
 
 These tables are maintained by hand. `tools/native_api_inventory.py` has no
-LiveMaker profile yet (SATD 14).
+LiveMaker profile yet.
 
 ## ABI
 
@@ -216,4 +216,4 @@ The registry contains 171 function IDs. 68 dispatch to the value evaluator, 100 
 | `0xA9` | GetCinemaProp | VM |
 | `0xAA` | SetCinemaProp | VM |
 
-See the [dated validation record](../validation/livemaker-2026-12-09.md) for retail observations and focused tests. Native addresses in the source refer to the 102 Processing v1.02 executable unless qualified.
+See the dated validation record for retail observations and focused tests. Native addresses in the source refer to the 102 Processing v1.02 executable unless qualified.

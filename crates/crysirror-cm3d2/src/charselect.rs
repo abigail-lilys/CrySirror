@@ -66,7 +66,7 @@ pub fn start(game: &mut Game, opener: &mut Opener) -> Result<CharaSelect> {
     game.light = ([50., 0., 0.], 0.95);
     game.adv_ui(AdvUi::AllResetPos, opener)?;
     game.camera_offset = 0.;
-    // SATD-cm3d2-game-logic: SoundMgr.VoiceStopAll (no voice channel yet).
+    // TODO: SoundMgr.VoiceStopAll (no voice channel yet).
     let tag = game.adv.tag_backup.clone();
     let select_type = match tag.get("type").map(String::as_str) {
         Some("Yotogi") => SelectType::Yotogi,
@@ -115,7 +115,7 @@ fn on_call(game: &mut Game, opener: &mut Opener, s: &mut CharaSelect) -> Result<
         }
     };
     if s.select_type == SelectType::Dance {
-        game.log.push("SATD-cm3d2-game-logic: Dance multi-select (UIWFSwitchPanel) is not ported".into());
+        game.log.push("game logic: Dance multi-select (UIWFSwitchPanel) is not ported".into());
     }
     create_plates(game, opener, s, &list)?;
     for c in game.characters.iter_mut().filter(|c| !c.man && c.is_stock()) {
@@ -152,7 +152,7 @@ fn create_plates(game: &mut Game, opener: &mut Opener, s: &mut CharaSelect, list
         level.scene.nodes[plate].position = [0.; 3];
         level.scene.nodes[plate].scale = [1.; 3];
         fill_level_plate(level, plate, &m);
-        // SATD-cm3d2-game-logic: Maid.GetThumIcon (ThumShot thumbnails).
+        // TODO: Maid.GetThumIcon (ThumShot thumbnails).
         let button = level.scene.child(plate, "Button").context("MaidPlate/Button")?;
         level.states.entry(button).or_default().click = Some("CharacterSelectManager.OnSelect".into());
         s.plates.push((plate, button, i));

@@ -403,7 +403,7 @@ impl SlotRow {
 /// The DATA list over the 21 native records.
 ///
 /// The port cannot read the native `save.dat` records back as state (their
-/// unnamed spans are the `Open` of `SATD-pasture-save-import`), so a row is
+/// unnamed spans are the `Open` of `save import`), so a row is
 /// occupied when the client Save slot exists and its machine snapshot carries a
 /// non-zero day; that is the same day word the native list prints (`+8`).
 #[derive(Clone, Debug)]

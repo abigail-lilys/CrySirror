@@ -350,7 +350,7 @@ impl Game {
     /// Unity forward lighting in gamma space: no tonemapping, the white
     /// `LightMain` directional light at its intensity, the flat ambient
     /// (decoded to linear; toon materials re-encode it). Backgrounds are
-    /// lightmapped in the original (SATD-cm3d2-rendering).
+    /// lightmapped in the original.
     fn push_environment(&mut self) {
         let d = crate::chara::unity_euler(self.light.0) * glam::Vec3::Z;
         let decode = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
@@ -615,7 +615,7 @@ impl Game {
             p.update_propensity()?;
             p.init_class_types(&crate::maid_param::PlayerParam { st: player, data: &data })?;
         }
-        // SATD-cm3d2-game-logic: the profile text of UpdateProfileComment.
+        // TODO: the profile text of UpdateProfileComment.
         p.update_body(&|mpn| props.get(mpn).copied().unwrap_or(0.));
         Ok(())
     }
@@ -698,7 +698,7 @@ impl Game {
                 }
                 crate::tjs::Request::ClearCallStack => self.adv.clear_call_stack(),
                 crate::tjs::Request::TrophyEffect(id) => {
-                    // SATD-cm3d2-ngui: TrophyAchieveEffect is not drawn yet.
+                    // TODO: TrophyAchieveEffect is not drawn yet.
                     self.log.push(format!("trophy {id} achieved"));
                 }
             }

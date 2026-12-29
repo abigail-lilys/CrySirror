@@ -182,6 +182,8 @@ fn unity_mono_early_linux_quit_clears_real_scene_roots() -> Result<()> {
     let mut log = Vec::new();
     let registry = crate::native::trees::build(storage.as_ref(), state_dir, &|| Ok(()), &mut log)?;
     let setup = Setup {
+        host_font: None,
+        script_aliases: Default::default(),
         catalog: Default::default(),
         storage,
         registry,

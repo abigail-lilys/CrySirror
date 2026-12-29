@@ -113,7 +113,7 @@ fn material(
         out.base_color_factor = [1.; 4];
         out.alpha_mode = AlphaMode::SoftAdditive;
     } else if shader == "CM3D2_Lighted_Lightmap" {
-        // SATD-com3d2-standalone: shop curtains use this shader but omit UV1.
+        // TODO: shop curtains use this shader but omit UV1.
         if has_secondary_uvs && let Some(env) = m.texture("_LightMap").filter(|env| env.texture.path_id != 0) {
             out.emissive_texture = Some(texture(unity, op, glb, key, env.texture)?);
             let [r, g, b, _] = m.color("_ShadowColor").unwrap_or([0.5, 0.5, 0.5, 1.]);

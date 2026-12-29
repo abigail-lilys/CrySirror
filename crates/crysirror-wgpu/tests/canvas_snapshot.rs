@@ -300,6 +300,51 @@ fn canvas_image_job_uses_engine_compositor_and_freezes_its_admitted_generation()
 }
 #[test]
 #[ignore = "requires a real wgpu adapter; execute explicitly"]
+fn layer_prefix_freezes_the_current_backdrop_but_refuses_history() {
+    use crysirror_core::{image_processing::ImageProcessState, service::HostServices};
+    use crysirror_scene::layer::filters::LumaTone;
+    let (_root, mut rt, mut renderer) = fixture();
+    rt.set_canvas_image_presenter(true);
+    let program = LumaTone {
+        weights: [0.299, 0.587, 0.114],
+        gain: [1.; 3],
+        offset: [0.; 3],
+        exponent: [1.; 3],
+    }.layer_program(1.).unwrap();
+    submit(&mut rt, json!({"layers":[
+        {"op":"put","layer":{"id":1,"rect":[0,0,16,16],"paint":{"kind":"solid","color":[255,0,0,255]}}},
+        {"op":"put","layer":{"id":2,"rect":[0,0,16,16],"order":[1,0],"paint":{"kind":"backdrop"},"filter":{"program":program}}},
+        {"op":"put","layer":{"id":3,"rect":[0,0,16,16],"order":[2,0],"paint":{"kind":"backdrop","history":true}}}
+    ]}));
+    assert!(matches!(
+        rt.host.begin_layer_prefix_image(ClientId(1), [16, 16], [3, 0]),
+        Err(crysirror_core::Error::Unsupported(_))
+    ));
+    let mut job = rt.host.begin_layer_prefix_image(ClientId(1), [16, 16], [2, 0]).unwrap();
+    submit(&mut rt, json!({"layers":[{"op":"remove","id":1},{"op":"remove","id":2},{"op":"remove","id":3}]}));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let image = loop {
+        rt.tick(0, Default::default()).unwrap();
+        rt.prepare_canvas_images(|request, assets| {
+            renderer.snapshot_readback(assets, request.client, request.size, &request.layers)
+        }).unwrap();
+        match job.poll().unwrap() {
+            ImageProcessState::Ready(image) => break image,
+            ImageProcessState::Failed(reason) => panic!("{reason}"),
+            ImageProcessState::Pending => {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    };
+    for pixel in image.rgba().chunks_exact(4) {
+        assert_eq!(pixel[3], 255);
+        assert!(pixel[..3].iter().all(|v| v.abs_diff(76) <= 1), "{pixel:?}");
+    }
+}
+
+#[test]
+#[ignore = "requires a real wgpu adapter; execute explicitly"]
 fn frozen_canvas_composes_overlapping_children_before_group_opacity() {
     let (_root, mut rt, mut r) = fixture();
     submit(&mut rt,json!({"layers":[
@@ -641,8 +686,20 @@ fn only_registered_immutable_images_can_publish_and_pending_is_not_cached_blank(
     std::fs::write(root.path().join("assets/plain.png"), png([255; 4])).unwrap();
     // A plain project PNG is self-contained and pinned by content, so it may
     // enter a snapshot; unpublished engine names and dynamic surfaces may not.
-    r.set_engine_frame(vec![snapshot_image("plain.png")]).unwrap();
-    assert!(r.capture(&rt.host.scene, &mut rt.assets, [16, 16], [0; 4]).is_ok());
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        r.set_engine_frame(vec![snapshot_image("plain.png")]).unwrap();
+        let shot = r
+            .capture(&rt.host.scene, &mut rt.assets, [16, 16], [0; 4])
+            .unwrap();
+        if shot.get_pixel(1, 1).0 == [255; 4] {
+            assert_eq!(bakes(&mut r), 2);
+            break;
+        }
+        assert_eq!(bakes(&mut r), 1, "pending project image published a blank product");
+        assert!(Instant::now() < end, "project image never finished loading");
+        std::thread::yield_now();
+    }
     for forbidden in ["__crysirror/not-published.png", &dynamic] {
         r.set_engine_frame(vec![snapshot_image(forbidden)]).unwrap();
         assert!(
@@ -666,19 +723,7 @@ fn only_registered_immutable_images_can_publish_and_pending_is_not_cached_blank(
 #[test]
 #[ignore = "requires a real wgpu adapter and a system font; execute explicitly"]
 fn frozen_canvas_text_rasterizes_from_the_shared_font() {
-    use std::path::PathBuf;
-
-    let path = match std::env::var_os("CRYSIRROR_TEST_FONT") {
-        Some(path) => PathBuf::from(path),
-        None if cfg!(windows) => PathBuf::from(
-            std::env::var_os("WINDIR").expect("set CRYSIRROR_TEST_FONT to a readable TTF font"),
-        ).join("Fonts/arial.ttf"),
-        None if cfg!(target_os = "macos") => "/System/Library/Fonts/Supplemental/Arial.ttf".into(),
-        None => panic!("set CRYSIRROR_TEST_FONT to a readable TTF font"),
-    };
-    let font = std::fs::read(&path).unwrap_or_else(|error| {
-        panic!("could not read {} ({error}). Set CRYSIRROR_TEST_FONT to a readable TTF font", path.display())
-    });
+    let font = test_font();
     let (_root, mut rt, mut r) = fixture();
     rt.assets.text.add_font("ui", font).unwrap();
     submit(
@@ -711,6 +756,30 @@ fn bgra_presenter_materializes_rgba_snapshot_without_swapping_red_and_blue() {
     let layers=Arc::new(layers);
     let image=renderer.materialize_snapshot(&mut rt.assets,1,[2,2],&layers).unwrap().unwrap();
     assert!(image.pixels().all(|pixel|pixel.0==[255,0,0,255]));
+}
+
+#[test]
+#[ignore = "requires a real wgpu adapter; execute explicitly"]
+fn same_size_snapshots_keep_independent_pixels_when_reusing_scratch() {
+    let (_root, mut rt, mut renderer) = fixture();
+    let mut commands = Vec::new();
+    for (id, x, color) in [(1, 0, [255, 0, 0, 255]), (2, 8, [0, 0, 255, 255])] {
+        commands.push(json!({"op":"put","layer":{
+            "id":id,"rect":[x,0,8,8],"paint":{"kind":"snapshot","size":[8,8],
+            "layers":[{"id":1,"rect":[0,0,8,8],"paint":{"kind":"solid","color":color}}]}
+        }}));
+    }
+    submit(&mut rt, json!({"layers":commands.clone()}));
+    let frame = capture(&mut rt, &mut renderer);
+    assert_eq!(frame.get_pixel(4, 4).0, [255, 0, 0, 255]);
+    assert_eq!(frame.get_pixel(12, 4).0, [0, 0, 255, 255]);
+    assert_eq!(bakes(&mut renderer), 2);
+
+    submit(&mut rt, json!({"layers":[{"op":"remove","id":1},{"op":"remove","id":2}]}));
+    assert!(capture(&mut rt, &mut renderer).pixels().all(|p| p.0 == [0; 4]));
+    submit(&mut rt, json!({"layers":commands}));
+    assert_eq!(capture(&mut rt, &mut renderer), frame);
+    assert_eq!(bakes(&mut renderer), 2, "retained cells should not rasterize again");
 }
 
 #[test]
@@ -764,7 +833,7 @@ fn mesh_coverage_preserves_fractional_edges_and_clears_between_mask_sets() {
         positions: vec![[range[0],0.], [range[1],0.], [range[1],16.], [range[0],16.]],
         uvs: vec![[0.,0.], [1.,0.], [1.,1.], [0.,1.]],
         indices: vec![0,1,2,0,2,3], colors: vec![[1.,1.,1.,alpha]; 4],
-        blend: PartBlend::Normal, masks, screen: Vec::new(), invert_mask, visible,
+        blend: PartBlend::Normal, masks, screen: Vec::new(), alpha_transfer: None, invert_mask, visible,
     };
     let mut frame = PuppetFrame {
         layers: Vec::new(),
@@ -841,7 +910,7 @@ fn native_stored_grid_selects_the_adjacent_texel_at_a_normalized_boundary() {
         positions: vec![[left, 0.], [right, 0.], [right, 250.], [left, 250.]],
         uvs: vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
         indices: vec![0, 1, 2, 0, 2, 3], colors: vec![color; 4],
-        blend, masks: vec![], screen: Vec::new(), invert_mask: false, visible: true,
+        blend, masks: vec![], screen: Vec::new(), alpha_transfer: None, invert_mask: false, visible: true,
     };
     let frame = PuppetFrame {
         size: [300., 250.], stored_rgb: true, textures: vec![asset.into()],
@@ -875,7 +944,7 @@ fn darken_mesh_reads_previous_parts_at_the_clipped_masked_destination() {
         positions: vec![[left, 2.], [right, 2.], [right, 12.], [left, 12.]],
         uvs: vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
         indices: vec![0, 1, 2, 0, 2, 3], colors: vec![color; 4],
-        blend, masks: vec![], screen: Vec::new(), invert_mask: false, visible: true,
+        blend, masks: vec![], screen: Vec::new(), alpha_transfer: None, invert_mask: false, visible: true,
     };
     // Bright MODULATE2X over opaque black. Preserve the same pre-alpha
     // saturation when this colour pass also samples a half-coverage mask.
@@ -1115,7 +1184,7 @@ fn completed_dynamic_mesh_freezes_geometry_and_uses_shared_renderer_after_source
             id:"quad".into(),texture:0,positions:vec![[2.,2.],[10.,2.],[10.,10.],[2.,10.]],
             uvs:vec![[0.,0.],[1.,0.],[1.,1.],[0.,1.]],indices:vec![0,1,2,0,2,3],
             colors:vec![[1.,0.,0.,1.];4],screen:Vec::new(),blend:crysirror_puppet::PartBlend::Normal,
-            masks:vec![],invert_mask:false,visible:true,
+            masks:vec![],alpha_transfer: None, invert_mask:false,visible:true,
         }],
     };
     rt.host.engine.layers.set_dynamic_puppet(1,2,Arc::new(frame.clone())).unwrap();
@@ -1242,6 +1311,7 @@ fn fit_clips_images_meshes_and_snapshots_at_all_four_edges() {
             colors: vec![[1., 1., 1., 0.5]; 4],
             masks: vec![],
             screen: vec![],
+            alpha_transfer: None,
             invert_mask: false,
         }],
     }));
@@ -1296,6 +1366,87 @@ fn fit_clips_images_meshes_and_snapshots_at_all_four_edges() {
                 assert_eq!(pixel.0[..3] != [0; 3], inside, "pass {index} ({x},{y})");
                 if inside && index == 1 {
                     assert!(pixel[0] > 0 && pixel[0] < 240);
+                }
+            }
+        }
+    }
+}
+
+fn test_font() -> Vec<u8> {
+    use std::path::PathBuf;
+
+    let path = match std::env::var_os("CRYSIRROR_TEST_FONT") {
+        Some(path) => PathBuf::from(path),
+        None if cfg!(windows) => PathBuf::from(
+            std::env::var_os("WINDIR").expect("set CRYSIRROR_TEST_FONT to a readable TTF font"),
+        ).join("Fonts/arial.ttf"),
+        None if cfg!(target_os = "macos") => "/System/Library/Fonts/Supplemental/Arial.ttf".into(),
+        None => panic!("set CRYSIRROR_TEST_FONT to a readable TTF font"),
+    };
+    std::fs::read(&path).unwrap_or_else(|error| {
+        panic!("could not read {} ({error}). Set CRYSIRROR_TEST_FONT to a readable TTF font", path.display())
+    })
+}
+
+#[test]
+#[ignore = "requires a real wgpu adapter and a system font; execute explicitly"]
+fn raster_glyph_view_applies_one_rule_across_both_glyphs() {
+    let (root, mut rt, mut renderer) = fixture();
+    rt.assets.text.add_font("ui", test_font()).unwrap();
+    image::RgbaImage::from_fn(16, 16, |x, _| {
+        let value = if x < 8 { 0u8 } else { 255 };
+        image::Rgba([value, value, value, 255])
+    })
+    .save(root.path().join("assets/rule.png"))
+    .unwrap();
+    submit(&mut rt, json!({"layers":[{"op":"put","layer":{
+        "id":1,"rect":[0,0,16,16],"visible":false,
+        "paint":{"kind":"glyph_run","font":"ui","size":8,"color":[255,255,255,255],
+                 "glyphs":[{"character":"M","baseline":[0,11]},
+                           {"character":"M","baseline":[8,11]}]}
+    }}]}));
+    // With a per-glyph mask both Ms would lose their right half.
+    for phase in [510, 255] {
+        submit(&mut rt, json!({"layers":[{"op":"put","layer":{
+            "id":2,"rect":[0,0,16,16],
+            "paint":{"kind":"glyph_view","source":1,"raster_size":[16,16]},
+            "filter":{"mask":{"asset":"rule.png","channel":"red","scale":-1,
+                              "offset":phase,"preserve_source_alpha":true}}
+        }}]}));
+        let frame = capture(&mut rt, &mut renderer);
+        let visible = |start| (start..start + 8).any(|x| {
+            (0..16).any(|y| frame.get_pixel(x, y).0[3] > 64)
+        });
+        assert!(visible(0));
+        assert_eq!(visible(8), phase == 510);
+    }
+}
+
+#[test]
+#[ignore = "requires a real wgpu adapter; execute explicitly"]
+fn byte_table_blends_match_the_image_kernels_on_the_scene_target() {
+    use crysirror_core::image_blend::ByteTableBlend;
+    let (dir, mut rt, mut renderer) = fixture();
+    let assets = dir.path().join("assets");
+    let px = |x: u32, y: u32, k: u32| ((x * 37 + y * 101 + k * 59) % 256) as u8;
+    let dst = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([px(x, y, 0), px(x, y, 1), px(x, y, 2), 255]));
+    let src = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([px(y, x, 3), px(y, x, 4), px(y, x, 5), px(x + 3, y, 6)]));
+    dst.save(assets.join("dst.png")).unwrap();
+    src.save(assets.join("src.png")).unwrap();
+    for blend in ByteTableBlend::ALL {
+        for (opacity, alpha_channel) in [(256u16, true), (100, true), (256, false), (77, false)] {
+            submit(&mut rt, json!({"layers":[
+                {"op":"put","layer":{"id":1,"rect":[0,0,16,16],"paint":{"kind":"image","asset":"dst.png"}}},
+                {"op":"put","layer":{"id":2,"order":[2,0],"rect":[0,0,16,16],"paint":{"kind":"image","asset":"src.png"},
+                 "blend":{"stored_byte":{"mode":{"table":{"blend":blend,"opacity":opacity,"alpha_channel":alpha_channel}},"force_source_opaque":!alpha_channel}}}}
+            ]}));
+            let frame = capture(&mut rt, &mut renderer);
+            for y in 0..16 {
+                for x in 0..16 {
+                    let source = src.get_pixel(x, y).0;
+                    let source = if alpha_channel { source } else { [source[0], source[1], source[2], 255] };
+                    let expected = crysirror_image::rgb_lut::byte_table::pixel(blend, dst.get_pixel(x, y).0, source, opacity, alpha_channel);
+                    assert_eq!(frame.get_pixel(x, y).0, expected, "{blend:?} opacity {opacity} alpha {alpha_channel} at {x},{y}");
                 }
             }
         }

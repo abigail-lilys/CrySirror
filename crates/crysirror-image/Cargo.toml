@@ -6,17 +6,39 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+crysirror-x86 = { workspace = true, optional = true }
 png = "0.18"
+qrcodegen = "1.8.0"
+image-webp = "=0.2.5"
+webp-lossy = { path = "../../vendor/webp-lossy", features = ["vp8l"] }
+fax = "=0.2.7"
+gif = "0.13.3"
+jpeg-encoder = "=0.6.1"
+tiff = "0.9.1"
 half = "=2.7.1"
 anyhow.workspace = true
 serde.workspace = true
 image.workspace = true
+moxcms = { version = "=0.8.1", default-features = false }
+hayro = { version = "=0.10.0", default-features = false }
 crysirror-core.workspace = true
 crysirror-resource.workspace = true
 serde_json.workspace = true
+roxmltree = "0.21.2"
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }
 
 byteorder = "1"
 miniz_oxide = "=0.7.4"
 encoding_rs = "0.8"
+crc32fast = "1.5"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 texture2ddecoder = "0.1.2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+crysirror-sqlite-vfs = { path = "../crysirror-sqlite-vfs", optional = true }
+
+[features]
+svrac = ["dep:crysirror-x86"]
+clip = ["dep:crysirror-sqlite-vfs"]
+# Preserve the original feature name for downstream builds.
+rusqlite = ["clip"]

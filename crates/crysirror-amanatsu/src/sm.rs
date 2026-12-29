@@ -14,7 +14,7 @@
 //! (`ClothStateClip._info` `TopType`…`ShoesType`: 0 dressed, 1 half, 2
 //! off) her clothes at their clip starts.
 //!
-//! SATD-amanatsu-port: SE `Is3D`/`SettingNo` positioning, the face
+//! TODO: SE `Is3D`/`SettingNo` positioning, the face
 //! track's blend times, look targets, tears, cheek, blink and lip-sync
 //! flags, BasePos, two surface-effect tracks,
 //! TimeScale, Shake, Activation (lights, props), Control (clouds,

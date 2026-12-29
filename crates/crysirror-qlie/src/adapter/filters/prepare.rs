@@ -27,6 +27,11 @@ enum Pending {
         back: bool,
         job: ImageJob,
     },
+    Submit {
+        input: ImageInput,
+        effects: Arc<[u8]>,
+        memory_retries: u8,
+    },
     Process(ImageJob),
 }
 pub(in super::super) struct Preparation {
@@ -141,12 +146,50 @@ impl Preparation {
                             let effects = serde_json::to_vec(&[
                                 crysirror_image::effects::ImageEffect::AffineBlend { spec },
                             ])?;
-                            self.pending = Some(Pending::Process(
-                                h.image_metadata(client)?
-                                    .begin_process(input, effects.into())?,
-                            ));
+                            self.pending = Some(Pending::Submit {
+                                input,
+                                effects: effects.into(),
+                                memory_retries: 0,
+                            });
                         }
                     },
+                    Pending::Submit {
+                        input,
+                        effects,
+                        memory_retries,
+                    } => {
+                        // Keep both leases when admission is deferred. The
+                        // blend source may have taken several ticks to decode.
+                        match h
+                            .image_metadata(client)?
+                            .begin_process(input.clone(), effects.clone())
+                        {
+                            Ok(job) => self.pending = Some(Pending::Process(job)),
+                            Err(crysirror_core::Error::Limit(reason)) => {
+                                match admission(reason, memory_retries) {
+                                    Admission::Retry(memory_retries) => {
+                                        self.pending = Some(Pending::Submit {
+                                            input,
+                                            effects,
+                                            memory_retries,
+                                        });
+                                        return Ok(None);
+                                    }
+                                    Admission::KeepImage => {
+                                        log::warn!(
+                                            "QLIE filter exceeded {reason}, keeping the previous image"
+                                        );
+                                        self.steps.clear();
+                                        return Ok(Some(self.current.clone()));
+                                    }
+                                    Admission::Reject => {
+                                        return Err(crysirror_core::Error::Limit(reason).into());
+                                    }
+                                }
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
                     Pending::Process(mut job) => match job.poll()? {
                         ImageProcessState::Pending => {
                             self.pending = Some(Pending::Process(job));
@@ -167,10 +210,11 @@ impl Preparation {
             match self.steps.pop_front() {
                 None => return Ok(Some(self.current.clone())),
                 Some(Step::Effects(effects)) => {
-                    self.pending = Some(Pending::Process(
-                        h.image_metadata(client)?
-                            .begin_process(ImageInput::Resource(self.current.clone()), effects)?,
-                    ));
+                    self.pending = Some(Pending::Submit {
+                        input: ImageInput::Resource(self.current.clone()),
+                        effects,
+                        memory_retries: 0,
+                    });
                 }
                 Some(Step::Blend { path, spec, back }) => {
                     let storage = h.storage(client)?;
@@ -193,4 +237,51 @@ impl Preparation {
             }
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Admission {
+    Retry(u8),
+    KeepImage,
+    Reject,
+}
+
+fn admission(reason: &str, retries: u8) -> Admission {
+    match reason {
+        "image preparation task capacity" => Admission::Retry(retries),
+        // Give other in-flight image jobs a chance to release scratch memory.
+        // A job larger than the entire pool must not block the VM indefinitely.
+        "image processing memory budget" if retries < 3 => Admission::Retry(retries + 1),
+        "image processing memory budget"
+        | "image effect pixel budget"
+        | "image effect output pixel budget"
+        | "image composition byte budget"
+        | "image resource pixel budget"
+        | "image effect scratch budget" => Admission::KeepImage,
+        _ => Admission::Reject,
+    }
+}
+
+#[test]
+fn filter_limits_distinguish_pressure_from_invalid_requests() {
+    assert_eq!(
+        admission("image preparation task capacity", 3),
+        Admission::Retry(3)
+    );
+    assert_eq!(
+        admission("image processing memory budget", 0),
+        Admission::Retry(1)
+    );
+    assert_eq!(
+        admission("image processing memory budget", 3),
+        Admission::KeepImage
+    );
+    assert_eq!(
+        admission("image effect output pixel budget", 0),
+        Admission::KeepImage
+    );
+    assert_eq!(
+        admission("image effect specification", 0),
+        Admission::Reject
+    );
 }

@@ -11,7 +11,6 @@ use crate::native_vm::{
     audio::switch_backend,
     host::{SiglusHost, SiglusHostConfig},
     render::Renderer,
-    runtime::input::VmKey,
 };
 use anyhow::{Context, Result, ensure};
 use std::path::PathBuf;
@@ -52,7 +51,7 @@ impl Session {
             font_face_index: 0,
             font: None,
         };
-        crate::adapter::install_scope_with(&config, &resource_root, system_font)?;
+        crate::adapter::install_scope_with(&config, &resource_root, system_font, None)?;
         let renderer = Renderer::new(display.0, display.1).context("Siglus console renderer")?;
         let mut host = SiglusHost::new_with_renderer_sync(SiglusHostConfig::new(resource_root), renderer)?;
         let (lw, lh) = host.logical_size();
@@ -96,32 +95,7 @@ impl Session {
 
     #[cfg(target_os = "vita")]
     pub fn button(&mut self, button: u8, down: bool) {
-        let key = match button {
-            0 => Some(VmKey::Enter),
-            1 => Some(VmKey::Escape),
-            2 => Some(VmKey::Space),
-            3 => Some(VmKey::Tab),
-            6 => Some(VmKey::Shift),
-            7 | 8 => Some(VmKey::Control),
-            9 => Some(VmKey::Space),
-            10 => Some(VmKey::Escape),
-            11 => Some(VmKey::Tab),
-            12 | 16 | 20 => Some(VmKey::ArrowLeft),
-            13 | 17 | 21 => Some(VmKey::ArrowUp),
-            14 | 18 | 22 => Some(VmKey::ArrowRight),
-            15 | 19 | 23 => Some(VmKey::ArrowDown),
-            _ => None,
-        };
-        // Keyboard compatibility first: it switches the input family to
-        // keyboard/mouse, so the raw joypad edge must follow it.
-        if let Some(key) = key {
-            if down {
-                self.host.key_down(key);
-            } else {
-                self.host.key_up(key);
-            }
-        }
-        self.host.joypad_button(button as usize, down);
+        self.host.controller_button(button as usize, down, false);
     }
 
     /// Touch phase 0 begin, 1 move, 2 end at display pixel (x, y), mapped

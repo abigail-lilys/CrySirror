@@ -26,6 +26,8 @@ pub(crate) fn exact_release(version: &str) -> bool {
     matches!(version, "3.0.0f5" | "3.1.0f4")
 }
 
+pub(crate) const UNITY_32: &str = "3.2.0f4";
+pub(crate) const UNITY_33: &str = "3.3.0f4";
 pub(crate) const UNITY_34: &str = "3.4.2f3";
 pub(crate) const UNITY_35: &str = "3.5.7f6";
 pub(crate) const UNITY_40: &str = "4.0.1f2";
@@ -59,6 +61,9 @@ pub(crate) fn rigid_mesh_layout(version: &str) -> Option<crate::classes::Histori
 
 pub(crate) fn matches_builtin_mesh(file: &SerializedFile, version: &str) -> bool {
     let stamp = match version {
+        // Both Win32 player templates carry the same format-8 built-ins.
+        UNITY_32 | UNITY_33 => return !file.big_endian && file.format == 8
+            && file.platform == 5 && file.unity_version == "3.2.0b3",
         UNITY_35 => return crate::legacy_scene::mesh35::matches_stock(file),
         UNITY_40 => "4.0.0b12",
         UNITY_41 => "4.1.0b3",
@@ -129,7 +134,7 @@ pub(crate) fn matches_main_data(file: &SerializedFile, version: &str) -> bool {
         return false;
     }
     match version {
-        "3.0.0f5" | "3.1.0f4" => (file.format, file.platform) == (8, 5),
+        "3.0.0f5" | "3.1.0f4" | UNITY_32 | UNITY_33 => (file.format, file.platform) == (8, 5),
         UNITY_34 => matches!(file.format, 8 | 9) && file.platform == 19,
         release if win64_release(release) => (file.format, file.platform) == (9, 19),
         _ => false,
@@ -193,7 +198,7 @@ fn build_scenes(main: &SerializedFile) -> Result<Vec<String>> {
         "empty Unity legacy scene path"
     );
     let count = match main.unity_version.as_str() {
-        "3.1.0f4" | UNITY_34 => 8,
+        "3.1.0f4" | UNITY_32 | UNITY_33 | UNITY_34 => 8,
         UNITY_35 => 10,
         UNITY_40 | UNITY_41 => 12,
         UNITY_42 | UNITY_43 | UNITY_45 => 14,
@@ -246,7 +251,7 @@ fn identity(
         flag(&mut r)?;
         align(&mut r)?;
         let fields = match main.unity_version.as_str() {
-            UNITY_34 => 4,
+            UNITY_32 | UNITY_33 | UNITY_34 => 4,
             UNITY_46 | UNITY_47 => 6,
             _ => 5,
         };
@@ -260,7 +265,7 @@ fn identity(
     let company_name = string(&mut r)?;
     let product_name = string(&mut r)?;
     match main.unity_version.as_str() {
-        UNITY_34 | UNITY_35 => {
+        UNITY_32 | UNITY_33 | UNITY_34 | UNITY_35 => {
             bytes(&mut r)?;
         }
         UNITY_40 | UNITY_41 | UNITY_42 | UNITY_43 | UNITY_45 | UNITY_46 | UNITY_47 => {
@@ -322,6 +327,9 @@ fn probe(
         return Ok(None);
     }
     let format = u32::from_be_bytes(format);
+    if newer && matches!(format, 5 | 6) {
+        return super::legacy12::probe(framework, main);
+    }
     if format != 8 && !(win64 && format == 9) && !(newer && format == 15) {
         return Ok(None);
     }
@@ -368,6 +376,12 @@ pub(super) fn prepare(
     let mut fmt = [0u8; 4];
     crate::read_exact(source.as_ref(), 8, &mut fmt)?;
     let format = u32::from_be_bytes(fmt);
+    if matches!(format, 5 | 6) {
+        let file = SerializedFile::open(source)?;
+        let player = super::legacy12::prepare(config, storage.as_ref(), cancel, &file)?;
+        return finish(config, storage, cancel, player.vm, player.identity, player.canvas,
+            player.scenes, vec![], false, player.aliases);
+    }
     if !matches!(format, 8 | 9 | 15) {
         return Ok(None);
     }
@@ -432,7 +446,16 @@ pub(super) fn prepare(
         .map(|(id, _)| id)
         .context("original Unity mscorlib missing")?;
     vm.select_core_library_types(corlib, crate::native::CORLIB_IL_TYPES)?;
-    crate::player_objects::install_legacy_constructor(&mut vm, &main.unity_version)?;
+    finish(config, storage, cancel, vm, identity, canvas, scenes, callbacks, early5, Default::default())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish(config: &Config, storage: Arc<dyn ClientStorage>, cancel: &Cancellation,
+    mut vm: crysirror_dotnet::clr::Runtime, identity: super::PlayerIdentity, canvas: [u32; 2],
+    scenes: Vec<String>, callbacks: Vec<super::Callback>, early5: bool,
+    script_aliases: std::collections::HashMap<String,String>,
+) -> Result<Option<Prepared>> {
+    crate::player_objects::install_legacy_constructor(&mut vm, &identity.unity_version)?;
     vm.set_game_network_interfaces(Vec::new())?;
     let mut log = Vec::new();
     let registry = if early5 {
@@ -448,6 +471,8 @@ pub(super) fn prepare(
     )?;
     let catalog = crate::player_paths::install(&mut vm, &config.data_dir, storage.clone());
     let setup = crate::native::session::Setup {
+        host_font: None,
+        script_aliases,
         catalog,
         storage,
         data_dir: config.data_dir.clone(),
@@ -608,7 +633,9 @@ pub(crate) fn decode_main_data_layout(class: i32, data: &[u8], release: &str) ->
         matches!(
             class,
             id::GAME_OBJECT | id::TRANSFORM | id::MONO_BEHAVIOUR | id::CAMERA | id::MONO_SCRIPT | id::TEXT_ASSET | 81..=83
-        ) || (class == id::MESH && rigid_mesh_release(release)),
+        ) || (class == id::MESH && rigid_mesh_release(release))
+            || (matches!(release, UNITY_32 | UNITY_33)
+                && matches!(class, id::MESH_FILTER | id::MESH_RENDERER | id::MATERIAL | id::MESH | 48)),
         "unsupported Unity {release} stripped native class {class}"
     );
     decode_scene_object(class, data, release)
@@ -722,7 +749,7 @@ fn decode_scene_object(class: i32, data: &[u8], release: &str) -> Result<Fields>
         }
         81 => audio::listener(&mut r)?,
         82 => audio::source(&mut r, release)?,
-        83 if win64_release(release) => audio::clip_with_stream_mode(&mut r)?,
+        83 if audio::stream_before_payload(release) => audio::clip_with_stream_mode(&mut r)?,
         83 => audio::clip(&mut r)?,
         id::MESH_FILTER => vec![
             ("m_GameObject", Value::PPtr(r.pptr()?)),
@@ -770,11 +797,16 @@ fn decode_scene_object(class: i32, data: &[u8], release: &str) -> Result<Fields>
             // modern parsed shader object. Preserve the true public name.
             // Compiled programs within this text are not executed.
             let _path_name = string(&mut r)?;
-            vec![
+            let mut fields = vec![
                 ("m_Name", Value::String(original_asset_name)),
                 ("m_Format8ShaderName", Value::String(name)),
-                ("m_SavedProperties", property_sheet(&mut r)?),
-            ]
+            ];
+            // All 70 shaders in the 3.2.0b3 stock file end at m_PathName.
+            // Saved properties still belong to the corresponding Material.
+            if !matches!(release, UNITY_32 | UNITY_33) {
+                fields.push(("m_SavedProperties", property_sheet(&mut r)?));
+            }
+            fields
         }
         id::TEXT_ASSET => {
             let name = string(&mut r)?;

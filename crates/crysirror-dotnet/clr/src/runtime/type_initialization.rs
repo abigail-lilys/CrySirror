@@ -186,7 +186,7 @@ impl Runtime {
                 // requiring a closed type. Open type handles are valid values.
                 self.check_type_nesting(&ty, 0)?;
                 self.validate_constructed_type(&ty)?;
-                Ok(Some(ty))
+                Ok(Some(std::sync::Arc::unwrap_or_clone(ty)))
             }
             Value::Struct(value)
                 if value.ty.is_builtin()
@@ -219,7 +219,7 @@ impl Runtime {
             return Ok(None);
         }
         let mark = self.transient_roots.len();
-        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone())));
+        self.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone().into())));
         let result = self.ensure_initialized(&ty);
         self.transient_roots.truncate(mark);
         result?;

@@ -1,8 +1,6 @@
 # ADR 0082: reusable acoustic mesh BVHs and moving instance snapshots
 
-Date: 2026-10-27
-
-Status: implemented profile; local validation is recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Context and reference
 
@@ -14,7 +12,7 @@ This is a useful capability boundary, not a claim that CrySirror embeds that SDK
 
 We retain the existing Parry 0.17.6 / optional obvhs 0.4.0 dependencies. Exact
 registry archive checksums and reviewed file hashes are in
-[acoustic-instances-source-audit.json](../acoustic-instances-source-audit.json).
+[acoustic-instances-source-audit.json](../../crates/crysirror-acoustics/audit/acoustic-instances-source-audit.json).
 No BVH builder/refitter or Steam Audio implementation is copied into CrySirror.
 
 ## Geometry ownership
@@ -107,21 +105,3 @@ changes remain strict too. Explicit static voice reflections retain their exact
 captured revision contract. Instance-tracked plans preserve sample history and
 crossfade old/new taps; completion is not the end of the audible transition.
 Direct coefficients retain their existing smoothing and source clock.
-
-## Validation and remaining work
-
-Local release tests cover both BVH backends, analytic affine distance/normal
-oracles, shared allocation identity, stable disabled IDs, immutable old probes,
-worker gates, coalescing, parent/visibility/despawn, cancellation/unbind/restore,
-client object ownership, actual PCM occlusion and tracked echo changes. Slow-work
-tests require completed older geometry snapshots to publish and then converge.
-Real JS Promise/Entity paths and an authored moving-door WAV example use the
-same shared APIs. Exact results are in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md); ignored tests are excluded.
-
-Remaining work includes vertex deformation/skinning, sharing a prototype among
-different mesh IDs, top-level refit/quality maintenance, model/collider acoustic
-asset extraction, automatic material changes, geometry-age quality policy,
-Doppler/diffraction and diffuse/higher-order sound. This is CPU geometry; it does
-not add audio hardware ray tracing, complete Steam Audio parity, new native VM
-opcodes or their HostServices facade, a standalone device render clock or the
-whole ADR 0050 migration.

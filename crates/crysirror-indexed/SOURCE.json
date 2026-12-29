@@ -1,0 +1,34 @@
+{
+  "research": [
+    {
+      "repository": "https://github.com/kichikuou/system3-sdl2",
+      "commit": "01e40a156673295da28b266f8799dd855c5e8670",
+      "license": "GPL-2.0-or-later",
+      "credit": "kichikuou; System3 for Win32 by Takeda Toshiya",
+      "paths": [
+        "src/sys/ags_draw.cpp",
+        "src/sys/ags_text.cpp",
+        "src/sys/ags_gl3.cpp",
+        "src/sys/ags_vsp.cpp",
+        "src/sys/ags_vsp2l.cpp",
+        "src/sys/ags_pms.cpp"
+      ],
+      "scope": "Indexed picture layouts, palette, bitmap and drawing behaviour. Rust code extracted from crysirror-system3."
+    },
+    {
+      "repository": "https://github.com/kichikuou/xsystem35-sdl2",
+      "commit": "0656592803a474417142222df895ee4c093d9685",
+      "license": "GPL-2.0-or-later",
+      "credit": "kichikuou; xsystem35 by Masaki Chikama and contributors",
+      "paths": [
+        "src/"
+      ],
+      "scope": "Palette colour matching, glyph coverage, word image operations, scan conversion and transition filters. Rust code extracted from crysirror-system35."
+    }
+  ],
+  "local": {
+    "implementation": "Rust over standard library types. Mixed direct RGB and indexed compositing is a CrySirror extension.",
+    "license": "GPL-2.0-or-later",
+    "tests": "Generated buffers and small synthetic pictures."
+  }
+}

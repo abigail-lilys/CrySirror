@@ -17,14 +17,13 @@ archived scripts and the loose startup script. The scan found 14 distinct
 non-system instruction IDs and 431 system selectors. Counts describe
 the installed corpus, including repeated common libraries and unexecuted
 branches. They supply a reproducible order for implementation review.
-See [the sample validation record](../validation/cmvs-amatsutsumi.md).
+See the sample validation record.
 
 Each connected entry still requires review of its operands, native flags,
 failure paths, timed continuations and host services. The ABI describes
 the examined contracts for implemented families. Missing routes are
 listed against their recorded x64 entry point.
-Track unresolved work in
-[SATD-cmvs-x64-dispatch](../../crates/crysirror-cmvs/SATD.md#satd-cmvs-x64-dispatch).
+Unresolved work is listed on the [wiki page](../wiki/engines/cmvs.md#known-gaps).
 
 <!-- BEGIN GENERATED DISPATCH TABLES -->
 
@@ -1618,7 +1617,7 @@ System selectors in the supplied corpus, by CrySirror route status.
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / read_scene_image
+### Adapter.rs / read_scene_image
 
 ```rust
 fn read_scene_image(
@@ -1634,7 +1633,7 @@ fn read_scene_image(
 | `visual::prepare_image(sources, name, context)` | `Err(error) if error.to_string().starts_with("CMVS image missing")` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1008](../../crates/crysirror-cmvs/src/adapter.rs#L1008) |
 | `visual::prepare_image(sources, name, context)` | `Err(error)` | Local state/value operations | Unsupported: Unconditional rejection | [1009](../../crates/crysirror-cmvs/src/adapter.rs#L1009) |
 
-### adapter.rs / Adapter::advance
+### Adapter.rs / Adapter::advance
 
 ```rust
 fn advance(
@@ -1753,7 +1752,7 @@ fn advance(
 | `visual::prepare_image(&sources, &request.name, &context.with_cancellation(cancel.clone())); under step.1=0x222a \| 0x2234` | `Err(error) if error.to_string().starts_with("CMVS image missing")` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [4642](../../crates/crysirror-cmvs/src/adapter.rs#L4642) |
 | `visual::prepare_image(&sources, &request.name, &context.with_cancellation(cancel.clone())); under step.1=0x222a \| 0x2234` | `Err(error)` | Local state/value operations | Unsupported: Unconditional rejection | [4643](../../crates/crysirror-cmvs/src/adapter.rs#L4643) |
 
-### adapter.rs / Adapter::begin_boot
+### Adapter.rs / Adapter::begin_boot
 
 ```rust
 fn begin_boot(&mut self, host: &mut dyn HostServices) -> Result<()>
@@ -1763,7 +1762,7 @@ fn begin_boot(&mut self, host: &mut dyn HostServices) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `(7..=9).contains(&key)` | Local state/value operations | Handled | [1209](../../crates/crysirror-cmvs/src/adapter.rs#L1209) |
 
-### adapter.rs / Session::create_effect
+### Adapter.rs / Session::create_effect
 
 ```rust
 fn create_effect(
@@ -1787,7 +1786,7 @@ fn create_effect(
 | `opcode` | `0x22a9` | Local state/value operations | Handled | [328](../../crates/crysirror-cmvs/src/adapter.rs#L328) |
 | `opcode` | `_` | Local state/value operations | Handled | [332](../../crates/crysirror-cmvs/src/adapter.rs#L332) |
 
-### adapter.rs / Session::cvns_volume
+### Adapter.rs / Session::cvns_volume
 
 ```rust
 fn cvns_volume(&mut self, host: &mut dyn HostServices, client: ClientId, key: u32) -> Result<()>
@@ -1800,7 +1799,7 @@ fn cvns_volume(&mut self, host: &mut dyn HostServices, client: ClientId, key: u3
 | `condition` | `matches!(key, 10 \| 13)` | self.cvns.voice_settings, sound::cvns_gain | Handled | [612](../../crates/crysirror-cmvs/src/adapter.rs#L612) |
 | `condition` | `matches!(key, 10 \| 14)` | self.cvns.movie_gain, self.movies.gain_targets, self.cvns.movies.gain_targets | Handled | [617](../../crates/crysirror-cmvs/src/adapter.rs#L617) |
 
-### adapter.rs / Session::install_special_scene
+### Adapter.rs / Session::install_special_scene
 
 ```rust
 fn install_special_scene(
@@ -1822,7 +1821,7 @@ fn install_special_scene(
 | `opcode` | `0x2297` | self.light.set_view | Handled | [256](../../crates/crysirror-cmvs/src/adapter.rs#L256) |
 | `opcode` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [257](../../crates/crysirror-cmvs/src/adapter.rs#L257) |
 
-### adapter.rs / Session::spawn_sequence_images
+### Adapter.rs / Session::spawn_sequence_images
 
 ```rust
 fn spawn_sequence_images(
@@ -1839,7 +1838,7 @@ fn spawn_sequence_images(
 | `visual::prepare_image(&sources, &name, &context.clone().with_cancellation(cancel.clone()))` | `Err(error) if error.to_string().starts_with("CMVS image missing")` | Local state/value operations | Empty handler: Original no-op status not established | [393](../../crates/crysirror-cmvs/src/adapter.rs#L393) |
 | `visual::prepare_image(&sources, &name, &context.clone().with_cancellation(cancel.clone()))` | `Err(error)` | Local state/value operations | Unsupported: Unconditional rejection | [394](../../crates/crysirror-cmvs/src/adapter.rs#L394) |
 
-### adapter.rs / Session::volume_command
+### Adapter.rs / Session::volume_command
 
 ```rust
 fn volume_command(
@@ -1856,7 +1855,7 @@ fn volume_command(
 | `condition` | `matches!(opcode, 0x22d9 \| 0x22dd)` | Local state/value operations | Handled | [650](../../crates/crysirror-cmvs/src/adapter.rs#L650) |
 | `condition` | `matches!(opcode, 0x22d9 \| 0x22dd)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [650](../../crates/crysirror-cmvs/src/adapter.rs#L650) |
 
-### adapter/buttons.rs / Groups::apply
+### Adapter/buttons.rs / Groups::apply
 
 ```rust
 fn apply(
@@ -1888,7 +1887,7 @@ fn apply(
 | `opcode` | `0x2211` | Local state/value operations | Handled | [129](../../crates/crysirror-cmvs/src/adapter/buttons.rs#L129) |
 | `opcode` | `opcode` | ChildImage::default, u32::from | Handled | [133](../../crates/crysirror-cmvs/src/adapter/buttons.rs#L133) |
 
-### adapter/buttons.rs / Groups::list_command
+### Adapter/buttons.rs / Groups::list_command
 
 ```rust
 fn list_command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<bool>
@@ -1904,7 +1903,7 @@ fn list_command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<bool>
 | `opcode` | `0x237e` | Local state/value operations | Handled | [274](../../crates/crysirror-cmvs/src/adapter/buttons.rs#L274) |
 | `opcode` | `_` | Local state/value operations | Handled | [278](../../crates/crysirror-cmvs/src/adapter/buttons.rs#L278) |
 
-### adapter/composite.rs / Composites::adjust
+### Adapter/composite.rs / Composites::adjust
 
 ```rust
 fn adjust(&mut self, slot: usize, opcode: u16, layer: usize, values: [u32; 2]) -> ()
@@ -1916,7 +1915,7 @@ fn adjust(&mut self, slot: usize, opcode: u16, layer: usize, values: [u32; 2]) -
 | `opcode` | `0x2314` | Local state/value operations | Handled | [67](../../crates/crysirror-cmvs/src/adapter/composite.rs#L67) |
 | `opcode` | `_` | Local state/value operations | Handled | [70](../../crates/crysirror-cmvs/src/adapter/composite.rs#L70) |
 
-### adapter/cvns/bitmap.rs / Job::apply
+### Adapter/cvns/bitmap.rs / Job::apply
 
 ```rust
 fn apply(
@@ -1933,7 +1932,7 @@ fn apply(
 | `mode; under self.edit=Edit::Filter(layer, mode, parameter)` | `10..=16` | Local state/value operations | Handled | [269](../../crates/crysirror-cmvs/src/adapter/cvns/bitmap.rs#L269) |
 | `mode; under self.edit=Edit::Filter(layer, mode, parameter)` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [270](../../crates/crysirror-cmvs/src/adapter/cvns/bitmap.rs#L270) |
 
-### adapter/cvns/fx.rs / Effect::advance
+### Adapter/cvns/fx.rs / Effect::advance
 
 ```rust
 fn advance(&mut self, delta: u32, base: Base, random: &mut impl FnMut() -> i32) -> Result<bool>
@@ -1959,7 +1958,7 @@ fn advance(&mut self, delta: u32, base: Base, random: &mut impl FnMut() -> i32) 
 | `kind` | `306` | self.removed.iter | Handled | [198](../../crates/crysirror-cmvs/src/adapter/cvns/fx.rs#L198) |
 | `kind` | `_` | Self::clipped | Handled | [220](../../crates/crysirror-cmvs/src/adapter/cvns/fx.rs#L220) |
 
-### adapter/cvns/fx.rs / Effect::new
+### Adapter/cvns/fx.rs / Effect::new
 
 ```rust
 fn new(kind: u32, duration: u32, a6: i32, a7: i32, a8: i32, base: Base, random: &mut impl FnMut() -> i32) -> Result<Self>
@@ -1971,7 +1970,7 @@ fn new(kind: u32, duration: u32, a6: i32, a7: i32, a8: i32, base: Base, random: 
 | `kind` | `_` | Local state/value operations | Handled | [76](../../crates/crysirror-cmvs/src/adapter/cvns/fx.rs#L76) |
 | `condition` | `kind == 764` | Local state/value operations | Handled | [143](../../crates/crysirror-cmvs/src/adapter/cvns/fx.rs#L143) |
 
-### adapter/cvns/fx.rs / Effect::record
+### Adapter/cvns/fx.rs / Effect::record
 
 ```rust
 fn record(&self) -> [u32;10]
@@ -1981,7 +1980,7 @@ fn record(&self) -> [u32;10]
 | --- | --- | --- | --- | --- |
 | `condition` | `self.kind==1 \|\| self.kind==257` | Local state/value operations | Handled | [65](../../crates/crysirror-cmvs/src/adapter/cvns/fx.rs#L65) |
 
-### adapter/cvns/input.rs / Input::consume_movie_skip
+### Adapter/cvns/input.rs / Input::consume_movie_skip
 
 ```rust
 fn consume_movie_skip(&mut self) -> bool
@@ -1991,7 +1990,7 @@ fn consume_movie_skip(&mut self) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `skip && self.host.buttons_down & key::ENTER != 0` | Local state/value operations | Handled | [64](../../crates/crysirror-cmvs/src/adapter/cvns/input.rs#L64) |
 
-### adapter/cvns/mod.rs / Scene::command
+### Adapter/cvns/mod.rs / Scene::command
 
 ```rust
 fn command(
@@ -2220,7 +2219,7 @@ fn command(
 | `selector` | `0x21ec` | self.setting | Handled | [1515](../../crates/crysirror-cmvs/src/adapter/cvns/mod.rs#L1515) |
 | `selector` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1524](../../crates/crysirror-cmvs/src/adapter/cvns/mod.rs#L1524) |
 
-### adapter/cvns/mod.rs / Scene::frame
+### Adapter/cvns/mod.rs / Scene::frame
 
 ```rust
 fn frame(
@@ -2237,7 +2236,7 @@ fn frame(
 | `condition` | `sprite.rule_blit && sprite.kind == Kind::Bitmap && sprite.scale == [1000; 2] && sprite.rotation == 0` | self.rule_image.as_ref | Handled | [1911](../../crates/crysirror-cmvs/src/adapter/cvns/mod.rs#L1911) |
 | `condition` | `let Some(layer) = message.layer(id, sprite::order(message.layer, 1064 + index as i32), offset, \|ink, generation\| self.masks.image(host, client, ink, generation, &mut used_masks))?` | Local state/value operations | Handled | [1928](../../crates/crysirror-cmvs/src/adapter/cvns/mod.rs#L1928) |
 
-### adapter/cvns/settings.rs / Scene::menu_setting
+### Adapter/cvns/settings.rs / Scene::menu_setting
 
 ```rust
 fn menu_setting(&self, key: u32) -> Vec<(u32, bool, bool)>
@@ -2271,7 +2270,7 @@ fn menu_setting(&self, key: u32) -> Vec<(u32, bool, bool)>
 | `key` | `29` | Local state/value operations | Handled | [110](../../crates/crysirror-cmvs/src/adapter/cvns/settings.rs#L110) |
 | `key` | `_` | Local state/value operations | Handled | [111](../../crates/crysirror-cmvs/src/adapter/cvns/settings.rs#L111) |
 
-### adapter/cvns/settings.rs / Scene::setting
+### Adapter/cvns/settings.rs / Scene::setting
 
 ```rust
 fn setting(&self, key: u32) -> Option<u32>
@@ -2287,7 +2286,7 @@ fn setting(&self, key: u32) -> Option<u32>
 | `key` | `1..=31` | Local state/value operations | Handled | [24](../../crates/crysirror-cmvs/src/adapter/cvns/settings.rs#L24) |
 | `key` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [25](../../crates/crysirror-cmvs/src/adapter/cvns/settings.rs#L25) |
 
-### adapter/cvns/settings.rs / Scene::write_setting
+### Adapter/cvns/settings.rs / Scene::write_setting
 
 ```rust
 fn write_setting(&mut self, key: u32, value: u32, text: &[u8]) -> ()
@@ -2310,7 +2309,7 @@ fn write_setting(&mut self, key: u32, value: u32, text: &[u8]) -> ()
 | `key` | `999` | Local state/value operations | Handled | [63](../../crates/crysirror-cmvs/src/adapter/cvns/settings.rs#L63) |
 | `key` | `_` | Local state/value operations | Handled | [67](../../crates/crysirror-cmvs/src/adapter/cvns/settings.rs#L67) |
 
-### adapter/cvns/sprite.rs / Sprite::finish_effect
+### Adapter/cvns/sprite.rs / Sprite::finish_effect
 
 ```rust
 fn finish_effect(&mut self) -> ()
@@ -2320,7 +2319,7 @@ fn finish_effect(&mut self) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `effect.kind == 1` | Local state/value operations | Handled | [282](../../crates/crysirror-cmvs/src/adapter/cvns/sprite.rs#L282) |
 
-### adapter/cvns/text.rs / Window::advance
+### Adapter/cvns/text.rs / Window::advance
 
 ```rust
 fn advance(&mut self, delta: u32) -> ()
@@ -2335,7 +2334,7 @@ fn advance(&mut self, delta: u32) -> ()
 | `reveal.mode` | `2` | Local state/value operations | Handled | [335](../../crates/crysirror-cmvs/src/adapter/cvns/text.rs#L335) |
 | `reveal.mode` | `_` | Local state/value operations | Handled | [339](../../crates/crysirror-cmvs/src/adapter/cvns/text.rs#L339) |
 
-### adapter/cvns/text.rs / Window::print
+### Adapter/cvns/text.rs / Window::print
 
 ```rust
 fn print(&mut self, text: &[u8], style: Option<Style>, reveal: bool, generation: usize) -> Result<()>
@@ -2352,7 +2351,7 @@ fn print(&mut self, text: &[u8], style: Option<Style>, reveal: bool, generation:
 | `mode` | `2` | Local state/value operations | Handled | [266](../../crates/crysirror-cmvs/src/adapter/cvns/text.rs#L266) |
 | `mode` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [267](../../crates/crysirror-cmvs/src/adapter/cvns/text.rs#L267) |
 
-### adapter/dialog.rs / Dialogs::command
+### Adapter/dialog.rs / Dialogs::command
 
 ```rust
 fn command(
@@ -2378,7 +2377,7 @@ fn command(
 | `opcode` | `0x213d` | host.font_library, self.open_choice | Handled | [146](../../crates/crysirror-cmvs/src/adapter/dialog.rs#L146) |
 | `opcode` | `_` | Local state/value operations | Handled | [156](../../crates/crysirror-cmvs/src/adapter/dialog.rs#L156) |
 
-### adapter/dialog.rs / Dialogs::poll
+### Adapter/dialog.rs / Dialogs::poll
 
 ```rust
 fn poll(&mut self, vm: &mut CmvsVm, host: &mut dyn HostServices, client: ClientId) -> Result<Outcome>
@@ -2392,7 +2391,7 @@ fn poll(&mut self, vm: &mut CmvsVm, host: &mut dyn HostServices, client: ClientI
 | `condition; under pending.kind=_` | `matches!(opcode, 0x213b \| 0x29b1)` | Local state/value operations | Handled | [318](../../crates/crysirror-cmvs/src/adapter/dialog.rs#L318) |
 | `condition; under pending.kind=_` | `matches!(opcode, 0x213b \| 0x29b1)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [318](../../crates/crysirror-cmvs/src/adapter/dialog.rs#L318) |
 
-### adapter/display.rs / Display::alpha_command
+### Adapter/display.rs / Display::alpha_command
 
 ```rust
 fn alpha_command(&mut self, vm: &mut CmvsVm) -> Result<()>
@@ -2402,7 +2401,7 @@ fn alpha_command(&mut self, vm: &mut CmvsVm) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == 0` | u32::from | Handled | [271](../../crates/crysirror-cmvs/src/adapter/display.rs#L271) |
 
-### adapter/display.rs / Display::command
+### Adapter/display.rs / Display::command
 
 ```rust
 fn command(
@@ -2445,7 +2444,7 @@ fn command(
 | `opcode` | `0x23c7 if revision` | Local state/value operations | Handled | [549](../../crates/crysirror-cmvs/src/adapter/display.rs#L549) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [550](../../crates/crysirror-cmvs/src/adapter/display.rs#L550) |
 
-### adapter/effect.rs / depth_band
+### Adapter/effect.rs / depth_band
 
 ```rust
 fn depth_band(mode: u32) -> f32
@@ -2460,7 +2459,7 @@ fn depth_band(mode: u32) -> f32
 | `(mode >> 24) & 0xf` | `5` | Local state/value operations | Handled | [624](../../crates/crysirror-cmvs/src/adapter/effect.rs#L624) |
 | `(mode >> 24) & 0xf` | `_` | Local state/value operations | Handled | [625](../../crates/crysirror-cmvs/src/adapter/effect.rs#L625) |
 
-### adapter/effect.rs / projected_size
+### Adapter/effect.rs / projected_size
 
 ```rust
 fn projected_size(mode: u32, depth: f32) -> f32
@@ -2475,7 +2474,7 @@ fn projected_size(mode: u32, depth: f32) -> f32
 | `mode >> 28` | `8` | Local state/value operations | Handled | [612](../../crates/crysirror-cmvs/src/adapter/effect.rs#L612) |
 | `mode >> 28` | `_` | Local state/value operations | Handled | [613](../../crates/crysirror-cmvs/src/adapter/effect.rs#L613) |
 
-### adapter/effect.rs / Effects::set
+### Adapter/effect.rs / Effects::set
 
 ```rust
 fn set(&mut self, index: usize, key: u32, value: u32) -> ()
@@ -2485,7 +2484,7 @@ fn set(&mut self, index: usize, key: u32, value: u32) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let (Some(Some(Kind::Fall(fall))), 1) = (self.slots.get_mut(index), key)` | Local state/value operations | Handled | [379](../../crates/crysirror-cmvs/src/adapter/effect.rs#L379) |
 
-### adapter/effect.rs / Fade::new
+### Adapter/effect.rs / Fade::new
 
 ```rust
 fn new(mode: u32, now: u64) -> Self
@@ -2495,7 +2494,7 @@ fn new(mode: u32, now: u64) -> Self
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 1` | Local state/value operations | Handled | [789](../../crates/crysirror-cmvs/src/adapter/effect.rs#L789) |
 
-### adapter/effect.rs / Fade::step
+### Adapter/effect.rs / Fade::step
 
 ```rust
 fn step(&mut self, now: u64) -> ()
@@ -2511,7 +2510,7 @@ fn step(&mut self, now: u64) -> ()
 | `(self.mode, progress)` | `(2, None)` | Local state/value operations | Handled | [803](../../crates/crysirror-cmvs/src/adapter/effect.rs#L803) |
 | `(self.mode, progress)` | `_` | Local state/value operations | Handled | [804](../../crates/crysirror-cmvs/src/adapter/effect.rs#L804) |
 
-### adapter/effect.rs / Streaks::advance
+### Adapter/effect.rs / Streaks::advance
 
 ```rust
 fn advance(
@@ -2529,7 +2528,7 @@ fn advance(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.large && self.mode & 0x1000 != 0` | self.spawn | Handled | [875](../../crates/crysirror-cmvs/src/adapter/effect.rs#L875) |
 
-### adapter/effect.rs / Streaks::spawn
+### Adapter/effect.rs / Streaks::spawn
 
 ```rust
 fn spawn(&mut self, rand: &mut Rand, time: u64) -> ()
@@ -2557,7 +2556,7 @@ fn spawn(&mut self, rand: &mut Rand, time: u64) -> ()
 | `self.mode & 0xf00` | `0x600` | Local state/value operations | Handled | [838](../../crates/crysirror-cmvs/src/adapter/effect.rs#L838) |
 | `self.mode & 0xf00` | `_` | Local state/value operations | Handled | [839](../../crates/crysirror-cmvs/src/adapter/effect.rs#L839) |
 
-### adapter/host.rs / HostState::command
+### Adapter/host.rs / HostState::command
 
 ```rust
 fn command(
@@ -2582,7 +2581,7 @@ fn command(
 | `opcode` | `0x2099` | host.submit_engine, serde_json::to_vec, Host::LoadCursor | Handled | [107](../../crates/crysirror-cmvs/src/adapter/host.rs#L107) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [125](../../crates/crysirror-cmvs/src/adapter/host.rs#L125) |
 
-### adapter/light.rs / Light::advance
+### Adapter/light.rs / Light::advance
 
 ```rust
 fn advance(&mut self, delta: u32) -> ()
@@ -2594,7 +2593,7 @@ fn advance(&mut self, delta: u32) -> ()
 | `tween.mode` | `2` | Local state/value operations | Handled | [75](../../crates/crysirror-cmvs/src/adapter/light.rs#L75) |
 | `tween.mode` | `_` | Local state/value operations | Handled | [76](../../crates/crysirror-cmvs/src/adapter/light.rs#L76) |
 
-### adapter/light.rs / Light::command
+### Adapter/light.rs / Light::command
 
 ```rust
 fn command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<()>
@@ -2611,7 +2610,7 @@ fn command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<()>
 | `opcode` | `0x2275` | self.start | Handled | [126](../../crates/crysirror-cmvs/src/adapter/light.rs#L126) |
 | `opcode` | `_` | Local state/value operations | Handled | [132](../../crates/crysirror-cmvs/src/adapter/light.rs#L132) |
 
-### adapter/menu.rs / apply_slots
+### Adapter/menu.rs / apply_slots
 
 ```rust
 fn apply_slots(items: &mut [Value], slots: &SaveMenu) -> ()
@@ -2621,7 +2620,7 @@ fn apply_slots(items: &mut [Value], slots: &SaveMenu) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = item["id"].as_u64().map(\|id\| id as u32)` | Value::Bool, Value::String, encoding_rs::SHIFT_JIS.decode | Handled | [210](../../crates/crysirror-cmvs/src/adapter/menu.rs#L210) |
 
-### adapter/menu.rs / collect_ids
+### Adapter/menu.rs / collect_ids
 
 ```rust
 fn collect_ids(items: &[MenuTemplateItem], used: &mut BTreeSet<u32>) -> Result<()>
@@ -2631,7 +2630,7 @@ fn collect_ids(items: &[MenuTemplateItem], used: &mut BTreeSet<u32>) -> Result<(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = item.id.filter(\|&id\| id != 0)` | Local state/value operations | Handled | [160](../../crates/crysirror-cmvs/src/adapter/menu.rs#L160) |
 
-### adapter/menu.rs / cvns_slots
+### Adapter/menu.rs / cvns_slots
 
 ```rust
 fn cvns_slots(items: &mut [Value], slots: &SaveMenu) -> ()
@@ -2641,7 +2640,7 @@ fn cvns_slots(items: &mut [Value], slots: &SaveMenu) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = item["id"].as_u64()` | encoding_rs::SHIFT_JIS.decode | Handled | [135](../../crates/crysirror-cmvs/src/adapter/menu.rs#L135) |
 
-### adapter/menu.rs / items
+### Adapter/menu.rs / items
 
 ```rust
 fn items(native: &[MenuTemplateItem], ids: &mut impl Iterator<Item = u32>) -> Result<Vec<Value>>
@@ -2652,7 +2651,7 @@ fn items(native: &[MenuTemplateItem], ids: &mut impl Iterator<Item = u32>) -> Re
 | `item.id` | `Some(id) if id != 0` | Local state/value operations | Handled | [176](../../crates/crysirror-cmvs/src/adapter/menu.rs#L176) |
 | `item.id` | `_` | Local state/value operations | Handled | [177](../../crates/crysirror-cmvs/src/adapter/menu.rs#L177) |
 
-### adapter/menu.rs / NativeMenu::update
+### Adapter/menu.rs / NativeMenu::update
 
 ```rust
 fn update(items: &mut [Value], changes: &[(u32, bool, bool)]) -> ()
@@ -2662,7 +2661,7 @@ fn update(items: &mut [Value], changes: &[(u32, bool, bool)]) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some((_, enabled, checked)) = changes.iter().find(\|(id, _, _)\| item["id"].as_u64() == Some(u64::from(*id)))` | Local state/value operations | Handled | [110](../../crates/crysirror-cmvs/src/adapter/menu.rs#L110) |
 
-### adapter/message.rs / window_object
+### Adapter/message.rs / window_object
 
 ```rust
 fn window_object(
@@ -2689,7 +2688,7 @@ fn window_object(
 | `opcode` | `0x2186` | DrawProperty::Opacity | Handled | [2210](../../crates/crysirror-cmvs/src/adapter/message.rs#L2210) |
 | `opcode` | `_` | Local state/value operations | Handled | [2214](../../crates/crysirror-cmvs/src/adapter/message.rs#L2214) |
 
-### adapter/message.rs / Messages::apply
+### Adapter/message.rs / Messages::apply
 
 ```rust
 fn apply(
@@ -2754,7 +2753,7 @@ fn apply(
 | `opcode` | `0x2190..=0x2193 \| 0x2195..=0x2197` | u32::from, DrawProperty::Crop, DrawProperty::Shown | Handled | [927](../../crates/crysirror-cmvs/src/adapter/message.rs#L927) |
 | `opcode` | `_` | Local state/value operations | Handled | [998](../../crates/crysirror-cmvs/src/adapter/message.rs#L998) |
 
-### adapter/message.rs / Messages::configure
+### Adapter/message.rs / Messages::configure
 
 ```rust
 fn configure(&mut self, bytes: &[u8]) -> ()
@@ -2777,7 +2776,7 @@ fn configure(&mut self, bytes: &[u8]) -> ()
 | `key.as_str()` | `"AUTO_VOICE_SYNC"` | Local state/value operations | Handled | [347](../../crates/crysirror-cmvs/src/adapter/message.rs#L347) |
 | `key.as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [348](../../crates/crysirror-cmvs/src/adapter/message.rs#L348) |
 
-### adapter/message.rs / Messages::field_command
+### Adapter/message.rs / Messages::field_command
 
 ```rust
 fn field_command(
@@ -2816,7 +2815,7 @@ fn field_command(
 | `opcode` | `0x23b8` | Local state/value operations | Handled | [1620](../../crates/crysirror-cmvs/src/adapter/message.rs#L1620) |
 | `opcode` | `_` | Local state/value operations | Handled | [1627](../../crates/crysirror-cmvs/src/adapter/message.rs#L1627) |
 
-### adapter/message.rs / Messages::field_position
+### Adapter/message.rs / Messages::field_position
 
 ```rust
 fn field_position(
@@ -2836,7 +2835,7 @@ fn field_position(
 | `condition` | `opcode == 0x2398` | Local state/value operations | Handled | [1679](../../crates/crysirror-cmvs/src/adapter/message.rs#L1679) |
 | `condition` | `opcode == 0x2384` | Local state/value operations | Handled | [1686](../../crates/crysirror-cmvs/src/adapter/message.rs#L1686) |
 
-### adapter/message.rs / Messages::image_font_command
+### Adapter/message.rs / Messages::image_font_command
 
 ```rust
 fn image_font_command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<()>
@@ -2846,7 +2845,7 @@ fn image_font_command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x23c1` | Local state/value operations | Handled | [1486](../../crates/crysirror-cmvs/src/adapter/message.rs#L1486) |
 
-### adapter/message.rs / Messages::object_command
+### Adapter/message.rs / Messages::object_command
 
 ```rust
 fn object_command(
@@ -2892,7 +2891,7 @@ fn object_command(
 | `opcode` | `0x211d` | host.text_measurement, measure::measure_pixels | Handled | [1861](../../crates/crysirror-cmvs/src/adapter/message.rs#L1861) |
 | `opcode` | `_` | Local state/value operations | Handled | [1870](../../crates/crysirror-cmvs/src/adapter/message.rs#L1870) |
 
-### adapter/message.rs / Messages::output
+### Adapter/message.rs / Messages::output
 
 ```rust
 fn output(
@@ -2916,7 +2915,7 @@ fn output(
 | `condition` | `matches!(opcode, 0x2152 \| 0x215c)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1149](../../crates/crysirror-cmvs/src/adapter/message.rs#L1149) |
 | `condition` | `matches!(opcode, 0x2152 \| 0x215c)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1150](../../crates/crysirror-cmvs/src/adapter/message.rs#L1150) |
 
-### adapter/message.rs / Messages::text_command
+### Adapter/message.rs / Messages::text_command
 
 ```rust
 fn text_command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<()>
@@ -2933,7 +2932,7 @@ fn text_command(&mut self, opcode: u16, vm: &mut CmvsVm) -> Result<()>
 | `opcode` | `0x211e` | Local state/value operations | Handled | [1229](../../crates/crysirror-cmvs/src/adapter/message.rs#L1229) |
 | `opcode` | `_` | measure::measure | Handled | [1240](../../crates/crysirror-cmvs/src/adapter/message.rs#L1240) |
 
-### adapter/message.rs / Messages::text_setting
+### Adapter/message.rs / Messages::text_setting
 
 ```rust
 fn text_setting(&mut self, vm: &mut CmvsVm, opcode: u16) -> Result<()>
@@ -2961,7 +2960,7 @@ fn text_setting(&mut self, vm: &mut CmvsVm, opcode: u16) -> Result<()>
 | `opcode` | `_` | Local state/value operations | Handled | [480](../../crates/crysirror-cmvs/src/adapter/message.rs#L480) |
 | `condition` | `mode != 0` | Local state/value operations | Handled | [483](../../crates/crysirror-cmvs/src/adapter/message.rs#L483) |
 
-### adapter/message.rs / Messages::window_text
+### Adapter/message.rs / Messages::window_text
 
 ```rust
 fn window_text(
@@ -2986,7 +2985,7 @@ fn window_text(
 | `opcode` | `0x2154 \| 0x2159` | Arc::make_mut, u32::from | Handled | [1445](../../crates/crysirror-cmvs/src/adapter/message.rs#L1445) |
 | `opcode` | `_` | Local state/value operations | Handled | [1465](../../crates/crysirror-cmvs/src/adapter/message.rs#L1465) |
 
-### adapter/message.rs / Window::animation
+### Adapter/message.rs / Window::animation
 
 ```rust
 fn animation(
@@ -3007,7 +3006,7 @@ fn animation(
 | `opcode` | `0x21d1` | self.animations.get_mut | Handled | [2144](../../crates/crysirror-cmvs/src/adapter/message.rs#L2144) |
 | `opcode` | `_` | self.animations.remove | Handled | [2157](../../crates/crysirror-cmvs/src/adapter/message.rs#L2157) |
 
-### adapter/message/field.rs / Field::advance
+### Adapter/message/field.rs / Field::advance
 
 ```rust
 fn advance(&mut self, delta: u32) -> Option<[i32; 2]>
@@ -3017,7 +3016,7 @@ fn advance(&mut self, delta: u32) -> Option<[i32; 2]>
 | --- | --- | --- | --- | --- |
 | `condition` | `motion.mode == 1` | Local state/value operations | Handled | [63](../../crates/crysirror-cmvs/src/adapter/message/field.rs#L63) |
 
-### adapter/message/measure.rs / line_break_kind
+### Adapter/message/measure.rs / line_break_kind
 
 ```rust
 fn line_break_kind(text: &Text, code: u16) -> Result<u8, &'static str>
@@ -3027,7 +3026,7 @@ fn line_break_kind(text: &Text, code: u16) -> Result<u8, &'static str>
 | --- | --- | --- | --- | --- |
 | `condition` | `bytes .as_chunks::<2>() .0 .iter() .any(\|b\| u16::from_be_bytes([b[0], b[1]]) == code)` | Local state/value operations | Handled | [15](../../crates/crysirror-cmvs/src/adapter/message/measure.rs#L15) |
 
-### adapter/message/measure.rs / Layout<'_>::ruby_wrap
+### Adapter/message/measure.rs / Layout<'_>::ruby_wrap
 
 ```rust
 fn ruby_wrap(&mut self) -> Result<(), &'static str>
@@ -3037,7 +3036,7 @@ fn ruby_wrap(&mut self) -> Result<(), &'static str>
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 1 \|\| (kind == 2 && self.previous == 0)` | self.overflow.wrapping_add | Handled | [127](../../crates/crysirror-cmvs/src/adapter/message/measure.rs#L127) |
 
-### adapter/message/measure.rs / Layout<'_>::wide_wrap
+### Adapter/message/measure.rs / Layout<'_>::wide_wrap
 
 ```rust
 fn wide_wrap(&mut self, code: u16) -> Result<(), &'static str>
@@ -3049,7 +3048,7 @@ fn wide_wrap(&mut self, code: u16) -> Result<(), &'static str>
 | `kind` | `2` | Local state/value operations | Handled | [92](../../crates/crysirror-cmvs/src/adapter/message/measure.rs#L92) |
 | `kind` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [93](../../crates/crysirror-cmvs/src/adapter/message/measure.rs#L93) |
 
-### adapter/message/output.rs / append
+### Adapter/message/output.rs / append
 
 ```rust
 fn append(
@@ -3066,7 +3065,7 @@ fn append(
 | `condition` | `code == 0x814a && metrics.is_none()` | Local state/value operations | Handled | [648](../../crates/crysirror-cmvs/src/adapter/message/output.rs#L648) |
 | `condition` | `code == 0x814a` | Local state/value operations | Handled | [657](../../crates/crysirror-cmvs/src/adapter/message/output.rs#L657) |
 
-### adapter/message/output.rs / decode
+### Adapter/message/output.rs / decode
 
 ```rust
 fn decode(code: u16) -> Result<char, &'static str>
@@ -3076,7 +3075,7 @@ fn decode(code: u16) -> Result<char, &'static str>
 | --- | --- | --- | --- | --- |
 | `condition` | `code < 0x100 \|\| data[0] == 0xff` | Local state/value operations | Handled | [300](../../crates/crysirror-cmvs/src/adapter/message/output.rs#L300) |
 
-### adapter/message/output.rs / wraps
+### Adapter/message/output.rs / wraps
 
 ```rust
 fn wraps(text: &mut Text, code: u16, x: u32, limit: u32) -> Result<bool, &'static str>
@@ -3088,7 +3087,7 @@ fn wraps(text: &mut Text, code: u16, x: u32, limit: u32) -> Result<bool, &'stati
 | `line_break_kind(text, code)?; under text.break_configured=true` | `2` | u32::from | Handled | [341](../../crates/crysirror-cmvs/src/adapter/message/output.rs#L341) |
 | `line_break_kind(text, code)?; under text.break_configured=true` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [342](../../crates/crysirror-cmvs/src/adapter/message/output.rs#L342) |
 
-### adapter/movie.rs / Movies::begin
+### Adapter/movie.rs / Movies::begin
 
 ```rust
 fn begin(
@@ -3108,7 +3107,7 @@ fn begin(
 | `mode % 3` | `2` | Local state/value operations | Handled | [50](../../crates/crysirror-cmvs/src/adapter/movie.rs#L50) |
 | `mode % 3` | `_` | Local state/value operations | Handled | [50](../../crates/crysirror-cmvs/src/adapter/movie.rs#L50) |
 
-### adapter/movie.rs / ScenePlayer::advance
+### Adapter/movie.rs / ScenePlayer::advance
 
 ```rust
 fn advance(&mut self, now: u64, audio: Option<u64>) -> Option<u32>
@@ -3121,7 +3120,7 @@ fn advance(&mut self, now: u64, audio: Option<u64>) -> Option<u32>
 | `self.mode` | `15` | u64::from | Handled | [392](../../crates/crysirror-cmvs/src/adapter/movie.rs#L392) |
 | `self.mode` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [399](../../crates/crysirror-cmvs/src/adapter/movie.rs#L399) |
 
-### adapter/quake.rs / command
+### Adapter/quake.rs / command
 
 ```rust
 fn command(state: &mut Option<Quake>, vm: &mut CmvsVm, opcode: u16) -> Result<bool>
@@ -3137,7 +3136,7 @@ fn command(state: &mut Option<Quake>, vm: &mut CmvsVm, opcode: u16) -> Result<bo
 | `opcode` | `0x2229` | Local state/value operations | Handled | [163](../../crates/crysirror-cmvs/src/adapter/quake.rs#L163) |
 | `opcode` | `_` | Local state/value operations | Handled | [167](../../crates/crysirror-cmvs/src/adapter/quake.rs#L167) |
 
-### adapter/quake.rs / Quake::advance
+### Adapter/quake.rs / Quake::advance
 
 ```rust
 fn advance(&mut self, delta: u32) -> bool
@@ -3151,7 +3150,7 @@ fn advance(&mut self, delta: u32) -> bool
 | `self.mode & 0xf0` | `0x30` | Local state/value operations | Handled | [59](../../crates/crysirror-cmvs/src/adapter/quake.rs#L59) |
 | `self.mode & 0xf0` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [69](../../crates/crysirror-cmvs/src/adapter/quake.rs#L69) |
 
-### adapter/quake.rs / Quake::damped
+### Adapter/quake.rs / Quake::damped
 
 ```rust
 fn damped(&mut self) -> bool
@@ -3163,7 +3162,7 @@ fn damped(&mut self) -> bool
 | `self.mode & 0xf0` | `0x10` | Local state/value operations | Handled | [107](../../crates/crysirror-cmvs/src/adapter/quake.rs#L107) |
 | `self.mode & 0xf0` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [108](../../crates/crysirror-cmvs/src/adapter/quake.rs#L108) |
 
-### adapter/quake.rs / Quake::offset
+### Adapter/quake.rs / Quake::offset
 
 ```rust
 fn offset(&self, ui: bool) -> [i32; 2]
@@ -3173,7 +3172,7 @@ fn offset(&self, ui: bool) -> [i32; 2]
 | --- | --- | --- | --- | --- |
 | `condition` | `self.paused \|\| self.mode & 0xf == excluded` | Local state/value operations | Handled | [35](../../crates/crysirror-cmvs/src/adapter/quake.rs#L35) |
 
-### adapter/raster.rs / Raster::advance
+### Adapter/raster.rs / Raster::advance
 
 ```rust
 fn advance(&mut self, delta: u32) -> bool
@@ -3183,7 +3182,7 @@ fn advance(&mut self, delta: u32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `self.mode == 1` | self.phase.wrapping_add | Handled | [110](../../crates/crysirror-cmvs/src/adapter/raster.rs#L110) |
 
-### adapter/raster.rs / Raster::rows
+### Adapter/raster.rs / Raster::rows
 
 ```rust
 fn rows(&self, parent: Parent) -> Vec<Row>
@@ -3195,7 +3194,7 @@ fn rows(&self, parent: Parent) -> Vec<Row>
 | `self.mode` | `16` | self.word, Vec::new | Handled | [85](../../crates/crysirror-cmvs/src/adapter/raster.rs#L85) |
 | `self.mode` | `_` | Vec::new | Handled | [104](../../crates/crysirror-cmvs/src/adapter/raster.rs#L104) |
 
-### adapter/retained.rs / aliased_command
+### Adapter/retained.rs / aliased_command
 
 ```rust
 fn aliased_command(opcode: u16) -> Option<(u16, AliasTarget)>
@@ -3235,7 +3234,7 @@ fn aliased_command(opcode: u16) -> Option<(u16, AliasTarget)>
 | `opcode` | `0x23b9` | Local state/value operations | Handled | [48](../../crates/crysirror-cmvs/src/adapter/retained.rs#L48) |
 | `opcode` | `_` | Local state/value operations | Handled | [49](../../crates/crysirror-cmvs/src/adapter/retained.rs#L49) |
 
-### adapter/retained.rs / cleared_action
+### Adapter/retained.rs / cleared_action
 
 ```rust
 fn cleared_action(opcode: u16) -> Option<usize>
@@ -3267,7 +3266,7 @@ fn cleared_action(opcode: u16) -> Option<usize>
 | `opcode` | `0x234b` | Local state/value operations | Handled | [93](../../crates/crysirror-cmvs/src/adapter/retained.rs#L93) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [94](../../crates/crysirror-cmvs/src/adapter/retained.rs#L94) |
 
-### adapter/retained.rs / window_child_command
+### Adapter/retained.rs / window_child_command
 
 ```rust
 fn window_child_command(opcode: u16) -> Option<u16>
@@ -3286,7 +3285,7 @@ fn window_child_command(opcode: u16) -> Option<u16>
 | `opcode` | `0x21d4..=0x21d7` | Local state/value operations | Handled | [64](../../crates/crysirror-cmvs/src/adapter/retained.rs#L64) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [65](../../crates/crysirror-cmvs/src/adapter/retained.rs#L65) |
 
-### adapter/scene_effect.rs / words
+### Adapter/scene_effect.rs / words
 
 ```rust
 fn words(opcode: u16) -> u16
@@ -3298,7 +3297,7 @@ fn words(opcode: u16) -> u16
 | `opcode` | `0x2296` | Local state/value operations | Handled | [30](../../crates/crysirror-cmvs/src/adapter/scene_effect.rs#L30) |
 | `opcode` | `_` | Local state/value operations | Handled | [31](../../crates/crysirror-cmvs/src/adapter/scene_effect.rs#L31) |
 
-### adapter/scene_effect.rs / MeshScene::new
+### Adapter/scene_effect.rs / MeshScene::new
 
 ```rust
 fn new(
@@ -3324,7 +3323,7 @@ fn new(
 | `opcode` | `0x2297` | MeshMode::Orbit, Orbit::new | Handled | [150](../../crates/crysirror-cmvs/src/adapter/scene_effect.rs#L150) |
 | `opcode` | `_` | Local state/value operations | Handled | [151](../../crates/crysirror-cmvs/src/adapter/scene_effect.rs#L151) |
 
-### adapter/scene_effect.rs / MeshScene::requested_images
+### Adapter/scene_effect.rs / MeshScene::requested_images
 
 ```rust
 fn requested_images(&self, key: u32) -> Option<&'static [&'static str]>
@@ -3336,7 +3335,7 @@ fn requested_images(&self, key: u32) -> Option<&'static [&'static str]>
 | `(&self.mode, key)` | `(MeshMode::Particles(_), 50)` | Local state/value operations | Handled | [160](../../crates/crysirror-cmvs/src/adapter/scene_effect.rs#L160) |
 | `(&self.mode, key)` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [161](../../crates/crysirror-cmvs/src/adapter/scene_effect.rs#L161) |
 
-### adapter/scene_effect.rs / Tower::trigger
+### Adapter/scene_effect.rs / Tower::trigger
 
 ```rust
 fn trigger(&mut self, key: u32) -> ()
@@ -3346,7 +3345,7 @@ fn trigger(&mut self, key: u32) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(key, 1 \| 2)` | Local state/value operations | Handled | [603](../../crates/crysirror-cmvs/src/adapter/scene_effect.rs#L603) |
 
-### adapter/scene_effect/actors.rs / Actors::advance
+### Adapter/scene_effect/actors.rs / Actors::advance
 
 ```rust
 fn advance(&mut self, delta: u32) -> SceneSound
@@ -3356,7 +3355,7 @@ fn advance(&mut self, delta: u32) -> SceneSound
 | --- | --- | --- | --- | --- |
 | `condition` | `self.phase == 0 && self.queued.is_some_and(\|key\| key != 0)` | self.queued.take | Handled | [314](../../crates/crysirror-cmvs/src/adapter/scene_effect/actors.rs#L314) |
 
-### adapter/scene_effect/actors.rs / Actors::trigger
+### Adapter/scene_effect/actors.rs / Actors::trigger
 
 ```rust
 fn trigger(&mut self, key: u32) -> ()
@@ -3370,7 +3369,7 @@ fn trigger(&mut self, key: u32) -> ()
 | `key` | `1..=4 \| 6..=8 \| 10..=14 \| 17` | Local state/value operations | Handled | [255](../../crates/crysirror-cmvs/src/adapter/scene_effect/actors.rs#L255) |
 | `key` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [256](../../crates/crysirror-cmvs/src/adapter/scene_effect/actors.rs#L256) |
 
-### adapter/scene_effect/actors.rs / Rotation::advance
+### Adapter/scene_effect/actors.rs / Rotation::advance
 
 ```rust
 fn advance(&mut self, delta: u32, angle: &mut i32) -> bool
@@ -3382,7 +3381,7 @@ fn advance(&mut self, delta: u32, angle: &mut i32) -> bool
 | `condition` | `mode == 0` | Local state/value operations | Handled | [86](../../crates/crysirror-cmvs/src/adapter/scene_effect/actors.rs#L86) |
 | `condition` | `mode < 128` | Local state/value operations | Handled | [97](../../crates/crysirror-cmvs/src/adapter/scene_effect/actors.rs#L97) |
 
-### adapter/scene_effect/door.rs / Door::trigger
+### Adapter/scene_effect/door.rs / Door::trigger
 
 ```rust
 fn trigger(&mut self, key: u32) -> ()
@@ -3392,7 +3391,7 @@ fn trigger(&mut self, key: u32) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `(1..=5).contains(&key)` | Local state/value operations | Handled | [60](../../crates/crysirror-cmvs/src/adapter/scene_effect/door.rs#L60) |
 
-### adapter/scene_effect/particles.rs / Particles::trigger
+### Adapter/scene_effect/particles.rs / Particles::trigger
 
 ```rust
 fn trigger(&mut self, key: u32) -> ()
@@ -3402,7 +3401,7 @@ fn trigger(&mut self, key: u32) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(key, 10 \| 11 \| 20 \| 22)` | Local state/value operations | Handled | [121](../../crates/crysirror-cmvs/src/adapter/scene_effect/particles.rs#L121) |
 
-### adapter/sequence.rs / run
+### Adapter/sequence.rs / run
 
 ```rust
 fn run(vm: &mut CmvsVm, instant: bool, now: u32, exists: impl Fn(usize) -> bool) -> Vec<Action>
@@ -3419,7 +3418,7 @@ fn run(vm: &mut CmvsVm, instant: bool, now: u32, exists: impl Fn(usize) -> bool)
 | `step.kind` | `SequenceKind::Window if step.sub == 0` | Local state/value operations | Handled | [59](../../crates/crysirror-cmvs/src/adapter/sequence.rs#L59) |
 | `step.kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [65](../../crates/crysirror-cmvs/src/adapter/sequence.rs#L65) |
 
-### adapter/sound.rs / cvns_fader_update
+### Adapter/sound.rs / cvns_fader_update
 
 ```rust
 fn cvns_fader_update(selector: u16, word: u32) -> AudioPcm16GainUpdate
@@ -3430,7 +3429,7 @@ fn cvns_fader_update(selector: u16, word: u32) -> AudioPcm16GainUpdate
 | `condition` | `matches!(selector, 0x20af \| 0x20be)` | AudioPcm16GainUpdate::Stereo | Handled | [149](../../crates/crysirror-cmvs/src/adapter/sound.rs#L149) |
 | `condition` | `matches!(selector, 0x20af \| 0x20be)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [149](../../crates/crysirror-cmvs/src/adapter/sound.rs#L149) |
 
-### adapter/sound.rs / fader_update
+### Adapter/sound.rs / fader_update
 
 ```rust
 fn fader_update(opcode: u16, word: u32) -> AudioPcm16GainUpdate
@@ -3441,7 +3440,7 @@ fn fader_update(opcode: u16, word: u32) -> AudioPcm16GainUpdate
 | `condition` | `matches!(opcode, 0x20ad \| 0x20b9)` | AudioPcm16GainUpdate::Stereo | Handled | [141](../../crates/crysirror-cmvs/src/adapter/sound.rs#L141) |
 | `condition` | `matches!(opcode, 0x20ad \| 0x20b9)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [141](../../crates/crysirror-cmvs/src/adapter/sound.rs#L141) |
 
-### adapter/sound.rs / Levels::live_channels
+### Adapter/sound.rs / Levels::live_channels
 
 ```rust
 fn live_channels(self, opcode: u16, effects: &Effects) -> Vec<(u32, f32)>
@@ -3457,7 +3456,7 @@ fn live_channels(self, opcode: u16, effects: &Effects) -> Vec<(u32, f32)>
 | `condition` | `matches!(opcode, 0x22d9 \| 0x22db)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1274](../../crates/crysirror-cmvs/src/adapter/sound.rs#L1274) |
 | `condition` | `opcode == 0x22db && volume > 0` | Local state/value operations | Handled | [1278](../../crates/crysirror-cmvs/src/adapter/sound.rs#L1278) |
 
-### adapter/sound.rs / Levels::read
+### Adapter/sound.rs / Levels::read
 
 ```rust
 fn read(self, opcode: u16) -> u32
@@ -3472,7 +3471,7 @@ fn read(self, opcode: u16) -> u32
 | `opcode` | `0x22dd` | Local state/value operations | Handled | [1240](../../crates/crysirror-cmvs/src/adapter/sound.rs#L1240) |
 | `opcode` | `_` | Local state/value operations | Handled | [1241](../../crates/crysirror-cmvs/src/adapter/sound.rs#L1241) |
 
-### adapter/sound.rs / Levels::updated
+### Adapter/sound.rs / Levels::updated
 
 ```rust
 fn updated(mut self, opcode: u16, raw: u32) -> Self
@@ -3489,7 +3488,7 @@ fn updated(mut self, opcode: u16, raw: u32) -> Self
 | `condition` | `matches!(opcode, 0x22d9 \| 0x22dd)` | Local state/value operations | Handled | [1259](../../crates/crysirror-cmvs/src/adapter/sound.rs#L1259) |
 | `condition` | `matches!(opcode, 0x22d9 \| 0x22dd)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1259](../../crates/crysirror-cmvs/src/adapter/sound.rs#L1259) |
 
-### adapter/sound.rs / MusicRequest::read
+### Adapter/sound.rs / MusicRequest::read
 
 ```rust
 fn read(vm: &CmvsVm, opcode: u16) -> Result<Self>
@@ -3499,7 +3498,7 @@ fn read(vm: &CmvsVm, opcode: u16) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x20a4` | Local state/value operations | Handled | [1305](../../crates/crysirror-cmvs/src/adapter/sound.rs#L1305) |
 
-### adapter/sound.rs / VoiceRequest::read
+### Adapter/sound.rs / VoiceRequest::read
 
 ```rust
 fn read(vm: &CmvsVm, opcode: u16) -> Result<Self>
@@ -3509,7 +3508,7 @@ fn read(vm: &CmvsVm, opcode: u16) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x20af` | f32::from_bits | Handled | [778](../../crates/crysirror-cmvs/src/adapter/sound.rs#L778) |
 
-### adapter/text_debug.rs / TextDebug::command
+### Adapter/text_debug.rs / TextDebug::command
 
 ```rust
 fn command(
@@ -3532,7 +3531,7 @@ fn command(
 | `opcode` | `0x23a7` | self.find, u32::from | Handled | [259](../../crates/crysirror-cmvs/src/adapter/text_debug.rs#L259) |
 | `opcode` | `_` | Local state/value operations | Handled | [269](../../crates/crysirror-cmvs/src/adapter/text_debug.rs#L269) |
 
-### adapter/text_debug.rs / TextDebug::poll
+### Adapter/text_debug.rs / TextDebug::poll
 
 ```rust
 fn poll(&mut self, vm: &mut CmvsVm, host: &mut dyn HostServices, client: ClientId, font: &str, prefix: &str) -> Result<Request>
@@ -3548,7 +3547,7 @@ fn poll(&mut self, vm: &mut CmvsVm, host: &mut dyn HostServices, client: ClientI
 | `event["widget"]["id"].as_u64().map(\|id\| id as u32)` | `Some(ABORT)` | Local state/value operations | Handled | [384](../../crates/crysirror-cmvs/src/adapter/text_debug.rs#L384) |
 | `event["widget"]["id"].as_u64().map(\|id\| id as u32)` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [385](../../crates/crysirror-cmvs/src/adapter/text_debug.rs#L385) |
 
-### adapter/visual.rs / plan
+### Adapter/visual.rs / plan
 
 ```rust
 fn plan(
@@ -3563,7 +3562,7 @@ fn plan(
 | --- | --- | --- | --- | --- |
 | `condition; under (child_image, child.draw.as_ref())=(image, Some(draw)) if (image.is_some() \|\| draw.fill.is_some()) && object.flags.shown && child.flags.shown && draw.order >= 0` | `parent.mode == 4` | Local state/value operations | Handled | [1985](../../crates/crysirror-cmvs/src/adapter/visual.rs#L1985) |
 
-### adapter/visual.rs / project
+### Adapter/visual.rs / project
 
 ```rust
 fn project(camera: &[u32; 40], draw: &Draw) -> Option<Projected>
@@ -3574,7 +3573,7 @@ fn project(camera: &[u32; 40], draw: &Draw) -> Option<Projected>
 | `condition; under camera[0]=mode @ (2 \| 3)` | `mode == 2` | Local state/value operations | Handled | [164](../../crates/crysirror-cmvs/src/adapter/visual.rs#L164) |
 | `condition; under camera[0]=mode @ (2 \| 3)` | `mode == 2` | Local state/value operations | Handled | [170](../../crates/crysirror-cmvs/src/adapter/visual.rs#L170) |
 
-### adapter/visual.rs / put
+### Adapter/visual.rs / put
 
 ```rust
 fn put(
@@ -3596,7 +3595,7 @@ fn put(
 | `condition` | `draw.kind < 2 && second.is_some() && draw.mode != 4` | Local state/value operations | Handled | [2018](../../crates/crysirror-cmvs/src/adapter/visual.rs#L2018) |
 | `condition` | `draw.invert && (draw.kind >= 2 \|\| second.is_none())` | Local state/value operations | Handled | [2064](../../crates/crysirror-cmvs/src/adapter/visual.rs#L2064) |
 
-### adapter/visual.rs / Objects::anchor
+### Adapter/visual.rs / Objects::anchor
 
 ```rust
 fn anchor(&self, slot: usize) -> [i32; 2]
@@ -3606,7 +3605,7 @@ fn anchor(&self, slot: usize) -> [i32; 2]
 | --- | --- | --- | --- | --- |
 | `condition` | `draw.kind == 5` | Local state/value operations | Handled | [1075](../../crates/crysirror-cmvs/src/adapter/visual.rs#L1075) |
 
-### adapter/visual.rs / Objects::point_command
+### Adapter/visual.rs / Objects::point_command
 
 ```rust
 fn point_command(&mut self, slot: usize, command: u16, point: [f32; 3]) -> bool
@@ -3618,7 +3617,7 @@ fn point_command(&mut self, slot: usize, command: u16, point: [f32; 3]) -> bool
 | `command` | `0x2331` | Local state/value operations | Handled | [1350](../../crates/crysirror-cmvs/src/adapter/visual.rs#L1350) |
 | `command` | `_` | Local state/value operations | Handled | [1351](../../crates/crysirror-cmvs/src/adapter/visual.rs#L1351) |
 
-### adapter/visual.rs / Objects::property_command
+### Adapter/visual.rs / Objects::property_command
 
 ```rust
 fn property_command(
@@ -3671,7 +3670,7 @@ fn property_command(
 | `opcode` | `0x2041 \| 0x2051` | Local state/value operations | Handled | [578](../../crates/crysirror-cmvs/src/adapter/visual.rs#L578) |
 | `opcode` | `_` | u32::from, Self::reproject | Handled | [582](../../crates/crysirror-cmvs/src/adapter/visual.rs#L582) |
 
-### adapter/visual.rs / Objects::saved_images
+### Adapter/visual.rs / Objects::saved_images
 
 ```rust
 fn saved_images(value: &serde_json::Value) -> Vec<(usize, Option<usize>, String)>
@@ -3682,7 +3681,7 @@ fn saved_images(value: &serde_json::Value) -> Vec<(usize, Option<usize>, String)
 | `condition` | `let Some(name) = object["source"].as_str()` | Local state/value operations | Handled | [1460](../../crates/crysirror-cmvs/src/adapter/visual.rs#L1460) |
 | `condition` | `let (Some(index), Some(name)) = (child["index"].as_u64(), child["source"].as_str())` | Local state/value operations | Handled | [1464](../../crates/crysirror-cmvs/src/adapter/visual.rs#L1464) |
 
-### adapter/visual.rs / Objects::track_command
+### Adapter/visual.rs / Objects::track_command
 
 ```rust
 fn track_command(
@@ -3702,7 +3701,7 @@ fn track_command(
 | `command` | `3` | Local state/value operations | Handled | [495](../../crates/crysirror-cmvs/src/adapter/visual.rs#L495) |
 | `command` | `_` | Local state/value operations | Handled | [503](../../crates/crysirror-cmvs/src/adapter/visual.rs#L503) |
 
-### adapter/visual_opacity.rs / Opacity::advance
+### Adapter/visual_opacity.rs / Opacity::advance
 
 ```rust
 fn advance(&mut self, delta: u32, opacity: &mut i32) -> Option<i32>
@@ -3712,7 +3711,7 @@ fn advance(&mut self, delta: u32, opacity: &mut i32) -> Option<i32>
 | --- | --- | --- | --- | --- |
 | `condition` | `key.next < 0` | Local state/value operations | Handled | [104](../../crates/crysirror-cmvs/src/adapter/visual_opacity.rs#L104) |
 
-### adapter/visual_opacity.rs / Opacity::command
+### Adapter/visual_opacity.rs / Opacity::command
 
 ```rust
 fn command(
@@ -3731,7 +3730,7 @@ fn command(
 | `opcode` | `0x21ed` | Local state/value operations | Handled | [68](../../crates/crysirror-cmvs/src/adapter/visual_opacity.rs#L68) |
 | `opcode` | `_` | Local state/value operations | Handled | [76](../../crates/crysirror-cmvs/src/adapter/visual_opacity.rs#L76) |
 
-### adapter/visual_track.rs / Channel::of
+### Adapter/visual_track.rs / Channel::of
 
 ```rust
 fn of(opcode: u16) -> Option<(Self, u16)>
@@ -3746,7 +3745,7 @@ fn of(opcode: u16) -> Option<(Self, u16)>
 | `opcode` | `0x21f9..=0x21fd` | Local state/value operations | Handled | [23](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L23) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [24](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L24) |
 
-### adapter/visual_track.rs / Channel::words
+### Adapter/visual_track.rs / Channel::words
 
 ```rust
 fn words(self, command: u16) -> u16
@@ -3765,7 +3764,7 @@ fn words(self, command: u16) -> u16
 | `(self, command)` | `(_, 2)` | Local state/value operations | Handled | [48](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L48) |
 | `(self, command)` | `_` | Local state/value operations | Handled | [49](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L49) |
 
-### adapter/visual_track.rs / Track::advance
+### Adapter/visual_track.rs / Track::advance
 
 ```rust
 fn advance(&mut self, delta: u32) -> (Option<[f32; 6]>, Option<i32>)
@@ -3777,7 +3776,7 @@ fn advance(&mut self, delta: u32) -> (Option<[f32; 6]>, Option<i32>)
 | `condition` | `key.mode & 0x8000 != 0` | std::array::from_fn | Handled | [191](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L191) |
 | `condition` | `key.next < 0` | Local state/value operations | Handled | [198](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L198) |
 
-### adapter/visual_track.rs / Track::interpolate
+### Adapter/visual_track.rs / Track::interpolate
 
 ```rust
 fn interpolate(&self, key: &Key, elapsed: u32) -> [f32; 6]
@@ -3789,7 +3788,7 @@ fn interpolate(&self, key: &Key, elapsed: u32) -> [f32; 6]
 | `key.mode & 0xff` | `2` | Local state/value operations | Handled | [156](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L156) |
 | `key.mode & 0xff` | `_` | Local state/value operations | Handled | [157](../../crates/crysirror-cmvs/src/adapter/visual_track.rs#L157) |
 
-### vm.rs / decode_at
+### Vm.rs / decode_at
 
 ```rust
 fn decode_at(code: &[u8], pc: usize) -> Result<Instruction, DecodeError>
@@ -3810,7 +3809,7 @@ fn decode_at(code: &[u8], pc: usize) -> Result<Instruction, DecodeError>
 | `opcode` | `0x2000..=0x27ff` | Local state/value operations | Handled | [370](../../crates/crysirror-cmvs/src/vm.rs#L370) |
 | `opcode` | `_` | Local state/value operations | Unsupported: unsupported instruction | [373](../../crates/crysirror-cmvs/src/vm.rs#L373) |
 
-### vm.rs / Reader<'_>::expression
+### Vm.rs / Reader<'_>::expression
 
 ```rust
 fn expression(&mut self, depth: usize) -> Result<Expression, DecodeError>
@@ -3824,7 +3823,7 @@ fn expression(&mut self, depth: usize) -> Result<Expression, DecodeError>
 | `condition; under tag=0x105 \| 0x109 \| 0x110 \| 0x112 \| 0x12d \| 0x12f \| 0x134 \| 0x136 if kind != 0x201 && (tag < 0x130 \|\| kind == 0x202)` | `expression.kind != 0x200` | self.error | Unsupported: index must be integer expression | [264](../../crates/crysirror-cmvs/src/vm.rs#L264) |
 | `condition; under tag=0x107 \| 0x10b \| 0x111 \| 0x113 \| 0x131 \| 0x133 \| 0x135 \| 0x137 if kind != 0x201 && (tag < 0x130 \|\| kind == 0x202)` | `indices.iter().any(\|e\| e.kind != 0x200)` | self.error | Unsupported: index must be integer expression | [284](../../crates/crysirror-cmvs/src/vm.rs#L284) |
 
-### vm/control.rs / Control::command
+### Vm/control.rs / Control::command
 
 ```rust
 fn command(
@@ -3859,7 +3858,7 @@ fn command(
 | `condition; under opcode=0x2089 \| 0x208c` | `opcode == 0x2089` | Local state/value operations | Handled | [574](../../crates/crysirror-cmvs/src/vm/control.rs#L574) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [581](../../crates/crysirror-cmvs/src/vm/control.rs#L581) |
 
-### vm/control.rs / Control::cvns_command
+### Vm/control.rs / Control::cvns_command
 
 ```rust
 fn cvns_command(
@@ -3876,7 +3875,7 @@ fn cvns_command(
 | `opcode` | `0x202a` | Local state/value operations | Handled | [314](../../crates/crysirror-cmvs/src/vm/control.rs#L314) |
 | `opcode` | `_` | self.callbacks.get_mut | Handled | [323](../../crates/crysirror-cmvs/src/vm/control.rs#L323) |
 
-### vm/cvns.rs / returns_without_effect
+### Vm/cvns.rs / returns_without_effect
 
 ```rust
 fn returns_without_effect(opcode: u16) -> bool
@@ -3886,7 +3885,7 @@ fn returns_without_effect(opcode: u16) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(opcode, 0x2001 \| 0x200e..=0x200f \| 0x2011 \| 0x2015..=0x2017 \| 0x201d..=0x201e \| 0x2027 \| 0x202d..=0x202f \| 0x2035..=0x2037 \| 0x203e..=0x203f \| 0x2043..=0x2046 \| 0x204d..=0x204f \| 0x2054 \| 0x2060..=0x2061 \| 0x2064..=0x2065 \| 0x206a \| 0x206e..=0x206f \| 0x2073 \| 0x2087 \| 0x2089..=0x208f \| 0x2095..=0x209f \| 0x20a3 \| 0x20a7..=0x20ac \| 0x20bf \| 0x20c1..=0x20c4 \| 0x20cd..=0x20cf \| 0x20ec..=0x20ef \| 0x20fe..=0x20ff \| 0x2103..=0x2107 \| 0x210f \| 0x2115..=0x2116 \| 0x211c \| 0x2127 \| 0x2132..=0x2135 \| 0x2137 \| 0x2149..=0x214e \| 0x2157 \| 0x215b..=0x215f \| 0x2161..=0x2162 \| 0x2164..=0x2167 \| 0x2169..=0x2177 \| 0x217e \| 0x2184..=0x2187 \| 0x2197..=0x219f \| 0x21a8 \| 0x21ad \| 0x21b3..=0x21b5 \| 0x21b8..=0x21bf \| 0x21c5..=0x21c7 \| 0x21cd..=0x21d3 \| 0x21d6..=0x21eb \| 0x21ee..=0x21ff \| 0x2202..=0x221f )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [107](../../crates/crysirror-cmvs/src/vm/cvns.rs#L107) |
 
-### vm/cvns.rs / route
+### Vm/cvns.rs / route
 
 ```rust
 fn route(command: u16) -> u16
@@ -3939,7 +3938,7 @@ fn route(command: u16) -> u16
 | `opcode` | `0x2034` | Local state/value operations | Handled | [94](../../crates/crysirror-cmvs/src/vm/cvns.rs#L94) |
 | `opcode` | `_` | Local state/value operations | Handled | [95](../../crates/crysirror-cmvs/src/vm/cvns.rs#L95) |
 
-### vm/evaluate.rs / binary_value
+### Vm/evaluate.rs / binary_value
 
 ```rust
 fn binary_value(
@@ -3972,7 +3971,7 @@ fn binary_value(
 | `opcode` | `0x172` | i32::from | Handled | [1135](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L1135) |
 | `opcode` | `_` | Local state/value operations | Unsupported: unsupported integer operator | [1136](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L1136) |
 
-### vm/evaluate.rs / float_binary
+### Vm/evaluate.rs / float_binary
 
 ```rust
 fn float_binary(pc: usize, opcode: u16, left: f32, right: f32) -> Result<f32, DecodeError>
@@ -3995,7 +3994,7 @@ fn float_binary(pc: usize, opcode: u16, left: f32, right: f32) -> Result<f32, De
 | `opcode` | `0x172` | Local state/value operations | Handled | [1087](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L1087) |
 | `opcode` | `_` | Local state/value operations | Unsupported: unsupported float operator | [1088](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L1088) |
 
-### vm/evaluate.rs / State::evaluate
+### Vm/evaluate.rs / State::evaluate
 
 ```rust
 fn evaluate(
@@ -4025,7 +4024,7 @@ fn evaluate(
 | `opcode; under term=Term::Operator { pc, opcode }` | `other` | Local state/value operations | Handled | [777](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L777) |
 | `condition; under term=Term::Operator { pc, opcode }` | `(0x175..=0x17e).contains(opcode)` | self.write | Handled | [780](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L780) |
 
-### vm/evaluate.rs / State::evaluate_float_in
+### Vm/evaluate.rs / State::evaluate_float_in
 
 ```rust
 fn evaluate_float_in(
@@ -4053,7 +4052,7 @@ fn evaluate_float_in(
 | `opcode; under term=Term::Operator { pc, opcode }` | `0x17d` | Local state/value operations | Handled | [1024](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L1024) |
 | `opcode; under term=Term::Operator { pc, opcode }` | `_` | Local state/value operations | Handled | [1025](../../crates/crysirror-cmvs/src/vm/evaluate.rs#L1025) |
 
-### vm/gesture.rs / PointerGesture::command
+### Vm/gesture.rs / PointerGesture::command
 
 ```rust
 fn command(
@@ -4090,7 +4089,7 @@ fn command(
 | `opcode` | `0x236b` | self.set | Handled | [443](../../crates/crysirror-cmvs/src/vm/gesture.rs#L443) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [450](../../crates/crysirror-cmvs/src/vm/gesture.rs#L450) |
 
-### vm/history.rs / History::command
+### Vm/history.rs / History::command
 
 ```rust
 fn command(
@@ -4111,7 +4110,7 @@ fn command(
 | `opcode` | `0x2136` | Default::default, self.entries.len, self.entries.pop_back, self.entries.push_front | Handled | [249](../../crates/crysirror-cmvs/src/vm/history.rs#L249) |
 | `opcode` | `_` | Local state/value operations | Handled | [269](../../crates/crysirror-cmvs/src/vm/history.rs#L269) |
 
-### vm/history.rs / History::cvns_command
+### Vm/history.rs / History::cvns_command
 
 ```rust
 fn cvns_command(
@@ -4132,7 +4131,7 @@ fn cvns_command(
 | `opcode` | `0x2136` | self.entries.get | Handled | [128](../../crates/crysirror-cmvs/src/vm/history.rs#L128) |
 | `opcode` | `_` | Local state/value operations | Handled | [133](../../crates/crysirror-cmvs/src/vm/history.rs#L133) |
 
-### vm/input.rs / host_key
+### Vm/input.rs / host_key
 
 ```rust
 fn host_key(code: u16) -> u64
@@ -4166,7 +4165,7 @@ fn host_key(code: u16) -> u64
 | `code` | `76..=85` | Local state/value operations | Handled | [281](../../crates/crysirror-cmvs/src/vm/input.rs#L281) |
 | `code` | `_` | Local state/value operations | Handled | [282](../../crates/crysirror-cmvs/src/vm/input.rs#L282) |
 
-### vm/input.rs / Actions::begin_frame
+### Vm/input.rs / Actions::begin_frame
 
 ```rust
 fn begin_frame(&mut self) -> ()
@@ -4176,7 +4175,7 @@ fn begin_frame(&mut self) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `self.function_keys_enabled && pressed & ((key::F12 << 1) - key::F1) != 0` | key::F1.trailing_zeros | Handled | [140](../../crates/crysirror-cmvs/src/vm/input.rs#L140) |
 
-### vm/input.rs / Actions::command
+### Vm/input.rs / Actions::command
 
 ```rust
 fn command(
@@ -4191,7 +4190,7 @@ fn command(
 | --- | --- | --- | --- | --- |
 | `opcode` | `_` | u32::from, self.consume | Handled | [232](../../crates/crysirror-cmvs/src/vm/input.rs#L232) |
 
-### vm/input.rs / Actions::configure
+### Vm/input.rs / Actions::configure
 
 ```rust
 fn configure(&mut self, bytes: &[u8]) -> Result<()>
@@ -4201,7 +4200,7 @@ fn configure(&mut self, bytes: &[u8]) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(index) = name .trim() .strip_prefix("KEY_DATA_") .and_then(parse_index::<5>)` | Local state/value operations | Handled | [79](../../crates/crysirror-cmvs/src/vm/input.rs#L79) |
 
-### vm/machine.rs / Machine::expression
+### Vm/machine.rs / Machine::expression
 
 ```rust
 fn expression(&mut self, expr: &Expression) -> Result<(), DecodeError>
@@ -4214,7 +4213,7 @@ fn expression(&mut self, expr: &Expression) -> Result<(), DecodeError>
 | `expr.kind` | `0x202` | self.numeric | Handled | [650](../../crates/crysirror-cmvs/src/vm/machine.rs#L650) |
 | `expr.kind` | `_` | Local state/value operations | Unsupported: expression type/operation not implemented | [653](../../crates/crysirror-cmvs/src/vm/machine.rs#L653) |
 
-### vm/machine.rs / Machine::step
+### Vm/machine.rs / Machine::step
 
 ```rust
 fn step(&mut self) -> Result<Step, DecodeError>
@@ -4242,7 +4241,7 @@ fn step(&mut self) -> Result<Step, DecodeError>
 | `&insn.kind` | `&InstructionKind::System { command }` | self.profile, super::cvns_scratch::ARGUMENT_WORDS.get, usize::from, self.stack.peek_u32, super::cvns::route | Handled | [805](../../crates/crysirror-cmvs/src/vm/machine.rs#L805) |
 | `&insn.kind` | `_` | Local state/value operations | Unsupported: instruction execution is not implemented | [826](../../crates/crysirror-cmvs/src/vm/machine.rs#L826) |
 
-### vm/machine.rs / Machine::string_expression_in
+### Vm/machine.rs / Machine::string_expression_in
 
 ```rust
 fn string_expression_in(
@@ -4256,7 +4255,7 @@ fn string_expression_in(
 | --- | --- | --- | --- | --- |
 | `condition; under term=Term::Operator { pc, opcode } if (0x160..=0x172).contains(opcode)` | `*opcode == 0x170` | self.append_operand, self.assign_string | Handled | [572](../../crates/crysirror-cmvs/src/vm/machine.rs#L572) |
 
-### vm/native_state.rs / NativeState::command
+### Vm/native_state.rs / NativeState::command
 
 ```rust
 fn command(
@@ -4287,7 +4286,7 @@ fn command(
 | `opcode` | `0x22c0 \| 0x22c1` | Local state/value operations | Handled | [185](../../crates/crysirror-cmvs/src/vm/native_state.rs#L185) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [189](../../crates/crysirror-cmvs/src/vm/native_state.rs#L189) |
 
-### vm/noop.rs / implemented_in_20211007
+### Vm/noop.rs / implemented_in_20211007
 
 ```rust
 fn implemented_in_20211007(opcode: u16) -> bool
@@ -4297,7 +4296,7 @@ fn implemented_in_20211007(opcode: u16) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!( opcode, 0x20c4..=0x20c6 \| 0x20e4 \| 0x20e7 \| 0x20ef \| 0x211d \| 0x2268..=0x226e \| 0x22ed \| 0x22f9 \| 0x23ac \| 0x23ae \| 0x23b8..=0x23bb \| 0x23c0..=0x23c2 \| 0x23c5..=0x23c7 )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [8](../../crates/crysirror-cmvs/src/vm/noop.rs#L8) |
 
-### vm/noop.rs / returns_without_effect
+### Vm/noop.rs / returns_without_effect
 
 ```rust
 fn returns_without_effect(opcode: u16) -> bool
@@ -4307,7 +4306,7 @@ fn returns_without_effect(opcode: u16) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!( opcode, 0x2024 \| 0x2036 \| 0x203a \| 0x204d \| 0x2052..=0x2053 \| 0x2057 \| 0x2076..=0x2077 \| 0x2079..=0x207c \| 0x207e..=0x207f \| 0x2084..=0x2086 \| 0x208d..=0x208e \| 0x2095..=0x2097 \| 0x209a..=0x209b \| 0x209d..=0x209f \| 0x20bb \| 0x20be..=0x20bf \| 0x20c3..=0x20c7 \| 0x20ce..=0x20cf \| 0x20dd..=0x20df \| 0x20e1..=0x20e7 \| 0x20ea..=0x20eb \| 0x20ed..=0x20ef \| 0x20fe \| 0x211b \| 0x211d \| 0x2124..=0x2125 \| 0x2127 \| 0x212d \| 0x2138..=0x2139 \| 0x213e..=0x213f \| 0x216a \| 0x2172..=0x2175 \| 0x217d \| 0x2188 \| 0x218a \| 0x218c \| 0x218e..=0x218f \| 0x2198..=0x2199 \| 0x219b \| 0x21a5 \| 0x21a7 \| 0x21be..=0x21bf \| 0x21c4 \| 0x21c9 \| 0x21ce \| 0x21d3 \| 0x21d8..=0x21dd \| 0x21fe..=0x220b \| 0x220d..=0x220f \| 0x221c..=0x221f \| 0x2245..=0x2246 \| 0x224c..=0x224e \| 0x2251..=0x225f \| 0x2265..=0x226f \| 0x2276..=0x227f \| 0x228f \| 0x2298..=0x229b \| 0x229e..=0x229f \| 0x22aa..=0x22ad \| 0x22bf \| 0x22c2..=0x22c3 \| 0x22cc \| 0x22ed \| 0x22f6..=0x22f7 \| 0x22f9..=0x22fb \| 0x22fe \| 0x2302..=0x2303 \| 0x2307 \| 0x2318..=0x2319 \| 0x231f \| 0x2323..=0x2327 \| 0x232a..=0x232f \| 0x2333..=0x2337 \| 0x233b..=0x233f \| 0x2341..=0x2343 \| 0x234c \| 0x235e..=0x235f \| 0x2363 \| 0x236c..=0x236f \| 0x2395 \| 0x2399 \| 0x23a1..=0x23a3 \| 0x23a9..=0x23b1 \| 0x23b3..=0x23b4 \| 0x23b6 \| 0x23b8..=0x23cf )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [27](../../crates/crysirror-cmvs/src/vm/noop.rs#L27) |
 
-### vm/resources.rs / ResourceBindings::set_root
+### Vm/resources.rs / ResourceBindings::set_root
 
 ```rust
 fn set_root(&mut self, opcode: u16, path: &[u8]) -> Result<()>
@@ -4317,7 +4316,7 @@ fn set_root(&mut self, opcode: u16, path: &[u8]) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x2015` | VfsPath::new | Handled | [93](../../crates/crysirror-cmvs/src/vm/resources.rs#L93) |
 
-### vm/screen.rs / Screen::advance_tween
+### Vm/screen.rs / Screen::advance_tween
 
 ```rust
 fn advance_tween(&mut self, delta: u32) -> ()
@@ -4329,7 +4328,7 @@ fn advance_tween(&mut self, delta: u32) -> ()
 | `tween.mode` | `2` | Local state/value operations | Handled | [139](../../crates/crysirror-cmvs/src/vm/screen.rs#L139) |
 | `tween.mode` | `_` | Local state/value operations | Handled | [140](../../crates/crysirror-cmvs/src/vm/screen.rs#L140) |
 
-### vm/screen.rs / Screen::command
+### Vm/screen.rs / Screen::command
 
 ```rust
 fn command(
@@ -4346,7 +4345,7 @@ fn command(
 | `opcode` | `_` | Local state/value operations | Handled | [252](../../crates/crysirror-cmvs/src/vm/screen.rs#L252) |
 | `opcode` | `_` | Local state/value operations | Handled | [303](../../crates/crysirror-cmvs/src/vm/screen.rs#L303) |
 
-### vm/screen.rs / Screen::start_tween
+### Vm/screen.rs / Screen::start_tween
 
 ```rust
 fn start_tween(
@@ -4365,7 +4364,7 @@ fn start_tween(
 | `opcode` | `0x206f` | Local state/value operations | Handled | [192](../../crates/crysirror-cmvs/src/vm/screen.rs#L192) |
 | `opcode` | `_` | f32::from_bits | Handled | [196](../../crates/crysirror-cmvs/src/vm/screen.rs#L196) |
 
-### vm/sequence.rs / Kind::of
+### Vm/sequence.rs / Kind::of
 
 ```rust
 fn of(code: u32) -> Self
@@ -4379,7 +4378,7 @@ fn of(code: u32) -> Self
 | `code` | `5` | Local state/value operations | Handled | [41](../../crates/crysirror-cmvs/src/vm/sequence.rs#L41) |
 | `code` | `other` | Self::Other | Handled | [42](../../crates/crysirror-cmvs/src/vm/sequence.rs#L42) |
 
-### vm/startup.rs / CmvsVm::complete_title
+### Vm/startup.rs / CmvsVm::complete_title
 
 ```rust
 fn complete_title(&mut self) -> Result<(), DecodeError>
@@ -4389,7 +4388,7 @@ fn complete_title(&mut self) -> Result<(), DecodeError>
 | --- | --- | --- | --- | --- |
 | `condition` | `command == 0x160` | Local state/value operations | Handled | [460](../../crates/crysirror-cmvs/src/vm/startup.rs#L460) |
 
-### vm/startup.rs / CmvsVm::fill_variables
+### Vm/startup.rs / CmvsVm::fill_variables
 
 ```rust
 fn fill_variables(&mut self, opcode: u16) -> Result<(), DecodeError>
@@ -4403,7 +4402,7 @@ fn fill_variables(&mut self, opcode: u16) -> Result<(), DecodeError>
 | `opcode` | `0x2094` | self.machine.resolve_string, self.machine.state_mut | Handled | [1898](../../crates/crysirror-cmvs/src/vm/startup.rs#L1898) |
 | `opcode` | `_` | Local state/value operations | Handled | [1902](../../crates/crysirror-cmvs/src/vm/startup.rs#L1902) |
 
-### vm/startup.rs / CmvsVm::image_name
+### Vm/startup.rs / CmvsVm::image_name
 
 ```rust
 fn image_name(&self, opcode: u16, reference: u32) -> Result<String, DecodeError>
@@ -4413,7 +4412,7 @@ fn image_name(&self, opcode: u16, reference: u32) -> Result<String, DecodeError>
 | --- | --- | --- | --- | --- |
 | `condition` | `name.len() >= 64` | self.pc | Unsupported: CMVS image name byte limit | [829](../../crates/crysirror-cmvs/src/vm/startup.rs#L829) |
 
-### vm/startup.rs / CmvsVm::owner_arguments
+### Vm/startup.rs / CmvsVm::owner_arguments
 
 ```rust
 fn owner_arguments(
@@ -4426,7 +4425,7 @@ fn owner_arguments(
 | --- | --- | --- | --- | --- |
 | `condition` | `alias.is_none() && !matches!(self.machine.pending_system(), Some((_, op)) if op + 0x2000 == opcode)` | self.pc | Unsupported: CMVS owner command differs | [1083](../../crates/crysirror-cmvs/src/vm/startup.rs#L1083) |
 
-### vm/startup.rs / CmvsVm::pending_effect_sound
+### Vm/startup.rs / CmvsVm::pending_effect_sound
 
 ```rust
 fn pending_effect_sound(&self) -> Result<EffectSound, DecodeError>
@@ -4442,7 +4441,7 @@ fn pending_effect_sound(&self) -> Result<EffectSound, DecodeError>
 | `command` | `0xb1` | self.required_parameter | Handled | [930](../../crates/crysirror-cmvs/src/vm/startup.rs#L930) |
 | `command` | `_` | Local state/value operations | Handled | [934](../../crates/crysirror-cmvs/src/vm/startup.rs#L934) |
 
-### vm/startup.rs / CmvsVm::pending_fade
+### Vm/startup.rs / CmvsVm::pending_fade
 
 ```rust
 fn pending_fade(&self) -> Result<FadeCommand, DecodeError>
@@ -4456,7 +4455,7 @@ fn pending_fade(&self) -> Result<FadeCommand, DecodeError>
 | `command` | `0x223` | Local state/value operations | Handled | [1398](../../crates/crysirror-cmvs/src/vm/startup.rs#L1398) |
 | `command` | `_` | Local state/value operations | Handled | [1399](../../crates/crysirror-cmvs/src/vm/startup.rs#L1399) |
 
-### vm/startup.rs / CmvsVm::pending_scene_object
+### Vm/startup.rs / CmvsVm::pending_scene_object
 
 ```rust
 fn pending_scene_object(&self) -> Result<(SceneObject, u16), DecodeError>
@@ -4477,7 +4476,7 @@ fn pending_scene_object(&self) -> Result<(SceneObject, u16), DecodeError>
 | `command` | `0x40 \| 0x50` | Local state/value operations | Handled | [1016](../../crates/crysirror-cmvs/src/vm/startup.rs#L1016) |
 | `command` | `_` | DrawProperty::Crop, DrawProperty::Position, DrawProperty::Origin, DrawProperty::Priority, DrawProperty::Opacity | Handled | [1024](../../crates/crysirror-cmvs/src/vm/startup.rs#L1024) |
 
-### vm/startup.rs / CmvsVm::pending_script
+### Vm/startup.rs / CmvsVm::pending_script
 
 ```rust
 fn pending_script(&self) -> Result<Option<ScriptRequest>, DecodeError>
@@ -4492,7 +4491,7 @@ fn pending_script(&self) -> Result<Option<ScriptRequest>, DecodeError>
 | `condition` | `name.is_empty() \|\| name.len() >= if command >= 0x800 { 32 } else { 64 }` | Local state/value operations | Unsupported: script basename exceeds native bounds | [516](../../crates/crysirror-cmvs/src/vm/startup.rs#L516) |
 | `condition` | `command >= 0x800` | Local state/value operations | Handled | [516](../../crates/crysirror-cmvs/src/vm/startup.rs#L516) |
 
-### vm/startup.rs / CmvsVm::pending_title
+### Vm/startup.rs / CmvsVm::pending_title
 
 ```rust
 fn pending_title(&self) -> Result<Option<String>, DecodeError>
@@ -4502,7 +4501,7 @@ fn pending_title(&self) -> Result<Option<String>, DecodeError>
 | --- | --- | --- | --- | --- |
 | `condition` | `command == 0x161` | Local state/value operations | Handled | [432](../../crates/crysirror-cmvs/src/vm/startup.rs#L432) |
 
-### vm/startup.rs / CmvsVm::prepare_message_read
+### Vm/startup.rs / CmvsVm::prepare_message_read
 
 ```rust
 fn prepare_message_read(
@@ -4516,7 +4515,7 @@ fn prepare_message_read(
 | --- | --- | --- | --- | --- |
 | `condition` | `only_read && id as i32 >= 0` | self.pc | Handled | [783](../../crates/crysirror-cmvs/src/vm/startup.rs#L783) |
 
-### vm/startup.rs / CmvsVm::run_slice
+### Vm/startup.rs / CmvsVm::run_slice
 
 ```rust
 fn run_slice(&mut self, budget: &mut u32) -> Result<VmYield, DecodeError>
@@ -4526,7 +4525,7 @@ fn run_slice(&mut self, budget: &mut u32) -> Result<VmYield, DecodeError>
 | --- | --- | --- | --- | --- |
 | `condition; under self.machine.step()?=Step::System { pc, command }` | `opcode == 0x208a` | self.control.invoke | Handled | [1574](../../crates/crysirror-cmvs/src/vm/startup.rs#L1574) |
 
-### vm/startup.rs / CmvsVm::sound_name
+### Vm/startup.rs / CmvsVm::sound_name
 
 ```rust
 fn sound_name(&self, raw: u32) -> Result<Option<String>, DecodeError>
@@ -4540,7 +4539,7 @@ fn sound_name(&self, raw: u32) -> Result<Option<String>, DecodeError>
 | `condition` | `matches!(opcode, 0x2240 \| 0x2248)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1186](../../crates/crysirror-cmvs/src/vm/startup.rs#L1186) |
 | `condition` | `name.len() >= 32` | self.pc | Unsupported: CMVS sound name byte limit | [1188](../../crates/crysirror-cmvs/src/vm/startup.rs#L1188) |
 
-### vm/startup.rs / CmvsVm::startup_command
+### Vm/startup.rs / CmvsVm::startup_command
 
 ```rust
 fn startup_command(&mut self, opcode: u16) -> Result<Option<SystemResult>, DecodeError>
@@ -4579,7 +4578,7 @@ fn startup_command(&mut self, opcode: u16) -> Result<Option<SystemResult>, Decod
 | `opcode` | `0x2010..=0x2014 \| 0x2017 \| 0x2018 \| 0x2019 \| 0x201a if opcode != 0x2019 \|\| self.machine.profile() == VmProfile::Pc20160201X64` | self.required_parameter, self.pc, self.machine.resolve_string | Handled | [1655](../../crates/crysirror-cmvs/src/vm/startup.rs#L1655) |
 | `opcode` | `_` | self.machine.profile, super::noop::returns_without_effect, super::noop::implemented_in_20211007, self.control.command, self.screen.command | Handled | [1854](../../crates/crysirror-cmvs/src/vm/startup.rs#L1854) |
 
-### vm/startup/cvns.rs / CmvsVm::cvns_command
+### Vm/startup/cvns.rs / CmvsVm::cvns_command
 
 ```rust
 fn cvns_command(&mut self, opcode: u16) -> Result<Option<SystemResult>, DecodeError>
@@ -4619,7 +4618,7 @@ fn cvns_command(&mut self, opcode: u16) -> Result<Option<SystemResult>, DecodeEr
 | `opcode` | `0x2014` | Local state/value operations | Handled | [163](../../crates/crysirror-cmvs/src/vm/startup/cvns.rs#L163) |
 | `opcode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [168](../../crates/crysirror-cmvs/src/vm/startup/cvns.rs#L168) |
 
-### vm/strings.rs / command
+### Vm/strings.rs / command
 
 ```rust
 fn command(vm: &mut Machine, opcode: u16) -> Result<u16, DecodeError>
@@ -4653,7 +4652,7 @@ fn command(vm: &mut Machine, opcode: u16) -> Result<u16, DecodeError>
 | `operation` | `0x20ff` | Local state/value operations | Handled | [160](../../crates/crysirror-cmvs/src/vm/strings.rs#L160) |
 | `operation` | `_` | Local state/value operations | Handled | [176](../../crates/crysirror-cmvs/src/vm/strings.rs#L176) |
 
-### vm/strings.rs / decimal
+### Vm/strings.rs / decimal
 
 ```rust
 fn decimal(kind: u8, value: u32, sign: Option<u8>, width: usize) -> Result<Vec<u8>, &'static str>
@@ -4663,7 +4662,7 @@ fn decimal(kind: u8, value: u32, sign: Option<u8>, width: usize) -> Result<Vec<u
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == b'd' && sign.is_some() && signed < 0` | Local state/value operations | Handled | [495](../../crates/crysirror-cmvs/src/vm/strings.rs#L495) |
 
-### vm/strings.rs / sprintf
+### Vm/strings.rs / sprintf
 
 ```rust
 fn sprintf(

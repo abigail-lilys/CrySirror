@@ -7,6 +7,8 @@
 use crate::typetree::{TypeNode, TypeTree};
 
 mod legacy5;
+mod release;
+pub(crate) use release::layout;
 
 const RELEASE_2017: &str = include_str!("layouts/2017.4.24f1.txt");
 const RELEASE_2018_3: &str = include_str!("layouts/2018.3.10f1.txt");
@@ -21,21 +23,32 @@ const FILES: &[(&str, &str)] = &[
     ("2019.4.9f1", include_str!("layouts/2019.4.9f1.txt")),
 ];
 
-/// Layouts for `version`: the exact release, else the newest earlier
-/// release of the same major.minor.
+/// Expand the release layouts for this player. The registry requires an
+/// exact object decode before it admits any built-in class.
 pub fn for_version(version: &str) -> Vec<(i32, TypeTree)> {
-    if let Some(layouts) = legacy5::layouts(version) {
-        return layouts;
-    }
-    if let Some(layouts) = early_2017_lifecycle(version) {
-        return layouts;
-    }
-    let minor = |v: &str| v.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
-    let text = FILES.iter().find(|(v, _)| *v == version).or_else(|| {
-        FILES.iter().filter(|(v, _)| minor(v) == minor(version) && *v <= version).last()
-    });
-    let Some((_, text)) = text else { return Vec::new() };
-    parse(text)
+    for_classes(version, |_| true)
+}
+
+pub(crate) fn for_classes(version: &str, wanted: impl Fn(i32) -> bool) -> Vec<(i32, TypeTree)> {
+    let mut layouts = legacy5::layouts(version)
+        .or_else(|| early_2017_lifecycle(version))
+        .or_else(|| {
+            let key = release::Version::parse(version)?;
+            let minor = version.rsplit_once('.')?.0;
+            FILES.iter().filter_map(|&(v, text)| {
+                let since = release::Version::parse(v)?;
+                (v.rsplit_once('.')?.0 == minor && since <= key).then_some((since, text))
+            }).max_by_key(|(since, _)| *since).map(|(_, text)| parse(text))
+        })
+        .unwrap_or_default();
+    layouts.retain(|(id, _)| wanted(*id));
+    // Keep exact player profiles. On neighboring patches give the
+    // versioned schema precedence over an inherited table.
+    let inherit = !FILES.iter().any(|entry| entry.0 == version)
+        && !matches!(version, "2017.1.5f1" | "2017.2.5f1" | "2017.3.1f1")
+        && !version.starts_with("5.");
+    release::extend(version, &mut layouts, wanted, inherit);
+    layouts
 }
 
 fn early_2017_lifecycle(version: &str) -> Option<Vec<(i32, TypeTree)>> {

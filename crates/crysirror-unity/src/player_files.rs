@@ -45,7 +45,7 @@ pub(super) fn create(storage: &dyn ClientStorage, guest: &str) -> Result<String,
     Ok(guest)
 }
 
-pub(super) fn path(storage: &dyn ClientStorage, guest: &str, write: bool) -> Result<VfsPath, Error> {
+pub(crate) fn path(storage: &dyn ClientStorage, guest: &str, write: bool) -> Result<VfsPath, Error> {
     let (m, relative) = if write { scope(guest)? } else { scope_read(storage, guest)? };
     if write && m == Mount::Asset {
         return Err(exception(
@@ -86,7 +86,7 @@ pub(super) fn path(storage: &dyn ClientStorage, guest: &str, write: bool) -> Res
     VfsPath::new(m, &relative).map_err(io)
 }
 
-fn read(storage: &dyn ClientStorage, vm: &Runtime, p: &VfsPath) -> Result<Vec<u8>, Error> {
+pub(crate) fn read(storage: &dyn ClientStorage, vm: &Runtime, p: &VfsPath) -> Result<Vec<u8>, Error> {
     let item = storage
         .metadata(p.mount(), p.relative())
         .map_err(io)?

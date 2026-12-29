@@ -12,15 +12,7 @@ pub struct GlyphRaster {
     /// Exact baseline coordinates in pixels; no fixed-point quantization.
     pub baseline: [f32; 2],
 }
-#[derive(Clone, Debug)]
-pub struct GlyphCell {
-    pub origin: [i32; 2],
-    pub width: u32,
-    pub height: u32,
-    /// Unquantized outline coverage, in row-major order. Consumers choose their
-    /// alpha rounding after applying opacity. Empty outlines return an empty cell.
-    pub coverage: Vec<f32>,
-}
+pub use crysirror_core::service::GlyphCell;
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphMetrics {
     pub ascent: f32,
@@ -36,7 +28,18 @@ impl TextSystem {
         let ascent = font.as_scaled(line_height).ascent();
         let typographic_ascent = face.typographic_ascender().filter(|v| *v > 0)
             .map_or(ascent, |v| em * f32::from(v) / f32::from(face.units_per_em()));
-        Ok(crysirror_core::service::OutlineEmMetrics { line_height, ascent, typographic_ascent })
+        let unit = em / f32::from(face.units_per_em());
+        let descent = -font.as_scaled(line_height).descent();
+        let typographic_descent = face.typographic_descender().filter(|v| *v < 0)
+            .map_or(descent, |v| -f32::from(v) * unit);
+        let os2 = face.tables().os2;
+        let cell_ascent = os2.map(|t| t.windows_ascender()).filter(|v| *v > 0)
+            .map_or(ascent, |v| f32::from(v) * unit);
+        let cell_descent = os2.map(|t| t.windows_descender()).filter(|v| *v < 0)
+            .map_or(descent, |v| -f32::from(v) * unit);
+        Ok(crysirror_core::service::OutlineEmMetrics {
+            line_height, ascent, typographic_ascent, typographic_descent, cell_ascent, cell_descent,
+        })
     }
 
     pub fn line_height_for_em(&self, font: &str, em: f32) -> Result<f32> {

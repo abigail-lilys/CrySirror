@@ -102,10 +102,6 @@ jumps at the first stop, `CRYSIRROR_TYRANO_AUTOPLAY_FOR=<ms|goto>` ends
 autoplay, `CRYSIRROR_TYRANO_START` starts another scenario,
 `CRYSIRROR_TYRANO_TRACE=1|2` traces.
 
-## Validation
-
-[docs/validation/tyranoscript-2026-12-02.md](../../docs/validation/tyranoscript-2026-12-02.md).
-
 ## 3D (`kag.tag_three.js`, 5.00 and later)
 
 The scene graph stays in the VM; the World gets world-space entities. The

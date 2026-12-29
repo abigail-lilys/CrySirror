@@ -10,23 +10,40 @@ use crate::native::{Engine, R, Shared, host, math::{boolean, f32_arg, put}};
 use crysirror_dotnet::clr::{Runtime, Value, heap::WeakObject};
 use crysirror_flex::{self as flex, ConfigId, Edge, MeasureMode, NodeId, Tree};
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::MutexGuard;
 
 const N: &str = "UnityEngine.Yoga.Native";
 const NODE_BASE: isize = 0x5947_4e00_0000;
 const CONFIG_BASE: isize = 0x5947_4300_0000;
 
+#[derive(Clone)]
+enum Owner {
+    Mono(WeakObject),
+    #[cfg(feature = "il2cpp-guest")]
+    Guest(crysirror_guest_x64::il2cpp::Handle),
+}
+
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     tree: Tree,
-    managed: HashMap<NodeId, WeakObject>,
+    managed: HashMap<NodeId, Owner>,
     /// Set while a layout runs with the tree moved out of the state.
     in_layout: bool,
 }
 
-fn state() -> R<MutexGuard<'static, State>> {
-    static S: std::sync::OnceLock<Mutex<State>> = std::sync::OnceLock::new();
-    S.get_or_init(Default::default).lock().map_err(|_| host("Yoga lock"))
+fn state(e: &Engine) -> R<MutexGuard<'_, State>> {
+    e.yoga.lock().map_err(|_| host("Yoga lock"))
+}
+
+fn clear_owner(_e: &Engine, state: &mut State, node: NodeId) -> R<()> {
+    if let Some(owner) = state.managed.remove(&node) {
+        match owner {
+            Owner::Mono(_) => {},
+            #[cfg(feature = "il2cpp-guest")]
+            Owner::Guest(handle) => crate::player_il2cpp::yoga::release(_e, handle)?,
+        }
+    }
+    Ok(())
 }
 
 fn flex_err(e: flex::Error) -> crysirror_dotnet::clr::Error {
@@ -59,16 +76,16 @@ fn config_ptr(c: ConfigId) -> Value {
 
 /// Run `f` on the tree; re-entry from a managed callback during layout is
 /// reported instead of deadlocking.
-fn with<T>(f: impl FnOnce(&mut State) -> R<T>) -> R<T> {
-    let mut s = state()?;
+fn with<T>(e: &Engine, f: impl FnOnce(&mut State) -> R<T>) -> R<T> {
+    let mut s = state(e)?;
     if s.in_layout {
         return Err(host("Yoga: native call from a measure callback during layout"));
     }
     f(&mut s)
 }
 
-fn tree<T>(f: impl FnOnce(&mut Tree) -> flex::Result<T>) -> R<T> {
-    with(|s| f(&mut s.tree).map_err(flex_err))
+fn tree<T>(e: &Engine, f: impl FnOnce(&mut Tree) -> flex::Result<T>) -> R<T> {
+    with(e, |s| f(&mut s.tree).map_err(flex_err))
 }
 
 fn edge(v: &Value) -> R<Edge> {
@@ -87,7 +104,7 @@ fn yoga_value(e: &Engine, vm: &mut Runtime, v: flex::Value) -> R<Value> {
 struct Managed<'a> {
     e: &'a Engine,
     vm: &'a mut Runtime,
-    managed: &'a HashMap<NodeId, WeakObject>,
+    managed: &'a HashMap<NodeId, Owner>,
     error: Option<crysirror_dotnet::clr::Error>,
 }
 
@@ -100,6 +117,13 @@ impl Managed<'_> {
         }
         let r = (|| -> R<Option<Vec<u8>>> {
             let Some(weak) = self.managed.get(&node) else { return Ok(None) };
+            let weak = match weak {
+                Owner::Mono(w) => w,
+                #[cfg(feature = "il2cpp-guest")]
+                Owner::Guest(h) => return crate::player_il2cpp::yoga::invoke(
+                    self.e, self.vm, *h, name, args, size,
+                ),
+            };
             let Some(root) = weak.upgrade(&self.vm.heap)? else { return Ok(None) };
             let ty = self.e.managed_type(self.vm, N)?;
             let m = self.vm.find_method(ty.assembly, N, name, args.len() + 2)?;
@@ -148,7 +172,7 @@ impl flex::Callbacks for Managed<'_> {
 
 fn calculate(e: &Engine, vm: &mut Runtime, root: NodeId, w: f32, h: f32, dir: flex::Direction) -> R<()> {
     let (mut t, managed) = {
-        let mut s = state()?;
+        let mut s = state(e)?;
         if s.in_layout {
             return Err(host("Yoga: nested CalculateLayout from a measure callback"));
         }
@@ -158,7 +182,7 @@ fn calculate(e: &Engine, vm: &mut Runtime, root: NodeId, w: f32, h: f32, dir: fl
     let mut cb = Managed { e, vm, managed: &managed, error: None };
     let r = t.calculate_layout(root, w, h, dir, &mut cb).map_err(flex_err);
     let error = cb.error.take();
-    let mut s = state()?;
+    let mut s = state(e)?;
     s.tree = t;
     s.in_layout = false;
     r?;
@@ -168,17 +192,17 @@ fn calculate(e: &Engine, vm: &mut Runtime, root: NodeId, w: f32, h: f32, dir: fl
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     // ----------------------------------------------------------- configs
     on(vm, e, N, &["YGConfigGetDefault"], 0, true, |_, _, _| Ok(Some(config_ptr(Tree::DEFAULT_CONFIG))));
-    on(vm, e, N, &["YGConfigNew"], 0, true, |_, _, _| with(|s| Ok(Some(config_ptr(s.tree.new_config())))));
-    on(vm, e, N, &["YGConfigFreeInternal"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGConfigNew"], 0, true, |e, _, _| with(e, |s| Ok(Some(config_ptr(s.tree.new_config())))));
+    on(vm, e, N, &["YGConfigFreeInternal"], 1, true, |e, _, a| {
         let c = config_of(&a[0])?;
-        tree(|t| t.free_config(c))?;
+        tree(e, |t| t.free_config(c))?;
         Ok(None)
     });
-    on(vm, e, N, &["YGConfigGetInstanceCount"], 0, true, |_, _, _| with(|s| Ok(Some(Value::I32(s.tree.config_count() as i32)))));
-    on(vm, e, N, &["YGConfigSetExperimentalFeatureEnabled"], 3, true, |_, _, a| {
+    on(vm, e, N, &["YGConfigGetInstanceCount"], 0, true, |e, _, _| with(e, |s| Ok(Some(Value::I32(s.tree.config_count() as i32)))));
+    on(vm, e, N, &["YGConfigSetExperimentalFeatureEnabled"], 3, true, |e, _, a| {
         let (c, feature, on_) = (config_of(&a[0])?, a[1].as_i32()?, a[2].as_i32()? != 0);
         // WebFlexBasis is the only experimental feature.
-        tree(|t| {
+        tree(e, |t| {
             if feature == 0 {
                 t.config_mut(c)?.web_flex_basis = on_;
             }
@@ -186,72 +210,84 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         })?;
         Ok(None)
     });
-    on(vm, e, N, &["YGConfigIsExperimentalFeatureEnabled"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGConfigIsExperimentalFeatureEnabled"], 2, true, |e, _, a| {
         let (c, feature) = (config_of(&a[0])?, a[1].as_i32()?);
-        Ok(boolean(tree(|t| Ok(feature == 0 && t.config(c)?.web_flex_basis))?))
+        Ok(boolean(tree(e, |t| Ok(feature == 0 && t.config(c)?.web_flex_basis))?))
     });
-    on(vm, e, N, &["YGConfigSetUseWebDefaults"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGConfigSetUseWebDefaults"], 2, true, |e, _, a| {
         let (c, v) = (config_of(&a[0])?, a[1].as_i32()? != 0);
-        tree(|t| Ok(t.config_mut(c)?.use_web_defaults = v))?;
+        tree(e, |t| Ok(t.config_mut(c)?.use_web_defaults = v))?;
         Ok(None)
     });
-    on(vm, e, N, &["YGConfigGetUseWebDefaults"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGConfigGetUseWebDefaults"], 1, true, |e, _, a| {
         let c = config_of(&a[0])?;
-        Ok(boolean(tree(|t| Ok(t.config(c)?.use_web_defaults))?))
+        Ok(boolean(tree(e, |t| Ok(t.config(c)?.use_web_defaults))?))
     });
-    on(vm, e, N, &["YGConfigSetPointScaleFactor"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGConfigSetPointScaleFactor"], 2, true, |e, _, a| {
         let (c, v) = (config_of(&a[0])?, f32_arg(&a[1])?);
         if v < 0.0 {
             return Err(host("Yoga: scale factor should not be less than zero"));
         }
-        tree(|t| Ok(t.config_mut(c)?.point_scale_factor = v))?;
+        tree(e, |t| Ok(t.config_mut(c)?.point_scale_factor = v))?;
         Ok(None)
     });
 
     // ------------------------------------------------------------- nodes
-    on(vm, e, N, &["YGNodeNew"], 0, true, |_, _, _| Ok(Some(node_ptr(tree(|t| t.new_node(Tree::DEFAULT_CONFIG))?))));
-    on(vm, e, N, &["YGNodeNewWithConfig"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeNew"], 0, true, |e, _, _| Ok(Some(node_ptr(tree(e, |t| t.new_node(Tree::DEFAULT_CONFIG))?))));
+    on(vm, e, N, &["YGNodeNewWithConfig"], 1, true, |e, _, a| {
         let c = config_of(&a[0])?;
-        Ok(Some(node_ptr(tree(|t| t.new_node(c))?)))
+        Ok(Some(node_ptr(tree(e, |t| t.new_node(c))?)))
     });
-    on(vm, e, N, &["YGNodeFreeInternal"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeSetConfig"], 2, true, |e, _, a| {
+        let (n, c) = (node_of(&a[0])?, config_of(&a[1])?);
+        tree(e, |t| t.set_config(n, c))?;
+        Ok(None)
+    });
+    on(vm, e, N, &["YGConfigGetPointScaleFactor"], 1, true, |e, _, a| {
+        let c = config_of(&a[0])?;
+        Ok(Some(Value::F32(tree(e, |t| Ok(t.config(c)?.point_scale_factor))?)))
+    });
+    on(vm, e, N, &["YGNodeFreeInternal"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        with(|s| {
-            s.managed.remove(&n);
-            s.tree.free_node(n).map_err(flex_err)
+        with(e, |s| {
+            s.tree.free_node(n).map_err(flex_err)?;
+            clear_owner(e, s, n)
         })?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeReset"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeReset"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        tree(|t| t.reset_node(n))?;
+        tree(e, |t| t.reset_node(n))?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeGetInstanceCount"], 0, true, |_, _, _| with(|s| Ok(Some(Value::I32(s.tree.node_count() as i32)))));
-    on(vm, e, N, &["YGSetManagedObject"], 2, true, |_, vm, a| {
+    on(vm, e, N, &["YGNodeGetInstanceCount"], 0, true, |e, _, _| with(e, |s| Ok(Some(Value::I32(s.tree.node_count() as i32)))));
+    on(vm, e, N, &["YGSetManagedObject"], 2, true, |e, vm, a| {
         let n = node_of(&a[0])?;
-        let weak = match &a[1] {
-            Value::Object(o) => Some(vm.heap.downgrade(*o)?),
-            _ => None,
-        };
-        with(|s| {
+        with(e, |s| {
             s.tree.node(n).map_err(flex_err)?;
-            match weak {
-                Some(w) => s.managed.insert(n, w),
-                None => s.managed.remove(&n),
+            let next = match &a[1] {
+                Value::Object(o) => Some(Owner::Mono(vm.heap.downgrade(*o)?)),
+                Value::Null | Value::NativeInt(0) => None,
+                #[cfg(feature = "il2cpp-guest")]
+                Value::NativeInt(p) => Some(Owner::Guest(crate::player_il2cpp::yoga::weak(e, *p as u64)?)),
+                _ => return Err(host("Yoga: invalid managed node")),
             };
+            clear_owner(e, s, n)?;
+            if let Some(owner) = next {
+                s.managed.insert(n, owner);
+            }
             Ok(())
         })?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeInsertChild"], 3, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeInsertChild"], 3, true, |e, _, a| {
         let (n, c, i) = (node_of(&a[0])?, node_of(&a[1])?, a[2].as_i32()? as u32 as usize);
-        tree(|t| t.insert_child(n, c, i))?;
+        tree(e, |t| t.insert_child(n, c, i))?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeRemoveChild"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeRemoveChild"], 2, true, |e, _, a| {
         let (n, c) = (node_of(&a[0])?, node_of(&a[1])?);
-        tree(|t| t.remove_child(n, c))?;
+        tree(e, |t| t.remove_child(n, c))?;
         Ok(None)
     });
     on(vm, e, N, &["YGNodeCalculateLayout"], 4, true, |e, vm, a| {
@@ -260,59 +296,59 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         calculate(e, vm, n, f32_arg(&a[1])?, f32_arg(&a[2])?, dir)?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeMarkDirty"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeMarkDirty"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        tree(|t| t.mark_dirty(n))?;
+        tree(e, |t| t.mark_dirty(n))?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeIsDirty"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeIsDirty"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        Ok(boolean(tree(|t| Ok(t.node(n)?.is_dirty))?))
+        Ok(boolean(tree(e, |t| Ok(t.node(n)?.is_dirty))?))
     });
-    on(vm, e, N, &["YGNodePrint"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGNodePrint"], 2, true, |e, _, a| {
         let (n, options) = (node_of(&a[0])?, a[1].as_i32()?);
-        let text = tree(|t| t.print(n, options))?;
+        let text = tree(e, |t| t.print(n, options))?;
         log::info!("Yoga node:\n{text}");
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeCopyStyle"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeCopyStyle"], 2, true, |e, _, a| {
         let (dst, src) = (node_of(&a[0])?, node_of(&a[1])?);
-        tree(|t| t.copy_style(dst, src))?;
+        tree(e, |t| t.copy_style(dst, src))?;
         Ok(None)
     });
     for (name, measure, enabled) in [("YGNodeSetMeasureFunc", true, true), ("YGNodeRemoveMeasureFunc", true, false), ("YGNodeSetBaselineFunc", false, true), ("YGNodeRemoveBaselineFunc", false, false)] {
-        on(vm, e, N, &[name], 1, true, move |_, _, a| {
+        on(vm, e, N, &[name], 1, true, move |e, _, a| {
             let n = node_of(&a[0])?;
-            tree(|t| if measure { t.set_measure(n, enabled) } else { t.set_baseline(n, enabled) })?;
+            tree(e, |t| if measure { t.set_measure(n, enabled) } else { t.set_baseline(n, enabled) })?;
             Ok(None)
         });
     }
-    on(vm, e, N, &["YGNodeSetHasNewLayout"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeSetHasNewLayout"], 2, true, |e, _, a| {
         let (n, v) = (node_of(&a[0])?, a[1].as_i32()? != 0);
-        tree(|t| Ok(t.node_mut(n)?.has_new_layout = v))?;
+        tree(e, |t| Ok(t.node_mut(n)?.has_new_layout = v))?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeGetHasNewLayout"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeGetHasNewLayout"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        Ok(boolean(tree(|t| Ok(t.node(n)?.has_new_layout))?))
+        Ok(boolean(tree(e, |t| Ok(t.node(n)?.has_new_layout))?))
     });
-    on(vm, e, N, &["YGNodeGetComputedFlexBasis"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeGetComputedFlexBasis"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        Ok(Some(Value::F32(tree(|t| Ok(t.node(n)?.layout.computed_flex_basis))?)))
+        Ok(Some(Value::F32(tree(e, |t| Ok(t.node(n)?.layout.computed_flex_basis))?)))
     });
 
     // -------------------------------------------------------- enum style
     macro_rules! enum_style {
         ($set:literal, $get:literal, $field:ident, $ty:ty) => {
-            on(vm, e, N, &[$set], 2, true, |_, _, a| {
+            on(vm, e, N, &[$set], 2, true, |e, _, a| {
                 let n = node_of(&a[0])?;
                 let v = enum_arg(&a[1], <$ty>::from_i32, stringify!($field))?;
-                tree(|t| t.update_style(n, |s| s.$field = v))?;
+                tree(e, |t| t.update_style(n, |s| s.$field = v))?;
                 Ok(None)
             });
-            on(vm, e, N, &[$get], 1, true, |_, _, a| {
+            on(vm, e, N, &[$get], 1, true, |e, _, a| {
                 let n = node_of(&a[0])?;
-                Ok(Some(Value::I32(tree(|t| Ok(t.node(n)?.style.$field))? as i32)))
+                Ok(Some(Value::I32(tree(e, |t| Ok(t.node(n)?.style.$field))? as i32)))
             });
         };
     }
@@ -330,9 +366,9 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     // ------------------------------------------------------- float style
     macro_rules! float_style {
         ($set:literal, $field:ident) => {
-            on(vm, e, N, &[$set], 2, true, |_, _, a| {
+            on(vm, e, N, &[$set], 2, true, |e, _, a| {
                 let (n, v) = (node_of(&a[0])?, f32_arg(&a[1])?);
-                tree(|t| t.update_style(n, |s| s.$field = v))?;
+                tree(e, |t| t.update_style(n, |s| s.$field = v))?;
                 Ok(None)
             });
         };
@@ -341,17 +377,17 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     float_style!("YGNodeStyleSetFlexGrow", flex_grow);
     float_style!("YGNodeStyleSetFlexShrink", flex_shrink);
     float_style!("YGNodeStyleSetAspectRatio", aspect_ratio);
-    on(vm, e, N, &["YGNodeStyleGetFlexGrow"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeStyleGetFlexGrow"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        Ok(Some(Value::F32(tree(|t| t.style_flex_grow(n))?)))
+        Ok(Some(Value::F32(tree(e, |t| t.style_flex_grow(n))?)))
     });
-    on(vm, e, N, &["YGNodeStyleGetFlexShrink"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeStyleGetFlexShrink"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        Ok(Some(Value::F32(tree(|t| t.style_flex_shrink(n))?)))
+        Ok(Some(Value::F32(tree(e, |t| t.style_flex_shrink(n))?)))
     });
-    on(vm, e, N, &["YGNodeStyleGetAspectRatio"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeStyleGetAspectRatio"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        Ok(Some(Value::F32(tree(|t| Ok(t.node(n)?.style.aspect_ratio))?)))
+        Ok(Some(Value::F32(tree(e, |t| Ok(t.node(n)?.style.aspect_ratio))?)))
     });
 
     // ------------------------------------------- flex basis, dimensions
@@ -366,25 +402,25 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("MaxHeight", |s| &mut s.max_dimensions[1]),
     ];
     for (prop, pick) in dims {
-        let set = move |n: NodeId, v: flex::Value| tree(|t| t.update_style(n, |s| *pick(s) = v));
-        on(vm, e, N, &[&format!("YGNodeStyleSet{prop}")], 2, true, move |_, _, a| {
-            set(node_of(&a[0])?, flex::Value::point(f32_arg(&a[1])?))?;
+        let set = move |e: &Engine, n: NodeId, v: flex::Value| tree(e, |t| t.update_style(n, |s| *pick(s) = v));
+        on(vm, e, N, &[&format!("YGNodeStyleSet{prop}")], 2, true, move |e, _, a| {
+            set(e, node_of(&a[0])?, flex::Value::point(f32_arg(&a[1])?))?;
             Ok(None)
         });
-        on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Percent")], 2, true, move |_, _, a| {
-            set(node_of(&a[0])?, flex::Value::percent(f32_arg(&a[1])?))?;
+        on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Percent")], 2, true, move |e, _, a| {
+            set(e, node_of(&a[0])?, flex::Value::percent(f32_arg(&a[1])?))?;
             Ok(None)
         });
         // Only flex basis, width and height accept auto.
         if matches!(prop, "FlexBasis" | "Width" | "Height") {
-            on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Auto")], 1, true, move |_, _, a| {
-                set(node_of(&a[0])?, flex::Value::AUTO)?;
+            on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Auto")], 1, true, move |e, _, a| {
+                set(e, node_of(&a[0])?, flex::Value::AUTO)?;
                 Ok(None)
             });
         }
         on(vm, e, N, &[&format!("YGNodeStyleGet{prop}_Injected")], 2, true, move |e, vm, a| {
             let n = node_of(&a[0])?;
-            let v = tree(|t| Ok(*pick(&mut t.node_mut(n)?.style)))?;
+            let v = tree(e, |t| Ok(*pick(&mut t.node_mut(n)?.style)))?;
             let out = yoga_value(e, vm, v)?;
             put(vm, &a[1], out)?;
             Ok(None)
@@ -399,40 +435,40 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("Padding", |s| &mut s.padding, true, false),
     ];
     for (prop, pick, percent, auto) in edges {
-        let set = move |n: NodeId, edge: Edge, v: flex::Value| tree(|t| t.update_style(n, |s| pick(s)[edge as usize] = v));
-        on(vm, e, N, &[&format!("YGNodeStyleSet{prop}")], 3, true, move |_, _, a| {
-            set(node_of(&a[0])?, edge(&a[1])?, flex::Value::point(f32_arg(&a[2])?))?;
+        let set = move |e: &Engine, n: NodeId, edge: Edge, v: flex::Value| tree(e, |t| t.update_style(n, |s| pick(s)[edge as usize] = v));
+        on(vm, e, N, &[&format!("YGNodeStyleSet{prop}")], 3, true, move |e, _, a| {
+            set(e, node_of(&a[0])?, edge(&a[1])?, flex::Value::point(f32_arg(&a[2])?))?;
             Ok(None)
         });
         if percent {
-            on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Percent")], 3, true, move |_, _, a| {
-                set(node_of(&a[0])?, edge(&a[1])?, flex::Value::percent(f32_arg(&a[2])?))?;
+            on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Percent")], 3, true, move |e, _, a| {
+                set(e, node_of(&a[0])?, edge(&a[1])?, flex::Value::percent(f32_arg(&a[2])?))?;
                 Ok(None)
             });
         }
         if auto {
-            on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Auto")], 2, true, move |_, _, a| {
-                set(node_of(&a[0])?, edge(&a[1])?, flex::Value::AUTO)?;
+            on(vm, e, N, &[&format!("YGNodeStyleSet{prop}Auto")], 2, true, move |e, _, a| {
+                set(e, node_of(&a[0])?, edge(&a[1])?, flex::Value::AUTO)?;
                 Ok(None)
             });
         }
         on(vm, e, N, &[&format!("YGNodeStyleGet{prop}_Injected")], 3, true, move |e, vm, a| {
             let (n, edge) = (node_of(&a[0])?, edge(&a[1])?);
-            let v = tree(|t| Ok(pick(&mut t.node_mut(n)?.style)[edge as usize]))?;
+            let v = tree(e, |t| Ok(pick(&mut t.node_mut(n)?.style)[edge as usize]))?;
             let out = yoga_value(e, vm, v)?;
             put(vm, &a[2], out)?;
             Ok(None)
         });
     }
     // Borders are points only.
-    on(vm, e, N, &["YGNodeStyleSetBorder"], 3, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeStyleSetBorder"], 3, true, |e, _, a| {
         let (n, edge, v) = (node_of(&a[0])?, edge(&a[1])?, f32_arg(&a[2])?);
-        tree(|t| t.update_style(n, |s| s.border[edge as usize] = flex::Value::point(v)))?;
+        tree(e, |t| t.update_style(n, |s| s.border[edge as usize] = flex::Value::point(v)))?;
         Ok(None)
     });
-    on(vm, e, N, &["YGNodeStyleGetBorder"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeStyleGetBorder"], 2, true, |e, _, a| {
         let (n, edge) = (node_of(&a[0])?, edge(&a[1])?);
-        Ok(Some(Value::F32(tree(|t| t.style_border(n, edge))?)))
+        Ok(Some(Value::F32(tree(e, |t| t.style_border(n, edge))?)))
     });
 
     // ------------------------------------------------------------ layout
@@ -446,21 +482,25 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("Height", |l| l.dimensions[1]),
     ];
     for (prop, get) in getters {
-        on(vm, e, N, &[&format!("YGNodeLayoutGet{prop}")], 1, true, move |_, _, a| {
+        on(vm, e, N, &[&format!("YGNodeLayoutGet{prop}")], 1, true, move |e, _, a| {
             let n = node_of(&a[0])?;
-            Ok(Some(Value::F32(tree(|t| Ok(get(&t.node(n)?.layout)))?)))
+            Ok(Some(Value::F32(tree(e, |t| Ok(get(&t.node(n)?.layout)))?)))
         });
     }
-    on(vm, e, N, &["YGNodeLayoutGetDirection"], 1, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeLayoutGetDirection"], 1, true, |e, _, a| {
         let n = node_of(&a[0])?;
-        Ok(Some(Value::I32(tree(|t| Ok(t.node(n)?.layout.direction))? as i32)))
+        Ok(Some(Value::I32(tree(e, |t| Ok(t.node(n)?.layout.direction))? as i32)))
     });
-    on(vm, e, N, &["YGNodeLayoutGetMargin"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeLayoutGetMargin"], 2, true, |e, _, a| {
         let (n, edge) = (node_of(&a[0])?, edge(&a[1])?);
-        Ok(Some(Value::F32(tree(|t| t.layout_margin(n, edge))?)))
+        Ok(Some(Value::F32(tree(e, |t| t.layout_margin(n, edge))?)))
     });
-    on(vm, e, N, &["YGNodeLayoutGetPadding"], 2, true, |_, _, a| {
+    on(vm, e, N, &["YGNodeLayoutGetBorder"], 2, true, |e, _, a| {
         let (n, edge) = (node_of(&a[0])?, edge(&a[1])?);
-        Ok(Some(Value::F32(tree(|t| t.layout_padding(n, edge))?)))
+        Ok(Some(Value::F32(tree(e, |t| t.layout_border(n, edge))?)))
+    });
+    on(vm, e, N, &["YGNodeLayoutGetPadding"], 2, true, |e, _, a| {
+        let (n, edge) = (node_of(&a[0])?, edge(&a[1])?);
+        Ok(Some(Value::F32(tree(e, |t| t.layout_padding(n, edge))?)))
     });
 }

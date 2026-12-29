@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Per-frame built-in systems: level streaming and spatial audio (ADR 0014).
+//! Per-frame built-in systems: level streaming and spatial audio.
 use crate::{EngineContext, builtin};
 use anyhow::{Context, Result};
 use crysirror_core::{service::HostServices, state::Command};

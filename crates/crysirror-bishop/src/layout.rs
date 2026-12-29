@@ -23,7 +23,7 @@
 //! `eyecatch_*.txt` (15 documents) carries sparse `opacity`/`pos` keyframes, a
 //! fractional `fps` and no `count`, and the curve between its keyframes is not
 //! observed. [`Animation::parse`] refuses those frames by name
-//! (`SATD-bishop-layout`) rather than sampling them with an invented
+//! rather than sampling them with an invented
 //! interpolation.
 //!
 //! What the adapter keeps is the native policy: which document holds the base
@@ -35,7 +35,7 @@
 //!
 //! Publishing these panels as shared layers needs each button image's decoded
 //! extent (the `.bsg` sizes), which is not available before the graphics
-//! volumes are mounted; the gap is registered as `SATD-bishop-layout`.
+//! volumes are mounted; the gap is registered as `layout`.
 
 use crate::archive::{BsaArchive, composition_parts};
 use crate::image::{BSS_COMPOSITION_SIGNATURE, decode_bsg};
@@ -430,7 +430,7 @@ impl PublishedPanel {
 /// a vertical state strip), at the layout's `pos`. A `BSS-Composition` base is
 /// split by [`composition_parts`] and every part is drawn on the canvas; a
 /// composed button publishes its first part (the multi-part button state is
-/// adapter debt under `SATD-bishop-layout`).
+/// adapter debt under `layout`).
 ///
 /// A button whose image is not mounted is **not** drawn with a fabricated
 /// bitmap: its declared `hit_region` (when present) and the missing entry are
@@ -498,11 +498,11 @@ pub fn publish_panel(
             }
             Ok(None) => panel.diagnostics.push(format!(
                 "layout `{document_name}` base `{base}` (`{asset}`) is not in the mounted \
-                 graphics archive; the base layer stays undrawn (SATD-bishop-layout)"
+                 graphics archive; the base layer stays undrawn"
             )),
             Err(error) => panel.diagnostics.push(format!(
                 "layout `{document_name}` base `{base}` (`{asset}`) cannot be decoded: {error:#}; \
-                 the base layer stays undrawn (SATD-bishop-layout)"
+                 the base layer stays undrawn"
             )),
         }
     }
@@ -534,7 +534,7 @@ pub fn publish_panel(
         if part_count > 1 {
             panel.diagnostics.push(format!(
                 "layout `{document_name}` button `{}` (`{asset}`) is a composition with \
-                 {part_count} part(s); only the first part is drawn (SATD-bishop-layout)",
+                 {part_count} part(s); only the first part is drawn",
                 button.path
             ));
         }
@@ -647,12 +647,12 @@ impl AnimationPlayer {
     ) -> Result<Self> {
         ensure!(
             !frames.is_empty(),
-            "Bishop animation `{}` has no published frame images (SATD-bishop-layout)",
+            "Bishop animation `{}` has no published frame images",
             animation.frames()
         );
         ensure!(
             animation.frames() > 0,
-            "Bishop animation has no frames to play (SATD-bishop-layout)"
+            "Bishop animation has no frames to play"
         );
         for frame in 0..animation.frames() {
             let layer = animation.layer(frame).with_context(|| {
@@ -661,7 +661,7 @@ impl AnimationPlayer {
             ensure!(
                 (layer as usize) < frames.len(),
                 "Bishop animation frame {frame} names layer {layer}, outside the {} published \
-                 frame image(s) (SATD-bishop-layout)",
+                 frame image(s)",
                 frames.len()
             );
         }
@@ -808,7 +808,7 @@ impl<'a> Parser<'a> {
         {
             bail!(
                 "Bishop animation carries `opacity`/`pos` keyframes: the sparse keyframe \
-                 family is not mapped (SATD-bishop-layout)"
+                 family is not mapped"
             );
         }
         for (name, _) in &header {

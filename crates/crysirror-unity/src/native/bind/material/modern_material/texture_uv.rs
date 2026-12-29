@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Verified Linux Mono Material texture tiling/offset ABIs.
-use super::super::{CLASS_MATERIAL, material, update_material};
+use super::super::{CLASS_MATERIAL, material};
 use super::{CORE, MATERIAL, register};
 use crate::native::{
     Shared,
@@ -62,10 +62,11 @@ pub(super) fn install(vm: &mut Runtime, engine: &Shared) {
                 };
                 let object = mono6::asset_receiver(e, vm, &owner, CLASS_MATERIAL, receiver)?;
                 let id = e.world()?.id(&object)?;
-                let property = e.gfx()?.property_name(property.as_i32()?);
+                let property_id = property.as_i32()?;
+                let property = e.gfx()?.property_name(property_id);
                 let value = typed_referenced_value(vm, value, &ty)?;
                 let value = e.layouts.vec2(vm, &value)?;
-                update_material(e, vm, id, |data| {
+                super::tracking::write(e, vm, id, property_id, |data| {
                     let slot = data.textures.entry(property).or_insert_with(default_slot);
                     if set_scale {
                         slot.scale = value;

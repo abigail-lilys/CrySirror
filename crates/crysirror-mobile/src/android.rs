@@ -16,6 +16,11 @@ pub extern "system" fn Java_org_crysirror_player_Native_initialize(
     context: JObject,
 ) -> jstring {
     let ptr = guarded(|| {
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(log::LevelFilter::Warn)
+                .with_tag("CrySirror"),
+        );
         let mut slot = CONTEXT.lock().unwrap();
         if slot.is_none() {
             let vm = env.get_java_vm()?;

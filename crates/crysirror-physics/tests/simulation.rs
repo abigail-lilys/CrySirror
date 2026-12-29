@@ -853,3 +853,66 @@ fn mass_override_replaces_the_collider_distribution() {
     let m = w.local_mass(h).unwrap();
     assert!(m.center.length() < 1e-5 && (m.mass - 4.).abs() < 1e-4, "{m:?}");
 }
+
+fn tagged(shape: Shape, tag: u32, sensor: bool) -> [ColliderDesc; 1] {
+    [ColliderDesc { shape, tag, sensor, ..Default::default() }]
+}
+
+#[test]
+fn contact_tracker_reports_enter_stay_and_exit() {
+    let mut w = world();
+    let slab = Shape::Cuboid { half_extents: Vec3::new(5., 0.5, 5.) };
+    w.upsert(key(1), &cube(BodyKind::Fixed, Vec3::new(0., -0.5, 0.)), &tagged(slab, 9, false)).unwrap();
+    let ball = w
+        .upsert(key(2), &cube(BodyKind::Dynamic, Vec3::new(0., 0.6, 0.)), &tagged(Shape::Ball { radius: 0.5 }, 4, false))
+        .unwrap();
+    let mut tracker = ContactTracker::default();
+    let mut first = None;
+    for _ in 0..60 {
+        w.step_fixed(1. / 60.).unwrap();
+        if let Some(t) = tracker.advance(&w).into_iter().next() {
+            first = Some(t);
+            break;
+        }
+    }
+    let t = first.expect("the ball lands");
+    assert_eq!((t.phase, t.tags, t.sensor), (ContactPhase::Enter, (4, 9), false));
+    assert_eq!((t.keys.0, t.keys.1), (key(2), key(1)));
+    w.step_fixed(1. / 60.).unwrap();
+    let t = tracker.advance(&w).remove(0);
+    assert_eq!(t.phase, ContactPhase::Stay);
+    let points = w.contact_points(&t.shapes[0]);
+    assert_eq!(points.len(), 1);
+    // The normal pushes the first collider (the ball, lower tag) upwards.
+    assert!(points[0].normal.y > 0.99, "{points:?}");
+    assert!(points[0].point.abs_diff_eq(Vec3::ZERO, 0.05), "{points:?}");
+    w.set_pose(ball, Pose::at(Vec3::new(0., 5., 0.)), true).unwrap();
+    w.step_fixed(1. / 60.).unwrap();
+    assert_eq!(tracker.advance(&w).remove(0).phase, ContactPhase::Exit);
+    w.step_fixed(1. / 60.).unwrap();
+    assert!(tracker.advance(&w).is_empty());
+}
+
+#[test]
+fn contact_tracker_follows_sensors_between_fixed_bodies() {
+    let mut w = world();
+    let unit = || Shape::Cuboid { half_extents: Vec3::splat(0.5) };
+    w.upsert(key(1), &cube(BodyKind::Fixed, Vec3::ZERO), &tagged(unit(), 1, true)).unwrap();
+    let mover = w.upsert(key(2), &cube(BodyKind::Fixed, Vec3::X * 3.), &tagged(unit(), 2, false)).unwrap();
+    let mut tracker = ContactTracker::default();
+    let mut phases = Vec::new();
+    for x in [3., 0.5, 0.4, 3.] {
+        w.set_pose(mover, Pose::at(Vec3::X * x), true).unwrap();
+        w.step_fixed(1. / 60.).unwrap();
+        phases.push(tracker.advance(&w).into_iter().map(|t| (t.phase, t.sensor)).collect::<Vec<_>>());
+    }
+    assert_eq!(phases, [vec![], vec![(ContactPhase::Enter, true)], vec![(ContactPhase::Stay, true)], vec![(ContactPhase::Exit, true)]]);
+    // Removing a touching collider ends the pair.
+    w.set_pose(mover, Pose::at(Vec3::ZERO), true).unwrap();
+    w.step_fixed(1. / 60.).unwrap();
+    assert_eq!(tracker.advance(&w).len(), 1);
+    w.remove(key(2)).unwrap();
+    w.step_fixed(1. / 60.).unwrap();
+    assert_eq!(tracker.advance(&w).remove(0).phase, ContactPhase::Exit);
+    assert!(!w.has_tag(2) && w.has_tag(1));
+}

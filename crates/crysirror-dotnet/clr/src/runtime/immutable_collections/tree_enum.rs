@@ -334,7 +334,7 @@ fn inner_address(vm: &mut Runtime, this: &Value) -> Result<Value> {
     let ty = vm.value_type(&actual)?;
     Ok(Value::ByRef(ManagedByRef::StructField {
         parent: Box::new(parent),
-        field: field(&ty, INNER),
+        field: field(&ty, INNER).into(),
     }))
 }
 fn hash_advance(vm: &mut Runtime, this: &Value, kind: Family) -> VmResult<bool> {

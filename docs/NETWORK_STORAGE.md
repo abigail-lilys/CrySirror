@@ -1,10 +1,8 @@
 # Network game storage
 
 NFS and SMB are ordinary native game-source paths backed by scoped providers.
-Use the [network-storage skill](../.agents/skills/crysirror-network-storage/SKILL.md)
-for changes and the [desktop guide](DESKTOP_API.md#games-on-an-smb-share) for
-launch commands and credential/options syntax. This document describes source
-contracts; it adds no transport implementation or execution evidence.
+See the [desktop guide](DESKTOP_API.md#games-on-an-smb-share) for launch
+commands and credential options.
 
 ## Source ownership
 

@@ -105,7 +105,7 @@ fn main() -> Result<()> {
                     // else is a real parse failure.
                     let text = format!("{error:#}");
                     ensure!(
-                        text.contains("SATD-bishop-layout"),
+                        text.contains("layout"),
                         "animation {} does not parse: {text}",
                         entry.path
                     );

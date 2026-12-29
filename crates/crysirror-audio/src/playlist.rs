@@ -6,7 +6,7 @@ use crysirror_core::service::{AudioPlaylist, AudioPlaylistNode as Node};
 
 fn extent(node: &Node, lengths: &[u64]) -> Result<Option<u64>> {
     match node {
-        Node::Clip(i) => Ok(Some(lengths[usize::from(*i)])),
+        Node::Clip(i) | Node::ClipWithGain { index: i, .. } => Ok(Some(lengths[usize::from(*i)])),
         Node::Sequence(v) | Node::Repeat { body: v, .. } => {
             let mut sum = 0u64;
             for child in v {
@@ -26,11 +26,16 @@ fn extent(node: &Node, lengths: &[u64]) -> Result<Option<u64>> {
         }
     }
 }
-fn locate(node: &Node, mut frame: u64, lengths: &[u64]) -> Result<Option<(usize, u64, u64)>> {
+fn locate(node: &Node, mut frame: u64, lengths: &[u64]) -> Result<Option<(usize, u64, u64, f32)>> {
     match node {
-        Node::Clip(i) => {
+        Node::Clip(i) | Node::ClipWithGain { index: i, .. } => {
             let i = usize::from(*i);
-            Ok((frame < lengths[i]).then_some((i, frame, lengths[i].saturating_sub(frame))))
+            let gain = if let Node::ClipWithGain { gain, .. } = node {
+                *gain
+            } else {
+                1.
+            };
+            Ok((frame < lengths[i]).then_some((i, frame, lengths[i].saturating_sub(frame), gain)))
         }
         Node::Sequence(v) | Node::Repeat { body: v, .. } => {
             if let Node::Repeat { count, .. } = node {
@@ -134,7 +139,7 @@ impl AudioSource for Playlist {
     fn read(&mut self, output: &mut [StereoFrame]) -> Result<usize> {
         let mut written = 0;
         while written < output.len() {
-            let Some((index, offset, remaining)) =
+            let Some((index, offset, remaining, gain)) =
                 locate(&self.program.program, self.at, &self.lengths)?
             else {
                 break;
@@ -145,7 +150,7 @@ impl AudioSource for Playlist {
                 .is_none_or(|(i, at, _)| *i != index || *at != offset)
             {
                 let mut source =
-                    crate::channels::source(self.program.clips[index].clone(), self.gain)?;
+                    crate::channels::source(self.program.clips[index].clone(), self.gain * gain)?;
                 if offset != 0 {
                     source.seek(offset)?;
                 }
@@ -223,6 +228,39 @@ mod tests {
         assert!((samples[0][0] + 0.25).abs() < 0.00001);
         assert!(decoder.seek(9).is_err());
     }
+    #[test]
+    fn per_clip_gain_preserves_silent_frames_repeats_and_seeks() {
+        let program = |gain| AudioPlaylist {
+            clips: vec![clip(&[8192, -16384])],
+            program: Node::Repeat {
+                count: Some(2),
+                body: vec![
+                    Node::ClipWithGain { index: 0, gain },
+                    Node::ClipWithGain { index: 0, gain: 0. },
+                    Node::Clip(0),
+                ],
+            },
+        };
+        for invalid in [-1., 1.01, f32::NAN, f32::INFINITY] {
+            assert!(program(invalid).encoded_bytes().is_err());
+        }
+        let mut bad = program(1.);
+        bad.program = Node::ClipWithGain { index: 1, gain: 0. };
+        assert!(bad.encoded_bytes().is_err());
+        let mut d = source(program(0.5), 0.5, &crysirror_tasks::Cancellation::default()).unwrap();
+        assert_eq!(d.frame_count(), Some(12));
+        let mut out = [[1.; 2]; 10];
+        d.seek(1).unwrap();
+        assert_eq!(d.read(&mut out).unwrap(), 10);
+        for (frame, expected) in out
+            .iter()
+            .zip([-0.125, 0., 0., 0.125, -0.25, 0.0625, -0.125, 0., 0., 0.125])
+        {
+            assert!((frame[0] - expected).abs() < 0.00001);
+            assert_eq!(frame[0], frame[1]);
+        }
+    }
+
     #[test]
     fn infinite_program_keeps_bounded_data_and_random_access() {
         let mut decoder = source(

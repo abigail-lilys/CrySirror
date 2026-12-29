@@ -100,6 +100,7 @@ pub(super) fn call(
                     isize::try_from(args[1].as_i64()?).map_err(|_| overflow())?
                 }
                 (true, "System.UInt32") => args[1].as_i32()? as u32 as usize as isize,
+                (_, "System.Void*") => native(&args[1])?,
                 (true, "System.UInt64") => {
                     usize::try_from(args[1].as_i64()? as u64).map_err(|_| overflow())? as isize
                 }
@@ -272,35 +273,40 @@ pub(super) fn call(
         vm.write_byref(reference, value)?;
         return Ok(boolean(success));
     }
-    if matches!(
-        e.name.as_str(),
-        "IsNaN"
-            | "IsInfinity"
-            | "IsPositiveInfinity"
-            | "IsNegativeInfinity"
-            | "IsFinite"
-            | "IsNegative"
-            | "IsPositive"
-            | "IsNormal"
-            | "IsSubnormal"
-    ) {
-        let single = e.owner == TypeHandle::builtin(12);
-        if (!single && e.owner != TypeHandle::builtin(13))
-            || e.signature.has_this
-            || e.signature.explicit_this
-            || e.signature.generic_arity != 0
-            || e.signature.calling_convention != 0
-            || e.signature.sentinel.is_some()
-            || !e.method_args.is_empty()
-            || !e.owner.generic_args.is_empty()
-            || e.signature.params != [if single { TypeSig::R4 } else { TypeSig::R8 }]
-            || e.signature.return_type != TypeSig::Bool
-            || args.len() != 1
-        {
-            return Err(unsupported(e));
+    let single = e.owner == TypeHandle::builtin(12);
+    let sig = &e.signature;
+    if (single || e.owner == TypeHandle::builtin(13))
+        && !sig.has_this
+        && !sig.explicit_this
+        && sig.generic_arity == 0
+        && sig.calling_convention == 0
+        && sig.sentinel.is_none()
+        && e.method_args.is_empty()
+        && e.owner.generic_args.is_empty()
+        && sig.params.len() == args.len()
+    {
+        let width = if single { TypeSig::R4 } else { TypeSig::R8 };
+        // Only forward exact scalar overloads. In particular MathF and
+        // Single spell the IEEE remainder entry point differently.
+        match (e.name.as_str(), sig.params.as_slice(), &sig.return_type) {
+            ("Sign", [a], TypeSig::I4) if *a == width => return vm.math_call(e, args, key),
+            ("Abs", [a], r) if *a == width && a == r => return vm.math_call(e, args, key),
+            ("Min" | "Max", [a, b], r) if *a == width && a == b && a == r => {
+                return vm.math_call(e, args, key);
+            }
+            ("Clamp", [a, b, c], r) if *a == width && a == b && a == c && a == r => {
+                return vm.math_call(e, args, key);
+            }
+            (_, [a], TypeSig::Bool) if *a == width => {}
+            _ => {
+                if let Some(value) = ieee_math::scalar(&e.name, sig, args, single)? {
+                    return Ok(Some(value));
+                }
+                return Err(unsupported(e));
+            }
         }
         macro_rules! classify {
-            ($value:expr) => {{
+            ($value:expr, $ty:ty) => {{
                 let value = $value;
                 match e.name.as_str() {
                     "IsNaN" => value.is_nan(),
@@ -312,14 +318,26 @@ pub(super) fn call(
                     "IsPositive" => value.is_sign_positive(),
                     "IsNormal" => value.is_normal(),
                     "IsSubnormal" => value.is_subnormal(),
-                    _ => unreachable!(),
+                    "IsInteger" => value.is_finite() && value.trunc() == value,
+                    "IsEvenInteger" => value % 2.0 == 0.0,
+                    "IsOddInteger" => value.abs() % 2.0 == 1.0,
+                    "IsRealNumber" => !value.is_nan(),
+                    "IsPow2" => {
+                        // A subnormal has no implicit leading bit.
+                        value > 0.0 && value.is_finite() && if value.is_subnormal() {
+                            value.to_bits().is_power_of_two()
+                        } else {
+                            value.to_bits() & ((1 << (<$ty>::MANTISSA_DIGITS - 1)) - 1) == 0
+                        }
+                    }
+                    _ => return Err(unsupported(e)),
                 }
             }};
         }
         let result = if single {
-            classify!(number(&args[0])? as f32)
+            classify!(number(&args[0])? as f32, f32)
         } else {
-            classify!(number(&args[0])?)
+            classify!(number(&args[0])?, f64)
         };
         return Ok(boolean(result));
     }

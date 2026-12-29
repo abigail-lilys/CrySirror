@@ -1,7 +1,6 @@
 # ADR 0048: original RealLive VM calls shared engine APIs
 
-Date: 2026-10-26. Status: implemented API bridge; native opening-profile
-validation is recorded separately. Complete-game compatibility is not implied.
+Status: accepted.
 
 ## Context
 
@@ -51,17 +50,3 @@ original Engine/System/Graphics/Sound/Movie and painters.
   because a fixture becomes easier to run that way.
 - Calling compile success, matching pixels, factory registration, or an
   independent media test complete native integration acceptance.
-
-## Evidence and limits
-
-[native-api/reallive.md](../native-api/reallive.md) describes actual ownership and setup;
-[reallive-source-audit.json](../reallive-source-audit.json) records provenance,
-forbidden-path checks, shared API routes and independent media evidence.
-Native integration fixtures must demonstrate inspectable shared nodes and
-engine edits while the VM waits, as well as preserved VM flow and errors.
-The owner-supplied opening profile remains a distinct integration result.
-
-Native save files, whole-adapter snapshots, DLLs, every native effect/layout,
-full-game coverage and additional desktop/device behavior are not claimed.
-Movie audio remains bounded full-track PCM; active-media snapshots, seek/pause
-and long-track streaming need their own shared implementations and validation.

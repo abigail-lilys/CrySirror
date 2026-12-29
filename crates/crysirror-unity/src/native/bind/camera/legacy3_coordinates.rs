@@ -297,6 +297,14 @@ fn bound_thunk(
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    if e.unity_version.starts_with("1.") {
+        for (name, dim) in [("GetScreenWidth", 0), ("GetScreenHeight", 1)] {
+            on(vm, e, C, &[name], 0, false, move |e, _, _| {
+                Ok(Some(Value::F32(screen_size(e)[dim])))
+            });
+        }
+        return;
+    }
     let Some(module) = original_main_data_engine(vm, &e.unity_version) else {
         return;
     };

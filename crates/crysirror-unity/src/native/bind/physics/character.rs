@@ -50,28 +50,30 @@ fn move_controller(e: &Engine, vm: &mut Runtime, id: i32, motion: Vec3, minimum:
         .collect();
     let (_, skin, slope) = capsule_at(e, id, position)?;
     let cos_slope = slope.to_radians().cos();
+    let mut touched = Vec::new();
     for _ in 0..3 {
         let distance = remaining.length();
         if minimum.map_or(distance < LEGACY_EPSILON, |min| distance <= min) {
             break;
         }
         let (moving, _, _) = capsule_at(e, id, position)?;
-        let mut first: Option<SurfaceHit> = None;
+        let mut first: Option<(i32, SurfaceHit)> = None;
         for &c in &colliders {
             let Some(target) = geometry::placed(e, vm, c)? else { continue };
             if let Some(hit) = moving.sweep(remaining, distance + skin, &target).map_err(anyhow_err)?
-                && first.as_ref().is_none_or(|f| hit.distance < f.distance)
+                && first.as_ref().is_none_or(|(_, f)| hit.distance < f.distance)
             {
-                first = Some(hit);
+                first = Some((c, hit));
             }
         }
-        let Some(hit) = first else {
+        let Some((collider, hit)) = first else {
             position += remaining;
             break;
         };
         let travel = (hit.distance - skin).max(0.0).min(distance);
         position += remaining.normalize() * travel;
         let normal = hit.normal.try_normalize().unwrap_or(Vec3::Y);
+        touched.push(ControllerHit { collider, point: hit.point, normal, direction: remaining.normalize(), length: travel });
         flags |= if normal.y >= cos_slope { BELOW } else if normal.y <= -cos_slope { ABOVE } else { SIDES };
         let left = remaining - remaining.normalize() * travel;
         let slide = left - normal * left.dot(normal).min(0.0);
@@ -91,7 +93,47 @@ fn move_controller(e: &Engine, vm: &mut Runtime, id: i32, motion: Vec3, minimum:
     let mut w = e.world()?;
     w.set_world_position(tr, position)?;
     w.character_motion.insert(id, CharacterMotion { flags, velocity: (position - start) / dt });
+    drop(w);
+    report_hits(e, vm, id, own, &touched)?;
     Ok(flags)
+}
+
+struct ControllerHit {
+    collider: i32,
+    point: Vec3,
+    normal: Vec3,
+    direction: Vec3,
+    length: f32,
+}
+
+/// `OnControllerColliderHit` for the surfaces this move ran into.
+fn report_hits(e: &Engine, vm: &mut Runtime, id: i32, go: i32, hits: &[ControllerHit]) -> R<()> {
+    use crate::native::bind::contacts;
+    const NAME: &str = "OnControllerColliderHit";
+    if hits.is_empty() || !contacts::wanted(e, vm, go, NAME)? {
+        return Ok(());
+    }
+    let ty = e.managed_type(vm, "UnityEngine.ControllerColliderHit")?;
+    for hit in hits {
+        let (controller, collider) = {
+            let w = e.world()?;
+            if !w.objects.contains_key(&id) || !w.objects.contains_key(&hit.collider) {
+                continue;
+            }
+            (w.wrapper(id)?, w.wrapper(hit.collider)?)
+        };
+        let object = vm.new_object(&ty)?;
+        let object = vm.root(object)?;
+        vm.set_field(object.object(), "m_Controller", controller)?;
+        vm.set_field(object.object(), "m_Collider", collider)?;
+        for (name, v) in [("m_Point", hit.point), ("m_Normal", hit.normal), ("m_MoveDirection", hit.direction)] {
+            let v = e.layouts.new_vec3(vm, v)?;
+            vm.set_field(object.object(), name, v)?;
+        }
+        vm.set_field(object.object(), "m_MoveLength", Value::F32(hit.length))?;
+        contacts::deliver(e, vm, go, NAME, &Value::Object(object.object()))?;
+    }
+    Ok(())
 }
 
 fn simple_move(e: &Engine, vm: &mut Runtime, id: i32, speed: Vec3, minimum: Option<f32>) -> R<bool> {

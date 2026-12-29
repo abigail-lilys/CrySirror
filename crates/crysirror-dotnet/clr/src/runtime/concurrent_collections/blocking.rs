@@ -752,7 +752,7 @@ fn bc_iterator_call(
             // exhaustion, cancellation and disposal.
             let address = Value::ByRef(ManagedByRef::Field {
                 object,
-                field: field(ty, ITER_TEMP),
+                field: field(ty, ITER_TEMP).into(),
             });
             let outcome = bc_try_take(
                 vm,

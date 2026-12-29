@@ -16,7 +16,7 @@ fn stream_range(header: [u8; 8], len: u64) -> Result<(u64, u64)> {
     Ok((start, len - start))
 }
 
-pub(super) fn open(storage: &dyn ClientStorage, path: &str) -> Result<Arc<dyn AssetReader>> {
+pub(crate) fn open(storage: &dyn ClientStorage, path: &str) -> Result<Arc<dyn AssetReader>> {
     let source = storage.open_asset(&VfsPath::new(Mount::Asset, path)?)?;
     program_stream(source)
 }

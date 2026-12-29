@@ -27,6 +27,10 @@ pub const MODE_RGB: u16 = 3;
 pub const MODE_CMYK: u16 = 4;
 
 /// Bound on one decoded plane and on the whole document's pixel count.
+mod adjust;
+mod embedded;
+mod smart;
+mod pattern;
 const MAX_SIDE: u32 = 300_000;
 const MAX_PIXELS: u64 = 1 << 28;
 
@@ -129,10 +133,10 @@ pub struct Rect {
 }
 impl Rect {
     pub fn width(&self) -> i32 {
-        (self.right - self.left).max(0)
+        self.right.saturating_sub(self.left).max(0)
     }
     pub fn height(&self) -> i32 {
-        (self.bottom - self.top).max(0)
+        self.bottom.saturating_sub(self.top).max(0)
     }
 }
 
@@ -190,6 +194,9 @@ pub struct Layer {
     pub name: String,
     pub unicode_name: Option<String>,
     pub layer_type: LayerType,
+    placed: Option<embedded::Placement>,
+    adjustment: Option<adjust::Adjustment>,
+    styles: adjust::style::Styles,
     pub layer_id: i32,
     /// Index of the enclosing folder layer.
     pub parent: Option<usize>,
@@ -277,6 +284,9 @@ pub struct Document {
     pub color_mode: u16,
     pub palette: Vec<[u8; 3]>,
     pub resolution: [f64; 2],
+    global_angle: i32,
+    global_altitude: i32,
+    embedded: embedded::Resources,
     pub grid_guides: Option<GridGuides>,
     pub slices: Option<Slices>,
     pub layer_comps: Vec<LayerComp>,
@@ -389,6 +399,9 @@ impl Document {
             color_mode,
             palette,
             resolution: [72.; 2],
+            global_angle: 120,
+            global_altitude: 30,
+            embedded: Default::default(),
             grid_guides: None,
             slices: None,
             layer_comps: Vec::new(),
@@ -460,6 +473,8 @@ impl Document {
                 }
                 self.grid_guides = Some(GridGuides { horizontal_grid, vertical_grid, guides });
             }
+            1037 => self.global_angle = c.i32()?,
+            1049 => self.global_altitude = c.i32()?,
             1050 => self.slices = Some(parse_slices(&mut c)?),
             1065 => {
                 ensure!(c.u32()? == 16, "layer comp descriptor version");
@@ -519,8 +534,11 @@ impl Document {
             if (&key == b"Lr16" || &key == b"Lr32" || &key == b"Layr") && self.layers.is_empty() {
                 self.parse_layer_info(b, body, body + len)?;
             }
+            // Optional resources are indexed lazily. An unknown payload must
+            // not prevent use of a saved composite or cached layer pixels.
+            self.embedded.index(&key, &b[body..body + len], body);
             c.p = body + len;
-            while c.p % 4 != 0 && c.rest() > 0 && c.p - body < len + 3 {
+            while (c.p - body) % 4 != 0 && c.rest() > 0 {
                 // Blocks are padded to four bytes.
                 if c.b[c.p] != 0 {
                     break;
@@ -596,6 +614,9 @@ impl Document {
             name: String::new(),
             unicode_name: None,
             layer_type: LayerType::Normal,
+            placed: None,
+            adjustment: None,
+            styles: Default::default(),
             layer_id: -1,
             parent: None,
             comps: BTreeMap::new(),
@@ -640,6 +661,7 @@ impl Document {
         let padded = (name_len + 1).div_ceil(4) * 4;
         c.skip(padded - 1 - name_len)?;
         // Additional layer information.
+        let mut filter_masks = None;
         while c.p + 12 <= extra_end {
             let sig = c.key()?;
             if &sig != b"8BIM" && &sig != b"8B64" {
@@ -648,12 +670,21 @@ impl Document {
             let key = c.key()?;
             let len = c.len(self.large && long_key(&key))?;
             let body_start = c.p;
-            ensure!(body_start + len <= extra_end, "PSD additional layer info length");
+            ensure!(body_start <= extra_end && len <= extra_end - body_start, "PSD additional layer info length");
+            if matches!(&key, b"FEid" | b"FXid") {
+                filter_masks = Some((body_start..body_start + len, self.large));
+            }
             let body = &c.b[body_start..body_start + len];
             let _ = layer_info(&mut layer, &key, body);
             c.p = body_start + len;
         }
         c.p = extra_end;
+        if let Some(placement) = &mut layer.placed {
+            placement.filter_masks = filter_masks;
+            if layer.rect.width() == 0 || layer.rect.height() == 0 {
+                layer.rect = placement.bounds();
+            }
+        }
         Ok(layer)
     }
 
@@ -664,6 +695,10 @@ impl Document {
     /// Compose one layer. Returns `(rect, rgba)`; an empty rectangle yields
     /// no pixels.
     pub fn layer_rgba(&self, index: usize, mode: ImageMode) -> Result<(Rect, Vec<u8>)> {
+        self.layer_pixels(index, mode, &mut { MAX_PIXELS })
+    }
+
+    fn layer_pixels(&self, index: usize, mode: ImageMode, budget: &mut u64) -> Result<(Rect, Vec<u8>)> {
         let layer = self.layers.get(index).context("no such layer")?;
         if mode == ImageMode::Mask {
             let rect = layer.mask.rect.clone();
@@ -688,13 +723,20 @@ impl Document {
             return Ok((rect, Vec::new()));
         }
         check_size(w, h)?;
-        let mut planes: BTreeMap<i16, Vec<u8>> = BTreeMap::new();
-        for ch in &layer.channels {
-            if ch.id >= -1 {
-                planes.insert(ch.id, self.channel_plane(ch, w, h)?);
+        // Cached channels include authoring-time warps and smart filters.
+        // Only rasterize the embedded file when those pixels are absent.
+        let cached = (0..3).all(|id| layer.channels.iter().any(|ch| ch.id == id && ch.length > 2));
+        let mut out = if let Some(placed) = layer.placed.as_ref().filter(|_| !cached) {
+            self.embedded.render(&self.bytes, placed, &rect, budget)?
+        } else {
+            let mut planes = BTreeMap::new();
+            for ch in &layer.channels {
+                if ch.id >= -1 {
+                    planes.insert(ch.id, self.channel_plane(ch, w, h)?);
+                }
             }
-        }
-        let mut out = self.compose(&planes, w, h, planes.get(&-1));
+            self.compose(&planes, w, h, planes.get(&-1))
+        };
         if mode == ImageMode::MaskedImage && layer.mask.present && !layer.mask.disabled() {
             if let Some(ch) = layer.channels.iter().find(|ch| ch.id == -2) {
                 let m = &layer.mask.rect;
@@ -736,7 +778,7 @@ impl Document {
             0 => {
                 for i in 0..channels {
                     let raw = c.take(plane_len)?;
-                    planes.insert(i as i16, self.to_bytes(raw, w, h)?);
+                    planes.insert(i as i16, Self::plane_bytes(raw, w, h, self.depth)?);
                 }
             }
             1 => {
@@ -749,7 +791,7 @@ impl Document {
                         let packed = c.take(counts[i * h as usize + y])?;
                         packbits(packed, row, &mut raw)?;
                     }
-                    planes.insert(i as i16, self.to_bytes(&raw, w, h)?);
+                    planes.insert(i as i16, Self::plane_bytes(&raw, w, h, self.depth)?);
                 }
             }
             2 | 3 => {
@@ -762,7 +804,7 @@ impl Document {
                     if compression == 3 {
                         unpredict(plane, w, h, self.depth);
                     }
-                    planes.insert(i as i16, self.to_bytes(plane, w, h)?);
+                    planes.insert(i as i16, Self::plane_bytes(plane, w, h, self.depth)?);
                 }
             }
             other => bail!("PSD merged compression {other}"),
@@ -824,7 +866,12 @@ impl Document {
         let data = &self.bytes[ch.offset..ch.offset + ch.length];
         let mut c = Cursor::new(data, 0);
         let compression = c.u16()?;
-        let row = row_bytes(w, self.depth);
+        Self::decode_plane(&mut c, compression, w, h, self.depth, self.large)
+    }
+
+    fn decode_plane(c: &mut Cursor<'_>, compression: u16, w: u32, h: u32, depth: u16, large: bool) -> Result<Vec<u8>> {
+        let n = (w * h) as usize;
+        let row = row_bytes(w, depth);
         let raw = match compression {
             0 => {
                 let mut raw = c.take(c.rest().min(row * h as usize))?.to_vec();
@@ -833,7 +880,7 @@ impl Document {
             }
             1 => {
                 let counts: Vec<usize> = (0..h)
-                    .map(|_| if self.large { c.u32().map(|n| n as usize) } else { c.u16().map(usize::from) })
+                    .map(|_| if large { c.u32().map(|n| n as usize) } else { c.u16().map(usize::from) })
                     .collect::<Result<_>>()?;
                 let mut raw = Vec::with_capacity(row * h as usize);
                 for count in counts {
@@ -844,24 +891,24 @@ impl Document {
             }
             2 | 3 => {
                 let total = row * h as usize;
-                let mut raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data[2..], total)
+                let mut raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&c.b[c.p..], total)
                     .map_err(|e| anyhow::anyhow!("PSD channel zlib: {e:?}"))?;
                 raw.resize(total, 0);
                 if compression == 3 {
-                    unpredict(&mut raw, w, h, self.depth);
+                    unpredict(&mut raw, w, h, depth);
                 }
                 raw
             }
             // Unknown codecs read as opaque.
             _ => return Ok(vec![255; n]),
         };
-        self.to_bytes(&raw, w, h)
+        Self::plane_bytes(&raw, w, h, depth)
     }
 
     /// Reduce one decoded plane of `depth`-bit samples to bytes.
-    fn to_bytes(&self, raw: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
+    fn plane_bytes(raw: &[u8], w: u32, h: u32, depth: u16) -> Result<Vec<u8>> {
         let n = (w * h) as usize;
-        Ok(match self.depth {
+        Ok(match depth {
             8 => raw[..n.min(raw.len())].iter().copied().chain(std::iter::repeat(0)).take(n).collect(),
             16 => (0..n).map(|i| raw.get(i * 2).copied().unwrap_or(0)).collect(),
             32 => (0..n)
@@ -973,6 +1020,11 @@ fn unpredict(raw: &mut [u8], w: u32, h: u32, depth: u16) {
 fn layer_info(layer: &mut Layer, key: &[u8; 4], body: &[u8]) -> Result<()> {
     let mut c = Cursor::new(body, 0);
     match key {
+        b"PlLd" | b"plLd" if layer.placed.is_none() => {
+            layer.placed = Some(embedded::Placement::legacy(&mut c)?);
+        }
+        b"SoLd" | b"SoLE" => layer.placed = Some(embedded::Placement::modern(&mut c)?),
+        b"lrFX" | b"lfx2" | b"lfxs" | b"lmfx" => layer.styles.read(key, body),
         b"luni" => layer.unicode_name = Some(c.unicode()?),
         b"lyid" => layer.layer_id = c.i32()?,
         b"iOpa" => layer.fill_opacity = c.u8()?,
@@ -991,12 +1043,20 @@ fn layer_info(layer: &mut Layer, key: &[u8; 4], body: &[u8]) -> Result<()> {
         b"SoCo" | b"GdFl" | b"PtFl" => {
             if layer.layer_type == LayerType::Normal {
                 layer.layer_type = LayerType::Fill;
+                layer.adjustment = adjust::Adjustment::parse(key, body)?;
+            }
+        }
+        b"CgEd" if matches!(layer.layer_type, LayerType::Adjust | LayerType::Normal) => {
+            if let Some(op) = adjust::Adjustment::parse(key, body)? {
+                layer.layer_type = LayerType::Adjust;
+                layer.adjustment = Some(op);
             }
         }
         b"brit" | b"levl" | b"curv" | b"expA" | b"vibA" | b"hue " | b"hue2" | b"blnc" | b"blwh" | b"phfl" | b"mixr"
         | b"clrL" | b"nvrt" | b"post" | b"thrs" | b"grdm" | b"selc" => {
             if layer.layer_type == LayerType::Normal {
                 layer.layer_type = LayerType::Adjust;
+                layer.adjustment = adjust::Adjustment::parse(key, body)?;
             }
         }
         b"shmd" => {
@@ -1155,6 +1215,13 @@ pub enum Item {
     Raw(Vec<u8>),
 }
 impl Item {
+    fn number(&self) -> Option<f64> {
+        match self {
+            Item::Unit(v) | Item::Double(v) => v.is_finite().then_some(*v),
+            _ => self.int().map(f64::from),
+        }
+    }
+
     fn int(&self) -> Option<i32> {
         match self {
             Item::Int(v) => Some(*v),
@@ -1213,8 +1280,13 @@ fn descriptor_depth(c: &mut Cursor, depth: u32) -> Result<Descriptor> {
 }
 
 fn item(c: &mut Cursor, depth: u32) -> Result<Item> {
+    ensure!(depth < 32, "descriptor list nesting");
     let kind = c.key()?;
     Ok(match &kind {
+        b"ObAr" => {
+            c.skip(4)?;
+            Item::Object(descriptor_depth(c, depth + 1)?)
+        }
         b"Objc" | b"GlbO" => Item::Object(descriptor_depth(c, depth + 1)?),
         b"VlLs" => {
             let n = c.u32()?;
@@ -1232,8 +1304,8 @@ fn item(c: &mut Cursor, depth: u32) -> Result<Item> {
             c.skip(4)?;
             let n = c.u32()? as usize;
             ensure!(n <= c.rest() / 8, "unit float list");
-            c.skip(n * 8)?;
-            Item::Class
+            ensure!(n<=65536,"PSD descriptor sample count");
+            Item::List((0..n).map(|_| c.f64().map(Item::Double)).collect::<Result<_>>()?)
         }
         b"bool" => Item::Bool(c.u8()? != 0),
         b"TEXT" => Item::Text(c.unicode()?),
@@ -1251,6 +1323,7 @@ fn item(c: &mut Cursor, depth: u32) -> Result<Item> {
             Item::Raw(c.take(n)?.to_vec())
         }
         b"obj " => {
+            let mut channel = None;
             let n = c.u32()?;
             for _ in 0..n {
                 let kind = c.key()?;
@@ -1267,8 +1340,11 @@ fn item(c: &mut Cursor, depth: u32) -> Result<Item> {
                     b"Enmr" => {
                         let _ = c.unicode()?;
                         id_string(c)?;
-                        id_string(c)?;
-                        id_string(c)?;
+                        let ty = id_string(c)?;
+                        let name = id_string(c)?;
+                        if ty == "Chnl" {
+                            channel = Some(Item::Enum(name));
+                        }
                     }
                     b"rele" => {
                         let _ = c.unicode()?;
@@ -1284,7 +1360,7 @@ fn item(c: &mut Cursor, depth: u32) -> Result<Item> {
                     other => bail!("descriptor reference {:?}", String::from_utf8_lossy(other)),
                 }
             }
-            Item::Class
+            channel.unwrap_or(Item::Class)
         }
         other => bail!("descriptor type {:?}", String::from_utf8_lossy(other)),
     })
@@ -1448,3 +1524,6 @@ mod tests {
         assert_eq!(bmp.len(), 54 + 16);
     }
 }
+
+#[cfg(test)]
+mod extended_tests;

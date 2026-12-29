@@ -129,8 +129,8 @@ impl Runtime {
                     vec![
                         (SOURCE, args[0].clone()),
                         (FUNCTION, args[1].clone()),
-                        (KEY_TYPE, Value::Token(RuntimeToken::Type(key))),
-                        (RESULT_TYPE, Value::Token(RuntimeToken::Type(pair))),
+                        (KEY_TYPE, Value::Token(RuntimeToken::Type(key.into()))),
+                        (RESULT_TYPE, Value::Token(RuntimeToken::Type(pair.into()))),
                         (
                             ACCUMULATOR,
                             if counts {

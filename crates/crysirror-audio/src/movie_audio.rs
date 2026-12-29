@@ -136,6 +136,78 @@ pub fn decode(
     Ok(true)
 }
 
+/// Decode ordinary FLV v1 MP3 or AAC sound tags through the shared codec registry.
+pub fn decode_flv(
+    reader: impl std::io::Read + std::io::Seek,
+    mut cancelled: impl FnMut() -> bool,
+    mut publish: impl FnMut(Chunk) -> Result<bool>,
+) -> Result<bool> {
+    use symphonia::core::{
+        codecs::{CODEC_TYPE_AAC, CODEC_TYPE_MP3, CodecParameters},
+        formats::Packet,
+    };
+    let mut demux = crysirror_io::flv::Demux::new(reader)?;
+    if !demux.has_audio { return Ok(false); }
+    let mut decoder = None;
+    let mut format = None;
+    let mut config: Option<Vec<u8>> = None;
+    let mut last = None;
+    let mut found = false;
+    while let Some(packet) = demux.next_audio(&mut cancelled)? {
+        let tag = packet.data[0] >> 4;
+        ensure!(format.is_none_or(|previous| previous == tag), "FLV audio codec changed");
+        format = Some(tag);
+        ensure!(last.is_none_or(|previous| previous <= packet.timestamp_ms), "FLV audio timestamps moved backwards");
+        last = Some(packet.timestamp_ms);
+        let bytes = match tag {
+            2 | 14 => &packet.data[1..],
+            10 => match packet.data.get(1) {
+                Some(0) => {
+                    let bytes = &packet.data[2..];
+                    ensure!((2..=64).contains(&bytes.len()), "FLV AAC configuration size");
+                    ensure!(config.as_deref().is_none_or(|previous| previous == bytes),
+                        "FLV AAC configuration changed");
+                    if config.is_none() { config = Some(bytes.to_vec()); }
+                    continue;
+                }
+                Some(1) => {
+                    ensure!(config.is_some(), "FLV AAC packet before configuration");
+                    &packet.data[2..]
+                }
+                _ => bail!("invalid FLV AAC packet type"),
+            },
+            _ => bail!("unsupported FLV audio codec {tag}"),
+        };
+        ensure!((1..=64 * 1024).contains(&bytes.len()), "FLV audio packet size");
+        if decoder.is_none() {
+            let mut params = CodecParameters::new();
+            params.for_codec(if tag == 10 { CODEC_TYPE_AAC } else { CODEC_TYPE_MP3 });
+            if let Some(config) = &config {
+                params.with_extra_data(config.clone().into_boxed_slice());
+            }
+            decoder = Some(crate::opus::codecs().make(&params, &DecoderOptions::default())
+                .context("open FLV audio decoder")?);
+        }
+        let packet = Packet::new_from_slice(0, u64::from(packet.timestamp_ms), 0, bytes);
+        let decoded = decoder.as_mut().unwrap().decode(&packet).context("decode FLV sound tag")?;
+        let spec = *decoded.spec();
+        let channels = spec.channels.count();
+        ensure!((1..=8).contains(&channels) && (8000..=192_000).contains(&spec.rate),
+            "invalid decoded FLV sound format");
+        if decoded.frames() == 0 { continue; }
+        let mut samples = SampleBuffer::<f32>::new(decoded.frames() as u64, spec);
+        samples.copy_interleaved_ref(decoded);
+        found = true;
+        if !publish(Chunk {
+            pts_ms: i64::try_from(packet.ts())?,
+            sample_rate: spec.rate,
+            channels: channels as u16,
+            samples: samples.samples().to_vec(),
+        })? { break; }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +218,25 @@ mod tests {
         let found = decode(reader, container, || false, |c| { chunks.push(c); Ok(true) }).unwrap();
         (chunks, found)
     }
+    #[test]
+    fn flv_sound_tracks_decode_the_authored_tone() {
+        for bytes in [
+            include_bytes!("../../crysirror-video/tests/fixtures/flv1_mp3.flv").as_slice(),
+            include_bytes!("../../crysirror-video/tests/fixtures/flv1_aac.flv").as_slice(),
+        ] {
+            let mut chunks = Vec::new();
+            let found = decode_flv(std::io::Cursor::new(bytes), || false, |chunk| {
+                chunks.push(chunk);
+                Ok(true)
+            }).unwrap();
+            assert!(found);
+            assert!(chunks.len() > 10);
+            assert!(chunks.windows(2).all(|p| p[0].pts_ms < p[1].pts_ms));
+            assert!(chunks.iter().all(|c| c.sample_rate == 44100 && c.channels == 1));
+            assert!((pitch(&chunks) - 660.).abs() < 15.);
+        }
+    }
+
     /// Zero crossings of the left channel over the middle half, in Hz.
     fn pitch(chunks: &[Chunk]) -> f64 {
         let all: Vec<f32> = chunks.iter().flat_map(|c| c.samples.chunks_exact(c.channels as usize).map(|f| f[0])).collect();

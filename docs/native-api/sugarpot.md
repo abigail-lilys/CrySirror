@@ -32,7 +32,7 @@ explicit gaps; slot codec availability alone is not complete save support.
 Source/provenance: [crate](../../crates/crysirror-sugarpot/),
 [UD execution](../../crates/crysirror-sugarpot/src/adapter/update.rs),
 [value/control ABI](../../crates/crysirror-sugarpot/src/machine.rs).
-Behavior: [focused validation](../validation/sugarpot-2026-11-07.md).
+Behavior: focused validation.
 
 <!-- BEGIN GENERATED DISPATCH TABLES -->
 
@@ -257,7 +257,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / SugarPotVm::begin_effect_gates
+### Adapter.rs / SugarPotVm::begin_effect_gates
 
 ```rust
 fn begin_effect_gates(&mut self) -> ()
@@ -267,7 +267,7 @@ fn begin_effect_gates(&mut self) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `self.mode == 0` | Local state/value operations | Handled | [490](../../crates/crysirror-sugarpot/src/adapter.rs#L490) |
 
-### adapter.rs / SugarPotVm::command
+### Adapter.rs / SugarPotVm::command
 
 ```rust
 fn command(&mut self, h: &mut dyn HostServices, name: &str, args: &[String]) -> Result<bool>
@@ -306,7 +306,7 @@ fn command(&mut self, h: &mut dyn HostServices, name: &str, args: &[String]) -> 
 | `condition; under name="movie" \| "avi"` | `name == "avi"` | Local state/value operations | Handled | [3084](../../crates/crysirror-sugarpot/src/adapter.rs#L3084) |
 | `name` | `_` | Local state/value operations | Unsupported: unsupported SugarPot native command {name}({}) / , | [3128](../../crates/crysirror-sugarpot/src/adapter.rs#L3128) |
 
-### adapter.rs / SugarPotVm::declaration
+### Adapter.rs / SugarPotVm::declaration
 
 ```rust
 fn declaration(
@@ -340,7 +340,7 @@ fn declaration(
 | `name` | `"wbl"` | self.configure_backlog | Handled | [1334](../../crates/crysirror-sugarpot/src/adapter.rs#L1334) |
 | `name` | `_` | Local state/value operations | Unsupported: unsupported SugarPot declaration {name} | [1335](../../crates/crysirror-sugarpot/src/adapter.rs#L1335) |
 
-### adapter.rs / SugarPotVm::finish_effect_gates
+### Adapter.rs / SugarPotVm::finish_effect_gates
 
 ```rust
 fn finish_effect_gates(&mut self) -> ()
@@ -350,7 +350,7 @@ fn finish_effect_gates(&mut self) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `self.mode == 0` | Local state/value operations | Handled | [498](../../crates/crysirror-sugarpot/src/adapter.rs#L498) |
 
-### adapter.rs / SugarPotVm::poll_wait
+### Adapter.rs / SugarPotVm::poll_wait
 
 ```rust
 fn poll_wait(
@@ -367,7 +367,7 @@ fn poll_wait(
 | `condition; under wait=Wait::Dialog` | `!events.iter().any(\|event\| { event["kind"] == "dialog_result" && event["widget"]["id"] == 65500 && event["widget"]["owner"] == self.client.0 })` | Local state/value operations | Handled | [2473](../../crates/crysirror-sugarpot/src/adapter.rs#L2473) |
 | `condition; under wait=Wait::Buttons` | `let Some(layer) = Self::sprite_layer(1000 + *id as u32, &b.sprite, 1000 + *id)?` | Local state/value operations | Handled | [2535](../../crates/crysirror-sugarpot/src/adapter.rs#L2535) |
 
-### adapter.rs / SugarPotVm::publish
+### Adapter.rs / SugarPotVm::publish
 
 ```rust
 fn publish(&mut self, h: &mut dyn HostServices, transition: Option<(Json, u64)>) -> Result<()>
@@ -380,7 +380,7 @@ fn publish(&mut self, h: &mut dyn HostServices, transition: Option<(Json, u64)>)
 | `condition` | `id == 0` | Local state/value operations | Handled | [1009](../../crates/crysirror-sugarpot/src/adapter.rs#L1009) |
 | `condition` | `let Some(layer) = Self::sprite_layer(1000 + *id as u32, &b.sprite, 1000 + *id)?` | Vec::new, String::new, crysirror_text::grid::layout_cells, crysirror_text::grid::CellCursor::at_start | Handled | [1028](../../crates/crysirror-sugarpot/src/adapter.rs#L1028) |
 
-### adapter.rs / SugarPotVm::render_text
+### Adapter.rs / SugarPotVm::render_text
 
 ```rust
 fn render_text(
@@ -397,7 +397,7 @@ fn render_text(
 | `condition` | `self.mode == 0` | Local state/value operations | Handled | [1708](../../crates/crysirror-sugarpot/src/adapter.rs#L1708) |
 | `condition` | `self.mode == 2 && self.text_remainder.is_empty()` | Local state/value operations | Handled | [1873](../../crates/crysirror-sugarpot/src/adapter.rs#L1873) |
 
-### adapter.rs / SugarPotVm::resolve
+### Adapter.rs / SugarPotVm::resolve
 
 ```rust
 fn resolve(&self, bank: &str, name: &str, extensions: &[&str]) -> Result<String>
@@ -407,7 +407,7 @@ fn resolve(&self, bank: &str, name: &str, extensions: &[&str]) -> Result<String>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(path) = self.config.assets.get(&format!("{bank}/{name}.{ext}"))` | Local state/value operations | Handled | [535](../../crates/crysirror-sugarpot/src/adapter.rs#L535) |
 
-### adapter.rs / SugarPotVm::sprite_layer
+### Adapter.rs / SugarPotVm::sprite_layer
 
 ```rust
 fn sprite_layer(id: u32, s: &Sprite, order: i32) -> Result<Option<Json>>
@@ -417,7 +417,7 @@ fn sprite_layer(id: u32, s: &Sprite, order: i32) -> Result<Option<Json>>
 | --- | --- | --- | --- | --- |
 | `condition` | `s.native_depth == 24 && id != 1` | Local state/value operations | Handled | [947](../../crates/crysirror-sugarpot/src/adapter.rs#L947) |
 
-### adapter.rs / SugarPotVm::step_inner
+### Adapter.rs / SugarPotVm::step_inner
 
 ```rust
 fn step_inner(
@@ -432,7 +432,7 @@ fn step_inner(
 | --- | --- | --- | --- | --- |
 | `condition; under event=Event::Blank` | `self.native_text.blank(line, self.mode == 2)?` | self.capture_history_voice, self.advance_native_line | Handled | [3199](../../crates/crysirror-sugarpot/src/adapter.rs#L3199) |
 
-### adapter.rs / SugarPotVm::submit
+### Adapter.rs / SugarPotVm::submit
 
 ```rust
 fn submit(&mut self, h: &mut dyn HostServices, layers: Vec<Json>, ui: Vec<Json>) -> Result<()>
@@ -442,7 +442,7 @@ fn submit(&mut self, h: &mut dyn HostServices, layers: Vec<Json>, ui: Vec<Json>)
 | --- | --- | --- | --- | --- |
 | `condition` | `command["op"] == "transition"` | h.now_ms | Handled | [469](../../crates/crysirror-sugarpot/src/adapter.rs#L469) |
 
-### adapter.rs / SugarPotVm::visual
+### Adapter.rs / SugarPotVm::visual
 
 ```rust
 fn visual(&mut self, h: &mut dyn HostServices, name: &str, args: &[String]) -> Result<bool>
@@ -483,7 +483,7 @@ fn visual(&mut self, h: &mut dyn HostServices, name: &str, args: &[String]) -> R
 | `name` | `"wndoff" \| "wndon"` | self.number, self.windows.get, self.begin_effect_gates, self.clear_window_controls, self.window_layers.is_empty | Handled | [1583](../../crates/crysirror-sugarpot/src/adapter.rs#L1583) |
 | `name` | `_` | Local state/value operations | Unsupported: unsupported SugarPot visual command {name} | [1630](../../crates/crysirror-sugarpot/src/adapter.rs#L1630) |
 
-### adapter/animation.rs / SugarPotVm::animate
+### Adapter/animation.rs / SugarPotVm::animate
 
 ```rust
 fn animate(&mut self, h: &mut dyn HostServices) -> Result<()>
@@ -493,7 +493,7 @@ fn animate(&mut self, h: &mut dyn HostServices) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `!sprite.visible \|\| !self.published_layers.contains(&(id as u32 + 1))` | Local state/value operations | Handled | [124](../../crates/crysirror-sugarpot/src/adapter/animation.rs#L124) |
 
-### adapter/backlog.rs / History::record
+### Adapter/backlog.rs / History::record
 
 ```rust
 fn record(
@@ -514,7 +514,7 @@ fn record(
 | `condition` | `mode != 2` | self.bytes.saturating_sub | Handled | [107](../../crates/crysirror-sugarpot/src/adapter/backlog.rs#L107) |
 | `condition` | `mode == 2` | Local state/value operations | Handled | [120](../../crates/crysirror-sugarpot/src/adapter/backlog.rs#L120) |
 
-### adapter/backlog.rs / SugarPotVm::backlog_step
+### Adapter/backlog.rs / SugarPotVm::backlog_step
 
 ```rust
 fn backlog_step(
@@ -540,7 +540,7 @@ fn backlog_step(
 | `event["kind"].as_str().unwrap_or("")` | `"bl_bottom"` | Local state/value operations | Handled | [732](../../crates/crysirror-sugarpot/src/adapter/backlog.rs#L732) |
 | `event["kind"].as_str().unwrap_or("")` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [733](../../crates/crysirror-sugarpot/src/adapter/backlog.rs#L733) |
 
-### adapter/backlog.rs / SugarPotVm::configure_backlog
+### Adapter/backlog.rs / SugarPotVm::configure_backlog
 
 ```rust
 fn configure_backlog(
@@ -570,7 +570,7 @@ fn configure_backlog(
 | `condition` | `name == "cel"` | Local state/value operations | Handled | [255](../../crates/crysirror-sugarpot/src/adapter/backlog.rs#L255) |
 | `condition` | `name == "txt"` | Local state/value operations | Handled | [257](../../crates/crysirror-sugarpot/src/adapter/backlog.rs#L257) |
 
-### adapter/backlog.rs / SugarPotVm::paint_backlog
+### Adapter/backlog.rs / SugarPotVm::paint_backlog
 
 ```rust
 fn paint_backlog(
@@ -586,7 +586,7 @@ fn paint_backlog(
 | --- | --- | --- | --- | --- |
 | `condition` | `record.mode != 2` | Local state/value operations | Handled | [601](../../crates/crysirror-sugarpot/src/adapter/backlog.rs#L601) |
 
-### adapter/bgm_mode.rs / direction
+### Adapter/bgm_mode.rs / direction
 
 ```rust
 fn direction(id: usize, key: &str) -> Option<usize>
@@ -622,7 +622,7 @@ fn direction(id: usize, key: &str) -> Option<usize>
 | `key` | `"bgm_right"` | Local state/value operations | Handled | [101](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L101) |
 | `key` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [109](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L109) |
 
-### adapter/bgm_mode.rs / row
+### Adapter/bgm_mode.rs / row
 
 ```rust
 fn row(id: usize) -> [i32; 12]
@@ -636,7 +636,7 @@ fn row(id: usize) -> [i32; 12]
 | `id` | `3` | Local state/value operations | Handled | [51](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L51) |
 | `id` | `_` | Local state/value operations | Handled | [52](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L52) |
 
-### adapter/bgm_mode.rs / SugarPotVm::bgm_icon
+### Adapter/bgm_mode.rs / SugarPotVm::bgm_icon
 
 ```rust
 fn bgm_icon(&self, mode: &BgmMode, id: usize, cell: u8) -> Result<Json>
@@ -646,7 +646,7 @@ fn bgm_icon(&self, mode: &BgmMode, id: usize, cell: u8) -> Result<Json>
 | --- | --- | --- | --- | --- |
 | `condition` | `id < 4` | Local state/value operations | Handled | [197](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L197) |
 
-### adapter/bgm_mode.rs / SugarPotVm::bgm_mode_step
+### Adapter/bgm_mode.rs / SugarPotVm::bgm_mode_step
 
 ```rust
 fn bgm_mode_step(
@@ -676,7 +676,7 @@ fn bgm_mode_step(
 | `id` | `4..=21` | Local state/value operations | Handled | [449](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L449) |
 | `id` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [455](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L455) |
 
-### adapter/bgm_mode.rs / SugarPotVm::bgm_palette
+### Adapter/bgm_mode.rs / SugarPotVm::bgm_palette
 
 ```rust
 fn bgm_palette(
@@ -699,7 +699,7 @@ fn bgm_palette(
 | `condition` | `mode.stage == 0 \|\| mode.stage == 3` | self.bgm_attenuate | Handled | [594](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L594) |
 | `condition` | `mode.stage == 0 \|\| mode.stage == 4` | Local state/value operations | Handled | [597](../../crates/crysirror-sugarpot/src/adapter/bgm_mode.rs#L597) |
 
-### adapter/choice.rs / SugarPotVm::poll_choices
+### Adapter/choice.rs / SugarPotVm::poll_choices
 
 ```rust
 fn poll_choices(
@@ -718,7 +718,7 @@ fn poll_choices(
 | `event["kind"].as_str().unwrap_or("")` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [232](../../crates/crysirror-sugarpot/src/adapter/choice.rs#L232) |
 | `condition` | `self.mode == 2` | Local state/value operations | Handled | [259](../../crates/crysirror-sugarpot/src/adapter/choice.rs#L259) |
 
-### adapter/endmode.rs / SugarPotVm::end_mode_step
+### Adapter/endmode.rs / SugarPotVm::end_mode_step
 
 ```rust
 fn end_mode_step(
@@ -741,7 +741,7 @@ fn end_mode_step(
 | `condition` | `mode.stage == 1` | Local state/value operations | Handled | [256](../../crates/crysirror-sugarpot/src/adapter/endmode.rs#L256) |
 | `condition` | `mode.stage == 0 \|\| mode.stage == 3` | Local state/value operations | Handled | [270](../../crates/crysirror-sugarpot/src/adapter/endmode.rs#L270) |
 
-### adapter/fall.rs / SugarPotVm::fall_command
+### Adapter/fall.rs / SugarPotVm::fall_command
 
 ```rust
 fn fall_command(
@@ -757,7 +757,7 @@ fn fall_command(
 | `condition` | `!(0..=3).contains(&selector)` | Local state/value operations | Handled | [302](../../crates/crysirror-sugarpot/src/adapter/fall.rs#L302) |
 | `condition` | `selector == 0` | Local state/value operations | Handled | [315](../../crates/crysirror-sugarpot/src/adapter/fall.rs#L315) |
 
-### adapter/filter.rs / SugarPotVm::filter_command
+### Adapter/filter.rs / SugarPotVm::filter_command
 
 ```rust
 fn filter_command(
@@ -772,7 +772,7 @@ fn filter_command(
 | `condition` | `selector == 0` | Local state/value operations | Handled | [240](../../crates/crysirror-sugarpot/src/adapter/filter.rs#L240) |
 | `condition` | `selector == 1` | self.string, self.resolve, self.image, self.filter.take, self.submit | Handled | [249](../../crates/crysirror-sugarpot/src/adapter/filter.rs#L249) |
 
-### adapter/gauge.rs / SugarPotVm::gauge
+### Adapter/gauge.rs / SugarPotVm::gauge
 
 ```rust
 fn gauge(
@@ -800,7 +800,7 @@ fn gauge(
 | `condition` | `name == "ggoff"` | self.gauges.len, self.gauges.get_mut, self.submit | Handled | [51](../../crates/crysirror-sugarpot/src/adapter/gauge.rs#L51) |
 | `condition` | `id == -1` | self.gauges.len | Handled | [52](../../crates/crysirror-sugarpot/src/adapter/gauge.rs#L52) |
 
-### adapter/geometry.rs / single
+### Adapter/geometry.rs / single
 
 ```rust
 fn single(selector: i32, p: i32, position: [i32; 2], size: [u32; 2]) -> Option<RectMapRegion>
@@ -818,7 +818,7 @@ fn single(selector: i32, p: i32, position: [i32; 2], size: [u32; 2]) -> Option<R
 | `selector` | `27` | Local state/value operations | Handled | [104](../../crates/crysirror-sugarpot/src/adapter/geometry.rs#L104) |
 | `selector` | `_` | Local state/value operations | Handled | [105](../../crates/crysirror-sugarpot/src/adapter/geometry.rs#L105) |
 
-### adapter/geometry.rs / whole
+### Adapter/geometry.rs / whole
 
 ```rust
 fn whole(selector: i32, p: i32) -> RectMapRegion
@@ -836,7 +836,7 @@ fn whole(selector: i32, p: i32) -> RectMapRegion
 | `selector` | `27` | Local state/value operations | Handled | [44](../../crates/crysirror-sugarpot/src/adapter/geometry.rs#L44) |
 | `selector` | `_` | Local state/value operations | Handled | [45](../../crates/crysirror-sugarpot/src/adapter/geometry.rs#L45) |
 
-### adapter/geometry.rs / SugarPotVm::begin_geometry
+### Adapter/geometry.rs / SugarPotVm::begin_geometry
 
 ```rust
 fn begin_geometry(
@@ -851,7 +851,7 @@ fn begin_geometry(
 | --- | --- | --- | --- | --- |
 | `condition` | `selector == 28` | Local state/value operations | Handled | [148](../../crates/crysirror-sugarpot/src/adapter/geometry.rs#L148) |
 
-### adapter/geometry.rs / SugarPotVm::poll_geometry
+### Adapter/geometry.rs / SugarPotVm::poll_geometry
 
 ```rust
 fn poll_geometry(
@@ -866,7 +866,7 @@ fn poll_geometry(
 | --- | --- | --- | --- | --- |
 | `condition` | `work.selector == 28` | Local state/value operations | Handled | [285](../../crates/crysirror-sugarpot/src/adapter/geometry.rs#L285) |
 
-### adapter/menu.rs / SugarPotVm::poll_settings
+### Adapter/menu.rs / SugarPotVm::poll_settings
 
 ```rust
 fn poll_settings(
@@ -881,7 +881,7 @@ fn poll_settings(
 | `condition` | `id == CLOSE as u64 && event["kind"] == "activate"` | Local state/value operations | Handled | [70](../../crates/crysirror-sugarpot/src/adapter/menu.rs#L70) |
 | `condition` | `event["kind"] != "change" \|\| !(64200..64200 + SETTINGS.len() as u64).contains(&id)` | Local state/value operations | Handled | [74](../../crates/crysirror-sugarpot/src/adapter/menu.rs#L74) |
 
-### adapter/motion.rs / SugarPotVm::ef
+### Adapter/motion.rs / SugarPotVm::ef
 
 ```rust
 fn ef(&mut self, h: &mut dyn HostServices, args: &[String]) -> Result<bool>
@@ -907,7 +907,7 @@ fn ef(&mut self, h: &mut dyn HostServices, args: &[String]) -> Result<bool>
 | `selector` | `_` | Local state/value operations | Handled | [442](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L442) |
 | `condition` | `target == -1 && selector == 19` | Local state/value operations | Handled | [467](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L467) |
 
-### adapter/motion.rs / SugarPotVm::ef_movement
+### Adapter/motion.rs / SugarPotVm::ef_movement
 
 ```rust
 fn ef_movement(
@@ -930,7 +930,7 @@ fn ef_movement(
 | `condition` | `matches!(selector, 1 \| 3)` | Local state/value operations | Handled | [206](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L206) |
 | `condition` | `matches!(selector, 1 \| 3)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [206](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L206) |
 
-### adapter/motion.rs / SugarPotVm::ef_movement_frame
+### Adapter/motion.rs / SugarPotVm::ef_movement_frame
 
 ```rust
 fn ef_movement_frame(
@@ -956,7 +956,7 @@ fn ef_movement_frame(
 | `motion.selector` | `7` | Local state/value operations | Handled | [350](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L350) |
 | `motion.selector` | `_` | Local state/value operations | Handled | [351](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L351) |
 
-### adapter/motion.rs / SugarPotVm::efex
+### Adapter/motion.rs / SugarPotVm::efex
 
 ```rust
 fn efex(&mut self, h: &mut dyn HostServices, args: &[String]) -> Result<bool>
@@ -969,7 +969,7 @@ fn efex(&mut self, h: &mut dyn HostServices, args: &[String]) -> Result<bool>
 | `selector` | `1 \| 2 \| 3` | self.number, self.publish, h.now_ms, self.motion_frame | Handled | [49](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L49) |
 | `selector` | `_` | Local state/value operations | Unsupported: SugarPot efex selector {selector} has no reviewed portable execution profile | [70](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L70) |
 
-### adapter/motion.rs / SugarPotVm::motion_frame
+### Adapter/motion.rs / SugarPotVm::motion_frame
 
 ```rust
 fn motion_frame(
@@ -988,7 +988,7 @@ fn motion_frame(
 | `kind` | `_` | Local state/value operations | Handled | [112](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L112) |
 | `condition` | `movement.kind == 13` | Local state/value operations | Handled | [133](../../crates/crysirror-sugarpot/src/adapter/motion.rs#L133) |
 
-### adapter/raster.rs / SugarPotVm::raster_command
+### Adapter/raster.rs / SugarPotVm::raster_command
 
 ```rust
 fn raster_command(
@@ -1004,7 +1004,7 @@ fn raster_command(
 | `condition` | `selector == 1` | Local state/value operations | Handled | [175](../../crates/crysirror-sugarpot/src/adapter/raster.rs#L175) |
 | `condition` | `selector == 2` | Local state/value operations | Handled | [177](../../crates/crysirror-sugarpot/src/adapter/raster.rs#L177) |
 
-### adapter/recollection.rs / Recollection::available
+### Adapter/recollection.rs / Recollection::available
 
 ```rust
 fn available(&self, id: usize) -> bool
@@ -1018,7 +1018,7 @@ fn available(&self, id: usize) -> bool
 | `id` | `21..=29` | Local state/value operations | Handled | [85](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L85) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [86](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L86) |
 
-### adapter/recollection.rs / Recollection::source
+### Adapter/recollection.rs / Recollection::source
 
 ```rust
 fn source(&self, id: usize, state: u8) -> (String, [i32; 2])
@@ -1028,7 +1028,7 @@ fn source(&self, id: usize, state: u8) -> (String, [i32; 2])
 | --- | --- | --- | --- | --- |
 | `condition` | `id >= 21` | Local state/value operations | Handled | [91](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L91) |
 
-### adapter/recollection.rs / SugarPotVm::h_direction
+### Adapter/recollection.rs / SugarPotVm::h_direction
 
 ```rust
 fn h_direction(mode: &Recollection, id: usize, direction: &str) -> Option<usize>
@@ -1056,7 +1056,7 @@ fn h_direction(mode: &Recollection, id: usize, direction: &str) -> Option<usize>
 | `id; under direction="h_right"` | `21..=29 if (id - 21) % 3 != 2` | Local state/value operations | Handled | [445](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L445) |
 | `id; under direction="h_right"` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [446](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L446) |
 
-### adapter/recollection.rs / SugarPotVm::paint_recollection
+### Adapter/recollection.rs / SugarPotVm::paint_recollection
 
 ```rust
 fn paint_recollection(
@@ -1070,7 +1070,7 @@ fn paint_recollection(
 | --- | --- | --- | --- | --- |
 | `condition` | `mode.gallery && id >= 21` | Local state/value operations | Handled | [385](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L385) |
 
-### adapter/recollection.rs / SugarPotVm::poll_recollection_inner
+### Adapter/recollection.rs / SugarPotVm::poll_recollection_inner
 
 ```rust
 fn poll_recollection_inner(
@@ -1092,7 +1092,7 @@ fn poll_recollection_inner(
 | `id` | `21..=29` | gallery::Viewer::new, self.close_recollection | Handled | [620](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L620) |
 | `id` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [631](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L631) |
 
-### adapter/recollection.rs / SugarPotVm::recollection_icon
+### Adapter/recollection.rs / SugarPotVm::recollection_icon
 
 ```rust
 fn recollection_icon(&self, mode: &Recollection, id: usize, state: u8) -> Result<Json>
@@ -1103,7 +1103,7 @@ fn recollection_icon(&self, mode: &Recollection, id: usize, state: u8) -> Result
 | `condition` | `name == "@thumbnails"` | Local state/value operations | Handled | [320](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L320) |
 | `condition` | `id >= 21 && state < 2` | Local state/value operations | Handled | [325](../../crates/crysirror-sugarpot/src/adapter/recollection.rs#L325) |
 
-### adapter/recollection/gallery.rs / SugarPotVm::gallery_view
+### Adapter/recollection/gallery.rs / SugarPotVm::gallery_view
 
 ```rust
 fn gallery_view(
@@ -1118,7 +1118,7 @@ fn gallery_view(
 | --- | --- | --- | --- | --- |
 | `condition` | `self .config .assets .contains_key(&format!("grp/{}.bmp", key.to_ascii_lowercase()))` | Local state/value operations | Handled | [185](../../crates/crysirror-sugarpot/src/adapter/recollection/gallery.rs#L185) |
 
-### adapter/restore.rs / Restore::advance
+### Adapter/restore.rs / Restore::advance
 
 ```rust
 fn advance(&mut self, h: &mut dyn HostServices) -> Result<bool>
@@ -1129,7 +1129,7 @@ fn advance(&mut self, h: &mut dyn HostServices) -> Result<bool>
 | `condition` | `vm.mode == 2` | Local state/value operations | Handled | [616](../../crates/crysirror-sugarpot/src/adapter/restore.rs#L616) |
 | `condition` | `vm.mode == 0` | Local state/value operations | Handled | [661](../../crates/crysirror-sugarpot/src/adapter/restore.rs#L661) |
 
-### adapter/restore.rs / SugarPotVm::prepare_original_restore
+### Adapter/restore.rs / SugarPotVm::prepare_original_restore
 
 ```rust
 fn prepare_original_restore(&self, bytes: Arc<[u8]>) -> Result<Restore>
@@ -1141,7 +1141,7 @@ fn prepare_original_restore(&self, bytes: Arc<[u8]>) -> Result<Restore>
 | `*id` | `60002` | self.filter.as_ref | Handled | [120](../../crates/crysirror-sugarpot/src/adapter/restore.rs#L120) |
 | `*id` | `_` | self.fall.as_ref | Handled | [121](../../crates/crysirror-sugarpot/src/adapter/restore.rs#L121) |
 
-### adapter/storage.rs / set_window
+### Adapter/storage.rs / set_window
 
 ```rust
 fn set_window(
@@ -1166,7 +1166,7 @@ fn set_window(
 | `selector` | `"btn"` | Local state/value operations | Handled | [107](../../crates/crysirror-sugarpot/src/adapter/storage.rs#L107) |
 | `selector` | `_` | Local state/value operations | Unsupported: SugarPot original window selector {selector} | [121](../../crates/crysirror-sugarpot/src/adapter/storage.rs#L121) |
 
-### adapter/update.rs / SugarPotVm::finish_update
+### Adapter/update.rs / SugarPotVm::finish_update
 
 ```rust
 fn finish_update(&mut self, h: &mut dyn HostServices, work: &mut MaskUpdate) -> Result<bool>
@@ -1177,7 +1177,7 @@ fn finish_update(&mut self, h: &mut dyn HostServices, work: &mut MaskUpdate) -> 
 | `condition` | `matches!(work.kind, 10..=13)` | Local state/value operations | Handled | [48](../../crates/crysirror-sugarpot/src/adapter/update.rs#L48) |
 | `condition` | `matches!(work.kind, 15..=18)` | Local state/value operations | Handled | [51](../../crates/crysirror-sugarpot/src/adapter/update.rs#L51) |
 
-### adapter/update.rs / SugarPotVm::mask_update
+### Adapter/update.rs / SugarPotVm::mask_update
 
 ```rust
 fn mask_update(
@@ -1193,7 +1193,7 @@ fn mask_update(
 | `condition` | `kind == 2` | Local state/value operations | Handled | [103](../../crates/crysirror-sugarpot/src/adapter/update.rs#L103) |
 | `condition` | `kind <= 13` | Local state/value operations | Handled | [128](../../crates/crysirror-sugarpot/src/adapter/update.rs#L128) |
 
-### adapter/update.rs / SugarPotVm::mask_update_step
+### Adapter/update.rs / SugarPotVm::mask_update_step
 
 ```rust
 fn mask_update_step(
@@ -1229,7 +1229,7 @@ fn mask_update_step(
 | `condition` | `work.kind == 34` | update_wave::input, h.image_metadata, serde_json::to_vec | Handled | [690](../../crates/crysirror-sugarpot/src/adapter/update.rs#L690) |
 | `condition` | `work.kind == 33` | update_checker::input, h.image_metadata, serde_json::to_vec | Handled | [709](../../crates/crysirror-sugarpot/src/adapter/update.rs#L709) |
 
-### adapter/update_iris.rs / radius
+### Adapter/update_iris.rs / radius
 
 ```rust
 fn radius(kind: i32, phase: u32) -> i32
@@ -1239,7 +1239,7 @@ fn radius(kind: i32, phase: u32) -> i32
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 25` | f64::from | Handled | [18](../../crates/crysirror-sugarpot/src/adapter/update_iris.rs#L18) |
 
-### adapter/update_scan.rs / add
+### Adapter/update_scan.rs / add
 
 ```rust
 fn add(kind: i32, index: i32, stride: i32, stripes: &mut Stripes) -> Result<()>
@@ -1259,7 +1259,7 @@ fn add(kind: i32, index: i32, stride: i32, stripes: &mut Stripes) -> Result<()>
 | `condition` | `kind <= 16` | Local state/value operations | Handled | [59](../../crates/crysirror-sugarpot/src/adapter/update_scan.rs#L59) |
 | `condition` | `kind == 15 && (-1024..0).contains(&at)` | Local state/value operations | Handled | [64](../../crates/crysirror-sugarpot/src/adapter/update_scan.rs#L64) |
 
-### adapter/update_scan.rs / complete
+### Adapter/update_scan.rs / complete
 
 ```rust
 fn complete(kind: i32, index: i32, stride: i32) -> bool
@@ -1270,7 +1270,7 @@ fn complete(kind: i32, index: i32, stride: i32) -> bool
 | `condition` | `kind <= 13` | Local state/value operations | Handled | [9](../../crates/crysirror-sugarpot/src/adapter/update_scan.rs#L9) |
 | `condition` | `kind <= 16` | Local state/value operations | Handled | [12](../../crates/crysirror-sugarpot/src/adapter/update_scan.rs#L12) |
 
-### adapter/update_squeeze.rs / input
+### Adapter/update_squeeze.rs / input
 
 ```rust
 fn input(
@@ -1285,7 +1285,7 @@ fn input(
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 35` | Local state/value operations | Handled | [25](../../crates/crysirror-sugarpot/src/adapter/update_squeeze.rs#L25) |
 
-### adapter/update_zoom.rs / input
+### Adapter/update_zoom.rs / input
 
 ```rust
 fn input(
@@ -1307,7 +1307,7 @@ fn input(
 | `kind` | `22` | f64::from | Handled | [62](../../crates/crysirror-sugarpot/src/adapter/update_zoom.rs#L62) |
 | `kind` | `_` | f64::from | Handled | [63](../../crates/crysirror-sugarpot/src/adapter/update_zoom.rs#L63) |
 
-### adapter/window_system.rs / SugarPotVm::system_window_layers
+### Adapter/window_system.rs / SugarPotVm::system_window_layers
 
 ```rust
 fn system_window_layers(&self, visible: bool) -> Result<Vec<Json>>
@@ -1317,7 +1317,7 @@ fn system_window_layers(&self, visible: bool) -> Result<Vec<Json>>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(mut layer) = Self::sprite_layer(id, sprite, 2000 + index as i32)?` | Local state/value operations | Handled | [14](../../crates/crysirror-sugarpot/src/adapter/window_system.rs#L14) |
 
-### adapter/window_ui.rs / SugarPotVm::poll_window_controls
+### Adapter/window_ui.rs / SugarPotVm::poll_window_controls
 
 ```rust
 fn poll_window_controls(
@@ -1332,7 +1332,7 @@ fn poll_window_controls(
 | `condition` | `let Some(id) = op["layer"]["id"].as_u64()` | self.window_ui.layers.insert | Handled | [255](../../crates/crysirror-sugarpot/src/adapter/window_ui.rs#L255) |
 | `condition` | `let Some(id) = op["id"].as_u64()` | self.window_ui.layers.remove | Handled | [257](../../crates/crysirror-sugarpot/src/adapter/window_ui.rs#L257) |
 
-### expression.rs / condition_banks
+### Expression.rs / condition_banks
 
 ```rust
 fn condition_banks(
@@ -1352,7 +1352,7 @@ fn condition_banks(
 | `op` | `"<"` | Local state/value operations | Handled | [187](../../crates/crysirror-sugarpot/src/expression.rs#L187) |
 | `op` | `_` | Local state/value operations | Handled | [188](../../crates/crysirror-sugarpot/src/expression.rs#L188) |
 
-### expression.rs / Parser<'_>::atom
+### Expression.rs / Parser<'_>::atom
 
 ```rust
 fn atom(&mut self) -> Result<i32>
@@ -1362,7 +1362,7 @@ fn atom(&mut self) -> Result<i32>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(hex) = name.strip_prefix("0x").or_else(\|\| name.strip_prefix("0X"))` | Local state/value operations | Handled | [294](../../crates/crysirror-sugarpot/src/expression.rs#L294) |
 
-### machine.rs / Machine::assignment
+### Machine.rs / Machine::assignment
 
 ```rust
 fn assignment(&mut self, line: &str) -> Result<()>
@@ -1382,7 +1382,7 @@ fn assignment(&mut self, line: &str) -> Result<()>
 | `op` | `"^="` | Local state/value operations | Handled | [337](../../crates/crysirror-sugarpot/src/machine.rs#L337) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported SugarPot assignment | [338](../../crates/crysirror-sugarpot/src/machine.rs#L338) |
 
-### machine.rs / Machine::event
+### Machine.rs / Machine::event
 
 ```rust
 fn event(&mut self) -> Result<Option<Event>>
@@ -1397,7 +1397,7 @@ fn event(&mut self) -> Result<Option<Event>>
 | `condition; under name="sw"` | `name != "case" \|\| self.value(args.first().context("SugarPot case value")?)? == value` | Local state/value operations | Handled | [468](../../crates/crysirror-sugarpot/src/machine.rs#L468) |
 | `name` | `_` | Local state/value operations | Unsupported: unsupported SugarPot native control ^{name} | [543](../../crates/crysirror-sugarpot/src/machine.rs#L543) |
 
-### machine.rs / Machine::key
+### Machine.rs / Machine::key
 
 ```rust
 fn key(name: &str) -> Result<String>
@@ -1407,7 +1407,7 @@ fn key(name: &str) -> Result<String>
 | --- | --- | --- | --- | --- |
 | `condition` | `name.ends_with(".scr")` | Local state/value operations | Handled | [660](../../crates/crysirror-sugarpot/src/machine.rs#L660) |
 
-### machine.rs / Machine::scan
+### Machine.rs / Machine::scan
 
 ```rust
 fn scan(&self, start: usize, opening: &str, closing: &str, branches: &[&str]) -> Result<usize>
@@ -1417,7 +1417,7 @@ fn scan(&self, start: usize, opening: &str, closing: &str, branches: &[&str]) ->
 | --- | --- | --- | --- | --- |
 | `condition` | `depth == 0 && branches.contains(&name)` | Local state/value operations | Handled | [270](../../crates/crysirror-sugarpot/src/machine.rs#L270) |
 
-### native_storage/slot.rs / variable_block
+### Native_storage/slot.rs / variable_block
 
 ```rust
 fn variable_block(c: &mut Cursor<'_>, end: &[u8; 4]) -> Result<Vec<Variable>>
@@ -1427,7 +1427,7 @@ fn variable_block(c: &mut Cursor<'_>, end: &[u8; 4]) -> Result<Vec<Variable>>
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 42` | Vec::new | Handled | [520](../../crates/crysirror-sugarpot/src/native_storage/slot.rs#L520) |
 
-### program.rs / Program::parse
+### Program.rs / Program::parse
 
 ```rust
 fn parse(name: &str, bytes: &[u8]) -> Result<Self>
@@ -1437,7 +1437,7 @@ fn parse(name: &str, bytes: &[u8]) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(key) = source.strip_prefix("::")` | Local state/value operations | Handled | [192](../../crates/crysirror-sugarpot/src/program.rs#L192) |
 
-### resources.rs / programs
+### Resources.rs / programs
 
 ```rust
 fn programs(
@@ -1452,7 +1452,7 @@ fn programs(
 | --- | --- | --- | --- | --- |
 | `condition` | `!name.ends_with(".scr")` | Local state/value operations | Handled | [75](../../crates/crysirror-sugarpot/src/resources.rs#L75) |
 
-### tone.rs / effects
+### Tone.rs / effects
 
 ```rust
 fn effects(mode: i32) -> Vec<ImageEffect>
@@ -1474,7 +1474,7 @@ fn effects(mode: i32) -> Vec<ImageEffect>
 | `(mode, channel)` | `(8, 1 \| 2)` | Local state/value operations | Handled | [48](../../crates/crysirror-sugarpot/src/tone.rs#L48) |
 | `(mode, channel)` | `_` | Local state/value operations | Handled | [49](../../crates/crysirror-sugarpot/src/tone.rs#L49) |
 
-### values.rs / Machine::value_command
+### Values.rs / Machine::value_command
 
 ```rust
 fn value_command(&mut self, name: &str, args: &[String]) -> Result<bool>

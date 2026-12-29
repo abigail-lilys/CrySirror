@@ -125,6 +125,31 @@ impl Runtime {
             )),
         }
     }
+    /// Resolve only a live game-domain delegate with the exact requested
+    /// primitive signature. Never interpret an address as a function pointer.
+    pub fn game_callback_for_signature(
+        &self,
+        handle: isize,
+        params: &[TypeSig],
+        result: TypeSig,
+    ) -> Result<ObjectRef> {
+        let obj = *self.game_callbacks.objects.get(&handle)
+            .ok_or_else(|| Error::InvalidHandle("unknown game callback".into()))?;
+        let ObjectData::Delegate { ty, .. } = self.heap.get(obj)? else {
+            return Err(invalid("expected a live game delegate"));
+        };
+        let image = self.assembly(ty.assembly)?;
+        let sig = &image.type_def(ty.token)?.methods.iter()
+            .filter_map(|t| image.method(*t).ok()).find(|m| m.name == "Invoke")
+            .ok_or_else(|| invalid("missing delegate Invoke"))?.signature;
+        if !sig.has_this || sig.explicit_this || sig.generic_arity != 0 || sig.sentinel.is_some()
+            || sig.calling_convention != 0 || sig.params != params || sig.return_type != result
+        {
+            return Err(managed("System.InvalidCastException", "incompatible game callback signature"));
+        }
+        Ok(obj)
+    }
+
     pub(super) fn game_callback_target(
         &mut self,
         inv: &DelegateTarget,

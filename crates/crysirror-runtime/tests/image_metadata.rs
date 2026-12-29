@@ -63,3 +63,30 @@ fn metadata_uses_shared_decoders_and_caches_opaque_status_per_client() {
     );
     assert!(rt.host.image_size(ClientId(1), "../escape").is_err());
 }
+
+#[test]
+fn trim_metadata_is_client_scoped() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("project.json");
+    std::fs::create_dir(t.path().join("assets")).unwrap();
+    std::fs::write(t.path().join("assets/alpha.testimage"), [255]).unwrap();
+    std::fs::write(&path,br#"{"schema":2,"name":"trim","content_revision":"1","canvas":[16,16],"assets":"assets","clients":[{"name":"a","adapter":"crysirror-script-v1","game":"a"},{"name":"b","adapter":"crysirror-script-v1","game":"b"}]}"#).unwrap();
+    let mut rt = Runtime::load(&path, &t.path().join("state")).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    rt.assets
+        .decoders
+        .register("testimage", Arc::new(Decoder(calls.clone())))
+        .unwrap();
+    rt.tick(0, InputFrame::default()).unwrap();
+    let a = rt.host.image_metadata(ClientId(1)).unwrap();
+    let b = rt.host.image_metadata(ClientId(2)).unwrap();
+    for m in [&a, &b] {
+        assert!(m.opaque("alpha.testimage").unwrap());
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    a.trim_image_cache(0);
+    assert!(b.opaque("alpha.testimage").unwrap());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(a.opaque("alpha.testimage").unwrap());
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+}

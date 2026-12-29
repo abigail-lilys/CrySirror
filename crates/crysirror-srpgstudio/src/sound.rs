@@ -28,8 +28,8 @@ use crate::archive::srts::{self, MediaKind};
 use crate::crypto::{self, KeySchedule};
 use crate::event::DataSection;
 
-/// Debt id: undecoded non-zero handle words or unrecognized sound-table shapes.
-pub const SATD_SOUND: &str = "SATD-srpgstudio-sound-table";
+/// Gap: undecoded non-zero handle words or unrecognized sound-table shapes.
+pub const GAP_SOUND: &str = "sound table";
 const MAX_KEY: usize = 128;
 const MAX_DISPLAY_BYTES: u32 = 512;
 const MAX_KEY_BYTES: u32 = 64;
@@ -86,7 +86,7 @@ impl SoundTarget {
         if first != 0 {
             bail!(
                 "srpgstudio sound: handle carries +0x18 = {first:#x}; non-zero handle words are \
-                 not decoded for audio ({SATD_SOUND})"
+                 not decoded for audio ({GAP_SOUND})"
             );
         }
         let kind = reference >> 16;
@@ -122,7 +122,7 @@ impl SoundRecord {
         if self.first != 0 {
             bail!(
                 "srpgstudio sound: record {} ({:?}) at {:#x} carries +0x18 = {:#x}; the handle's \
-                 first word is not decoded ({SATD_SOUND})",
+                 first word is not decoded ({GAP_SOUND})",
                 self.id,
                 self.key,
                 self.offset,
@@ -234,11 +234,11 @@ pub fn decode(section: &DataSection) -> Result<SoundTable> {
         1 => Ok(found.pop().expect("one candidate")),
         0 => match first_error {
             Some(error) => Err(error.context(format!(
-                "srpgstudio sound: the project sound table is not decoded ({SATD_SOUND})"
+                "srpgstudio sound: the project sound table is not decoded ({GAP_SOUND})"
             ))),
             None => bail!(
                 "srpgstudio sound: no complete project sound table in the {}-byte data section; \
-                 the class-0x2BE list grammar is not present ({SATD_SOUND})",
+                 the class-0x2BE list grammar is not present ({GAP_SOUND})",
                 bytes.len()
             ),
         },
@@ -249,7 +249,7 @@ pub fn decode(section: &DataSection) -> Result<SoundTable> {
                 .collect();
             bail!(
                 "srpgstudio sound: {} structurally complete project sound tables at {}; the \
-                 port refuses to pick one ({SATD_SOUND})",
+                 port refuses to pick one ({GAP_SOUND})",
                 found.len(),
                 offsets.join(", ")
             )

@@ -133,3 +133,172 @@ fn clipped_atlas_views_exclude_guard_pixels_at_fractional_window_scale() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires an actual wgpu adapter"]
+fn layer_filters_sample_the_same_image_across_program_and_uniform_changes() {
+    use crysirror_scene::layer::{
+        LayerProgram,
+        filters::{Displacement, EdgeWave, ScreenFilter, WaveGrid},
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let file = root.path().join("project.json");
+    let project = json!({
+        "schema": 2, "name": "filters", "content_revision": "1",
+        "canvas": [16,4], "assets": "assets",
+        "clients": [{"name":"app","adapter":"crysirror-script-v1","game":"fixture"}]
+    });
+    std::fs::write(&file, serde_json::to_vec(&project).unwrap()).unwrap();
+    let mut rt = Runtime::load(&file, &root.path().join("state")).unwrap();
+    let bars = image::RgbaImage::from_fn(16, 4, |x, _| image::Rgba(match x {
+        0..=5 => [0, 0, 0, 255],
+        6..=10 => [255, 0, 0, 255],
+        _ => [0, 255, 0, 255],
+    }));
+    let path = rt.host.upload_rgba(ClientId(1), 1, 16, 4, bars.as_raw()).unwrap();
+    rt.tick(0, Default::default()).unwrap();
+    let gpu = Arc::new(pollster::block_on(Gpu::request(&wgpu::Instance::default(), None)).unwrap());
+    let mut renderer = Renderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let size = [16.0, 4.0];
+    let mut draw = |program: LayerProgram| {
+        submit(&mut rt, json!({"layers":[{"op":"put","layer":{
+            "id":1, "rect":[0,0,16,4], "paint":{"kind":"image","asset":path.relative()},
+            "filter":{"program":program}
+        }}]}));
+        capture(&mut rt, &mut renderer)
+    };
+    let blocks = draw(Displacement::Squares(8.0).layer_program(size));
+    assert_eq!(blocks.get_pixel(6, 2).0, [0, 0, 0, 255]);
+    assert_eq!(blocks.get_pixel(9, 2).0, [0, 255, 0, 255]);
+    let mask = draw(ScreenFilter::Silhouette.layer_program(size));
+    assert_eq!(mask.get_pixel(1, 2).0, [0; 4]);
+    assert_eq!(mask.get_pixel(7, 2).0, [255; 4]);
+    let grid = WaveGrid { columns: 4, rows: 3 };
+    let wave = EdgeWave { edges: 2, amplitude: 16.0, ..Default::default() };
+    let stretched = draw(grid.layer_program(size, [wave]));
+    assert_eq!(stretched.get_pixel(14, 2).0, [255, 0, 0, 255]);
+    let plain = draw(grid.layer_program(size, []));
+    assert_eq!(plain.get_pixel(14, 2).0, [0, 255, 0, 255]);
+    use crysirror_scene::layer::filters::WipeOrigin;
+    for (origin, progress, expected) in [
+        (WipeOrigin::Bottom, 0., [0; 4]),
+        (WipeOrigin::Bottom, 1. / 6., [0, 0, 0, 127]),
+        (WipeOrigin::Bottom, 0.5, [0, 128, 255, 255]),
+        (WipeOrigin::Top, 0.5, [255, 255, 128, 0]),
+        (WipeOrigin::Bottom, 1., [255; 4]),
+    ] {
+        let wipe = draw(origin.feathered(4, 2, progress).unwrap());
+        assert_eq!(std::array::from_fn(|y| wipe.get_pixel(8, y as u32)[3]), expected);
+    }
+    for (origin, left, right) in [(WipeOrigin::Left, 255, 0), (WipeOrigin::Right, 0, 255)] {
+        let wipe = draw(origin.feathered(16, 4, 0.5).unwrap());
+        assert_eq!((wipe.get_pixel(0, 2)[3], wipe.get_pixel(15, 2)[3]), (left, right));
+    }
+}
+
+#[test]
+#[ignore = "requires an actual wgpu adapter"]
+fn luma_tone_matches_rgb_exponents_before_upper_layers() {
+    use crysirror_scene::layer::filters::LumaTone;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let file = root.path().join("project.json");
+    let project = json!({
+        "schema":2,"name":"tone","content_revision":"1","canvas":[16,4],"assets":"assets",
+        "clients":[{"name":"app","adapter":"crysirror-script-v1","game":"fixture"}]
+    });
+    std::fs::write(&file, serde_json::to_vec(&project).unwrap()).unwrap();
+    let mut rt = Runtime::load(&file, &root.path().join("state")).unwrap();
+    let gpu = Arc::new(pollster::block_on(Gpu::request(&wgpu::Instance::default(), None)).unwrap());
+    let mut renderer = Renderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let tone = LumaTone {
+        weights: [0.299, 0.587, 0.114],
+        gain: [0.9, 0.8, 0.75],
+        offset: [0.05, 0.0, -0.05],
+        exponent: [1.1, 1.2, 1.3],
+    };
+    assert!(tone.layer_program(f32::NAN).is_err());
+    for strength in [0.0, 0.5, 1.0] {
+        let program = tone.layer_program(strength).unwrap();
+        submit(&mut rt, json!({"layers":[
+            {"op":"put","layer":{"id":1,"rect":[0,0,16,4],"order":[0,0],"paint":{"kind":"solid","color":[255,0,0,255]}}},
+            {"op":"put","layer":{"id":2,"rect":[0,0,16,4],"order":[1,0],"paint":{"kind":"backdrop"},"filter":{"program":program}}},
+            {"op":"put","layer":{"id":3,"rect":[12,0,4,4],"order":[2,0],"paint":{"kind":"solid","color":[0,255,0,255]}}}
+        ]}));
+        let image = capture(&mut rt, &mut renderer);
+        assert_eq!(image.get_pixel(14,2).0, [0,255,0,255]);
+        let actual = image.get_pixel(4,2).0;
+        for i in 0..3 {
+            let base = if i == 0 { 1. } else { 0. };
+            let target = (0.299 * tone.gain[i] + tone.offset[i]).powf(tone.exponent[i]);
+            let expected = ((base + (target - base) * strength) * 255.).round() as u8;
+            assert!(actual[i].abs_diff(expected) <= 2, "strength {strength}, channel {i}, got {actual:?}, wanted {expected}");
+        }
+        assert_eq!(actual[3], 255);
+    }
+
+    // Each channel indexes a different texel. Luma uses the mapped RGB.
+    let table: Vec<u8> = (0..=255u8)
+        .flat_map(|x| [x / 4 + 1, 192 - x / 2, 96 + x / 2, 255])
+        .collect();
+    let curve = rt.host.upload_rgba(ClientId(1), 42, 256, 1, &table).unwrap();
+    let red = rt.host.upload_rgba(ClientId(1), 43, 1, 1, &[255, 0, 0, 255]).unwrap();
+    rt.tick(0, Default::default()).unwrap();
+    submit(&mut rt, json!({"layers":[{"op":"remove","id":2}]}));
+    for strength in [0.0, 1.0] {
+        let program = tone.with_curve(strength, curve.relative()).unwrap();
+        submit(&mut rt, json!({"layers":[{"op":"put","layer":{
+            "id":1,"rect":[0,0,16,4],"order":[0,0],
+            "paint":{"kind":"image","asset":red.relative()},"filter":{"program":program}
+        }}]}));
+        let image = capture(&mut rt, &mut renderer);
+        assert_eq!(image.get_pixel(14, 2).0, [0, 255, 0, 255]);
+        let actual = image.get_pixel(4, 2).0;
+        let luma = (0.299 * 64. + 0.587 * 192. + 0.114 * 96.) / 255.;
+        for (i, base) in [64., 192., 96.].into_iter().enumerate() {
+            let target = (luma * tone.gain[i] + tone.offset[i]).powf(tone.exponent[i]);
+            let expected = (base + (255. * target - base) * strength).round() as u8;
+            assert!(actual[i].abs_diff(expected) <= 2, "got {actual:?}, wanted {expected} at {i}");
+        }
+        assert_eq!(actual[3], 255);
+    }
+
+    // A target color is mixed before luma. The gain table works on bytes
+    // and must preserve source alpha even when the result is black.
+    let color = [0.2, 0.75, 1., 0.5];
+    let strength = 0.625;
+    for (lookup, gain, base) in [
+        (Some(curve.relative()), [1.; 3], [64., 192., 96.]),
+        (None, [0.5, 1., 1.], [127., 0., 0.]),
+        (None, [0.; 3], [0.; 3]),
+        (None, [2.; 3], [255., 0., 0.]),
+    ] {
+        let program = tone.with_adjustments(strength, lookup, gain, color).unwrap();
+        submit(&mut rt, json!({"layers":[{"op":"put","layer":{
+            "id":1,"rect":[0,0,16,4],"order":[0,0],
+            "paint":{"kind":"image","asset":red.relative()},"filter":{"program":program}
+        }}]}));
+        let actual = capture(&mut rt, &mut renderer).get_pixel(4, 2).0;
+        let rgb: [f32; 3] = std::array::from_fn(|i| {
+            (base[i] / 255.) * (1. - color[3]) + color[i] * color[3]
+        });
+        let luma = rgb.iter().zip(tone.weights).map(|(x,w)| x*w).sum::<f32>();
+        for i in 0..3 {
+            let target = (luma * tone.gain[i] + tone.offset[i]).max(0.).powf(tone.exponent[i]);
+            let expected = ((rgb[i] + (target - rgb[i]) * strength) * 255.).round() as u8;
+            assert!(actual[i].abs_diff(expected) <= 2, "got {actual:?}, wanted {expected} at {i}");
+        }
+        assert_eq!(actual[3], 255);
+    }
+    let translucent = rt.host.upload_rgba(ClientId(1), 44, 1, 1, &[255, 127, 63, 128]).unwrap();
+    rt.tick(0, Default::default()).unwrap();
+    let black = tone.with_adjustments(0., None, [0.; 3], [0.; 4]).unwrap();
+    submit(&mut rt, json!({"layers":[{"op":"put","layer":{
+        "id":1,"rect":[0,0,16,4],"order":[0,0],
+        "paint":{"kind":"image","asset":translucent.relative()},"filter":{"program":black}
+    }}]}));
+    assert_eq!(capture(&mut rt, &mut renderer).get_pixel(4, 2).0, [0, 0, 0, 128]);
+    assert!(tone.with_adjustments(0., None, [-1.; 3], color).is_err());
+    assert!(tone.with_adjustments(1., None, [1.; 3], [f32::NAN; 4]).is_err());
+}

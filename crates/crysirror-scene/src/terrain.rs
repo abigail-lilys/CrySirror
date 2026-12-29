@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Heightfield terrain (ADR 0014): the spec is saved; heights, meshes,
+//! Heightfield terrain: the spec is saved; heights, meshes,
 //! color maps and colliders are derived. Procedural terrain is fBm value
 //! noise; image terrain reads a grayscale heightmap asset.
 use anyhow::{Result, ensure};

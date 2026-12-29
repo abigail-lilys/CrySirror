@@ -5,6 +5,7 @@ mod bindings;
 mod culling;
 mod curves;
 mod events;
+pub(super) use events::info::install as install_event_info;
 use super::*;
 use crate::animator::{Binding, mix_poses};
 use crate::managed::Value as Field;
@@ -12,8 +13,13 @@ use crysirror_dotnet::clr::heap::RootedObject;
 use curves::{Data, wrapped};
 use std::collections::{BTreeMap, HashSet};
 
+// AnimationClips predate Mecanim and the m_Legacy flag.
+fn predates_mecanim(e: &Engine) -> bool {
+    matches!(e.unity_version.split('.').next(), Some("1" | "2" | "3"))
+}
+
 pub(super) fn sample_clip(e:&Engine, vm:&mut Runtime, go:i32, cl:i32, time:f32, mode:i32) -> R<()> {
-            let legacy=props::with_fields(e,cl,|f,_| f.bool("m_Legacy").unwrap_or(false))?;
+            let legacy=props::with_fields(e,cl,|f,_| f.bool("m_Legacy").unwrap_or_else(|| predates_mecanim(e)))?;
             if !legacy {
                 let src = {
                     let w = e.world()?;
@@ -26,7 +32,9 @@ pub(super) fn sample_clip(e:&Engine, vm:&mut Runtime, go:i32, cl:i32, time:f32, 
                 let mut clip = if let Some(src)=src {
                     read_clip(&mut *e.files()?,src,&mut HashMap::new(),&mut types)?
                 } else {
-                    props::with_fields(e,cl,|f,_| Clip::decode(f))?.map_err(anyhow_err)?
+                    let mut clip = props::with_fields(e,cl,|f,_| Clip::decode(f))?.map_err(anyhow_err)?;
+                    slots::intern(&mut *e.files()?, None, &mut clip);
+                    clip
                 };
                 let t = wrapped(
                     time - clip.start,
@@ -50,6 +58,8 @@ pub(super) fn sample_clip(e:&Engine, vm:&mut Runtime, go:i32, cl:i32, time:f32, 
 
 #[derive(Default)]
 pub(super) struct Registry {
+    next_event: isize,
+    borrowed_events: HashMap<isize, native_event::Data>,
     next: isize,
     components: HashMap<i32, Component>,
     states: HashMap<isize, State>,
@@ -66,7 +76,7 @@ struct Component {
 }
 #[derive(Clone)]
 struct State {
-    wrapper: RootedObject,
+    wrapper: Option<RootedObject>,
     owner: i32,
     clip: i32,
     name: String,
@@ -134,7 +144,7 @@ fn add(
     frames: Option<(i32, i32, bool)>,
 ) -> R<isize> {
     let (f, _) = props::component_fields(e, clip)?;
-    if !f.bool("m_Legacy").unwrap_or(false) {
+    if !f.bool("m_Legacy").unwrap_or_else(|| predates_mecanim(e)) {
         return Err(host("Animation.AddClip requires a legacy clip"));
     }
     let (lo, hi) = clips::time_bounds(&f)?;
@@ -151,16 +161,23 @@ fn add(
     } else {
         (f32::NEG_INFINITY, f32::INFINITY, 0.)
     };
-    let ty = e.managed_type(vm, "UnityEngine.AnimationState")?;
-    let wrapper = vm.new_object(&ty)?;
-    let root = vm.root(wrapper)?;
+    // 1.2 exposes the clip itself. There is no managed AnimationState.
+    let root = if e.unity_version.starts_with("1.2.") {
+        None
+    } else {
+        let ty = e.managed_type(vm, "UnityEngine.AnimationState")?;
+        let wrapper = vm.new_object(&ty)?;
+        Some(vm.root(wrapper)?)
+    };
     let mut a = e.animators()?;
     let r = &mut a.legacy;
     let key = r
         .next
         .checked_add(1)
         .ok_or_else(|| host("AnimationState handle overflow"))?;
-    vm.set_field(wrapper, "m_Ptr", Value::NativeInt(key))?;
+    if let Some(wrapper) = &root {
+        vm.set_field(wrapper.object(), "m_Ptr", Value::NativeInt(key))?;
+    }
     r.next = key;
     if let Some(old) = r
         .components
@@ -204,7 +221,9 @@ fn add(
 impl Registry {
     fn remove(&mut self, vm: &mut Runtime, key: isize) -> R<()> {
         if let Some(s) = self.states.remove(&key) {
-            vm.set_field(s.wrapper.object(), "m_Ptr", Value::NativeInt(0))?;
+            if let Some(wrapper) = s.wrapper {
+                vm.set_field(wrapper.object(), "m_Ptr", Value::NativeInt(0))?;
+            }
             if let Some(c) = self.components.get_mut(&s.owner) {
                 c.order.retain(|&k| k != key);
                 c.queue.retain(|(k, _, _)| *k != key);
@@ -241,6 +260,28 @@ impl Registry {
         }
     }
 }
+pub(in crate::native::bind) fn play_clip(e: &Engine, vm: &mut Runtime, animation: &Value, clip: &Value) -> R<()> {
+    let (id, clip, name) = {
+        let w = e.world()?;
+        let id = w.id(animation)?;
+        let cl = w.id(clip)?;
+        if w.obj(cl)?.class != 74 { return Err(host("expected AnimationClip")); }
+        (id, cl, w.obj(cl)?.name.clone())
+    };
+    ensure_component(e, vm, id)?;
+    let existing = {
+        let guard = e.animators()?;
+        let r = &guard.legacy;
+        r.components[&id].order.iter().copied().find(|k| r.states[k].clip == clip)
+    };
+    let key = match existing {
+        Some(key) => key,
+        None => add(e, vm, id, clip, name, None)?,
+    };
+    e.animators()?.legacy.play(key, 4, 0.);
+    Ok(())
+}
+
 fn ensure_component(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
     if e.animators()?.legacy.components.contains_key(&id) {
         return Ok(());
@@ -653,6 +694,9 @@ fn add_delta(base: &mut Pose, sample: &Pose, reference: &Pose, weight: f32) -> R
         let Some(&r) = reference.get(&(b, *k)) else {
             continue;
         };
+        if b.pptr {
+            continue;
+        }
         if b.class_id == 4 && b.attribute == 2 {
             let (a, c, refq) = rotations.entry(b.clone()).or_default();
             a[*k] = base[i].2;

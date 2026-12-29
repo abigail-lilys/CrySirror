@@ -112,7 +112,7 @@ impl Sound {
         if let Some(crc) = b.samples.first().and_then(|s| s.vorbis_crc) {
             if !self.setups.contains_key(&crc) {
                 if self.player.is_none() {
-                    // SATD-amanatsu-port: read on a worker (ADR 0050).
+                    // TODO: read on a worker (ADR 0050).
                     let r = unity.reader("UnityPlayer.dll")?;
                     let len = r.len()? as usize;
                     anyhow::ensure!(len <= 256 << 20, "UnityPlayer.dll size");
@@ -205,7 +205,7 @@ impl Sound {
             return Ok(());
         }
         self.current_bgm = Some(entry.clone());
-        // SATD-amanatsu-port: the 0.8 s cross-fade and config volumes.
+        // TODO: the 0.8 s cross-fade and config volumes.
         self.play(host, client, unity, Kind::Bgm, &entry.0, &entry.1, 1.)
     }
 

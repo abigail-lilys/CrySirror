@@ -9,7 +9,7 @@
 //! engine's title UI (`title` entry 0x417680) sits in the packed image and is
 //! not readable (design §02.10.8), so nothing here is a reconstruction: what
 //! the shipped data supports is the item set and the background, and the
-//! adapter defines the rest (`SATD-bishop-title-scene`). A copy whose `title`
+//! adapter defines the rest. A copy whose `title`
 //! body did carry a surface stops by name at the handoff instead of being
 //! masked by this menu ([`crate::entry::SceneManager::on_handoff`]).
 //!
@@ -37,8 +37,7 @@
 //! DOWN/RIGHT to the next (cyclically), confirm activates the item, and
 //! ESCAPE/CTRL cancel (reset the cursor, clear the diagnostic and drop a
 //! listed slot). The native key table beyond `boot.lua`'s four key constants
-//! is unreadable, so this mapping is the adapter's own
-//! (`SATD-bishop-title-scene`).
+//! is unreadable, so this mapping is the adapter's own.
 //!
 //! ## All six items are served (07.4)
 //!
@@ -47,7 +46,7 @@
 //! named dead item:
 //!
 //! - 开始 resumes the measured continuation (`SceneManager::start_game`);
-//! - 读取 lists and loads the rewritten save store (`SATD-bishop-save`);
+//! - 读取 lists and loads the rewritten save store;
 //! - 设置 opens the adapter's **declared** settings overlay over BGM/SE/voice
 //!   gain and text speed ([`crate::config`]); the gain rows submit
 //!   `Command::SetAudioGain` on the shared channels and the values persist in
@@ -69,7 +68,7 @@
 //! measured; which one the retail title UI used for which event is not (the
 //! title UI is inside the packed image), so the move/confirm/cancel assignment
 //! is the adapter's decision, labelled as such. A missing sound records one
-//! decorative diagnostic and the menu continues (`SATD-bishop-audio`).
+//! decorative diagnostic and the menu continues.
 //!
 //! Failure stays visible: a missing background/menu asset is a decorative
 //! diagnostic (the text menu continues, ⊘ silent empty panel), an unreadable
@@ -319,11 +318,26 @@ pub struct TitleMenu {
     live: ChannelLiveness,
     /// The settings or museum overlay, when open.
     overlay: Overlay,
+    graphics_archive: Option<String>,
+    config_archive: Option<String>,
 }
 
 impl TitleMenu {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_archives(&mut self, graphics: String, config: String) {
+        self.graphics_archive = Some(graphics);
+        self.config_archive = Some(config);
+    }
+
+    fn graphics_archive_path(&self) -> &str {
+        self.graphics_archive.as_deref().unwrap_or(GRAPHICS_ARCHIVE)
+    }
+
+    fn config_archive_path(&self) -> &str {
+        self.config_archive.as_deref().unwrap_or(CONFIG_ARCHIVE)
     }
 
     pub fn cursor(&self) -> usize {
@@ -367,7 +381,7 @@ impl TitleMenu {
         if cursor >= MENU.len() {
             anyhow::bail!(
                 "Bishop rewritten save title selection {cursor} is outside the {}-item title \
-                 menu (SATD-bishop-save)",
+                 menu",
                 MENU.len()
             );
         }
@@ -462,7 +476,11 @@ impl TitleMenu {
                 }
                 MenuAction::Config => {
                     self.diagnostic = None;
-                    self.overlay = Overlay::Config(ConfigOverlay::open(client, host)?);
+                    self.overlay = Overlay::Config(ConfigOverlay::open(
+                        client,
+                        host,
+                        self.config_archive_path(),
+                    )?);
                     if let Overlay::Config(config) = &mut self.overlay {
                         config.draw(client, host)?;
                     }
@@ -493,7 +511,7 @@ impl TitleMenu {
     /// A sound the copy does not mount is a decorative miss: it is recorded
     /// once in [`asset_diagnostics`](Self::asset_diagnostics) and the menu
     /// keeps working. The four `sesys.bsa` names are measured; the event
-    /// assignment is the adapter's declared choice (`SATD-bishop-audio`).
+    /// assignment is the adapter's declared choice.
     fn play_title_se(
         &mut self,
         client: ClientId,
@@ -505,8 +523,7 @@ impl TitleMenu {
         if !exists {
             let note = format!(
                 "title SE `{name}` is not in the mounted audio volumes (`data/sesys.bsa` carries \
-                 achievement/cancel/check/done); the rewritten menu continues without it \
-                 (SATD-bishop-audio)"
+                 achievement/cancel/check/done); the rewritten menu continues without it"
             );
             if !self.asset_diagnostics.iter().any(|known| known == &note) {
                 self.asset_diagnostics.push(note);
@@ -545,21 +562,20 @@ impl TitleMenu {
                 self.pending_load = Some(slot);
                 self.diagnostic = Some(format!(
                     "读取: rewritten save slot no{slot:03} listed; confirm to load, cancel to \
-                     return (SATD-bishop-save)"
+                     return"
                 ));
                 Ok(false)
             }
             Ok(None) => {
                 self.diagnostic = Some(format!(
-                    "读取: no rewritten save under `{}/` on the client Save mount; nothing to load \
-                     (SATD-bishop-save)",
+                    "读取: no rewritten save under `{}/` on the client Save mount; nothing to load",
                     crate::save::REWRITE_DIR
                 ));
                 Ok(false)
             }
             Err(error) => {
                 self.diagnostic = Some(format!(
-                    "读取: the rewritten save store cannot be read: {error:#} (SATD-bishop-save)"
+                    "读取: the rewritten save store cannot be read: {error:#}"
                 ));
                 Ok(false)
             }
@@ -607,12 +623,13 @@ impl TitleMenu {
     /// layers published through the shared image surface.
     fn prepare(&mut self, client: ClientId, host: &mut dyn HostServices) -> Result<()> {
         self.prepared = true;
-        let archive = match open_graphics(client, host) {
+        let graphics_archive = self.graphics_archive_path().to_owned();
+        let archive = match open_graphics(client, host, &graphics_archive) {
             Ok(archive) => archive,
             Err(error) => {
                 self.asset_diagnostics.push(format!(
-                    "title assets: `{GRAPHICS_ARCHIVE}` cannot be read: {error:#}; the text menu \
-                     continues (SATD-bishop-title-scene)"
+                    "title assets: `{graphics_archive}` cannot be read: {error:#}; the text menu \
+                     continues"
                 ));
                 return Ok(());
             }
@@ -621,8 +638,8 @@ impl TitleMenu {
             self.present[index] = archive.entry(item.asset).is_some();
             if !self.present[index] {
                 self.asset_diagnostics.push(format!(
-                    "title menu item `{}`: `{}` is not in the `{GRAPHICS_ARCHIVE}` index; the \
-                     text item stays (decorative) (SATD-bishop-title-scene)",
+                    "title menu item `{}`: `{}` is not in the `{graphics_archive}` index; the \
+                     text item stays (decorative)",
                     item.caption, item.asset
                 ));
             }
@@ -635,7 +652,7 @@ impl TitleMenu {
             }
             Err(error) => self.asset_diagnostics.push(format!(
                 "title background `{BACKGROUND_ASSET}`: {error:#}; the text menu continues \
-                 (decorative) (SATD-bishop-title-scene)"
+                 (decorative)"
             )),
         }
         if !commands.is_empty() {
@@ -777,22 +794,21 @@ struct ConfigOverlay {
 }
 
 impl ConfigOverlay {
-    fn open(client: ClientId, host: &mut dyn HostServices) -> Result<Self> {
+    fn open(client: ClientId, host: &mut dyn HostServices, config_archive: &str) -> Result<Self> {
         let now = host.now_ms();
         let mut notes: Vec<String> = Vec::new();
         let settings = match config::load(host, client) {
             Ok(settings) => settings,
             Err(error) => {
                 notes.push(format!(
-                    "设置: the saved settings cannot be read: {error:#}; defaults are in force \
-                     (SATD-bishop-title-scene)"
+                    "设置: the saved settings cannot be read: {error:#}; defaults are in force"
                 ));
                 config::Settings::default()
             }
         };
         let mut panel = None;
         let mut animation = None;
-        match open_define(client, host) {
+        match open_define(client, host, config_archive) {
             Ok(Some(archive)) => {
                 match archive.read(CONFIG_LAYOUT_ASSET) {
                     Ok(bytes) => match layout::Document::parse(&bytes) {
@@ -811,36 +827,34 @@ impl ConfigOverlay {
                             }
                             Err(error) => notes.push(format!(
                                 "设置: `{CONFIG_LAYOUT_ASSET}` cannot be published: {error:#}; \
-                                 the text rows stay interactive (SATD-bishop-layout)"
+                                 the text rows stay interactive"
                             )),
                         },
                         Err(error) => notes.push(format!(
                             "设置: `{CONFIG_LAYOUT_ASSET}` cannot be parsed: {error:#}; the text \
-                             rows stay interactive (SATD-bishop-layout)"
+                             rows stay interactive"
                         )),
                     },
                     Err(error) => notes.push(format!(
-                        "设置: `{CONFIG_ARCHIVE}` carries no `{CONFIG_LAYOUT_ASSET}` ({error:#}); \
-                         the text rows stay interactive (SATD-bishop-layout)"
+                        "设置: `{config_archive}` carries no `{CONFIG_LAYOUT_ASSET}` ({error:#}); \
+                         the text rows stay interactive"
                     )),
                 }
                 if let Ok(bytes) = archive.read(CONFIG_ANIMATION_ASSET) {
                     match start_config_animation(client, host, &archive, &bytes) {
                         Ok(player) => animation = Some(player),
                         Err(error) => notes.push(format!(
-                            "设置: `{CONFIG_ANIMATION_ASSET}` cannot be played: {error:#} \
-                             (SATD-bishop-layout)"
+                            "设置: `{CONFIG_ANIMATION_ASSET}` cannot be played: {error:#}"
                         )),
                     }
                 }
             }
             Ok(None) => notes.push(format!(
-                "设置: `{CONFIG_ARCHIVE}` is not mounted; the overlay uses its own text rows \
-                 (SATD-bishop-layout)"
+                "设置: `{config_archive}` is not mounted; the overlay uses its own text rows"
             )),
             Err(error) => notes.push(format!(
-                "设置: `{CONFIG_ARCHIVE}` cannot be read: {error:#}; the overlay uses its own text \
-                 rows (SATD-bishop-layout)"
+                "设置: `{config_archive}` cannot be read: {error:#}; the overlay uses its own text \
+                 rows"
             )),
         }
         Ok(Self {
@@ -1145,22 +1159,27 @@ fn museum_text(reading: MuseumReading) -> String {
     text
 }
 
-/// Opens `data/define.bsa` when the copy mounts it. An absent volume is
-/// `None` (the overlay keeps its text rows); an unreadable one fails by name.
-fn open_define(client: ClientId, host: &mut dyn HostServices) -> Result<Option<BsaArchive>> {
-    let path = VfsPath::new(Mount::Asset, CONFIG_ARCHIVE)?;
+/// Opens the settings layout volume (`data/define.bsa` or flat-root
+/// `define.bsa`) when mounted. An absent volume is `None` (the overlay keeps
+/// its text rows); an unreadable one fails by name.
+fn open_define(
+    client: ClientId,
+    host: &mut dyn HostServices,
+    config_archive: &str,
+) -> Result<Option<BsaArchive>> {
+    let path = VfsPath::new(Mount::Asset, config_archive)?;
     let bytes = match host.read(client, &path) {
         Ok(bytes) => bytes,
         Err(crysirror_core::Error::NotFound) => return Ok(None),
         Err(error) => {
             return Err(anyhow::Error::from(error))
-                .with_context(|| format!("Bishop asset `{CONFIG_ARCHIVE}`"));
+                .with_context(|| format!("Bishop asset `{config_archive}`"));
         }
     };
     let source: Arc<dyn AssetReader> = Arc::new(MemoryAssetReader(Arc::from(bytes)));
     let context = DecodeContext::new(client);
     let archive = BsaArchive::open(source, &context)
-        .with_context(|| format!("Bishop `{CONFIG_ARCHIVE}` index"))?;
+        .with_context(|| format!("Bishop `{config_archive}` index"))?;
     Ok(Some(archive))
 }
 
@@ -1177,8 +1196,7 @@ fn start_config_animation(
         .with_context(|| format!("Bishop settings animation `{CONFIG_ANIMATION_ASSET}`"))?;
     ensure!(
         animation.frames() > 0,
-        "Bishop settings animation `{CONFIG_ANIMATION_ASSET}` carries no frames \
-         (SATD-bishop-layout)"
+        "Bishop settings animation `{CONFIG_ANIMATION_ASSET}` carries no frames"
     );
     let mut layers = BTreeSet::new();
     for frame in 0..animation.frames() {
@@ -1198,7 +1216,7 @@ fn start_config_animation(
         ensure!(
             !bytes.starts_with(BSS_COMPOSITION_SIGNATURE),
             "Bishop settings animation layer `{asset}` is a composition; the declared settings \
-             playlist maps one flat image per layer (SATD-bishop-layout)"
+             playlist maps one flat image per layer"
         );
         let surface = decode_bsg(&bytes)
             .with_context(|| format!("Bishop settings animation layer `{asset}`"))?;
@@ -1240,13 +1258,17 @@ fn start_config_animation(
 
 /// Opens `Graphics.bsa` through the bishops own index reader (`FileSystem`
 /// exposes whole-file reads only; the volume is read once per prepare).
-fn open_graphics(client: ClientId, host: &mut dyn HostServices) -> Result<BsaArchive> {
-    let path = VfsPath::new(Mount::Asset, GRAPHICS_ARCHIVE)?;
+fn open_graphics(
+    client: ClientId,
+    host: &mut dyn HostServices,
+    graphics_archive: &str,
+) -> Result<BsaArchive> {
+    let path = VfsPath::new(Mount::Asset, graphics_archive)?;
     let bytes = host
         .read(client, &path)
-        .with_context(|| format!("Bishop asset `{GRAPHICS_ARCHIVE}`"))?;
+        .with_context(|| format!("Bishop asset `{graphics_archive}`"))?;
     let source: Arc<dyn AssetReader> = Arc::new(MemoryAssetReader(Arc::from(bytes)));
     let context = DecodeContext::new(client);
     BsaArchive::open(source, &context)
-        .with_context(|| format!("Bishop `{GRAPHICS_ARCHIVE}` index"))
+        .with_context(|| format!("Bishop `{graphics_archive}` index"))
 }

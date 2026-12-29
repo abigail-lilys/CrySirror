@@ -735,10 +735,10 @@ fn funnel(start: Vec3, end: Vec3, portals: &[(Vec3, Vec3)]) -> Vec<Vec3> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn rectangle(x: i32, side: u16, edge: usize) -> Value {
+    pub(crate) fn rectangle(x: i32, side: u16, edge: usize) -> Value {
         let mut data = vec![0u8; 72 + 4 * 12 + 32 + 12 + 2 * 8];
         data[..4].copy_from_slice(b"VAND");
         for (off, n) in [(4, 16), (8, x), (20, 1), (24, 4), (28, 1), (36, 2)] {

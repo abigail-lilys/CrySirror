@@ -21,8 +21,7 @@
 //!
 //! Each frame the current state is presented by an [`Animator`]. Ground
 //! speed is the blended clips' root motion (`align`) along the facing
-//! direction. Thresholds and rates in this module are not native values
-//! (SATD-nd-retail-runtime).
+//! direction. Thresholds and rates in this module are not native values.
 //!
 //! Hanging and climbing ([`Mode::Hang`], [`Mode::Climb`]) follow an edge:
 //! the hang and climb clips' `apReference` channel locates the edge (the

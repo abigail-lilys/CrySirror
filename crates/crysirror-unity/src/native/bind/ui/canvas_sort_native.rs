@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Exact modern Linux Mono Canvas sorting ownership and local override.
+//! Canvas sorting ownership and overrides for instance and static bindings.
 //! The same serialized fields drive the existing CPU canvas group order.
 use super::{CLASS_CANVAS, component, parent_go, props};
 use crate::{
@@ -14,7 +14,6 @@ use crate::{
 };
 use crysirror_dotnet::clr::{Runtime, TypeHandle, Value, metadata::TypeSig, runtime::MethodKey};
 
-const UI: &str = "UnityEngine.UIModule";
 const OWNER: &str = "UnityEngine.Canvas";
 const ORDER: &str = "m_SortingOrder";
 const OVERRIDE: &str = "m_OverrideSorting";
@@ -29,48 +28,30 @@ enum Op {
     SetOrder,
 }
 
-const ROWS: [([u32; 2], &str, Op); 5] = [
-    ([182, 218], "get_isRootCanvas_Injected", Op::IsRoot),
-    ([197, 235], "get_overrideSorting_Injected", Op::Override),
-    ([198, 236], "set_overrideSorting_Injected", Op::SetOverride),
-    ([199, 237], "get_sortingOrder_Injected", Op::Order),
-    ([200, 238], "set_sortingOrder_Injected", Op::SetOrder),
+const ROWS: [(&str, Op); 5] = [
+    ("get_isRootCanvas_Injected", Op::IsRoot),
+    ("get_overrideSorting_Injected", Op::Override),
+    ("set_overrideSorting_Injected", Op::SetOverride),
+    ("get_sortingOrder_Injected", Op::Order),
+    ("set_sortingOrder_Injected", Op::SetOrder),
 ];
 
 fn profile(vm: &Runtime, version: &str) -> Option<(TypeHandle, Vec<(MethodKey, Op)>)> {
-    let (ui_guid, core_guid, column) = match version {
-        "2023.2.22f1" => (
-            0x02e147e720ea7ca54611f4e9fa52009c,
-            0xc5c09f0e1d1bdf9f4c555dd4bccdd72c,
-            0,
-        ),
-        "6000.0.85f2" => (
-            0x86617efe660045864a59ea7506b36279,
-            0x87c5c6478850618f431bae44afc2c449,
-            0,
-        ),
-        "6000.7.0f1" => (
-            0xe1f82c2360b8ccad4b595319daa42801,
-            0x11e8b35fc869ae884484aa3113cf12a7,
-            1,
-        ),
-        _ => return None,
-    };
-    if !vm.assemblies().any(|(_, a)| {
-        a.name == "UnityEngine.CoreModule" && u128::from_le_bytes(a.module_version_id) == core_guid
-    }) {
-        return None;
-    }
-    let (asm, assembly) = vm
-        .assemblies()
-        .find(|(_, a)| a.name == UI && u128::from_le_bytes(a.module_version_id) == ui_guid)?;
+    let (asm, _) = super::canvas_abi::modules(vm, version)?;
+    let assembly = vm.assembly(asm).ok()?;
     let owner = vm.find_type(asm, OWNER).ok()?;
     if owner.assembly != asm {
         return None;
     }
     let mut calls = Vec::with_capacity(ROWS.len());
-    for (row, name, op) in ROWS {
-        let method = assembly.method(0x0600_0000 + row[column]).ok()?;
+    for (name, op) in ROWS {
+        let arity = if matches!(op, Op::SetOverride | Op::SetOrder) {
+            2
+        } else {
+            1
+        };
+        let token = vm.find_method(asm, OWNER, name, arity).ok()?.token;
+        let method = assembly.method(token).ok()?;
         let (params, keys, ret): (&[TypeSig], &[&str], TypeSig) = match op {
             Op::IsRoot | Op::Override => (&[TypeSig::I], &["System.IntPtr"], TypeSig::Bool),
             Op::Order => (&[TypeSig::I], &["System.IntPtr"], TypeSig::I4),
@@ -141,6 +122,13 @@ fn set_override(e: &Engine, vm: &mut Runtime, id: i32, value: bool) -> R<()> {
     props::update_fields(e, id, |fields| {
         props::set_field(fields, OVERRIDE, FieldValue::Bool(value))
     })?;
+    notify_canvas_hierarchy(e, vm, go)
+}
+
+// uGUI Graphics cache their nearest enabled Canvas. The managed callback
+// moves them between GraphicRegistry sets, including the first registration
+// when OnEnable ran under a disabled canvas.
+pub(in crate::native::bind) fn notify_canvas_hierarchy(e: &Engine, vm: &mut Runtime, go: i32) -> R<()> {
     let tree = e.world()?.hierarchy(go);
     for node in tree {
         for script in lifecycle::scripts_of(e, &[node])? {
@@ -172,6 +160,37 @@ fn set_order(e: &Engine, id: i32, value: i32) -> R<()> {
     Ok(())
 }
 
+// uGUI compares sortingOrder before Graphic.depth across raycasters. A
+// nested canvas without overrideSorting shares the nearest sorting canvas;
+// its serialized local order must not put its controls behind the backdrop.
+pub(super) fn install_instance(vm: &mut Runtime, e: &Shared) {
+    for (name, op) in ROWS {
+        let method = name.trim_end_matches("_Injected");
+        let count = usize::from(matches!(op, Op::SetOrder | Op::SetOverride));
+        super::on(vm, e, OWNER, &[method], count, false, move |e, vm, args| {
+            let id = e.world()?.id(&args[0])?;
+            dispatch(e, vm, id, op, &args[1..])
+        });
+    }
+}
+
+fn dispatch(e: &Engine, vm: &mut Runtime, id: i32, op: Op, args: &[Value]) -> R<Option<Value>> {
+    match (op, args) {
+        (Op::IsRoot, []) => Ok(boolean(parent(&*e.world()?, id)?.is_none())),
+        (Op::Override, []) => Ok(boolean(sort_state(&*e.world()?, id)?.0)),
+        (Op::Order, []) => Ok(Some(Value::I32(effective_order(e, id)?))),
+        (Op::SetOverride, [value]) => {
+            set_override(e, vm, id, bool_arg(value)?)?;
+            Ok(None)
+        }
+        (Op::SetOrder, [Value::I32(value)]) => {
+            set_order(e, id, *value)?;
+            Ok(None)
+        }
+        _ => Err(host("unexpected Canvas sorting call argument or arity")),
+    }
+}
+
 pub(super) fn install(vm: &mut Runtime, e: &Shared) -> bool {
     let Some(file) = e.bundles().ok().and_then(|b| b.resource_file) else {
         return false;
@@ -194,20 +213,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) -> bool {
             };
             let value = component_receiver(&e, vm, &owner, CLASS_CANVAS, raw)?;
             let id = e.world()?.id(&value)?;
-            match (op, args) {
-                (Op::IsRoot, []) => Ok(boolean(parent(&*e.world()?, id)?.is_none())),
-                (Op::Override, []) => Ok(boolean(sort_state(&*e.world()?, id)?.0)),
-                (Op::Order, []) => Ok(Some(Value::I32(effective_order(&e, id)?))),
-                (Op::SetOverride, [value]) => {
-                    set_override(&e, vm, id, bool_arg(value)?)?;
-                    Ok(None)
-                }
-                (Op::SetOrder, [Value::I32(value)]) => {
-                    set_order(&e, id, *value)?;
-                    Ok(None)
-                }
-                _ => Err(host("unexpected Canvas sorting call argument or arity")),
-            }
+            dispatch(&e, vm, id, op, args)
         });
     }
     true

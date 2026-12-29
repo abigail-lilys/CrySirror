@@ -10,8 +10,7 @@ allocation/layout, fences and platform limitations.
 ## Historical scaffold and portability probe
 
 The notes below describe the earlier scaffold/probe stages, not the current
-implementation status. Consult current source and dated validation notes for
-later driver and package work.
+implementation status. Consult current source for later driver and package work.
 
 The platform now has an SDK-free host contract and explicit driver slots.
 A playable Switch backend and NRO packaging remain unimplemented.

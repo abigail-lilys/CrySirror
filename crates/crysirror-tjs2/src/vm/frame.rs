@@ -35,7 +35,7 @@ impl SuspendedCallStack {
     pub(crate) fn for_each_root(&self, value: &mut dyn FnMut(&Variant), handle: &mut dyn FnMut(ObjectHandle)) {
         fn continuation(c: &Continuation, value: &mut dyn FnMut(&Variant), handle: &mut dyn FnMut(ObjectHandle)) {
             match c {
-                Continuation::Root | Continuation::CallerRegister { .. } => {}
+                Continuation::Root | Continuation::CallerRegister { .. } | Continuation::NativeReals { .. } => {}
                 Continuation::ReturnFixed { value: v, target } => {
                     value(v);
                     continuation(target, value, handle);
@@ -77,6 +77,11 @@ pub(super) enum Continuation {
     Root,
     CallerRegister {
         dest: Option<i16>,
+    },
+    NativeReals {
+        dest: Option<i16>,
+        first: usize,
+        values: Vec<f64>,
     },
     ReturnFixed {
         value: Variant,

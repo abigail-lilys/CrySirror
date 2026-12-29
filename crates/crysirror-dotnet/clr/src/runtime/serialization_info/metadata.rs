@@ -30,7 +30,7 @@ impl Runtime {
         };
         let assembly = Value::Object(self.string(&assembly)?);
         for (token, value) in [
-            (ROOT_TYPE, Value::Token(RuntimeToken::Type(ty.clone()))),
+            (ROOT_TYPE, Value::Token(RuntimeToken::Type(ty.clone().into()))),
             (FULL_NAME, full),
             (ASSEMBLY_NAME, assembly),
             (FULL_EXPLICIT, Value::I32(0)),
@@ -41,7 +41,7 @@ impl Runtime {
         Ok(())
     }
     pub(crate) fn ser_update_type(&mut self, object: ObjectRef, ty: &TypeHandle) -> Result<()> {
-        if self.ser_get(object, ROOT_TYPE)? != Value::Token(RuntimeToken::Type(ty.clone())) {
+        if self.ser_get(object, ROOT_TYPE)? != Value::Token(RuntimeToken::Type(ty.clone().into())) {
             self.ser_set_type(object, ty)?;
         }
         Ok(())
@@ -55,7 +55,7 @@ impl Runtime {
                 (field(&ty, ENTRY_VALUE), value),
                 (
                     field(&ty, ENTRY_TYPE),
-                    Value::Token(RuntimeToken::Type(declared)),
+                    Value::Token(RuntimeToken::Type(declared.into())),
                 ),
             ]),
         }))
@@ -146,7 +146,7 @@ impl Runtime {
             Value::Token(RuntimeToken::Type(ty)) => ty,
             _ => return Err(invalid("serialization entry has no declared type").into()),
         };
-        Ok((Self::ser_record_field(&entry, ENTRY_VALUE), ty))
+        Ok((Self::ser_record_field(&entry, ENTRY_VALUE), std::sync::Arc::unwrap_or_clone(ty)))
     }
     pub(crate) fn serialization_info_get(
         &mut self,

@@ -1,9 +1,6 @@
 # 0022: Screen transitions (Siglus wipe compositor)
 
-Date: 2026-10-25. Status: implemented and locally validated (crossfade,
-image mask, generated Siglus pattern masks, slide/scale/raster/mosaic/
-explosion-blur families via the original shader). Page curls (300/301) and
-the Siglus VM bridge export of `WIPE` are not implemented.
+Status: accepted.
 
 ## Context
 
@@ -44,27 +41,6 @@ transitions are a general engine feature, not a VN-only one.
   Masks are uploaded as `Rgba8Unorm`.
 - **Vendored change 6.** `runtime::wipe_mask` visibility only (see
   `crates/siglus-upstream/UPSTREAM.md`).
-
-## Validation (2026-10-25, Apple M5 / Metal)
-
-- Engine: `tests/transition.rs`.
-  - Invalid specs rejected (zero duration, page curl 300, fade 9, unknown kind).
-  - A Siglus type-5 transition with smooth easing reaches elapsed 160 ms and
-    progress 0.5 after ten 16 ms frames.
-  - The generated mask lands in `__surface/999` at the canvas size.
-  - The transition is serialized with the layer state, ends at its duration,
-    and `endTransition` ends it immediately.
-- API coverage: both commands have script methods
-  (`every_command_variant_has_an_api_method_that_exists`).
-- GPU: `screen_transitions_compose_old_and_new_frames_with_siglus_arithmetic`
-  runs the full runtime → renderer path.
-  - The crossfade midpoint of red→blue is (128, 0, 128) ±2, which is
-    gamma-space and not linear-light (≈188).
-  - At 50%, a hard image mask shows exactly old on the black half and new on
-    the white half.
-  - The generated type-5 pattern shows both scenes mid-wipe.
-  - A finished transition presents the new frame exactly.
-- The full explicit GPU suite still passes with the new present pass.
 
 ## Gaps
 

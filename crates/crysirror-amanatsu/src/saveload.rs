@@ -9,7 +9,7 @@
 //! Slot files (`SaveInfo.GetFileName`): id < 100 is `{id:000}.sav`, the
 //! auto slot is `a_000.sav`.
 //!
-//! SATD-amanatsu-port: the comment input field (`_inputNewComment`) keeps
+//! TODO: the comment input field (`_inputNewComment`) keeps
 //! the previous comment or stays empty, the first part of the slot time
 //! text (`"{0}  {1}"`), tab/slot/bubble/dialog animations and the
 //! `SaveLoadNewAnimation` are not ported.
@@ -329,7 +329,7 @@ impl SaveLoad {
             text(d.old_time, &data.time);
             text(d.old_comment, &data.comment);
             text(d.new_time, &self.new_time);
-            // SATD-amanatsu-port: no text entry; the previous comment.
+            // TODO: no text entry; the previous comment.
             if let Some(input) = d.new_comment {
                 let child = level.scene.nodes[input].components.iter().find(|c| c.script.ends_with("TMP_InputField")).and_then(|c| c.fields.pptr("m_TextComponent")).and_then(|p| node_of(&level.scene, p.path_id));
                 text(child, &data.comment);

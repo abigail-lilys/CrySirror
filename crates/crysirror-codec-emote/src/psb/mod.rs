@@ -687,6 +687,33 @@ fn starts_with_mdf(data: &[u8]) -> bool {
     data.len() >= 8 && &data[0..3] == b"mdf"
 }
 
+/// Decode texture payloads into the caller's exact-size buffer. Never
+/// allocate based on a compressed stream's advertised output length.
+pub fn expand_texture(codec: &str, bytes: &[u8], out: &mut [u8]) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let invalid = || Error::new(ErrorKind::InvalidData, "PSB texture length or codec");
+    let mut decoder: Box<dyn Read + '_> = if codec.eq_ignore_ascii_case("zlib") {
+        Box::new(ZlibDecoder::new(bytes))
+    } else if codec.eq_ignore_ascii_case("deflate") {
+        Box::new(flate2::read::DeflateDecoder::new(bytes))
+    } else if codec.eq_ignore_ascii_case("lz4") {
+        if !starts_with_lz4_frame(bytes) {
+            if lz4_flex::block::decompress_into(bytes, out).map_err(|_| invalid())? != out.len() {
+                return Err(invalid());
+            }
+            return Ok(());
+        }
+        Box::new(FrameDecoder::new(bytes))
+    } else {
+        return Err(invalid());
+    };
+    decoder.read_exact(out)?;
+    if decoder.read(&mut [0])? != 0 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn starts_with_lz4_frame(data: &[u8]) -> bool {
     data.len() >= 4 && read_u32_at(data, 0).ok() == Some(LZ4_FRAME_SIGNATURE)
 }
@@ -698,7 +725,8 @@ fn decode_mdf(data: &[u8]) -> Result<Vec<u8>, PsbError> {
 
     let expected = read_u32_at(data, 4)? as usize;
     let mut decoder = ZlibDecoder::new(&data[8..]);
-    let mut out = Vec::with_capacity(expected);
+    // The declared size is a hint; zlib output beyond ~1032:1 is impossible.
+    let mut out = Vec::with_capacity(expected.min(data.len().saturating_mul(1032)));
     decoder
         .read_to_end(&mut out)
         .map_err(|_| PsbError::MdfDecompressionFailed)?;
@@ -1154,6 +1182,20 @@ fn read_value(
         PSB_TYPE_FLOAT0 => Ok(PsbValue::Float(0.0)),
         PSB_TYPE_FLOAT => Ok(PsbValue::Float(r.read_f32()?)),
         PSB_TYPE_DOUBLE => Ok(PsbValue::Double(r.read_f64()?)),
+        // Integer arrays can be values in their own right as well as PSB
+        // offset tables. The TJS PSBArray surface exposes signed int32 items.
+        ty if (PSB_TYPE_INTEGER_ARRAY_N + 1..=PSB_TYPE_INTEGER_ARRAY_N + 8).contains(&ty) => {
+            let (len, stride) = read_array_layout(r, ty)?;
+            if len > 2_000_000 {
+                return Err(PsbError::IntegerOverflow);
+            }
+            let mut values = Vec::with_capacity(len);
+            for _ in 0..len {
+                let n = r.read_partial_u64(stride)?;
+                values.push(PsbValue::Int(i64::from(n as i32)));
+            }
+            Ok(PsbValue::List(values))
+        }
         PSB_TYPE_LIST => read_list_value(r, names, strings, depth),
         PSB_TYPE_OBJECT => read_object_value(r, names, strings, depth),
         PSB_COMPILER_INTEGER => Ok(PsbValue::Compiler(PsbCompilerTag::Integer)),
@@ -1243,6 +1285,15 @@ fn read_object_value(
 
 fn read_uint_array(r: &mut Reader<'_>) -> Result<Vec<u64>, PsbError> {
     let len_ty = r.read_u8()?;
+    let (len, item_size) = read_array_layout(r, len_ty)?;
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        out.push(r.read_partial_u64(item_size)?);
+    }
+    Ok(out)
+}
+
+fn read_array_layout(r: &mut Reader<'_>, len_ty: u8) -> Result<(usize, u8), PsbError> {
     if !(PSB_TYPE_INTEGER_ARRAY_N + 1..=PSB_TYPE_INTEGER_ARRAY_N + 8).contains(&len_ty) {
         return Err(PsbError::InvalidArrayType(len_ty));
     }
@@ -1252,18 +1303,20 @@ fn read_uint_array(r: &mut Reader<'_>) -> Result<Vec<u64>, PsbError> {
     // An empty PSB array may encode an element width of zero. The width
     // byte still belongs to this array, including inside lists and objects.
     if len == 0 && item_ty == PSB_TYPE_INTEGER_ARRAY_N {
-        return Ok(Vec::new());
+        return Ok((0, 0));
     }
     if !(PSB_TYPE_INTEGER_ARRAY_N + 1..=PSB_TYPE_INTEGER_ARRAY_N + 8).contains(&item_ty) {
         return Err(PsbError::InvalidArrayType(item_ty));
     }
     let item_size = item_ty - PSB_TYPE_INTEGER_ARRAY_N;
 
-    let mut out = Vec::with_capacity(checked_usize(len)?);
-    for _ in 0..len {
-        out.push(r.read_partial_u64(item_size)?);
+    // A corrupt or wrongly decrypted length must fail on the data bound,
+    // not by reserving memory for it.
+    let len_bytes = checked_usize(len)?.checked_mul(usize::from(item_size)).ok_or(PsbError::IntegerOverflow)?;
+    if len_bytes > r.data.len().saturating_sub(r.pos) {
+        return Err(PsbError::UnexpectedEof);
     }
-    Ok(out)
+    Ok((checked_usize(len)?, item_size))
 }
 
 fn read_u16_at(data: &[u8], offset: usize) -> Result<u16, PsbError> {
@@ -1372,7 +1425,7 @@ mod tests {
     fn empty_offset_arrays_accept_zero_width_and_consume_the_width_byte() {
         let data = [0x0d, 0, 0x0c, 0x0d, 1, 0x0d, 7];
         let mut reader = Reader::new_at(&data, 0).unwrap();
-        assert_eq!(read_uint_array(&mut reader).unwrap(), []);
+        assert_eq!(read_uint_array(&mut reader).unwrap(), Vec::<u64>::new());
         assert_eq!(read_uint_array(&mut reader).unwrap(), [7]);
         let mut nonempty = Reader::new_at(&[0x0d, 1, 0x0c], 0).unwrap();
         assert!(matches!(read_uint_array(&mut nonempty), Err(PsbError::InvalidArrayType(0x0c))));
@@ -1452,6 +1505,108 @@ pub fn emote_key_from_header(data: &[u8]) -> Option<u32> {
     }
     None
 }
+/// Recover the private word of a PSB whose header is plain and whose body
+/// (`name_offset..resource_offset`) is encrypted, as in the v2 models of YU-RIS
+/// 0.480 titles. The body opens with the name-table offsets array: a type byte
+/// (0x0D: one-byte count, 0x0E: two-byte count), the count, then the item-width
+/// byte 0x0D..=0x10. Each candidate first DWORD inverts to one key (as in
+/// [`emote_key_from_header`]). The keystream is consumed byte by byte and a new
+/// word is drawn whenever the remaining bytes of the current word are zero, so
+/// a candidate is checked by walking the stream to the type byte after the
+/// first array and to the root object tag, then confirmed by a full parse.
+pub fn emote_key_from_body(data: &[u8]) -> Option<u32> {
+    let header = PsbHeader::read(data).ok()?;
+    if header.flags & PSB_FLAG_HEADER_ENCRYPTED != 0 || validate_header_offsets(data, header).is_err() {
+        return None;
+    }
+    if header.flags & PSB_FLAG_BODY_ENCRYPTED == 0 && root_code_is_plain_object(data, header.root_offset) {
+        return None;
+    }
+    let at = header.name_offset as usize;
+    let end = header.resource_offset as usize;
+    let cipher = u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?);
+    const SEED0: u32 = 0x075B_CD15;
+    let mix = SEED0 ^ SEED0.wrapping_shl(11);
+    let invert = |plain: u32| {
+        let target = cipher ^ plain ^ mix ^ (mix >> 8);
+        let mut key = target;
+        for _ in 0..3 {
+            key = target ^ (key >> 19);
+        }
+        key
+    };
+    let root = (header.root_offset as usize).checked_sub(at).filter(|r| at + r < end);
+    // Plain bytes at body offsets `checks` (ascending), walked in one pass.
+    let matches = |key: u32, checks: &[(usize, std::ops::RangeInclusive<u8>)]| {
+        let mut cipher = PsbDecryptor::new(PsbDecryptionKey::emote_key(key));
+        let mut pos = 0;
+        let mut byte = [0u8];
+        for (rel, want) in checks {
+            while pos <= *rel {
+                byte[0] = data[at + pos];
+                cipher.decrypt(&mut byte);
+                pos += 1;
+            }
+            if !want.contains(&byte[0]) {
+                return false;
+            }
+        }
+        true
+    };
+    let check = |plain: u32, first_end: usize| -> Option<u32> {
+        if at + first_end >= end {
+            return None;
+        }
+        let key = invert(plain);
+        let mut checks = vec![(first_end, 0x0D..=0x10)];
+        if let Some(r) = root.filter(|r| *r > 3) {
+            checks.push((r, PSB_TYPE_OBJECT..=PSB_TYPE_OBJECT));
+        }
+        checks.sort_by_key(|c| c.0);
+        (matches(key, &checks) && emote_key_candidate_fast_check(data, key) && emote_key_candidate_full_check(data, key)).then_some(key)
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 32) as u32;
+    for width in [0x0Eu32, 0x0D, 0x0F, 0x10] {
+        let item = (width - 0x0C) as usize;
+        let found = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..threads)
+                .map(|t| {
+                    let check = &check;
+                    s.spawn(move || {
+                        let mut count = 1 + t;
+                        while count <= 0xFFFF {
+                            if let Some(k) = check(0x0E | count << 8 | width << 24, 4 + count as usize * item) {
+                                return Some(k);
+                            }
+                            count += threads;
+                        }
+                        let mut n = t;
+                        while n < 0x100 * 0xFF {
+                            let (count, first) = (1 + n / 0x100, n % 0x100);
+                            if let Some(k) = check(0x0D | count << 8 | width << 16 | first << 24, 3 + count as usize * item) {
+                                return Some(k);
+                            }
+                            n += threads;
+                        }
+                        None
+                    })
+                })
+                .collect();
+            workers.into_iter().filter_map(|w| w.join().ok().flatten()).next()
+        });
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// The key of an encrypted E-mote PSB derived from the file alone: the
+/// header-encrypted layouts first, then the plain-header body layout.
+pub fn derive_emote_key(data: &[u8]) -> Option<u32> {
+    emote_key_from_header(data).or_else(|| emote_key_from_body(data))
+}
+
 #[cfg(test)]
 mod key_tests {
     use super::*;
@@ -1467,5 +1622,35 @@ mod key_tests {
         }
         assert_eq!(emote_key_from_header(&bytes), Some(key));
         assert_eq!(emote_key_from_header(b"not a psb header"), None);
+    }
+
+    #[test]
+    fn the_key_comes_back_from_an_encrypted_v2_body() {
+        // Plain v2 header; names, strings and an empty root object encrypted.
+        let mut data = vec![0u8; 0x28];
+        data[..4].copy_from_slice(&PSB_SIGNATURE.to_le_bytes());
+        data[4..6].copy_from_slice(&2u16.to_le_bytes());
+        data[8..12].copy_from_slice(&0x28u32.to_le_bytes());
+        let mut put = |data: &mut Vec<u8>, field: usize, section: &[u8]| {
+            let offset = data.len() as u32;
+            data[field..field + 4].copy_from_slice(&offset.to_le_bytes());
+            data.extend_from_slice(section);
+        };
+        let empty = [0x0d, 0, 0x0d];
+        put(&mut data, 12, &[0x0e, 1, 0, 0x0d, 0, 0x0d, 1, 0x0d, 0, 0x0d, 1, 0x0d, 0]);
+        put(&mut data, 16, &empty);
+        put(&mut data, 20, &[]);
+        put(&mut data, 36, &[PSB_TYPE_OBJECT, 0x0d, 0, 0x0d, 0x0d, 0, 0x0d]);
+        put(&mut data, 24, &empty);
+        put(&mut data, 28, &empty);
+        put(&mut data, 32, &[]);
+        let plain = data.clone();
+        assert!(PsbFile::parse(&plain).is_ok());
+        let key = 0x0B7F_AB46;
+        let (start, end) = (0x28, u32::from_le_bytes(data[24..28].try_into().unwrap()) as usize);
+        PsbDecryptor::new(PsbDecryptionKey::emote_key(key)).decrypt(&mut data[start..end]);
+        assert_eq!(emote_key_from_header(&data), None);
+        assert_eq!(derive_emote_key(&data), Some(key));
+        assert_eq!(emote_key_from_body(&plain), None);
     }
 }

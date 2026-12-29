@@ -3,9 +3,8 @@
 //! texture-sheet sprites, single-particle emission, trigger/collision
 //! queries, renderer meshes and vertex streams, and mesh baking.
 //!
-//! Particles are not simulated against colliders or trigger volumes here,
-//! so trigger and collision queries report no particles or events. Baked
-//! meshes are camera-facing quads of the live particles (no trails).
+//! Collision events use the scene solver. Trigger volumes remain unsupported. Baked
+//! meshes use live quads or the retained samples for per-particle trails.
 use super::{PS, from_unity, live, on, owner, playback, props, published_frame};
 use crate::managed::{self, Fields};
 use crate::native::{Engine, R, Shared, host, math::boolean};
@@ -149,17 +148,17 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             list.push(p);
         }
         let restarts = playback(e, id)?.restarts;
+        let time = super::elapsed(e,id)?;
         let mut s = e.particles()?;
+        s.explicit_time.insert(id,time);
         s.explicit_revision += 1;
         let revision = s.explicit_revision;
         s.explicit.insert(id, (restarts, revision, list));
         Ok(None)
     });
 
-    // ---- Triggers and collisions: none without particle collision ----
+    // ---- Trigger volumes ----
     on(vm, e, EXTENSIONS, &["GetSafeTriggerParticlesSize"], 2, true, |_, _, _| Ok(Some(Value::I32(0))));
-    on(vm, e, EXTENSIONS, &["GetSafeCollisionEventSize"], 1, true, |_, _, _| Ok(Some(Value::I32(0))));
-    on(vm, e, EXTENSIONS, &["GetCollisionEventsDeprecated"], 3, true, |_, _, _| Ok(Some(Value::I32(0))));
     on(vm, e, EXTENSIONS, &["GetTriggerParticles"], 3, true, |_, vm, a| {
         if let Value::Object(list) = &a[2] {
             vm.list_assign(*list, Vec::new())?;
@@ -200,6 +199,24 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
         Ok(None)
     });
+
+    // 5.5 has a single bit mask. From 5.6 the API accepts a list of
+    // individual fields, whose enum ordinals are not bit values.
+    if e.unity_version.starts_with("5.5.") {
+        const FIELDS: i32 = (1 << 14) - 1;
+        const BASE: i32 = 1 | 2 | 8 | 16; // Position, Normal, Color, UV
+        for (name, n) in [("Internal_SetVertexStreams", 2), ("Internal_GetEnabledVertexStreams", 1)] {
+            on(vm, e, PSR, &[name], n, false, move |e, _, a| {
+                let id = e.world()?.id(&a[0])?;
+                let mask = a[1].as_i32()? & FIELDS;
+                let bits = props::get_num(e, id, "m_VertexStreams", f64::from(BASE))? as i32;
+                if n == 1 { return Ok(Some(Value::I32(bits & mask))); }
+                let next = if crate::native::math::bool_arg(&a[2])? { bits | mask } else { bits & !mask };
+                props::update_fields(e, id, |f| props::set_field(f, "m_VertexStreams", managed::Value::Int(i64::from(next))))?;
+                Ok(None)
+            });
+        }
+    }
 
     // ---- Vertex streams (ParticleSystemVertexStream values) ----
     fn streams(e: &Engine, id: i32) -> R<Vec<i32>> {
@@ -268,10 +285,5 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         e.gfx()?.store_mesh(mesh, data);
         Ok(None)
     });
-    // Trails are not simulated: an empty mesh.
-    on(vm, e, PSR, &["BakeTrailsMesh"], 3, false, |e, _, a| {
-        let mesh = e.world()?.id(&a[1])?;
-        e.gfx()?.store_mesh(mesh, crate::native::gfx::MeshData::default());
-        Ok(None)
-    });
+    on(vm, e, PSR, &["BakeTrailsMesh"], 3, false, super::trails::bake);
 }

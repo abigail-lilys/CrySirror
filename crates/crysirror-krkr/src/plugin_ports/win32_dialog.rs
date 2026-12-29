@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. A copy is available at https://mozilla.org/MPL/2.0/.
 //! KiriKiri win32dialog.dll facade (wtnbgo/win32dialog). Message boxes and
-//! modal text-edit templates use shared engine widgets. The script owns
+//! modal dialog templates use shared engine widgets. The script owns
 //! initialization, command callbacks, close decisions and its result object.
 //! An open without a template retains the no-window result. Other native
 //! window facilities retain their individually documented restrictions.
@@ -102,7 +102,7 @@ fn bound_instance(
 // WIN32Dialog instance members
 
 fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle) {
-    runtime.register_object_native(handle, "finalize", native_void);
+    runtime.register_object_native(handle, "finalize", crate::edit_dialog::modeless::finalize);
 
     // Raw callbacks whose handler checks `numparams` itself: one argument for
     // `loadResource(dll, res?)` (`:349`) and `makeTemplate(header, items*)`
@@ -110,10 +110,16 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
     // `sendItemMessage(id, msg, wp?, lp?)` (`:529`); each returns
     // `TJS_E_BADPARAMCOUNT` below its own count. `open(window?)` has no such
     // check — it treats the argument as optional (`:602-607`).
-    runtime.register_object_native_with_arg_count(handle, "loadResource", NativeArgCount::AtLeast(1), native_void);
+    runtime.register_object_native_with_arg_count(handle, "loadResource", NativeArgCount::AtLeast(1), crate::edit_dialog::resource::load);
     runtime.register_object_native_with_arg_count(handle, "makeTemplate", NativeArgCount::AtLeast(1),
         crate::edit_dialog::make_template);
-    runtime.register_object_native_with_arg_count(handle,"setItemBitmap",NativeArgCount::AtLeast(2),zero);
+    for (name,count) in [
+        ("setItemBitmap",2),("setScrollInfo",1),("getScrollInfo",1),("getItemLong",2),("setItemLong",3),
+        ("insertTab",3),("deleteTab",2),("deleteAllTab",1),("getCurSel",1),("setCurSel",2),
+    ] {
+        runtime.register_object_native_with_arg_count(handle,name,NativeArgCount::AtLeast(count),
+            move |rt: &mut Runtime<KrkrHost>, this, args| crate::edit_dialog::controls::call(rt,this,args,name));
+    }
     runtime.register_object_native_with_arg_count(handle,"sendItemMessage",NativeArgCount::AtLeast(2),
         crate::edit_dialog::send_item_message);
     // A configured edit template parks the caller. A template-less probe
@@ -121,6 +127,7 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
     runtime.register_object_native(handle, "open", |rt: &mut Runtime<KrkrHost>, this, _| {
         let h = crate::natives::this_of(rt, this, "WIN32Dialog.open")?;
         if rt.object_member(h, "__hasDialogTemplate").is_truthy() {
+            if rt.object_member(h,"modeless").is_truthy(){return crate::edit_dialog::modeless::open(rt,h);}
             return crate::edit_dialog::open_template(rt, h);
         }
         let global = rt.global_handle();
@@ -136,63 +143,39 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
     // `void SetItemFocus(int id)` (`:464`), `void setMessageResult(LONG)`
     // (`:845`), and the `setScrollInfo(id, pos?, min?, max?, page?)` raw
     // callback, whose handler checks `num < 1` (`:1001-1002`).
-    for name in [
-        "show",
-        "setItemFocus",
-        "setMessageResult",
-        "setScrollInfo",
+    for (name, count) in [
+        ("setItemFocus", 1),
+        ("getItem", 1),
+        ("getItemID", 1),
+        ("getItemInt", 1),
+        ("getItemEnabled", 1),
+        ("getItemLeft", 1),
+        ("getItemTop", 1),
+        ("getItemWidth", 1),
+        ("getItemHeight", 1),
+        ("isExistentItem", 1),
+        ("setItemInt", 2),
+        ("setItemEnabled", 2),
+        ("setItemPos", 3),
+        ("setItemSize", 3),
     ] {
         runtime.register_object_native_with_arg_count(
             handle,
             name,
-            NativeArgCount::AtLeast(1),
-            native_void,
+            NativeArgCount::AtLeast(count),
+            move |rt: &mut Runtime<KrkrHost>, this, args| {
+                crate::edit_dialog::item(rt, this, args, name)
+            },
         );
+    }
+    for (name,count) in [("setMessageResult",1),("lockItemUpdate",1),("unlockItemUpdate",0),("invalidateAll",1),("invalidateRect",2)] {
+        runtime.register_object_native_with_arg_count(handle,name,NativeArgCount::AtLeast(count),
+            move |rt:&mut Runtime<KrkrHost>,this,a|crate::edit_dialog::controls::refresh(rt,this,a,name));
     }
     runtime.register_object_native_with_arg_count(handle, "close", NativeArgCount::AtLeast(1), crate::edit_dialog::close_template);
-    // One argument, zero answer: `tjs_int64 GetItem(int id) const` (`:415`),
-    // `int GetItemID(tjs_int64 hwnd)` (`:416`), `int GetItemInt(int id)`
-    // (`:430`), `bool GetItemEnabled(int id)` (`:461`), `long
-    // GetItemLeft/Top/Width/Height(int id)` (`:472-475`), `bool
-    // IsExistentItem(int id)` (`:417`), `bool LockItemUpdate(int id)`
-    // (`:427`), `bool InvalidateAll(bool erase)` (`:589`), `tjs_int64
-    // DeleteAllTabItem(int tabid)` (`:942`), `tjs_int GetCurSelTab(int tabid)`
-    // (`:949`) and the `openProgress(id, window?, dsapp?, breathe?)` raw
-    // callback, whose handler checks `num < 1` (`:1566`).
-    for name in [
-        "getItem",
-        "getItemID",
-        "getItemInt",
-        "getItemEnabled",
-        "getItemLeft",
-        "getItemTop",
-        "getItemWidth",
-        "getItemHeight",
-        "isExistentItem",
-        "lockItemUpdate",
-        "invalidateAll",
-        "deleteAllTab",
-        "getCurSel",
-        "openProgress",
-    ] {
-        runtime.register_object_native_with_arg_count(
-            handle,
-            name,
-            NativeArgCount::AtLeast(1),
-            zero,
-        );
-    }
     // `VarT getScrollInfo(int id)` (`:1028`, registered `:3101`) answers the
     // scroll position dictionary.
-    runtime.register_object_native_with_arg_count(
-        handle,
-        "getScrollInfo",
-        NativeArgCount::AtLeast(1),
-        scroll_info,
-    );
-    // One argument, string answer: `VarT GetItemClassName(int id)` (`:400`)
-    // and `StringT GetItemText(int id)` (`:441`).
-    runtime.register_object_native_with_arg_count(handle, "getItemClassName", NativeArgCount::AtLeast(1), empty_string);
+    runtime.register_object_native_with_arg_count(handle, "getItemClassName", NativeArgCount::AtLeast(1), crate::edit_dialog::resource::class_name);
     runtime.register_object_native_with_arg_count(handle, "getItemText", NativeArgCount::AtLeast(1), crate::edit_dialog::get_item_text);
     // Two arguments: `void SetItemInt(int id, int value)` (`:437`), `void
     // SetItemText(int id, NameT string)` (`:451`), `void SetItemEnabled(int
@@ -200,10 +183,6 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
     // `void SetPos(int x, int y)` (`:492`), and the `onNotify(long wp,
     // NotifyAccessor *acc)` default stub (`:635`).
     for name in [
-        "setItemInt",
-        "setItemEnabled",
-        "setSize",
-        "setPos",
         "onNotify",
     ] {
         runtime.register_object_native_with_arg_count(
@@ -214,25 +193,7 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
         );
     }
     runtime.register_object_native_with_arg_count(handle, "setItemText", NativeArgCount::AtLeast(2), crate::edit_dialog::set_item_text);
-    // Two arguments, zero answer: `long GetItemLong(int id, int index)`
-    // (`:418`), `bool InvalidateRect(VarT vrect, bool erase)` (`:593`),
-    // `tjs_int64 DeleteTabItem(int tabid, VarT pos)` (`:935`), `tjs_int
-    // SetCurSelTab(int tabid, VarT pos)` (`:955`) and `tjs_int64
-    // SelectTab(int tabid, VarT dlg)` (`:962`).
-    for name in [
-        "getItemLong",
-        "invalidateRect",
-        "deleteTab",
-        "setCurSel",
-        "selectTab",
-    ] {
-        runtime.register_object_native_with_arg_count(
-            handle,
-            name,
-            NativeArgCount::AtLeast(2),
-            zero,
-        );
-    }
+    runtime.register_object_native_with_arg_count(handle,"selectTab",NativeArgCount::AtLeast(2),crate::edit_dialog::modeless::select);
     // Three arguments: `long SetItemLong(int id, int index, long newlong)`
     // (`:419`), `void SetItemPos(int id, int x, int y)` (`:476`), `void
     // SetItemSize(int id, int w, int h)` (`:479`), `tjs_int64
@@ -240,8 +201,6 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
     // propSheetMessage(int msg, VarT wp, VarT lp)` (`:811`) and the
     // `(msg, wp, lp)` event default stubs (`:633-638`).
     for name in [
-        "setItemPos",
-        "setItemSize",
         "onInit",
         "onCommand",
         "onHScroll",
@@ -255,61 +214,25 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
             native_void,
         );
     }
-    for name in ["setItemLong", "insertTab", "propSheetMessage"] {
-        runtime.register_object_native_with_arg_count(
-            handle,
-            name,
-            NativeArgCount::AtLeast(3),
-            zero,
-        );
-    }
+    runtime.register_object_native_with_arg_count(handle, "propSheetMessage", NativeArgCount::AtLeast(3),crate::edit_dialog::sheet::message);
     // No parameter at all: `bool UnlockItemUpdate()` (`:428`), `VarT
     // GetBaseUnits()` (`:565`), `void closeProgress()` (`:994`), `void
     // BringToFront()` (`:1289`), the source's two rectangle readers `VarT
     // GetWindowRect() const` / `VarT GetClientRect() const` (`:505`, `:516`,
     // registered `:1730-1731`), and the shipped DLL's `void setActive()`,
     // which the source does not register.
-    for name in ["bringToFront", "closeProgress", "setActive"] {
-        runtime.register_object_native(handle, name, native_void);
-    }
-    runtime.register_object_native(handle, "unlockItemUpdate", zero);
     runtime.register_object_native(handle, "getBaseUnits", base_units);
-    for name in ["getWindowRect", "getClientRect"] {
-        runtime.register_object_native(handle, name, empty_rect);
+    for (name,count) in [("getWindowRect",0),("getClientRect",0),("setPos",2),("setSize",2),
+        ("show",1),("bringToFront",0),("setActive",0),("getPlacement",0),("setPlacement",1),
+        ("maximize",0),("restoreMaximize",0),("mapRect",1)] {
+        runtime.register_object_native_with_arg_count(handle,name,NativeArgCount::AtLeast(count),
+            move |rt:&mut Runtime<KrkrHost>,this,a|crate::edit_dialog::placement::call(rt,this,a,name));
     }
-    // `VarT MapRect(VarT in) const` (`:576`, registered `:1720`).
-    runtime.register_object_native_with_arg_count(
-        handle,
-        "mapRect",
-        NativeArgCount::AtLeast(1),
-        empty_rect,
-    );
-
-    // The shipped DLL's four window members (`docs/plugins/win32dialog.md`
-    // §4), which the bundled source does not register. They act on the
-    // dialog's own `HWND`, which no CrySirror platform gives us, so each
-    // answers the reference's own no-window result: `getPlacement` and
-    // `setPlacement` leave the result void, `maximize` and `restoreMaximize`
-    // return `hasWin` = false. `setPlacement` is a raw callback in the DLL
-    // (`0x100059e0`) that checks the count itself (`num < 1` is
-    // `TJS_E_BADPARAMCOUNT`) and rejects a first argument that is not an
-    // object with `TJS_E_INVALIDPARAM`.
-    runtime.register_object_native(handle, "getPlacement", native_void);
-    runtime.register_object_native_with_arg_count(
-        handle,
-        "setPlacement",
-        NativeArgCount::AtLeast(1),
-        set_placement,
-    );
-    for name in ["maximize", "restoreMaximize"] {
-        runtime.register_object_native(handle, name, zero);
-    }
+    crate::progress::install_dialog(runtime,handle);
 
     // read/write data members
     runtime.set_object_member(handle, "modeless", Variant::Integer(0));
     runtime.set_object_member(handle, "icon", Variant::Void);
-    runtime.set_object_member(handle, "progressValue", Variant::Real(0.0));
-    runtime.set_object_member(handle, "progressCanceled", Variant::Integer(0));
 
     // Geometry/state properties. The reference registers these read-only, but
     // TJS2 lets subclass instances shadow native properties with dynamic
@@ -323,7 +246,6 @@ fn install_dialog_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle)
         "HWND",
         "isValid",
         "propsheet",
-        "progress",
     ] {
         register_shadowed_zero_property(runtime, handle, name);
     }
@@ -348,6 +270,7 @@ fn register_shadowed_zero_property(
                 if !runtime.variant_is_property(&value) && !matches!(value, Variant::Void) {
                     return Ok(value);
                 }
+                return Ok(Variant::Integer(crate::edit_dialog::placement::property(runtime,this,name)));
             }
             Ok(Variant::Integer(0))
         },
@@ -388,20 +311,29 @@ fn install_dialog_statics(runtime: &mut Runtime<KrkrHost>, class: ObjectHandle) 
         NativeArgCount::AtLeast(1),
         one,
     );
-    for (name, count) in [
-        ("getOctetAddress", 1),
-        ("getStringAddress", 1),
-        ("openPropertySheet", 3),
-    ] {
+    for name in ["getOctetAddress", "getStringAddress"] {
         runtime.register_object_native_with_arg_count(
-            class,
-            name,
-            NativeArgCount::AtLeast(count),
-            zero,
+            class, name, NativeArgCount::AtLeast(1),
+            move |rt: &mut Runtime<KrkrHost>, _, args: Vec<Variant>| {
+                let bytes = match (name, args.into_iter().next()) {
+                    ("getOctetAddress", Some(Variant::Octet(v))) => v,
+                    ("getStringAddress", Some(Variant::String(s))) => {
+                        if s.len() > 4 << 20 { return Err(TjsError::invalid_param()); }
+                        s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+                    }
+                    _ => return Ok(Variant::Integer(0)),
+                };
+                if bytes.len() > 4 << 20 { return Err(TjsError::invalid_param()); }
+                let instance = new_blob(rt, None, 0)?.object_handle().ok_or_else(TjsError::invalid_param)?;
+                rt.host_mut().dialog_blobs.pin(instance, bytes.len());
+                rt.set_object_member(instance, "data", Variant::Octet(bytes));
+                crate::edit_dialog::blob::pointer(rt, Some(instance))
+            },
         );
     }
     runtime.register_object_native(class, "initCommonControls", native_void);
-    runtime.register_object_native(class, "chooseColor", native_void);
+    runtime.register_object_native(class, "chooseColor", crate::edit_dialog::color::choose);
+    runtime.register_object_native_with_arg_count(class,"openPropertySheet",NativeArgCount::AtLeast(3),crate::edit_dialog::sheet::open);
 }
 
 /// `MessageBox(window, text, caption, type)` (`:1127`) on the engine's modal
@@ -411,7 +343,7 @@ fn install_dialog_statics(runtime: &mut Runtime<KrkrHost>, class: ObjectHandle) 
 /// (`MB_DEFBUTTONn`) and Escape follow Win32: Escape answers IDCANCEL when
 /// the box has a Cancel button, IDOK for a lone OK, and nothing otherwise.
 /// Labels are the Japanese Windows captions without mnemonics; icon flags
-/// are not drawn. MB_HELP and an unknown button set fail visibly.
+/// are not drawn. MB_HELP dispatches WM_HELP without closing the box.
 fn message_box(
     rt: &mut Runtime<KrkrHost>,
     _this_obj: Option<ObjectHandle>,
@@ -430,7 +362,7 @@ fn message_box(
         (1, "OK"), (2, "キャンセル"), (3, "中止"), (4, "再試行"), (5, "無視"),
         (6, "はい"), (7, "いいえ"), (10, "再実行"), (11, "続行"),
     );
-    let (buttons, escape): (Vec<(u32, &str)>, Option<u32>) = match kind & 0xF {
+    let (mut buttons, escape): (Vec<(u32, &str)>, Option<u32>) = match kind & 0xF {
         0 => (vec![ok], Some(1)),
         1 => (vec![ok, cancel], Some(2)),
         2 => (vec![abort, retry, ignore], None),
@@ -445,9 +377,10 @@ fn message_box(
             ))
         }
     };
-    if kind & 0x4000 != 0 {
-        return Err(crate::natives::unsupported(&format!("{M} MB_HELP"), "a dialog help callback"));
-    }
+    let help = (kind & 0x4000 != 0).then(|| {
+        buttons.push((9, "ヘルプ"));
+        (9, args.first().and_then(Variant::object_handle))
+    });
     // MB_DEFBUTTON1..4; an index past the last button selects the first.
     let default = buttons.get(((kind >> 8) & 0xF) as usize).unwrap_or(&buttons[0]).0;
     use crysirror_scene::ui::dialog::{DialogButton, DialogSpec};
@@ -461,7 +394,7 @@ fn message_box(
         font: rt.host().font.clone(),
         text_size: 24,
     };
-    crate::message_dialog::open(rt, M, dialog)
+    crate::message_dialog::open_modal(rt, M, dialog, help)
 }
 
 // -------------------------------------------------------------
@@ -533,6 +466,15 @@ fn install_items_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle) 
 fn bitmap_constructor(runtime: &mut Runtime<KrkrHost>) -> ObjectHandle {
     let handle = runtime.alloc_native_constructor(
         |runtime: &mut Runtime<KrkrHost>, this_obj: Option<ObjectHandle>, args: Vec<Variant>| {
+            // Materialise retained partial fills while the constructing
+            // script can still suspend, before a synchronous WM_INITDIALOG.
+            if runtime.host().can_suspend
+                && let Some(layer)=args.first().and_then(Variant::object_handle)
+                && runtime.host().layer(layer).is_ok_and(|l| matches!(&l.image_source,
+                    Some(crysirror_core::image_processing::ImageInput::Composite { .. })))
+            {
+                crate::natives::native_extra::prepare(runtime,layer)?;
+            }
             let instance = bound_instance(runtime, this_obj, "Bitmap");
             runtime.set_object_member(instance, "layer", args.first().cloned().unwrap_or_default());
             Ok(Variant::Object(instance))
@@ -609,7 +551,7 @@ fn blob_constructor(runtime: &mut Runtime<KrkrHost>) -> ObjectHandle {
         handle,
         "ReferPointer",
         NativeArgCount::AtLeast(1),
-        blob_refer_pointer,
+        crate::edit_dialog::blob::refer,
     );
     handle
 }
@@ -621,52 +563,19 @@ fn new_blob(
 ) -> Result<Variant> {
     let instance = bound_instance(runtime, this_obj, "Blob");
     install_blob_members(runtime, instance);
-    let size = usize::try_from(size).unwrap_or(0);
-    runtime.set_object_member(instance, "data", Variant::Octet(vec![0; size]));
+    crate::edit_dialog::blob::create(runtime, instance, size)?;
     Ok(Variant::Object(instance))
 }
 
-// `Blob.ReferPointer(ptr)` is a static factory; always build a fresh object
-// instead of reusing the class handle it was called through.
-fn blob_refer_pointer(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    new_blob(runtime, None, 0)
-}
-
-fn install_blob_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle) {
-    runtime.register_object_native_property(handle, "pointer", prop_zero, prop_read_only);
-    // `BYTE/ WORD/ DWORD GetByte/GetWord/GetDWord(int ofs) const` (`:168-170`),
-    // `ttstr GetText(int ofs) const` (`:174`); `getDWordLong` is this stub's
-    // own convenience member (`Blob` has no 64-bit accessor in the reference).
-    for name in ["getByte", "getWord", "getDWord"] {
+pub(crate) fn install_blob_members(runtime: &mut Runtime<KrkrHost>, handle: ObjectHandle) {
+    runtime.register_object_native_property(handle, "pointer", crate::edit_dialog::blob::pointer, prop_read_only);
+    for name in ["getByte","getWord","getDWord","getDWordLong","getText","setByte","setWord","setDWord","setDWordLong","setText"] {
+        let count = if name.starts_with("get") { 1 } else { 2 };
         runtime.register_object_native_with_arg_count(
-            handle,
-            name,
-            NativeArgCount::AtLeast(1),
-            zero,
+            handle, name, NativeArgCount::AtLeast(count),
+            move |rt: &mut Runtime<KrkrHost>, this, args| crate::edit_dialog::blob::access(rt, this, args, name),
         );
     }
-    runtime.register_object_native_with_arg_count(
-        handle,
-        "getText",
-        NativeArgCount::AtLeast(1),
-        empty_string,
-    );
-    runtime.register_object_native(handle, "getDWordLong", zero);
-    // `void SetByte/SetWord/SetDWord(int ofs, v)` (`:171-173`) and `void
-    // SetText(int ofs, tjs_char const *text)` (`:175`).
-    for name in ["setByte", "setWord", "setDWord", "setText"] {
-        runtime.register_object_native_with_arg_count(
-            handle,
-            name,
-            NativeArgCount::AtLeast(2),
-            native_void,
-        );
-    }
-    runtime.register_object_native(handle, "setDWordLong", native_void);
 }
 
 // -------------------------------------------------------------
@@ -687,34 +596,6 @@ fn base_units(
     _args: Vec<Variant>,
 ) -> Result<Variant> {
     Ok(int_dict(runtime, &[("h", 8), ("v", 16)]))
-}
-
-fn empty_rect(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    Ok(int_dict(
-        runtime,
-        &[("left", 0), ("top", 0), ("right", 0), ("bottom", 0)],
-    ))
-}
-
-fn scroll_info(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    Ok(int_dict(
-        runtime,
-        &[
-            ("pos", 0),
-            ("min", 0),
-            ("max", 0),
-            ("page", 0),
-            ("trackpos", 0),
-        ],
-    ))
 }
 
 fn prop_item_rect(
@@ -752,43 +633,11 @@ fn one(
     Ok(Variant::Integer(1))
 }
 
-fn empty_string(
-    _runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    Ok(Variant::String(String::new()))
-}
-
 fn native_void(
     _runtime: &mut Runtime<KrkrHost>,
     _this_obj: Option<ObjectHandle>,
     _args: Vec<Variant>,
 ) -> Result<Variant> {
-    Ok(Variant::Void)
-}
-
-/// The shipped DLL's `setPlacement(dict)` raw callback (`0x100059e0`), which
-/// the bundled source does not register: `num < 1` is `TJS_E_BADPARAMCOUNT`
-/// (registered here as the member's `AtLeast(1)` floor), a first argument that
-/// is not an object is `TJS_E_INVALIDPARAM`, and the placement itself goes to
-/// `SetWindowPlacement` — which has no dialog window to apply to, so the
-/// reference's own no-window answer is void.
-// `result_large_err` is the crate-wide `TjsError` size lint every native
-// handler carries (`k2compat.rs` allows it too); the handlers this module
-// already had predate that allowance, and this one adds no further warning.
-#[allow(clippy::result_large_err)]
-fn set_placement(
-    _runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    args: Vec<Variant>,
-) -> Result<Variant> {
-    let Some(placement) = args.first() else {
-        return Err(TjsError::bad_param_count());
-    };
-    if placement.object_handle().is_none() {
-        return Err(TjsError::invalid_param());
-    }
     Ok(Variant::Void)
 }
 
@@ -1775,6 +1624,10 @@ const INT_CONSTANTS: &[(&str, i64)] = &[
     ("TCM_GETIMAGELIST", 0x1302),
     ("TCM_SETIMAGELIST", 0x1303),
     ("TCM_GETITEMCOUNT", 0x1304),
+    // kirikiri2/trunk win32dialog main.cpp and testscript.tjs use the
+    // 32-bit TC_ITEMW layout, with the client text token at byte 12.
+    ("SIZEOF_TC_ITEMHEADER", 24),
+    ("SIZEOF_TC_ITEM", 28),
     ("TCIF_TEXT", 0x0001),
     ("TCIF_IMAGE", 0x0002),
     ("TCIF_RTLREADING", 0x0004),

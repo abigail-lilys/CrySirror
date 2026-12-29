@@ -1,4 +1,5 @@
 use super::*;
+mod ordinal;
 
 impl Runtime {
     fn global_comparison_kind(&self, kind: i32) -> Result<(String, i32)> {
@@ -54,6 +55,9 @@ impl Runtime {
             } else {
                 return Err(unsupported(e));
             };
+            if flags == ORDINAL_OPTION && p == ["System.String", "System.String", "System.StringComparison"] {
+                return Ok(Some(Value::I32(self.ordinal_compare(&args[0], &args[1])?)));
+            }
             return Ok(Some(Value::I32(
                 self.global_compare_text(&name, flags, &args[0], &args[1])?,
             )));
@@ -80,6 +84,9 @@ impl Runtime {
                 }
                 _ => return Err(unsupported(e)),
             };
+            if flags == ORDINAL_OPTION && p[5..] == ["System.StringComparison"] {
+                return Ok(Some(Value::I32(self.ordinal_compare_range(args, false)?)));
+            }
             let (index_a, index_b, length) = (args[1].as_i32()?, args[3].as_i32()?, args[4].as_i32()?);
             if length < 0 || index_a < 0 || index_b < 0 {
                 return Err(managed("System.ArgumentOutOfRangeException", "length or index is negative").into());

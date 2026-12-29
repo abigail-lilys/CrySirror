@@ -40,6 +40,25 @@ impl PatternRng {
         self.validate()?;
         self.next()
     }
+    /// Skip directly to a region in the same row-major stream. Compose
+    /// the affine step by repeated squaring in the generator's word size.
+    pub(crate) fn advance(&mut self, mut count: u64) -> Result<()> {
+        self.validate()?;
+        self.draws = self
+            .draws
+            .checked_add(count)
+            .ok_or_else(|| anyhow::anyhow!("pattern RNG draw count exhausted"))?;
+        let (mut a, mut b) = (self.multiplier, self.increment);
+        while count != 0 {
+            if count & 1 != 0 {
+                self.state = self.state.wrapping_mul(a).wrapping_add(b);
+            }
+            b = b.wrapping_mul(a.wrapping_add(1));
+            a = a.wrapping_mul(a);
+            count >>= 1;
+        }
+        Ok(())
+    }
     fn next(&mut self) -> Result<u32> {
         let draws = self
             .draws

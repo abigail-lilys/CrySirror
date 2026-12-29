@@ -58,7 +58,7 @@ impl Blend {
     }
     pub(super) fn binding(self, name: &str) -> Option<i32> {
         match name {
-            "unity_SpecCube0" => self.first.texture,
+            "unity_SpecCube0" | "_GlossyEnvironmentCubeMap" => self.first.texture,
             "unity_SpecCube1" => self.second.texture,
             _ => None,
         }

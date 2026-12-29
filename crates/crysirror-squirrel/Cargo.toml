@@ -3,7 +3,7 @@ name = "crysirror-squirrel"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT"
+license = "MIT AND MPL-2.0"
 publish = false
 description = "Bounded Squirrel source interpreter with an isolated, device-free host boundary"
 
@@ -11,5 +11,8 @@ description = "Bounded Squirrel source interpreter with an isolated, device-free
 anyhow.workspace = true
 serde_json.workspace = true
 
+[features]
+native-reference = ["dep:cc"]
+
 [build-dependencies]
-cc = "1"
+cc = { version = "1", optional = true }

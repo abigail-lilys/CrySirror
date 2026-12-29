@@ -70,7 +70,18 @@ fn access(
         };
         (list, file)
     })?;
-    if method == "AddSubEmitter" {
+    if method == "RemoveSubEmitterObject" {
+        let removed = e.world()?.id(&a[1])?;
+        let mut kept = Vec::with_capacity(list.len());
+        for entry in list {
+            let Field::Struct(f) = &entry else { continue };
+            let emitter = props::resolve_pointer(e, vm, file, f.pptr("emitter"))?;
+            if e.world()?.try_id(&emitter) != Some(removed) {
+                kept.push(entry);
+            }
+        }
+        list = kept;
+    } else if method == "AddSubEmitter" {
         list.push(Field::Struct(Fields(vec![
             ("emitter".into(), pointer(e, &a[1])?),
             ("type".into(), Field::Int(i64::from(a[2].as_i32()?))),
@@ -127,6 +138,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         ("GetSubEmittersCount", 1),
         ("AddSubEmitter", 4),
         ("RemoveSubEmitter", 2),
+        ("RemoveSubEmitterObject", 2),
         ("GetSubEmitterSystem", 2),
         ("SetSubEmitterSystem", 3),
         ("GetSubEmitterType", 2),

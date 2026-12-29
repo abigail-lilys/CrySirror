@@ -5,7 +5,7 @@
 //! `Save/SaveData%02i.sav` (writer `0x9B0BF0`), and since 3.30 a string
 //! variable gives the file name itself (the Base System saves
 //! `Save/System.sav` and `Save/SaveDataNN.sav` this way). The native
-//! `.sav` body is not implemented (crate SATD 1), so each file name maps to
+//! `.sav` body is not implemented, so each file name maps to
 //! this adapter's versioned JSON record: every variable (normal, spare,
 //! strings, system, self variables of map and common events), the three
 //! databases, XY arrays, the player's position and graphic, and the party.

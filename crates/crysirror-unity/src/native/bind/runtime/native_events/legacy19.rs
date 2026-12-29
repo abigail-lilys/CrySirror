@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Unity 2019.4.9f1's retail InputModule. The earlier Mono releases use
+//! Unity 2018.3–6000.x InputModule (NativeInputEventBuffer). The earlier Mono releases use
 //! different packet layouts and callback signatures.
-use super::{super::*, HEADER, MAX_BYTES, TY};
+use super::{super::*, HEADER, MAX_BYTES, TY, devices};
 use crysirror_dotnet::clr::value::{ManagedByRef, TypeHandle};
 use std::collections::BTreeMap;
 
 const BUFFER: usize = 20;
 const MAX_PACKET: usize = 1024;
-const STATE: u32 = 0x5354_4154;
+pub(super) const STATE: u32 = 0x5354_4154;
 const DELTA: u32 = 0x444c_5441;
 
 #[derive(Clone, Debug, Default)]
@@ -79,18 +79,24 @@ pub(super) struct Events {
     discover: bool,
     next_device: u16,
     next_event: u64,
+    id_before_time: bool,
     // Addr remains valid between callbacks until capacity changes. A
     // replacement buffer belongs to the guest, not to the engine.
     storage: Storage,
     queue: Queue,
     devices: BTreeMap<i32, (String, bool)>,
     samples: BTreeMap<i32, [f32; 28]>,
+    builtin: BTreeMap<i32, devices::Kind>,
+    sent: devices::Sent,
+    creates_devices: bool,
     frequency: f32,
     next_poll: f64,
 }
 
 pub(super) fn enabled(e: &Engine) -> bool {
-    e.unity_version == "2019.4.9f1"
+    let mut parts = e.unity_version.split('.').map(|n| n.parse().unwrap_or(0));
+    let release = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    ((2018, 3)..=(6000, u32::MAX)).contains(&release)
 }
 
 fn size(bytes: &[u8]) -> usize {
@@ -106,9 +112,15 @@ impl Events {
         Ok(i32::from(self.next_device))
     }
 
+    fn id_offset(&self) -> usize {
+        if self.id_before_time { 8 } else { 16 }
+    }
+
     fn stamp(&mut self, packet: &mut [u8]) {
-        // Retail 2EEB53 atomic xadd writes the old low 32 bits at +0x10.
-        packet[16..20].copy_from_slice(&(self.next_event as i32).to_le_bytes());
+        // 2019.1 Win64 RVA 2DD310 writes to +8. From 2019.2 the
+        // timestamp precedes the ID, which moves to +16.
+        let at = self.id_offset();
+        packet[at..at + 4].copy_from_slice(&(self.next_event as i32).to_le_bytes());
         self.next_event = self.next_event.wrapping_add(1);
     }
 
@@ -130,9 +142,8 @@ impl Events {
                 let mut delta = Vec::with_capacity(28 + data.len());
                 delta.extend_from_slice(&DELTA.to_le_bytes());
                 delta.extend_from_slice(&((28 + data.len()) as u16).to_le_bytes());
-                delta.extend_from_slice(&state[6..16]);
-                delta.extend_from_slice(&[0; 4]);
-                delta.extend_from_slice(&state[20..24]);
+                // stamp replaces the ID and preserves the versioned timestamp.
+                delta.extend_from_slice(&state[6..24]);
                 delta.extend_from_slice(&((i * (MAX_PACKET - 28)) as u32).to_le_bytes());
                 delta.extend_from_slice(data);
                 self.stamp(&mut delta);
@@ -150,7 +161,8 @@ impl Events {
             return Err(host("2019 native input queue capacity exceeded"));
         }
         self.stamp(&mut packet);
-        vm.write_native(ptr + 16, &packet[16..20])?;
+        let at = self.id_offset();
+        vm.write_native(ptr + at, &packet[at..at + 4])?;
         self.queue.append(&packet)
     }
 
@@ -171,21 +183,27 @@ impl Events {
                 continue;
             }
             // Existing CrySirror virtual joystick format, in the 2019 ABI.
-            let mut packet = Vec::with_capacity(136);
-            packet.extend_from_slice(&STATE.to_le_bytes());
-            packet.extend_from_slice(&136_u16.to_le_bytes());
-            packet.extend_from_slice(&(device as u16).to_le_bytes());
-            packet.extend_from_slice(&now.to_le_bytes());
-            packet.extend_from_slice(&[0; 4]);
-            packet.extend_from_slice(b"JOY ");
+            let mut data = b"JOY ".to_vec();
             for axis in axes {
-                packet.extend_from_slice(&axis.to_le_bytes());
+                data.extend_from_slice(&axis.to_le_bytes());
             }
-            self.stamp(&mut packet);
-            self.queue.append(&packet)?;
+            self.send(STATE, device, now, &data)?;
             self.samples.insert(device, axes);
         }
         Ok(())
+    }
+
+    fn send(&mut self, event: u32, device: i32, now: f64, data: &[u8]) -> R<()> {
+        let mut packet = Vec::with_capacity(HEADER + data.len());
+        packet.extend_from_slice(&event.to_le_bytes());
+        packet.extend_from_slice(&((HEADER + data.len()) as u16).to_le_bytes());
+        packet.extend_from_slice(&(device as u16).to_le_bytes());
+        packet.resize(HEADER, 0);
+        let time = if self.id_before_time { 12 } else { 8 };
+        packet[time..time + 8].copy_from_slice(&now.to_le_bytes());
+        packet.extend_from_slice(data);
+        self.stamp(&mut packet);
+        self.queue.append(&packet)
     }
 
     fn grow(&mut self, vm: &mut Runtime) -> R<()> {
@@ -233,16 +251,77 @@ pub(super) fn controller(e: &Engine, vm: &mut Runtime, name: &str) -> R<()> {
     Ok(())
 }
 
-fn allowed(vm: &mut Runtime, module: usize, mode: i32) -> R<bool> {
-    let addr = vm.allocate_domain_storage(1, 1)?;
+/// Report the keyboard and mouse to a new discovery callback, then queue
+/// what they did this frame.
+fn builtin(e: &Engine, vm: &mut Runtime) -> R<()> {
+    let found = {
+        let mut input = e.input()?;
+        let s = &mut input.events.legacy19;
+        let mut found = Vec::new();
+        if s.discover && s.builtin.is_empty() {
+            for kind in devices::KINDS {
+                let id = s.allocate_id()?;
+                s.builtin.insert(id, kind);
+                s.devices.insert(id, (String::new(), true));
+                found.push((id, kind.descriptor().to_string()));
+            }
+        }
+        found
+    };
+    for (id, descriptor) in found {
+        let descriptor = e.string(vm, &descriptor)?.unwrap_or(Value::Null);
+        let module = e.managed_type(vm, TY)?.assembly;
+        vm.invoke_static(module, TY, "NotifyDeviceDiscovered", &[Value::I32(id), descriptor])?;
+    }
+    let (now, frame) = {
+        let c = e.clock()?;
+        (c.realtime, c.frame as u64)
+    };
+    let mut input = e.input()?;
+    if input.events.legacy19.builtin.is_empty() || !input.events.legacy19.sent.enter(frame) {
+        return Ok(());
+    }
+    let mut sent = std::mem::take(&mut input.events.legacy19.sent);
+    let mut events = Vec::new();
+    for (&id, &kind) in &input.events.legacy19.builtin {
+        if input.events.legacy19.devices.get(&id).is_some_and(|d| d.1) {
+            events.extend(sent.changes(kind, &input).into_iter().map(|(ty, data)| (id, ty, data)));
+        }
+    }
+    let s = &mut input.events.legacy19;
+    s.sent = sent;
+    for (id, ty, data) in events {
+        s.send(ty, id, now, &data)?;
+    }
+    Ok(())
+}
+
+fn allowed(e: &Engine, vm: &mut Runtime, module: usize, mode: i32) -> R<bool> {
+    // 2018.3 and 2018.4 filter by the native mask alone.
+    if vm.find_method(module, TY, "ShouldRunUpdate", 2).is_err() {
+        return Ok(e.input()?.events.mask.unwrap_or(3) & mode != 0);
+    }
+    asked(vm, module, "ShouldRunUpdate", mode)
+}
+
+/// Unity 6.7 replaced `NotifyUpdate` and lets `NotifyBeforeUpdate` cancel.
+fn processes_updates(vm: &mut Runtime, module: usize) -> bool {
+    vm.find_method(module, TY, "ProcessInputUpdate", 2).is_ok()
+}
+
+/// Call `name(mode, out flag)`; the flag is an `int` from Unity 6.7.
+fn asked(vm: &mut Runtime, module: usize, name: &str, mode: i32) -> R<bool> {
+    let element = if processes_updates(vm, module) { 8 } else { 2 };
+    let addr = vm.allocate_domain_storage(4, 4)?;
     let result = (|| -> R<bool> {
+        vm.write_native(addr, &[0; 4])?;
         let arg = Value::ByRef(ManagedByRef::Native {
             address: addr,
-            element: TypeHandle::builtin(2),
+            element: TypeHandle::builtin(element).into(),
             read_only: false,
         });
-        vm.invoke_static(module, TY, "ShouldRunUpdate", &[Value::I32(mode), arg])?;
-        Ok(vm.read_native(addr, 1)?[0] != 0)
+        vm.invoke_static(module, TY, name, &[Value::I32(mode), arg])?;
+        Ok(vm.read_native(addr, 4)?.iter().any(|&b| b != 0))
     })();
     let cleanup = vm.release_domain_storage(addr);
     cleanup?;
@@ -261,14 +340,14 @@ pub(super) fn phase(e: &Engine, vm: &mut Runtime, mode: i32) -> R<()> {
         }
         s.updating = true;
     }
-    let result = deliver(e, vm, mode);
+    let result = builtin(e, vm).and_then(|()| deliver(e, vm, mode));
     e.input()?.events.legacy19.updating = false;
     result
 }
 
 fn deliver(e: &Engine, vm: &mut Runtime, mode: i32) -> R<()> {
     let module = e.managed_type(vm, TY)?.assembly;
-    if !allowed(vm, module, mode)? {
+    if !allowed(e, vm, module, mode)? {
         return Ok(());
     }
     if mode == 1 {
@@ -279,7 +358,11 @@ fn deliver(e: &Engine, vm: &mut Runtime, mode: i32) -> R<()> {
         } = &mut *input;
         events.legacy19.poll(now, tracking)?;
     }
-    vm.invoke_static(module, TY, "NotifyBeforeUpdate", &[Value::I32(mode)])?;
+    if !processes_updates(vm, module) {
+        vm.invoke_static(module, TY, "NotifyBeforeUpdate", &[Value::I32(mode)])?;
+    } else if !asked(vm, module, "NotifyBeforeUpdate", mode)? {
+        return Ok(());
+    }
     let (storage, sent) = {
         let mut input = e.input()?;
         let state = &mut input.events.legacy19;
@@ -328,10 +411,11 @@ fn transfer(
         wire[12..16].copy_from_slice(&(sent.bytes.len() as i32).to_le_bytes());
         wire[16..20].copy_from_slice(&(storage.capacity as i32).to_le_bytes());
         vm.write_native(addr, &wire)?;
+        let update = if processes_updates(vm, module) { "ProcessInputUpdate" } else { "NotifyUpdate" };
         vm.invoke_static(
             module,
             TY,
-            "NotifyUpdate",
+            update,
             &[Value::I32(mode), Value::NativeInt(addr as isize)],
         )?;
         let reply = vm.read_native(addr, BUFFER)?;
@@ -382,6 +466,37 @@ fn transfer(
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    if ["2018.3.", "2018.4.", "2019.1."].iter().any(|v| e.unity_version.starts_with(v)) {
+        // Win64 constructor 2DC697/2DC6B5 starts with Dynamic | Fixed
+        // and sequence 1. The managed delegate takes precedence over
+        // ShouldUpdateFallback (2DDDE0). In 2019.2 SetUpdateMask is IL.
+        if let Ok(mut input) = e.input() {
+            let s = &mut input.events.legacy19;
+            if !s.id_before_time {
+                s.id_before_time = true;
+                s.next_event = 1;
+            }
+        }
+        on(vm, e, TY, &["SetUpdateMask"], 1, true, |e, _, a| {
+            let mut input = e.input()?;
+            input.events.mask = Some(a[0].as_i32()?);
+            input.events.legacy19.active = true;
+            Ok(None)
+        });
+        on(vm, e, TY, &["ShouldUpdateFallback"], 1, true, |e, vm, a| {
+            let mask = e.input()?.events.mask.unwrap_or(3);
+            let mode = a[0].as_i32()?;
+            if mode == i32::MIN || mode & mask == 0 {
+                return Ok(boolean(false));
+            }
+            if matches!(mode, 1 | 2 | 4) && mask >= 0 && !e.settings()?.run_in_background {
+                let app = "UnityEngine.Application";
+                let module = e.managed_type(vm, app)?.assembly;
+                return vm.invoke_static(module, app, "get_isFocused", &[]);
+            }
+            Ok(boolean(true))
+        });
+    }
     // 97F370 returns the player's global queue pointer. Hand managed code a
     // stable domain-local identity; no host queue is exposed.
     on(vm, e, "UnityEngine.UnityEventQueueSystem", &["GetGlobalEventQueue"], 0, true, |e, vm, _| {
@@ -452,11 +567,17 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                 // DSBL, ENBL
                 *active = command == 0x454e_424c;
                 s.samples.remove(&id);
+                if let Some(&kind) = s.builtin.get(&id) {
+                    s.sent.forget(kind);
+                }
                 1
             }
             0x5359_4e43 if *active => {
                 // SYNC
                 s.samples.remove(&id);
+                if let Some(&kind) = s.builtin.get(&id) {
+                    s.sent.forget(kind);
+                }
                 s.next_poll = 0.;
                 1
             }
@@ -481,6 +602,29 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         },
     );
+    on(vm, e, TY, &["GetBackgroundEventBufferSize"], 0, true, |e, _, _| {
+        Ok(Some(Value::I64(e.input()?.events.legacy19.queue.bytes.len() as i64)))
+    });
+    on(vm, e, TY, &["get_allowInputDeviceCreationFromEvents"], 0, true, |e, _, _| {
+        Ok(boolean(e.input()?.events.legacy19.creates_devices))
+    });
+    on(vm, e, TY, &["set_allowInputDeviceCreationFromEvents"], 1, true, |e, _, a| {
+        e.input()?.events.legacy19.creates_devices = bool_arg(&a[0])?;
+        Ok(None)
+    });
+    on(vm, e, TY, &["GetPollingFrequency"], 0, true, |e, _, _| Ok(Some(Value::F32(e.input()?.events.legacy19.frequency))));
+    // The managed side filters updates with the same mask.
+    on(vm, e, TY, &["SetActiveUpdateMask"], 1, true, |e, _, a| {
+        e.input()?.events.mask = Some(a[0].as_i32()?);
+        Ok(None)
+    });
+    on(vm, e, TY, &["get_useImplicitMouseEventScriptCallbacks"], 0, true, |_, _, _| Ok(boolean(true)));
+    on(vm, e, TY, &["get_normalizeScrollWheelDelta"], 0, true, |e, _, _| Ok(boolean(e.input()?.events.legacy19.sent.normalized)));
+    on(vm, e, TY, &["set_normalizeScrollWheelDelta"], 1, true, |e, _, a| {
+        e.input()?.events.legacy19.sent.normalized = bool_arg(&a[0])?;
+        Ok(None)
+    });
+    on(vm, e, TY, &["GetScrollWheelDeltaPerTick"], 0, true, |e, _, _| Ok(Some(Value::F32(e.input()?.events.legacy19.sent.wheel()))));
     on(vm, e, TY, &["Update"], 1, true, |e, vm, a| {
         e.input()?.events.legacy19.active = true;
         phase(e, vm, a[0].as_i32()?)?;
@@ -537,13 +681,25 @@ fn installed_kks_native_event_buffer_2019() -> anyhow::Result<()> {
     let probe = vm.load_assembly(&fs::read(
         std::env::var_os("UNITY_EVENT_PROBE_2019").unwrap(),
     )?)?;
-    let e = session::empty_engine("2019.4.9f1", [640, 480]);
+    let e = session::empty_engine(&std::env::var("UNITY_TEST_VERSION").unwrap_or_else(|_| "2019.4.9f1".into()), [640, 480]);
     bind::install(&mut vm, &e);
     let call =
         |vm: &mut Runtime, n: &str, a: &[Value]| vm.invoke_static(probe, "NativeEvents2019", n, a);
     let get = |vm: &mut Runtime, n: &str| -> anyhow::Result<i32> {
         Ok(call(vm, n, &[])?.unwrap().as_i32()?)
     };
+    let early = e.unity_version.starts_with("2019.1.");
+    let id = if early { 8 } else { 16 };
+    let time = if early { 12 } else { 8 };
+    if early {
+        assert!(allowed(&e, &mut vm, module, 1)?);
+        assert!(allowed(&e, &mut vm, module, 2)?);
+        assert!(!allowed(&e, &mut vm, module, 4)?);
+        vm.invoke_static(module, TY, "SetUpdateMask", &[Value::I32(i32::MIN | 4)])?;
+        assert!(!allowed(&e, &mut vm, module, i32::MIN)?);
+        assert!(allowed(&e, &mut vm, module, 4)?);
+        assert!(!allowed(&e, &mut vm, module, 1)?);
+    }
     call(&mut vm, "Begin", &[])?;
     controller(&e, &mut vm, "Fixture Pad")?;
     let device = get(&mut vm, "Device")?;
@@ -569,8 +725,8 @@ fn installed_kks_native_event_buffer_2019() -> anyhow::Result<()> {
         bytes[..4].copy_from_slice(&0x5445_5854_u32.to_le_bytes());
         bytes[4..6].copy_from_slice(&(n as u16).to_le_bytes());
         bytes[6..8].copy_from_slice(&(device as u16).to_le_bytes());
-        bytes[8..16].copy_from_slice(&3.125_f64.to_le_bytes());
-        bytes[16..20].copy_from_slice(&(-42_i32).to_le_bytes());
+        bytes[time..time + 8].copy_from_slice(&3.125_f64.to_le_bytes());
+        bytes[id..id + 4].copy_from_slice(&(-42_i32).to_le_bytes());
         bytes[20] = data;
         vm.write_native(addr, &bytes)?;
         Ok(bytes)
@@ -578,14 +734,18 @@ fn installed_kks_native_event_buffer_2019() -> anyhow::Result<()> {
     let enqueue = |vm: &mut Runtime, addr| call(vm, "Enqueue", &[Value::NativeInt(addr as isize)]);
     let mut left = queue(&mut vm, addr, 21, 10)?;
     enqueue(&mut vm, addr)?;
-    let first_id = i32::from_le_bytes(vm.read_native(addr + 16, 4)?.try_into().unwrap());
+    let first_id = i32::from_le_bytes(vm.read_native(addr + id, 4)?.try_into().unwrap());
     assert_ne!(first_id, -42);
+    if early {
+        assert_eq!(first_id, 1);
+    }
+    assert_eq!(vm.read_native(addr + time, 8)?, 3.125_f64.to_le_bytes());
     let mut right = queue(&mut vm, addr, 23, 20)?;
     enqueue(&mut vm, addr)?;
-    let second_id = i32::from_le_bytes(vm.read_native(addr + 16, 4)?.try_into().unwrap());
+    let second_id = i32::from_le_bytes(vm.read_native(addr + id, 4)?.try_into().unwrap());
     assert_eq!(second_id, first_id + 1);
-    left[16..20].copy_from_slice(&7_i32.to_le_bytes());
-    right[16..20].copy_from_slice(&8_i32.to_le_bytes());
+    left[id..id + 4].copy_from_slice(&7_i32.to_le_bytes());
+    right[id..id + 4].copy_from_slice(&8_i32.to_le_bytes());
     vm.write_native(new, &left)?;
     vm.write_native(new + 24, &right)?;
     queue(&mut vm, addr, 23, 30)?;
@@ -606,7 +766,10 @@ fn installed_kks_native_event_buffer_2019() -> anyhow::Result<()> {
     vm.invoke_static(module, TY, "Update", &[Value::I32(1)])?;
     assert_eq!(get(&mut vm, "Result")?, 112);
     assert_eq!(get(&mut vm, "Layout")?, 1);
-    assert_eq!(get(&mut vm, "FieldRef")?, 3);
+    // Two queued events plus the initial keyboard and mouse states.
+    assert_eq!(get(&mut vm, "Pending")?, 4);
+    assert_eq!(get(&mut vm, "Bytes")?, 142);
+    assert_eq!(get(&mut vm, "FieldRef")?, 5);
     let short = vm.allocate_domain_storage(19, 8)?;
     assert!(
         call(
@@ -641,8 +804,8 @@ fn installed_kks_native_event_buffer_2019() -> anyhow::Result<()> {
         "post-callback count overwrites nested enqueue just like retail"
     );
     assert_eq!(
-        i32::from_le_bytes(vm.read_native(addr + 16, 4)?.try_into().unwrap()),
-        second_id + 1
+        i32::from_le_bytes(vm.read_native(addr + id, 4)?.try_into().unwrap()),
+        second_id + 3, // keyboard, mouse, then the nested enqueue
     );
     enqueue(&mut vm, addr)?;
     phase(&e, &mut vm, 1)?;

@@ -217,6 +217,32 @@ fn access(p: &Mutex<Preferences>) -> crysirror_dotnet::clr::Result<MutexGuard<'_
         .map_err(|_| Error::Host("Unity PlayerPrefs lock poisoned".into()))
 }
 
+// Early players expose void setters. Bind the private target for the
+// managed 1.x wrappers, the direct setter for 2.0, and keep later
+// Set* IL in charge of translating a failed TrySet* into an exception.
+fn preference_targets(vm: &Runtime, get: &'static str, set: &'static str) -> (String, String, bool) {
+    const TY: &str = "UnityEngine.PlayerPrefs";
+    let suffix = &get[3..];
+    let public = format!("Set{suffix}");
+    let native = |name: &str| {
+        vm.assemblies().any(|(id, a)| {
+            a.name == "UnityEngine" && vm.find_method(id, TY, name, 2).ok()
+                .and_then(|h| a.method(h.token).ok()).is_some_and(|m| {
+                    m.body.is_none() && m.impl_flags & 0x1003 == 0x1000
+                        && !m.signature.has_this && m.signature.return_type == crysirror_dotnet::clr::metadata::TypeSig::Void
+                })
+        })
+    };
+    let private = format!("Internal_{public}Custom");
+    if native(&private) {
+        (format!("Internal_{get}Custom"), private, true)
+    } else if native(&public) {
+        (get.into(), public, true)
+    } else {
+        (get.into(), set.into(), false)
+    }
+}
+
 pub(super) fn install(
     vm: &mut Runtime,
     storage: Arc<dyn ClientStorage>,
@@ -233,9 +259,10 @@ pub(super) fn install(
         ("GetFloat", "TrySetFloat", "System.Single"),
         ("GetString", "TrySetSetString", "System.String"),
     ] {
+        let (get, set, void) = preference_targets(vm, get, set);
         let p = state.clone();
         vm.bind(
-            MethodKey::new(TY, get, &["System.String", kind], true),
+            MethodKey::new(TY, &get, &["System.String", kind], true),
             move |vm, a| {
                 let key = vm.string_value(&a[0])?;
                 let p = access(&p)?;
@@ -252,7 +279,7 @@ pub(super) fn install(
         );
         let p = state.clone();
         vm.bind(
-            MethodKey::new(TY, set, &["System.String", kind], true),
+            MethodKey::new(TY, &set, &["System.String", kind], true),
             move |vm, a| {
                 let key = vm.string_value(&a[0])?;
                 let stored = match (kind, &a[1]) {
@@ -261,7 +288,15 @@ pub(super) fn install(
                     ("System.String", v) => Stored::Text(vm.string_value(v)?),
                     _ => return Err(Error::InvalidProgram("Unity preference value type".into())),
                 };
-                Ok(Some(Value::I32(i32::from(access(&p)?.set(key, stored)))))
+                let saved = access(&p)?.set(key, stored);
+                if void {
+                    if !saved {
+                        return Err(Error::Host("Unity PlayerPrefs storage limit exceeded".into()));
+                    }
+                    Ok(None)
+                } else {
+                    Ok(Some(Value::I32(i32::from(saved))))
+                }
             },
         );
     }
@@ -311,6 +346,43 @@ mod tests {
     use crysirror_core::state::ClientId;
     use crysirror_runtime::vfs::DiskVfs;
     use std::{fs, path::PathBuf};
+
+    #[test]
+    #[ignore = "set UNITY_FRAMEWORK_DIR to an original monolithic framework"]
+    fn original_old_preferences_survive_domain_restart() -> Result<()> {
+        let data = PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+        let dll = fs::read(data.join("UnityEngine.dll"))?;
+        let scratch = std::env::temp_dir().join(format!(
+            "crysirror-old-prefs-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()
+        ));
+        fs::create_dir(&scratch)?;
+        let mut vfs = DiskVfs::new(&data, &scratch)?;
+        vfs.register(ClientId(1), "unity", "prefs")?;
+        for (product, write, expected) in [("A",true,42),("B",false,-1),("A",false,42)] {
+            let mut vm = Runtime::with_game_config(Default::default());
+            let id = vm.load_assembly(&dll)?;
+            install(&mut vm, vfs.storage(ClientId(1))?, "Company", product)?;
+            let ty = "UnityEngine.PlayerPrefs";
+            for (suffix, value, default) in [
+                ("Int", Value::I32(42), Value::I32(-1)),
+                ("Float", Value::F32(-0.125), Value::F32(8.)),
+                ("String", Value::Object(vm.string("記憶")?), Value::Object(vm.string("?")?)),
+            ] {
+                let key = Value::Object(vm.string(suffix)?);
+                if write {
+                    assert_eq!(vm.invoke_static(id, ty, &format!("Set{suffix}"), &[key.clone(), value.clone()])?, None);
+                }
+                let actual=vm.invoke_static(id,ty,&format!("Get{suffix}"),&[key,default.clone()])?.context("missing preference")?;
+                let want=if expected == 42 {value} else {default};
+                if suffix=="String" {
+                    assert_eq!(vm.string_value(&actual)?,vm.string_value(&want)?);
+                } else {assert_eq!(actual,want);}
+            }
+        }
+        fs::remove_dir_all(scratch)?;
+        Ok(())
+    }
 
     #[test]
     #[ignore = "set UNITY_DATA to the original Mono player data directory"]

@@ -198,7 +198,7 @@ impl Runtime {
                 &field.owner.generic_args,
                 &[],
             )?;
-            (field.owner, ty, definition.flags & 0x10 != 0)
+            (field.owner.clone(), ty, definition.flags & 0x10 != 0)
         };
         if is_static {
             if !matches!(instance, Value::Null) {
@@ -562,7 +562,7 @@ impl Runtime {
                 }
                 if let Some(constructor) = constructor {
                     let member =
-                        Value::Object(self.reflection_object(RuntimeToken::Method(constructor))?);
+                        Value::Object(self.reflection_object(RuntimeToken::Method(constructor.into()))?);
                     self.transient_roots.push(member.clone());
                     return self.expr_new_node(member, Vec::new());
                 }
@@ -740,7 +740,7 @@ impl Runtime {
                     },
                     TypeHandle::builtin(2),
                     vec![args[0].clone()],
-                    vec![(K_TARGET_TYPE, Value::Token(RuntimeToken::Type(target)))],
+                    vec![(K_TARGET_TYPE, Value::Token(RuntimeToken::Type(target.into())))],
                 )
                 .map_err(Into::into);
         }

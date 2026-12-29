@@ -321,7 +321,7 @@ slot 1 to `0x1400094d0` in 2016 and `0x140020e40` in 2021. Mode 1
 increments the current count once per gate at `+0x28`. Mode 2 copies it
 from `+0x2c` to `+0x3c` and clears the
 current count and the parity word at `+0x40`. The host call boundaries for
-the two modes are tracked in SATD. The 2016 case `0x22ff` reads CD3DDevice
+the two modes are open. The 2016 case `0x22ff` reads CD3DDevice
 word `+0x90` and writes its boolean value to integer result 0 without
 consuming operands. The device constructor `0x14001d5d0` clears the word.
 Startup `0x140011320` loads `WINDOW_RESOLVING/OTHERS_DISPLAY_USE`,
@@ -347,7 +347,7 @@ after the pass through `0x140026b80`. The native color formats are
 `X8R8G8B8` and `X1R5G5B5`.
 CrySirror's shared persistent render targets supply destination ownership,
 routed drawing and readback. The CMVS group, source, color format and save
-mapping is tracked in SATD.
+mapping is open.
 
 Both x64 profiles use four scene slots for `0x2290`–`0x2297`, at engine
 `+4024` in 2016 and `+4032` in 2021. Each command replaces the selected
@@ -1091,7 +1091,7 @@ error word at `0x14000e5fa`.
 elapsed playback time. The original reads the DirectSound play cursor,
 accounts for its per-slot buffer count and subtracts the initial half-block
 lead. CrySirror currently reads elapsed shared mixer frames since activation.
-See [SATD-cmvs-software-playback-clock](SATD.md#satd-cmvs-software-playback-clock).
+See [software playback clock].
 
 ## Shared output and input
 
@@ -1171,7 +1171,7 @@ PS2A header retains its original packed-length, version and key words even
 though its payload is already expanded. When thumbnails are disabled, the
 writer omits the preview range and can retain a nonzero expanded preview
 length at 584. The complete slot path is versioned separately from the
-CSV2–CSV9 menu header scan. See [SATD-cmvs-x64-dispatch](SATD.md#satd-cmvs-x64-dispatch).
+CSV2–CSV9 menu header scan. See [x64 dispatch].
 
 For save slots below 950, the writer checks whether the destination file
 exists. `0x140068b50` copies an existing destination to slot 999 and records

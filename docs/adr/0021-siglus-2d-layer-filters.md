@@ -1,7 +1,6 @@
 # 0021: Siglus-style 2D layer filters
 
-Date: 2026-10-25. Status: implemented and locally validated (sprite stages,
-distortions, masks, tone curves). Screen-transition wipes were subsequently implemented in [ADR 0022](0022-screen-transitions.md).
+Status: accepted.
 
 ## Context
 
@@ -46,17 +45,6 @@ add/alpha test and blend codes 0 to 4 instead of refusing them. Alpha test alone
 does not select the filtered path: without depth writes it is invisible for
 every blend mode, and it is Siglus's object default. Masks, tone curves, lights,
 fog and overlay (code 5) still fail visibly in that export.
-
-## Validation (2026-10-25, Apple M5 / Metal)
-
-GPU test `siglus_style_layer_filters_match_reference_arithmetic` checks the
-reference formulas on (128,64,32) within ±3: mono luma weights
-0.2989/0.5886/0.1145, invert, bright, dark, color rate, add, an inverting tone
-curve (equals invert), gray-as-alpha coverage blended over the background,
-threshold fade on texture luminance (red kept, blue faded) and a full-image
-mosaic cell. Unit test `siglus_object_effects_map_to_layer_filter_units`
-checks the /255 mapping, clamping and the default-object identity. The Python
-schema mirrors validation.
 
 ## Gaps
 

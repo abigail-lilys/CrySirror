@@ -300,7 +300,7 @@ fn materialize(
                 "resource field {name} needs managed reference restoration"
             );
             let v = resource_field(vm, &field, &mut r).with_context(|| format!("field {name}"))?;
-            vm.write_byref(&ManagedByRef::Field { object, field }, v)?;
+            vm.write_byref(&ManagedByRef::Field { object, field: field.into() }, v)?;
         }
         ensure!(
             r.remaining() == 0,

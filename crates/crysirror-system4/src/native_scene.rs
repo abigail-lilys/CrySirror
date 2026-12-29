@@ -47,7 +47,7 @@ pub(crate) struct NativeScene {
     owner: ClientId,
     pending: Option<Pending>,
     wallpaper: Option<Published>,
-    clear_color: [u8; 3],
+    warned_stoat_offset: bool,
 }
 impl NativeScene {
     ///Native05810 copies only the backdrop RGB, not sprites or glyphs. With
@@ -57,6 +57,7 @@ impl NativeScene {
         owner: ClientId,
         size: [u32; 2],
         base: ImageInput,
+        clear_color: [u8; 3],
     ) -> Result<ImageInput> {
         ensure!(owner == self.owner, "native backdrop owner");
         let (input, extent) = if let Some(wallpaper) = &self.wallpaper {
@@ -72,12 +73,7 @@ impl NativeScene {
             (
                 ImageInput::Solid {
                     size,
-                    color: [
-                        self.clear_color[0],
-                        self.clear_color[1],
-                        self.clear_color[2],
-                        255,
-                    ],
+                    color: [clear_color[0], clear_color[1], clear_color[2], 255],
                 },
                 size,
             )
@@ -105,7 +101,7 @@ impl NativeScene {
             owner,
             pending: None,
             wallpaper: None,
-            clear_color: [0; 3],
+            warned_stoat_offset: false,
         }
     }
     pub(crate) fn cancel_pending_for_shutdown(&mut self) {
@@ -161,7 +157,7 @@ impl NativeScene {
         machine: &mut Machine,
         call: &ExternalCall,
         bridge: &Bridge,
-        cg: &NativeCg,
+        cg: &mut NativeCg,
         host: &mut dyn HostServices,
     ) -> Result<Option<Dispatch>> {
         let ExternalTarget::Hll { library, function } = call.target else {
@@ -172,12 +168,13 @@ impl NativeScene {
             return Ok(None);
         };
         let p = machine.program.clone();
-        let library = &p.libraries[library];
+        let index = library;
+        let library = &p.libraries[index];
         let function = &library.functions[function];
         if library.name != b"SACT2"
             || !matches!(
                 function.name.as_slice(),
-                b"SetWP" | b"SetWP_Color" | b"WP_SetSP"
+                b"SetWP" | b"SetWP_Color" | b"WP_SetSP" | b"VIEW_SetOffsetPos"
             )
         {
             ensure!(self.pending.is_none(), "System4 changed pending scene HLL");
@@ -193,7 +190,6 @@ impl NativeScene {
             .as_ref()
             .context("System4 scene sprites absent")?
             .require_owner(owner)?;
-        ensure!(function.return_kind == 10, "System4 SACT scene return ABI");
         let arguments = machine.hll_arguments(call)?;
         let values = arguments
             .iter()
@@ -202,6 +198,32 @@ impl NativeScene {
                 _ => anyhow::bail!("System4 scene scalar ABI"),
             })
             .collect::<Result<Vec<_>>>()?;
+        if function.name == b"VIEW_SetOffsetPos" {
+            use crate::library::SpriteEngine;
+            ensure!(
+                self.pending.is_none(),
+                "System4 offset during a pending wallpaper change"
+            );
+            let [x, y] = values.as_slice() else {
+                anyhow::bail!("System4 view offset argument count")
+            };
+            ensure!(function.return_kind == 0, "System4 view offset return ABI");
+            match bridge.sprite_libraries.get(&index) {
+                Some(SpriteEngine::Chipmunk) => cg.view_offset = [*x, *y],
+                Some(SpriteEngine::Stoat) => {
+                    if !self.warned_stoat_offset {
+                        log::warn!(
+                            "System4 Stoat VIEW_SetOffsetPos has no reference implementation"
+                        );
+                        self.warned_stoat_offset = true;
+                    }
+                }
+                None => anyhow::bail!("System4 view offset requires a known sprite engine"),
+            }
+            machine.complete_hll(call, HllReturn::Void)?;
+            return Ok(Some(Dispatch::Completed));
+        }
+        ensure!(function.return_kind == 10, "System4 SACT scene return ABI");
         if self.pending.is_none() {
             match (function.name.as_slice(), values.as_slice()) {
                 (b"SetWP_Color", [r, g, b]) => {
@@ -212,7 +234,7 @@ impl NativeScene {
                     let [w, h] = sact.canvas;
                     host.submit_engine(owner,1,&serde_json::to_vec(&json!({"layers":[{"op":"put","layer":{"id":1,"parent":crate::sact::BACK_SCENE,"rect":[0,0,w,h],
                         "paint":{"kind":"solid","color":[r,g,b,255]},"order":[i32::MIN,i32::MIN]}}]}))?)?;
-                    self.clear_color = [*r as u8, *g as u8, *b as u8];
+                    cg.clear_color = [*r as u8, *g as u8, *b as u8];
                     machine.complete_hll(call, HllReturn::Scalar(1))?;
                     return Ok(Some(Dispatch::Completed));
                 }
@@ -371,6 +393,10 @@ mod tests {
         (t, r, bridge)
     }
     fn pending(name: &str, args: &[i32]) -> (Machine, ExternalCall) {
+        pending_export(name, args, 10)
+    }
+
+    fn pending_export(name: &str, args: &[i32], result: i32) -> (Machine, ExternalCall) {
         let mut code = Vec::new();
         for value in args {
             code.extend(0u16.to_le_bytes());
@@ -397,7 +423,7 @@ mod tests {
                 name: b"SACT2".to_vec(),
                 functions: vec![HllFunction {
                     name: name.as_bytes().to_vec(),
-                    return_kind: 10,
+                    return_kind: result,
                     arguments: args.iter().map(|_| (vec![], 10)).collect(),
                 }],
             }],
@@ -413,7 +439,7 @@ mod tests {
     }
     fn advance(
         scene: &mut NativeScene,
-        cg: &NativeCg,
+        cg: &mut NativeCg,
         bridge: &Bridge,
         r: &mut Runtime,
         name: &str,
@@ -439,26 +465,209 @@ mod tests {
         m
     }
     #[test]
+    fn chipmunk_can_initialize_with_only_imain_system() {
+        use crate::library::SpriteEngine;
+        let (_t, mut r, mut b) = runtime();
+        let (mut vm, call) = pending("Init", &[0]);
+        let owner = ClientId(1);
+        b.sprite_libraries.insert(0, SpriteEngine::Chipmunk);
+        assert!(b.dispatch_for(owner, &mut vm, &call, &mut r.host).is_err());
+        Arc::make_mut(&mut vm.program).libraries[0].functions[0].arguments[0].1 = 26;
+        b.sprite_libraries.insert(0, SpriteEngine::Stoat);
+        assert!(b.dispatch_for(owner, &mut vm, &call, &mut r.host).is_err());
+        b.sprite_libraries.insert(0, SpriteEngine::Chipmunk);
+        assert_eq!(
+            b.dispatch_for(owner, &mut vm, &call, &mut r.host).unwrap(),
+            Dispatch::Completed
+        );
+        assert_eq!(vm.stack, [1]);
+        assert_eq!(b.sact.as_ref().unwrap().calls, 1);
+    }
+
+    #[test]
+    fn chipmunk_offset_moves_only_the_next_presentation() {
+        use crate::library::SpriteEngine;
+        use crysirror_core::image_processing::RgbaImage;
+        let (_t, mut r, mut b) = runtime();
+        let owner = ClientId(1);
+        let mut scene = NativeScene::new(owner);
+        let mut cg = NativeCg::default();
+        b.sprite_libraries.insert(0, SpriteEngine::Chipmunk);
+        let picture =
+            |value| Arc::new(RgbaImage::new(owner, [3, 2], vec![value; 24].into()).unwrap());
+        let set = |scene: &mut NativeScene,
+                   cg: &mut NativeCg,
+                   b: &Bridge,
+                   r: &mut Runtime,
+                   offset: [i32; 2]| {
+            let (mut vm, call) = pending_export("VIEW_SetOffsetPos", &offset, 0);
+            assert_eq!(
+                scene
+                    .dispatch(owner, &mut vm, &call, b, cg, &mut r.host)
+                    .unwrap(),
+                Some(Dispatch::Completed)
+            );
+            assert!(vm.stack.is_empty());
+            assert!(vm.hll_arguments(&call).is_err());
+        };
+        cg.present_window_result(owner, picture(13), &mut b, &mut r.host)
+            .unwrap();
+        let raw = cg.current_window_path(owner).unwrap().unwrap();
+        set(&mut scene, &mut cg, &b, &mut r, [1, -1]);
+        advance(
+            &mut scene,
+            &mut cg,
+            &b,
+            &mut r,
+            "SetWP_Color",
+            &[31, 52, 73],
+        );
+        cg.write_window_result(owner, picture(17), &mut b, &mut r.host)
+            .unwrap();
+        let displayed = r.host.engine.layers.get(owner, 16).unwrap();
+        assert_eq!(displayed.rect, [0., 0., 3., 2.]);
+        assert_eq!(
+            serde_json::to_value(&displayed.paint).unwrap()["asset"],
+            raw
+        );
+        assert!(
+            r.host
+                .engine
+                .layers
+                .get(owner, crate::sact::VIEW_CLEAR)
+                .is_none()
+        );
+
+        for (offset, rect) in [
+            ([1, -1], [1., -1., 3., 2.]),
+            ([-1, 1], [-1., 1., 3., 2.]),
+            ([i32::MAX, i32::MIN], [3., -2., 3., 2.]),
+        ] {
+            set(&mut scene, &mut cg, &b, &mut r, offset);
+            cg.present_window_result(owner, picture(35), &mut b, &mut r.host)
+                .unwrap();
+            let display = r.host.engine.layers.get(owner, 16).unwrap();
+            assert_eq!(display.rect, rect);
+            let fill = r
+                .host
+                .engine
+                .layers
+                .get(owner, crate::sact::VIEW_CLEAR)
+                .unwrap();
+            assert_eq!(fill.rect, [0., 0., 3., 2.]);
+            assert!(fill.order < display.order && fill.parent.is_none());
+            assert_eq!(
+                serde_json::to_value(&fill.paint).unwrap()["color"],
+                json!([31, 52, 73, 255])
+            );
+            assert_eq!(
+                r.host
+                    .engine
+                    .layers
+                    .get(owner, crate::sact::BACK_SCENE)
+                    .unwrap()
+                    .rect,
+                [0., 0., 3., 2.]
+            );
+            let ImageInput::Resource(source) = cg.sprite_input(owner, -1, &b).unwrap() else {
+                panic!("lost raw window")
+            };
+            assert_eq!(&*source.rgba(), &[35; 24]);
+        }
+        set(&mut scene, &mut cg, &b, &mut r, [0, 0]);
+        assert!(
+            r.host
+                .engine
+                .layers
+                .get(owner, crate::sact::VIEW_CLEAR)
+                .is_some()
+        );
+        cg.present_window_result(owner, picture(52), &mut b, &mut r.host)
+            .unwrap();
+        assert!(
+            r.host
+                .engine
+                .layers
+                .get(owner, crate::sact::VIEW_CLEAR)
+                .is_none()
+        );
+        assert_eq!(
+            r.host.engine.layers.get(owner, 16).unwrap().rect,
+            [0., 0., 3., 2.]
+        );
+        assert_eq!(cg.published_paths().len(), 1);
+    }
+
+    #[test]
+    fn view_offset_requires_the_native_two_integer_void_export_and_its_owner() {
+        use crate::library::SpriteEngine;
+        let (_t, mut r, mut b) = runtime();
+        let owner = ClientId(1);
+        let mut scene = NativeScene::new(owner);
+        let mut cg = NativeCg::default();
+        cg.view_offset = [5, 6];
+        b.sprite_libraries.insert(0, SpriteEngine::Chipmunk);
+        for (client, args, result) in [
+            (ClientId(2), vec![1, 2], 0),
+            (owner, vec![1], 0),
+            (owner, vec![1, 2], 10),
+        ] {
+            let (mut vm, call) = pending_export("VIEW_SetOffsetPos", &args, result);
+            assert!(
+                scene
+                    .dispatch(client, &mut vm, &call, &b, &mut cg, &mut r.host)
+                    .is_err()
+            );
+            assert_eq!(vm.pc, call.pc);
+            assert_eq!(vm.stack, args);
+            assert_eq!(cg.view_offset, [5, 6]);
+        }
+        let (mut vm, call) = pending_export("VIEW_SetOffsetPos", &[7, 8], 0);
+        b.sprite_libraries.clear();
+        assert!(
+            scene
+                .dispatch(owner, &mut vm, &call, &b, &mut cg, &mut r.host)
+                .is_err()
+        );
+        assert_eq!(vm.pc, call.pc);
+        b.sprite_libraries.insert(0, SpriteEngine::Stoat);
+        assert_eq!(
+            scene
+                .dispatch(owner, &mut vm, &call, &b, &mut cg, &mut r.host)
+                .unwrap(),
+            Some(Dispatch::Completed)
+        );
+        assert_eq!(cg.view_offset, [5, 6]);
+    }
+
+    #[test]
     fn native_clear_colour_and_texture_removal_use_independent_retained_backdrop() {
         let (_t, mut r, b) = runtime();
         let mut scene = NativeScene::new(ClientId(1));
-        let cg = NativeCg::default();
-        let m = advance(&mut scene, &cg, &b, &mut r, "SetWP", &[0]);
+        let mut cg = NativeCg::default();
+        let m = advance(&mut scene, &mut cg, &b, &mut r, "SetWP", &[0]);
         assert_eq!(m.stack, [1]);
-        let m = advance(&mut scene, &cg, &b, &mut r, "SetWP_Color", &[31, 52, 73]);
+        let m = advance(
+            &mut scene,
+            &mut cg,
+            &b,
+            &mut r,
+            "SetWP_Color",
+            &[31, 52, 73],
+        );
         assert_eq!(m.stack, [1]);
         let layer = r.host.engine.layers.get(ClientId(1), 1).unwrap();
         assert_eq!(layer.rect, [0., 0., 3., 2.]);
         assert_eq!(layer.order, [i32::MIN, i32::MIN]);
         assert!(format!("{:?}", layer.paint).contains("31, 52, 73, 255"));
-        advance(&mut scene, &cg, &b, &mut r, "SetWP", &[0]);
+        advance(&mut scene, &mut cg, &b, &mut r, "SetWP", &[0]);
         assert!(r.host.engine.layers.get(ClientId(1), 1).is_some());
         assert!(r.host.engine.layers.get(ClientId(1), 2).is_none());
         let (mut m, c) = pending("SetWP_Color", &[7, 8, 256]);
         let before = serde_json::to_value(&r.host.engine).unwrap();
         assert!(
             scene
-                .dispatch(ClientId(1), &mut m, &c, &b, &cg, &mut r.host)
+                .dispatch(ClientId(1), &mut m, &c, &b, &mut cg, &mut r.host)
                 .is_err()
         );
         assert_eq!(m.pc, c.pc);
@@ -466,7 +675,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&r.host.engine).unwrap(), before);
         assert!(
             scene
-                .dispatch(ClientId(2), &mut m, &c, &b, &cg, &mut r.host)
+                .dispatch(ClientId(2), &mut m, &c, &b, &mut cg, &mut r.host)
                 .is_err()
         );
     }
@@ -474,7 +683,7 @@ mod tests {
     fn native_sprite_wallpaper_is_opaque_rgb_snapshot_independent_of_source_lifetime() {
         let (_t, mut r, mut b) = runtime();
         let mut scene = NativeScene::new(ClientId(1));
-        let cg = NativeCg::default();
+        let mut cg = NativeCg::default();
         let sprites = b.sact.as_mut().unwrap().sprites.as_mut().unwrap();
         sprites
             .create(ClientId(1), 7, [2, 1], [20, 40, 60, 3], &mut r.host)
@@ -485,7 +694,7 @@ mod tests {
         sprites
             .scalar(ClientId(1), b"SP_SetBlendRate", &[7, 0], &mut r.host)
             .unwrap();
-        let m = advance(&mut scene, &cg, &b, &mut r, "WP_SetSP", &[7]);
+        let m = advance(&mut scene, &mut cg, &b, &mut r, "WP_SetSP", &[7]);
         assert_eq!(m.stack, [1]);
         let resource = scene.wallpaper.as_ref().unwrap().resource.clone();
         assert!(resource.opaque());
@@ -499,12 +708,12 @@ mod tests {
             .unwrap();
         sprites.delete(ClientId(1), 7, &mut r.host).unwrap();
         assert_eq!(resource.rgba().as_ref(), [20, 40, 60, 255, 20, 40, 60, 255]);
-        advance(&mut scene, &cg, &b, &mut r, "SetWP_Color", &[4, 5, 6]);
+        advance(&mut scene, &mut cg, &b, &mut r, "SetWP_Color", &[4, 5, 6]);
         assert!(r.host.engine.layers.get(ClientId(1), 2).is_some());
-        let m = advance(&mut scene, &cg, &b, &mut r, "WP_SetSP", &[7]);
+        let m = advance(&mut scene, &mut cg, &b, &mut r, "WP_SetSP", &[7]);
         assert_eq!(m.stack, [0]);
         assert!(scene.wallpaper.is_some());
-        advance(&mut scene, &cg, &b, &mut r, "SetWP", &[0]);
+        advance(&mut scene, &mut cg, &b, &mut r, "SetWP", &[0]);
         assert!(scene.wallpaper.is_none());
         assert!(r.host.engine.layers.get(ClientId(1), 2).is_none());
         assert_eq!(resource.rgba()[0], 20);
@@ -575,8 +784,8 @@ mod tests {
         let (t, mut r, mut b) = runtime();
         numbered(&t, &mut r, &mut b, false);
         let mut scene = NativeScene::new(ClientId(1));
-        let cg = NativeCg::default();
-        let m = advance(&mut scene, &cg, &b, &mut r, "SetWP", &[1]);
+        let mut cg = NativeCg::default();
+        let m = advance(&mut scene, &mut cg, &b, &mut r, "SetWP", &[1]);
         assert_eq!(m.stack, [1]);
         let resource = scene.wallpaper.as_ref().unwrap().resource.clone();
         assert_eq!(resource.size(), [1, 1]);
@@ -585,7 +794,7 @@ mod tests {
             r.host.engine.layers.get(ClientId(1), 2).unwrap().rect,
             [0., 0., 1., 1.]
         );
-        let m = advance(&mut scene, &cg, &b, &mut r, "SetWP", &[2]);
+        let m = advance(&mut scene, &mut cg, &b, &mut r, "SetWP", &[2]);
         assert_eq!(m.stack, [0]);
         assert!(Arc::ptr_eq(
             &scene.wallpaper.as_ref().unwrap().resource,
@@ -597,13 +806,20 @@ mod tests {
         let (t, mut r, mut b) = runtime();
         numbered(&t, &mut r, &mut b, true);
         let mut scene = NativeScene::new(ClientId(1));
-        let cg = NativeCg::default();
-        advance(&mut scene, &cg, &b, &mut r, "SetWP_Color", &[12, 34, 56]);
+        let mut cg = NativeCg::default();
+        advance(
+            &mut scene,
+            &mut cg,
+            &b,
+            &mut r,
+            "SetWP_Color",
+            &[12, 34, 56],
+        );
         let before = serde_json::to_value(&r.host.engine).unwrap();
         let (mut m, c) = pending("SetWP", &[1]);
         let until = Instant::now() + Duration::from_secs(5);
         loop {
-            match scene.dispatch(ClientId(1), &mut m, &c, &b, &cg, &mut r.host) {
+            match scene.dispatch(ClientId(1), &mut m, &c, &b, &mut cg, &mut r.host) {
                 Err(_) => break,
                 Ok(Some(Dispatch::WaitUntil(_))) => {
                     assert!(Instant::now() < until);

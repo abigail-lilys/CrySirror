@@ -64,7 +64,19 @@ impl NativeCg {
         let path = publication.path.relative().to_owned();
         let mut layers = Vec::with_capacity(2);
         if present {
-            layers.push(serde_json::json!({"op":"put","layer":{"id":16,"rect":[0,0,w,h],
+            // gfx_swap first clears the output, then translates its final quad.
+            // Limit completely off-screen draws to the nearest invisible edge.
+            let [x, y] = self.view_offset;
+            let x = x.clamp(-(w as i32), w as i32);
+            let y = y.clamp(-(h as i32), h as i32);
+            if [x, y] != [0, 0] {
+                let [r, g, b] = self.clear_color;
+                layers.push(serde_json::json!({"op":"put","layer":{"id":crate::sact::VIEW_CLEAR,
+                    "rect":[0,0,w,h],"order":[0,-2],"paint":{"kind":"solid","color":[r,g,b,255]}}}));
+            } else if self.view_clear_visible {
+                layers.push(serde_json::json!({"op":"remove","id":crate::sact::VIEW_CLEAR}));
+            }
+            layers.push(serde_json::json!({"op":"put","layer":{"id":16,"rect":[x,y,w,h],
                 "paint":{"kind":"image","asset":path,"tint":[255,255,255,255]},"order":[0,-1],"visible":true}}));
         }
         if !layers.is_empty() {
@@ -93,6 +105,7 @@ impl NativeCg {
             self.retired.push(old);
         }
         if present {
+            self.view_clear_visible = self.view_offset != [0, 0];
             if let Some(old) = self.presented.replace(next) {
                 self.retired.push(old);
             }
@@ -106,7 +119,7 @@ impl NativeCg {
     ) -> Result<()> {
         //The raw-current and displayed paths may be the same generation or
         //different ones. Neither is retired while either logical owner uses it.
-        let mut index = 0;
+        let index = 0;
         while index < self.retired.len() {
             let path = &self.retired[index].path;
             if self

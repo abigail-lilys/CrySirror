@@ -1,7 +1,6 @@
 # 0064: Engine-owned modular VFX on asynchronous CPU and resident GPU paths
 
-Date: 2026-10-26. Status: implemented profile; validation recorded separately.
-Replaces the renderer-private simulation of ADR 0014. Extends ADR 0050/0052.
+Status: accepted.
 
 ## Decision
 
@@ -111,35 +110,3 @@ inventory includes VFX textures/static mesh paths from initial entities and
 widget spawn/set-VFX actions, checked against each client's capability root.
 These tools validate declarations; they do not simulate particles or replace
 the Rust compiler/device capability checks.
-
-## Explicit remaining work toward Niagara parity
-
-This profile is not complete Niagara equivalence or `.uasset` compatibility.
-There is no visual node editor, arbitrary custom HLSL/WGSL module graph,
-skeletal/texture/grid/physics-world data interface, distance-field collision,
-fluid solver, effect-level LOD/significance scheduler, or cross-emitter GPU
-event spawning yet. GPU ribbon history and replace-oldest allocation fail at
-compilation; choose the supported CPU targets for those effects. GPU event
-records are available to offline diagnostics, not live host callbacks.
-
-Mesh particles currently render static unlit geometry with texture/color, not
-full per-particle PBR/skinning/morphs. Transparent effects are sorted within and
-between emitters, not jointly with all ordinary scene transparency. Ribbons
-use explicit band width rather than sprite size-over-life. Particles are not
-yet captured by reflection/GI probes or ray-tracing acceleration structures.
-
-Canonical saves retain effect declarations and parameters. Simulation buffers
-are derived state: restore resets/re-prewarms CPU/GPU visuals. Exact particle
-checkpoint persistence and cross-device restore are not implemented. GPU state
-is currently renderer-owned rather than shared by a device-level multi-view
-simulation broker; a replacement renderer can only explicitly diagnose/restart
-from retained history, and cannot reconstruct a paused, fully retired history.
-This limitation must remain visible rather than claiming an exact checkpoint.
-
-## Validation
-
-Implementation, compilation, CPU/API tests, actual GPU tests, integrated demo
-captures and performance measurements are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-Ignored device tests do not count as passing hardware validation. The public
-DamagedHelmet/HDR showcase and our procedural texture are reproducible through
-`examples/aaa-vfx/README.md`; downloaded/copied assets remain ignored.

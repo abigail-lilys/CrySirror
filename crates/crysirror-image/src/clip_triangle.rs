@@ -66,7 +66,14 @@ pub fn rasterize<const N: usize>(
             let dc = clip_distance(current.clip, plane);
             // Do not duplicate an endpoint lying exactly on the plane.
             if (dp < 0. && dc > 0.) || (dp > 0. && dc < 0.) {
-                b[count] = interpolate(previous, current, dp / (dp - dc));
+                // Adjacent triangles traverse a shared edge in opposite
+                // directions. Always start from the outside endpoint so
+                // both produce the exact same clipped position.
+                b[count] = if dp < 0. {
+                    interpolate(previous, current, dp / (dp - dc))
+                } else {
+                    interpolate(current, previous, dc / (dc - dp))
+                };
                 count += 1;
             }
             if dc >= 0. {
@@ -108,7 +115,9 @@ fn fill<const N: usize>(
     };
     let mut p = v.map(project);
     let edge = |a: [f32; 4], b: [f32; 4], x: f32, y: f32| {
-        (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+        // Center both endpoints on the sample. Reversing the edge must
+        // only swap the products, even with subpixel vertex coordinates.
+        (a[0] - x) * (b[1] - y) - (a[1] - y) * (b[0] - x)
     };
     let mut area = edge(p[0], p[1], p[2][0], p[2][1]);
     if area == 0.
@@ -205,6 +214,34 @@ mod tests {
             rasterize(t, 4, 4, Cull::Clockwise, |_, _, _, _, _| panic!("backface"));
         }
         assert_eq!(counts, [1; 16]);
+    }
+    #[test]
+    fn fractional_billboard_edges_cover_every_center_once() {
+        // A perspective-projected square, including an oversize one clipped
+        // to the viewport. A one-ULP width change puts the shared edge
+        // very close to pixel centers.
+        for side in [0.649519, 0.6495191, 0.64951897, 0.8118988, 1.299038] {
+            let p = [
+                v(-side + f32::EPSILON, side, 0., 1., 0.),
+                v(side - f32::EPSILON, side, 0., 1., 0.),
+                v(side - f32::EPSILON, -side, 0., 1., 0.),
+                v(-side + f32::EPSILON, -side, 0., 1., 0.),
+            ];
+            let mut hits = vec![0u8; 128 * 128];
+            for t in [[p[0], p[2], p[1]], [p[0], p[3], p[2]]] {
+                rasterize(t, 128, 128, Cull::None, |i, _, _, _, _| hits[i] += 1);
+            }
+            for y in 0..128 {
+                for x in 0..128 {
+                    let inside = |i: usize| (i as f32 - 63.5).abs() < 64. * side;
+                    assert_eq!(
+                        hits[128 * y + x],
+                        u8::from(inside(x) && inside(y)),
+                        "{side} ({x},{y})"
+                    );
+                }
+            }
+        }
     }
     #[test]
     fn near_clipping_retains_perspective_attributes() {

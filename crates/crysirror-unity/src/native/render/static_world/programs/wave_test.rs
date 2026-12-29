@@ -73,6 +73,7 @@ fn animated_array_drives_vertex_displacement() -> Result<()> {
         .enumerate()
     {
         let frame = Frame {
+            object_lights: Default::default(),
             wind: vec![],
             points: vec![],
             anisotropic: 1,
@@ -93,6 +94,7 @@ fn animated_array_drives_vertex_displacement() -> Result<()> {
             radiance: None,
             fog_color: Vec4::ZERO,
             fog_params: Vec4::ZERO,
+            fog_keyword: None,
             linear: true,
             keywords: 0,
         };
@@ -128,7 +130,7 @@ fn animated_array_drives_vertex_displacement() -> Result<()> {
             }],
             textures: vec![],
             samplers: vec![],
-            skin: None,
+            shared: Vec::new(), skin: None,
             queue: 2000,
             state: sp::ProgramState {
                 blend: None,

@@ -12,7 +12,7 @@
 //! body is carried as opaque bytes (a slot written by the original engine
 //! survives a read/write round trip unchanged) and a field-level read fails by
 //! name ([`field_layout`]) instead of inventing offsets; the gap is registered
-//! as `SATD-bishop-save-body`.
+//! as `save body`.
 //!
 //! Writes go to the client's Save mount only — [`Mount::Save`], one atomic
 //! blob per slot. The game directory stays read-only and no other mount is a
@@ -125,10 +125,10 @@ pub fn write_slot(
 ///
 /// 02.1 recovered the envelope, the body length and two sample strings, not
 /// the field offsets, so this fails by name instead of reading invented ones.
-/// Registration: `SATD-bishop-save-body`.
+/// Registration: `save body`.
 pub fn field_layout(_body: &[u8]) -> Result<()> {
     bail!(
-        "Bishop save body layout is not established (SATD-bishop-save-body): \
+        "Bishop save body layout is not established: \
          02.1 measured the {PREFIX_LEN}-byte prefix and the body length, not the field offsets"
     )
 }
@@ -136,7 +136,7 @@ pub fn field_layout(_body: &[u8]) -> Result<()> {
 // ---- rewritten save (design §02.10.10, owner ruling 2026-12-09) -------------
 //
 // **rewritten save — not a restoration.** The native container above is the
-// original engine's shape and its body layout is unread (SATD-bishop-save-body).
+// original engine's shape and its body layout is unread.
 // The save face below is the adapter's own, defined by design §02.10.10: a
 // versioned session snapshot on the client Save mount. It preserves the
 // session's script-variable table, program counter, current label, display
@@ -298,7 +298,7 @@ fn checksum(bytes: &[u8]) -> u32 {
 pub fn encode_session(snapshot: &SessionSnapshot) -> Result<Vec<u8>> {
     ensure!(
         snapshot.schema == SNAPSHOT_SCHEMA,
-        "Bishop rewritten save schema {} != {SNAPSHOT_SCHEMA}; refusing to write it (SATD-bishop-save)",
+        "Bishop rewritten save schema {} != {SNAPSHOT_SCHEMA}; refusing to write it",
         snapshot.schema
     );
     let payload = serde_json::to_vec(snapshot).context("Bishop rewritten save payload")?;
@@ -317,44 +317,43 @@ pub fn encode_session(snapshot: &SessionSnapshot) -> Result<Vec<u8>> {
 pub fn decode_session(bytes: &[u8]) -> Result<SessionSnapshot> {
     ensure!(
         bytes.len() <= MAX_SESSION_BYTES,
-        "Bishop rewritten save is {} B, above the {MAX_SESSION_BYTES}-B limit (SATD-bishop-save)",
+        "Bishop rewritten save is {} B, above the {MAX_SESSION_BYTES}-B limit",
         bytes.len()
     );
     ensure!(
         bytes.len() >= REWRITE_HEADER_LEN,
-        "Bishop rewritten save is {} B, shorter than the {REWRITE_HEADER_LEN}-B envelope (SATD-bishop-save)",
+        "Bishop rewritten save is {} B, shorter than the {REWRITE_HEADER_LEN}-B envelope",
         bytes.len()
     );
     ensure!(
         bytes[..8] == REWRITE_MAGIC,
-        "Bishop rewritten save magic is not `{}` (SATD-bishop-save)",
+        "Bishop rewritten save magic is not `{}`",
         String::from_utf8_lossy(&REWRITE_MAGIC)
     );
     let schema = u32::from_le_bytes(bytes[8..12].try_into().expect("four bytes"));
     ensure!(
         schema == SNAPSHOT_SCHEMA,
         "Bishop rewritten save schema {schema} != {SNAPSHOT_SCHEMA}; this build writes and reads \
-         only schema {SNAPSHOT_SCHEMA} (SATD-bishop-save)"
+         only schema {SNAPSHOT_SCHEMA}"
     );
     let payload_len = u32::from_le_bytes(bytes[12..16].try_into().expect("four bytes")) as usize;
     ensure!(
         payload_len == bytes.len() - REWRITE_HEADER_LEN,
-        "Bishop rewritten save payload length {payload_len} != {} (SATD-bishop-save)",
+        "Bishop rewritten save payload length {payload_len} != {}",
         bytes.len() - REWRITE_HEADER_LEN
     );
     let stored = u32::from_le_bytes(bytes[16..20].try_into().expect("four bytes"));
     let payload = &bytes[REWRITE_HEADER_LEN..];
     ensure!(
         stored == checksum(payload),
-        "Bishop rewritten save checksum 0x{stored:08x} != 0x{:08x} over the payload \
-         (SATD-bishop-save)",
+        "Bishop rewritten save checksum 0x{stored:08x} != 0x{:08x} over the payload",
         checksum(payload)
     );
     let snapshot: SessionSnapshot = serde_json::from_slice(payload)
         .context("Bishop rewritten save payload is not a schema-1 session snapshot")?;
     ensure!(
         snapshot.schema == SNAPSHOT_SCHEMA,
-        "Bishop rewritten save payload carries schema {} != {SNAPSHOT_SCHEMA} (SATD-bishop-save)",
+        "Bishop rewritten save payload carries schema {} != {SNAPSHOT_SCHEMA}",
         snapshot.schema
     );
     Ok(snapshot)
@@ -390,7 +389,7 @@ pub fn write_session(
     let bytes = encode_session(snapshot)?;
     let storage = host.storage(client)?;
     storage.write_atomic(&path, &bytes).with_context(|| {
-        format!("Bishop rewritten save slot no{slot:03} write (SATD-bishop-save)")
+        format!("Bishop rewritten save slot no{slot:03} write")
     })?;
     Ok(())
 }
@@ -552,7 +551,7 @@ mod tests {
             ..snapshot
         };
         let error = format!("{:#}", encode_session(&other).unwrap_err());
-        assert!(error.contains("SATD-bishop-save"), "{error}");
+        assert!(error.contains("save"), "{error}");
     }
 
     #[test]
@@ -563,7 +562,7 @@ mod tests {
         corrupt[last] ^= 0xff;
         let error = format!("{:#}", decode_session(&corrupt).unwrap_err());
         assert!(error.contains("checksum"), "{error}");
-        assert!(error.contains("SATD-bishop-save"), "{error}");
+        assert!(error.contains("save"), "{error}");
 
         let error = format!(
             "{:#}",
@@ -598,7 +597,7 @@ mod tests {
             write_session(&mut host, CLIENT, 0, &second).unwrap_err()
         );
         assert!(error.contains("atomic write failed"), "{error}");
-        assert!(error.contains("SATD-bishop-save"), "{error}");
+        assert!(error.contains("save"), "{error}");
         assert_eq!(
             read_session(&mut host, CLIENT, 0).expect("read").as_ref(),
             Some(&first),
@@ -613,6 +612,6 @@ mod tests {
         let image = SaveImage::parse(&bytes).expect("the prefix is ASCII hex");
         assert_eq!(image.to_bytes(), bytes);
         let error = format!("{:#}", field_layout(&image.body).unwrap_err());
-        assert!(error.contains("SATD-bishop-save-body"), "{error}");
+        assert!(error.contains("save body"), "{error}");
     }
 }

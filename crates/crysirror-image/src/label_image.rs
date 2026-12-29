@@ -165,3 +165,18 @@ impl LabelImage {
         Ok(crate::ImageSurface { width, height, rgba })
     }
 }
+
+/// Key by stored index so two equal palette entries remain distinguishable.
+pub fn key_alpha(image: &mut crate::ImageSurface, bytes: &[u8], key: u8, check: &dyn Fn() -> Result<()>) -> Result<()> {
+    image.validate()?;
+    let labels = LabelImage::decode(bytes, check)?;
+    ensure!(labels.size == [image.width, image.height], "indexed image extent changed");
+    for (row, indices) in image.rgba.chunks_exact_mut(image.width as usize * 4)
+        .zip(labels.labels.chunks_exact(image.width as usize)) {
+        check()?;
+        for (p, &index) in row.chunks_exact_mut(4).zip(indices) {
+            p[3] = if index == key { 0 } else { 255 };
+        }
+    }
+    Ok(())
+}

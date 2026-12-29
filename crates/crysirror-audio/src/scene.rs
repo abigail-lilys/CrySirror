@@ -72,6 +72,7 @@ const HOST_BYTES: usize = 512 * 1024 * 1024;
 /// Device-free bridge. Hosts supply their scoped storage capabilities and mixer;
 /// neither worker results nor mixer handles enter SceneState or native saves.
 pub struct SceneAudio {
+    midi_banks: Arc<crate::synth::midi::Banks>,
     voices: BTreeMap<ObjectId, Voice>,
     routes: BTreeMap<ObjectId, Bus>,
     jobs: OperationTable<PreparedChannel>,
@@ -82,6 +83,7 @@ pub struct SceneAudio {
 impl Default for SceneAudio {
     fn default() -> Self {
         Self {
+            midi_banks: Default::default(),
             voices: BTreeMap::new(),
             routes: BTreeMap::new(),
             jobs: OperationTable::new(16, 64).unwrap(),
@@ -126,6 +128,7 @@ impl SceneAudio {
     /// Drop derived work/playback; routing remains host policy across restore.
     pub fn reset(&mut self, mixer: &mut Mixer) {
         self.jobs.clear();
+        self.midi_banks = Default::default();
         for (id, v) in &self.voices {
             if let Some(h) = v.handle {
                 if mixer.is_playing(id.client.0, h) {
@@ -236,6 +239,8 @@ impl SceneAudio {
                     counter: self.budget.clone(),
                 });
                 let authority = storage(id.client)?;
+                let banks = self.midi_banks.clone();
+                let owner = id.client.0;
                 let input = AudioAsset {
                     path: voice.asset.clone(),
                     frame_limit: None,
@@ -249,7 +254,7 @@ impl SceneAudio {
                 let workers = pool.clone();
                 let work = move |cancel: Cancellation| -> Result<PreparedChannel> {
                     cancel.check()?;
-                    let mut ready = prepare(asset(input, 1., authority.as_ref(), None)?, None, p)?;
+                    let mut ready = prepare(asset(input, 1., &authority, &banks, owner)?, None, p)?;
                     if nonblocking {
                         let mut src = BufferedSource::prepare_cancellable(
                             ready.source,

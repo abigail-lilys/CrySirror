@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 
+/// Unity 5.2 appended QueryTriggerInteraction to every query; earlier calls
+/// always follow the project setting, which is its zero value.
+fn on(
+    vm: &mut Runtime,
+    e: &Shared,
+    owner: &str,
+    names: &[&str],
+    arity: usize,
+    is_static: bool,
+    f: impl Fn(&Engine, &mut Runtime, &[Value]) -> R<Option<Value>> + Send + Sync + Clone + 'static,
+) {
+    if names.iter().all(|n| n.starts_with("INTERNAL_CALL_")) {
+        super::super::on_defaulted(vm, e, owner, names, arity, is_static, &[0], f);
+    } else {
+        super::super::on(vm, e, owner, names, arity, is_static, f);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Output {
     Test,
@@ -13,7 +31,7 @@ fn scene_args<'a>(a: &'a [Value], vm: &Runtime, has_scene: bool) -> R<&'a [Value
     if !has_scene {
         return Ok(a);
     }
-    let id = member(vm, &a[0], "m_Handle")?.as_i32()?;
+    let id = super::scene_index(vm, &a[0])?;
     if id != 0 {
         return Err(host(format!("Unity local physics scene {id} unavailable")));
     }
@@ -317,7 +335,10 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             let method = format!("{base}{}", if buffer { "NonAlloc" } else { "" });
             overlap(vm, e, PHYS, &format!("INTERNAL_CALL_{method}"), shape, false, buffer, false);
             overlap(vm, e, PHYS, &format!("{method}_Injected"), shape, false, buffer, false);
-            overlap(vm, e, if buffer { SCENE } else { PHYS }, &format!("{method}_Internal_Injected"), shape, true, buffer, false);
+            overlap(vm, e, PHYS, &format!("{method}_Internal_Injected"), shape, true, buffer, false);
+            if buffer {
+                overlap(vm, e, SCENE, &format!("{method}_Internal_Injected"), shape, true, buffer, false);
+            }
         }
     }
     for (base, shape) in [("CheckSphere", Volume::Sphere), ("CheckCapsule", Volume::Capsule), ("CheckBox", Volume::Box)] {
@@ -439,19 +460,11 @@ fn bind_sweeps(vm: &mut Runtime, e: &Shared) {
         ] {
             sweep(vm, e, PHYS, &legacy, Abi::Legacy, shape, output);
             sweep(vm, e, PHYS, &current, Abi::Ray, shape, output);
-            sweep(
-                vm,
-                e,
-                if matches!(output, Output::All) {
-                    PHYS
-                } else {
-                    SCENE
-                },
-                &current,
-                Abi::Scene,
-                shape,
-                output,
-            );
+            // 2018.3 declares every scene form on Physics.
+            sweep(vm, e, PHYS, &current, Abi::Scene, shape, output);
+            if !matches!(output, Output::All) {
+                sweep(vm, e, SCENE, &current, Abi::Scene, shape, output);
+            }
         }
     }
 }

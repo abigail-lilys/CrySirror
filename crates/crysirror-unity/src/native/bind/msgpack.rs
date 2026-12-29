@@ -493,7 +493,7 @@ fn read_object(e: &Engine, vm: &mut Runtime, v: &M, i: &ObjInfo, depth: usize, r
     for (mi, val) in roots.members.drain(mark..) {
         let m = &i.members[mi];
         if let Some(f) = &m.field {
-            vm.write_byref(&ManagedByRef::Field { object: obj, field: f.clone() }, val)?;
+            vm.write_byref(&ManagedByRef::Field { object: obj, field: f.clone().into() }, val)?;
         } else if let Some(s) = &m.setter {
             vm.invoke(s.clone(), &[Value::Object(obj), val])?;
         }
@@ -762,7 +762,7 @@ fn write(e: &Engine, vm: &mut Runtime, out: &mut Vec<u8>, v: &Value, ty: &TypeHa
     let get = |vm: &mut Runtime, m: &Member| -> R<Value> {
         if let Some(f) = &m.field {
             return match v {
-                Value::Object(o) => vm.read_byref(&ManagedByRef::Field { object: *o, field: f.clone() }),
+                Value::Object(o) => vm.read_byref(&ManagedByRef::Field { object: *o, field: f.clone().into() }),
                 Value::Struct(s) => Ok(s.fields.get(f).cloned().unwrap_or(Value::Null)),
                 _ => Ok(Value::Null),
             };

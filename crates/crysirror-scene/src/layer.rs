@@ -2,11 +2,15 @@
 //! Retained layers, parent transforms, clips and painter ordering. Derived from
 //! siglus_rs layer.rs storage/ordering and render_math.rs projection semantics.
 mod checkpoint;
+mod colored_text;
+mod glyph_fade;
+pub use glyph_fade::GlyphFade;
 mod crossfade;
 mod depth_order;
 use depth_order::DepthOrders;
 pub use depth_order::{DepthOrderKey, DepthOrderStep, compare_primitives};
 pub mod crop;
+pub mod filters;
 pub mod render_target;
 mod crossfade_effect;
 mod external_motion;
@@ -20,7 +24,7 @@ mod viewport_clip;
 use crate::projection;
 use anyhow::{Context, Result, bail, ensure};
 pub use crossfade::{CompositeFrame, RuleWipe, SubtreeCrossfade};
-pub use crossfade_effect::{GlitchFrame, GlitchParams, GlitchTransition, MAX_TRANSITION_BLUR_RADIUS, SubtreeTransitionEffect};
+pub use crossfade_effect::{GlitchFrame, GlitchParams, GlitchTransition, LayerBlend, MAX_TRANSITION_BLUR_RADIUS, ScanlineFrame, ScanlineProgram, ScrollEdge, ScrollInput, SubtreeTransitionEffect};
 use crysirror_core::{
     path::{Mount, VfsPath},
     state::ClientId,
@@ -151,8 +155,8 @@ impl SpriteTransform {
         value.rotate+=offset.rotation[2];
         (value,[offset.translation[0],offset.translation[1]])
     }
-    ///Whether the optional matrix can participate in retained 2D ancestry and
-    ///frozen 2D composition. Full3D parents still require the World hierarchy.
+    /// Whether the optional matrix and pose offset permit flat 2D composition.
+    /// Retained layers can also inherit full affine 3D transforms.
     pub fn matrix_is_2d(&self) -> bool {
         self.pose_offset.as_ref().is_none_or(|o|o.translation[2]==0. && o.rotation[0]==0. && o.rotation[1]==0. && o.scale[2]==0.) && self.local_matrix
             .is_none_or(|m| m[2] == 0. && m[6] == 0. && m[8] == 0. && m[9] == 0. && m[14] == 0.)
@@ -1000,6 +1004,12 @@ pub enum Paint {
         /// the source reveal phase, including ticks spent on earlier glyphs.
         #[serde(default, skip_serializing_if="Option::is_none")]
         range:Option<[usize;2]>,
+        /// Optional rasterized surface size in view-local pixels. When set,
+        /// extraction freezes the currently visible glyphs into an engine
+        /// `Paint::Snapshot` of this size so spatial filters, rule masks, UV
+        /// crops and distortions operate over one complete bitmap.
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        raster_size:Option<[u32;2]>,
     },
 
     /// Transform/opacity carrier with no raster payload.
@@ -1123,7 +1133,12 @@ impl Paint {
                 paint.validate()?;
             },
             Self::CoverageReset{..}=>{},
-            Self::GlyphView{offset,range,..}=>ensure!(offset.iter().all(|v|v.is_finite()&&v.abs()<=1_000_000.) && range.is_none_or(|[start,end]|start<=end&&end<=65536),"glyph view offset/range bounds"),
+            Self::GlyphView{offset,range,raster_size,..}=>ensure!(
+                offset.iter().all(|v|v.is_finite()&&v.abs()<=1_000_000.)
+                    && range.is_none_or(|[start,end]|start<=end&&end<=65536)
+                    && raster_size.is_none_or(|size|size.iter().all(|v|(1..=8192).contains(v))),
+                "glyph view offset/range/raster bounds"
+            ),
             Self::Group {add,..} => ensure!(add.iter().all(|v|v.is_finite()&&v.abs()<=1.),"group additive color bounds"),
             Self::OrderedState { command } => command.validate()?,
             Self::Backdrop { mip_canvas, .. } => ensure!(
@@ -1266,6 +1281,10 @@ pub fn snapshot_nesting(layers: &[LayerSpec]) -> usize {
         .iter()
         .filter_map(|l| match &l.paint {
             Paint::Snapshot { layers, .. } => Some(1 + snapshot_nesting(layers)),
+            Paint::CoverageWrite { paint } => match paint.as_ref() {
+                Paint::Snapshot { layers, .. } => Some(1 + snapshot_nesting(layers)),
+                _ => None,
+            },
             _ => None,
         })
         .max()
@@ -1280,7 +1299,12 @@ fn validate_immutable_snapshot(size: [u32; 2], layers: &Arc<Vec<LayerSpec>>) -> 
         static VALID: std::cell::RefCell<ValidatedPages> = std::cell::RefCell::new(BTreeMap::new());
     }
     let key = Arc::as_ptr(layers) as usize;
-    if VALID.with(|cache| cache.borrow().get(&key).is_some_and(|(checked, _)| *checked == size)) {
+    if VALID.with(|cache| {
+        cache
+            .borrow()
+            .get(&key)
+            .is_some_and(|(checked, weak)| *checked == size && weak.strong_count() != 0)
+    }) {
         return Ok(());
     }
     validate_snapshot(size, layers)?;
@@ -2341,6 +2365,17 @@ impl LayerSystem {
             .get(&client.0)
             .context("snapshot client missing")?;
         ensure!(owner.contains_key(&root), "snapshot layer {root} missing");
+        // Native save UI may capture the foreground page while its back page
+        // is the hidden input of a transition. The snapshot owns one endpoint
+        // in the requested page's local coordinates, including when it is the
+        // destination root itself.
+        let root_fade = self.crossfade(client, root);
+        let capture_root = root_fade
+            .filter(|fade| fade.elapsed_ms * 2 >= fade.duration_ms)
+            .map_or(root, |fade| fade.source);
+        let excluded = root_fade
+            .filter(|fade| capture_root == root && fade.source != root)
+            .map(|fade| fade.source);
         let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (&id, layer) in owner {
             if let Some(parent) = layer.parent {
@@ -2349,11 +2384,11 @@ impl LayerSystem {
         }
         let suppressed=self.sequences.suppressed_layers(client.0);
         let mut selected = BTreeSet::new();
-        let mut stack = vec![(root, 0usize)];
+        let mut stack = vec![(capture_root, 0usize)];
         let mut out = Vec::new();
         while let Some((id, depth)) = stack.pop() {
             let original = &owner[&id];
-            if id != root && (!original.visible ||suppressed.contains(&id)) {
+            if id != capture_root && (Some(id) == excluded || !original.visible || suppressed.contains(&id)) {
                 continue;
             }
             ensure!(depth < 30, "snapshot subtree depth budget");
@@ -2366,7 +2401,7 @@ impl LayerSystem {
                 coverage::Operation::Write=>Paint::CoverageWrite{paint:Box::new(paint)},
                 coverage::Operation::Reset{value}=>Paint::CoverageReset{value},
             };
-            if id == root {
+            if id == capture_root {
                 layer.parent = None;
                 layer.rect[0] = 0.;
                 layer.rect[1] = 0.;
@@ -2418,14 +2453,15 @@ impl LayerSystem {
         }
         if out.iter().any(|layer| layer.viewport_clip.is_some()) {
             let by_id = owner.iter().map(|(id, layer)| (*id, layer)).collect();
-            let inverse = viewport_clip::inverse_to_root(root, &by_id)?;
+            let inverse = viewport_clip::inverse_to_root(capture_root, &by_id)?;
             viewport_clip::rebase(&mut out, inverse)?;
         }
         // An active isolated composition wholly inside the captured subtree is
         // frozen at its nearest endpoint (before below half progress, else the
         // source in the destination's place). One crossing the root fails.
         for (id, fade) in self.crossfades.get(&client.0).into_iter().flatten() {
-            let inside = |n: u32| selected.contains(&n) && n != root;
+            if *id == root { continue; }
+            let inside = |n: u32| selected.contains(&n) && n != capture_root;
             if inside(*id) && inside(fade.source) {
                 let before = fade.elapsed_ms * 2 < fade.duration_ms;
                 let drop = descendants_of(&out, if before { fade.source } else { *id });
@@ -2445,12 +2481,23 @@ impl LayerSystem {
             // later, so it cannot change the captured subtree's own pixels.
             ensure!(
                 !selected.contains(id) && !selected.contains(&fade.source),
-                "snapshot of active composite is unsupported"
+                "snapshot of active composite is unsupported (root {root}, destination {id}, source {})",
+                fade.source
             );
         }
         self.depth_orders
             .freeze(client.0, &self.clients, &mut out)?;
         snapshot_opacity::isolate(&mut out)?;
+        if capture_root != root {
+            for layer in &mut out {
+                if layer.id == capture_root {
+                    layer.id = root;
+                }
+                if layer.parent == Some(capture_root) {
+                    layer.parent = Some(root);
+                }
+            }
+        }
         out.sort_by_key(|layer| {
             (
                 layer.order,
@@ -2524,6 +2571,23 @@ impl LayerSystem {
         result
     }
     pub fn apply_batch(&mut self, client: ClientId, commands: &[LayerCommand]) -> Result<()> {
+        self.apply_batch_inner(client, commands, true)
+    }
+
+    /// Canvas presentation roots are rebuilt as one atomic unit. A transition
+    /// can reference several of those roots, so check it after the whole rebuild.
+    pub(super) fn rebuild_presentations(&mut self, rebuild: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        self.transaction(|layers| {
+            rebuild(layers)?;
+            layers.validate_crossfades()
+        })
+    }
+
+    pub(super) fn apply_presentation_batch(&mut self, client: ClientId, commands: &[LayerCommand]) -> Result<()> {
+        self.apply_batch_inner(client, commands, false)
+    }
+
+    fn apply_batch_inner(&mut self, client: ClientId, commands: &[LayerCommand], validate_crossfades: bool) -> Result<()> {
         ensure!(commands.len() <= 4096, "layer command limit");
         let side = self.side_state();
         let had_owner = self.clients.contains_key(&client.0);
@@ -2533,7 +2597,11 @@ impl LayerSystem {
             .and_then(|()| {
                 if !commands.is_empty() { self.targets.advance(); }
                 self.sync_puppets();
-                self.validate_touched(client, journal.keys().copied())
+                self.validate_touched(client, journal.keys().copied())?;
+                if validate_crossfades {
+                    self.validate_crossfades()?;
+                }
+                Ok(())
             });
         if let Err(e) = result {
             self.child_index.remove(&client.0);
@@ -3328,7 +3396,7 @@ impl LayerSystem {
         }
         self.depth_orders.validate(&self.clients)?;
         self.targets.validate(&self.clients)?;
-        self.validate_crossfades()
+        Ok(())
     }
     /// Full validation, including frozen snapshot payloads (restore paths).
     pub fn validate(&self) -> Result<()> {
@@ -3460,8 +3528,8 @@ impl LayerSystem {
                     }
                     matrix = projection::sprite_parent_matrix(&s.transform,s.rect[0],s.rect[1],matrix)
                         * projection::sprite_model_matrix(&s.transform,s.rect[0],s.rect[1]);
-                    inherited_3d |= !t.matrix_is_2d() || t.camera_enabled || t.z!=0.
-                        ||t.pivot_z!=0. ||t.scale_z!=1.;
+                    // A rotation about X or Y alone can give a flat child depth.
+                    inherited_3d |= projection::uses_3d(&t);
                     if t.camera_enabled||t.canvas_projection.is_some() { inherited_camera=Some(&s.transform); }
                     opacity = opacity * u32::from(s.opacity) / 255;
                     if let Paint::Group{tint,add}=&s.paint {
@@ -3571,7 +3639,7 @@ impl LayerSystem {
                     ImageSampling::default()
                 };
                 out.push(ordered_state::Pending { world:geometry.world,camera:camera.clone(),mesh,
-                    ordinary_2d:!inherited_3d&&spec.transform.matrix_is_2d()&&!spec.transform.camera_enabled,
+                    ordinary_2d: !inherited_3d && !projection::uses_3d(&spec.transform),
                     geometry_order:spec.transform.geometry_order,
                     primitive:Primitive {
                     target: None, output: None,

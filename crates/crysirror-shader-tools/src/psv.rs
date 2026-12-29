@@ -7,20 +7,29 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
-pub fn is_shared_2d(module: &str) -> bool {
-    matches!(
-        module,
-        "quad"
-            | "quad_v2"
-            | "present"
-            | "puppet"
-            | "wipe"
-            | "ordered_dither"
-            | "composite"
-            | "composite_filter_rgba8unorm"
-            | "composite_filter_rgba16float"
-    )
+use super::psv_effects::effect as is_effect;
+pub fn is_shared(module: &str, entry: &str) -> bool {
+    if module == "vfx_render" {
+        return matches!(entry, "vs_sprite" | "vs_mesh" | "vs_ribbon" | "fs_additive_color");
+    }
+    if module == "sun_shadow_mask" {
+        return matches!(entry, "vs_shadow_mask" | "fs_shadow_mask");
+    }
+    is_effect(module)
+        || matches!(
+            module,
+            "quad"
+                | "quad_v2"
+                | "present"
+                | "puppet"
+                | "wipe"
+                | "ordered_dither"
+                | "composite"
+                | "composite_filter_rgba8unorm"
+                | "composite_filter_rgba16float"
+        )
 }
+
 const WIPE_KINDS: &[i32] = &[
     -1, 0, 1, 2, 50, 200, 210, 211, 212, 213, 214, 215, 220, 221, 230, 231, 240, 241, 242, 243,
     900, 901, 910, 911, 912, 1001, 1002,
@@ -73,7 +82,11 @@ fn box_fix(q:ptr<function,vec4<f32>>,r:ptr<function,vec4<f32>>,a:f32) {
 }
 "#;
 fn lower_wgsl(module: &str, source: &str) -> Result<String> {
-    let mut text = source.to_owned();
+    let mut text = if is_effect(module) {
+        super::psv_effects::source(module, source)?
+    } else {
+        source.to_owned()
+    };
     if matches!(module, "quad" | "quad_v2") {
         let declaration = "var<storage, read> filters: array<LayerFilter>;";
         ensure!(
@@ -463,6 +476,27 @@ fn cg_source(
     stage: naga::ShaderStage,
     sampling: Option<u32>,
 ) -> Result<(String, Vec<Value>)> {
+    if text.contains("mad(") {
+        text = calls(text, &Regex::new(r"\bmad\(")?, |_, args| {
+            ensure!(args.len() == 3, "mad arguments");
+            Ok(format!("(({}) * ({}) + ({}))", args[0], args[1], args[2]))
+        })?;
+    }
+    // Naga emits mul(scalar, matrix) for weighted joint transforms.
+    // Cg only overloads mul for linear algebra, not scalar scaling.
+    if text.contains("skin_matrix(") {
+        text = Regex::new(r"mul\((\w+\.weights\.[xyzw]), (\w+)\)")?
+            .replace_all(&text, "($1 * $2)")
+            .into_owned();
+    }
+    // WGSL quantizeToF16 is a round trip, not a packed integer payload.
+    text = text.replace("f16tof32(f32tof16(", "(half(");
+    if text.contains("(half(") {
+        text = text.replace("(half(", "(cg_round16(");
+        for n in ["", "2", "3", "4"] {
+            text = format!("float{n} cg_round16(float{n} x){{return float{n}(half{n}(x));}}\n{text}");
+        }
+    }
     text = format!("{HELPERS}\n{text}");
     let mut bindings = Vec::new();
     text = Regex::new(r"(?s)uint2 Naga(?:Mip)?Dimensions2D\([^\n]*\)\n\{.*?\n\}\n")?
@@ -660,7 +694,7 @@ fn cg_source(
     text = Regex::new(r"\bLOC(\d+)\b")?
         .replace_all(&text, "TEXCOORD$1")
         .into_owned();
-    text = text.replace("SV_Target0", "COLOR");
+    text = text.replace("SV_Target0", "COLOR").replace("SV_Depth", "DEPTH");
     text = text.replace(
         "SV_Position",
         if stage == naga::ShaderStage::Vertex {
@@ -711,6 +745,11 @@ fn cg_source(
     // Cg has float/half/fixed min/max overloads, which make integer-vector
     // calls ambiguous. Keep these operations in the original integer domain.
     let mut integer_helpers = String::new();
+    // The scroll transition projects its size and position onto an int2
+    // axis. SceShaccCg has only floating-point dot overloads.
+    if Regex::new(r"\bint\s+\w+\s*=\s*dot\(")?.is_match(&text) {
+        integer_helpers.push_str("int dot(int2 a,int2 b){return a.x*b.x+a.y*b.y;}\n");
+    }
     for suffix in ["", "2", "3", "4"] {
         let t = format!("int{suffix}");
         integer_helpers.push_str(&format!("{t} min({t} a,{t} b){{return a<b?a:b;}}\n{t} max({t} a,{t} b){{return a>b?a:b;}}\n{t} clamp({t} a,{t} lo,{t} hi){{return min(max(a,lo),hi);}}\n"));
@@ -885,6 +924,85 @@ pub fn export(
     }
     Ok(result)
 }
+// Canvas and shared effects use 16-byte uniform strides. Scalar/vector array elements have already been
+// widened to four lanes by glsl_program::source. Matrices occupy a series
+// of 16-byte columns, including the padding after each mat3 column.
+fn uniform_shape(module: &naga::Module, ty: naga::Handle<naga::Type>) -> Result<(u32, u32, bool)> {
+    use naga::{ArraySize, ScalarKind, TypeInner};
+    let (ty, count) = match &module.types[ty].inner {
+        TypeInner::Array { base, size: ArraySize::Constant(n), .. } => (*base, n.get()),
+        _ => (ty, 1),
+    };
+    let (lanes, columns, scalar) = match &module.types[ty].inner {
+        TypeInner::Scalar(s) => (1, 1, s),
+        TypeInner::Vector { size, scalar } => (*size as u32, 1, scalar),
+        TypeInner::Matrix { columns, rows, scalar } => (*rows as u32, *columns as u32, scalar),
+        _ => anyhow::bail!("unsupported Canvas uniform layout"),
+    };
+    let vectors = count.checked_mul(columns).context("Canvas uniform extent")?;
+    ensure!(scalar.width == 4 && (1..=4096).contains(&vectors), "Canvas uniform extent");
+    Ok((lanes, vectors, scalar.kind == ScalarKind::Float))
+}
+
+fn lower_stored_blends(lowered: &mut String) -> Result<()> {
+    // SceShaccCg exhausts its compiler resources when it inlines the
+    // 18-way byte table at every call site and unrolls the channel loop.
+    // Evaluate it once per lane. Rotate registers instead of dynamically
+    // indexing a local vector. The three-lane path preserves dest alpha.
+    let table = lowered.find("fn stored_table(").context("stored byte table")?;
+    let start = table + lowered[table..].find("    var out=d;").context("table output")?;
+    let end = start + lowered[start..].find("    let rgb=").context("table conversion")?;
+    lowered.replace_range(
+        start..end,
+        r#"    var out=d;
+    var src=s;
+    var dst=d;
+    var weight=min(opacity,256);
+    if alpha_channel {
+        weight=(weight*(s.a+1))>>8u;
+    }
+    let channels=select(4,3,alpha_channel);
+    for (var c=0;c<channels;c++) {
+        let value=table_value(op,src.x,dst.x);
+        let delta=weight*(value-dst.x);
+        // Difference without source alpha truncates toward zero.
+        let bias=select(0,255,!alpha_channel && op==7 && delta<0);
+        let change=(delta+bias)>>8u;
+        out=vec4<i32>(out.yzw,dst.x+change);
+        src=src.yzwx;
+        dst=dst.yzwx;
+    }
+    if alpha_channel {out=vec4<i32>(out.yzw,d.a);}
+"#,
+    );
+    // The byte products fit in 16 bits. Exact floor(p / 255)
+    // avoids inlining the general signed divider at each blend site.
+    let mul = "fn table_mul255(a:i32,b:i32)->i32 {return (a*b)/255;}";
+    let pos = lowered.find(mul).context("stored byte product")?;
+    lowered.replace_range(
+        pos..pos + mul.len(),
+        "fn table_mul255(a:i32,b:i32)->i32 {let p=a*b+1; return (p+(p>>8u))>>8u;}",
+    );
+    // Keep one copy of the legacy blend switch too. The original 3x3
+    // kernel bound supplies the same three iterations for RGB.
+    let start = lowered.find("    let rgb=vec3<f32>(f32(stored_channel").context("stored RGB")?;
+    let end = start + lowered[start..].find("    var output_alpha=").context("stored alpha")?;
+    lowered.replace_range(
+        start..end,
+        r#"    var src=s;
+    var dst=d;
+    var rgb=vec3<f32>(0.0);
+    for (var c=0;c<i32(cg_loop_limits.y);c++) {
+        let lane=stored_channel(dst.x,src.x,alpha,mode,mask_weight);
+        rgb=vec3<f32>(rgb.yz,f32(lane)/255.0);
+        src=src.yzx;
+        dst=dst.yzx;
+    }
+"#,
+    );
+    Ok(())
+}
+
 fn export_one(
     out: &Path,
     module_name: &str,
@@ -896,6 +1014,9 @@ fn export_one(
     wipe_kind: Option<i32>,
 ) -> Result<Value> {
     let mut lowered = lower_wgsl(module_name, source)?;
+    if module_name == "quad" && original_entry == "fs_stored" {
+        lower_stored_blends(&mut lowered)?;
+    }
     if let Some(kind) = wipe_kind {
         let declaration = "let kind = i32(round(wipe.kind_progress.x));";
         ensure!(
@@ -1018,13 +1139,28 @@ fn export_one(
         naga::valid::Capabilities::all(),
     )
     .validate(&module)?;
-    let uniforms:Vec<_>=module.global_variables.iter().filter(|(_,g)|g.space==naga::AddressSpace::Uniform).map(|(_,g)|{
-  let members=match &module.types[g.ty].inner {
-   naga::TypeInner::Struct{members,..}=>members.iter().map(|m|json!({"name":m.name,"byte_offset":m.offset,"type":format!("{:?}",module.types[m.ty].inner)})).collect::<Vec<_>>(),
-   _=>Vec::new(),
-  };
-  json!({"name":g.name,"group":g.binding.as_ref().map(|b|b.group),"binding":g.binding.as_ref().map(|b|b.binding),"members":members})
- }).collect();
+    // The HLSL writer requires concrete pipeline constants. The native
+    // catalogue entry here represents the WGSL defaults after any explicit
+    // per-entry substitutions above, never arbitrary runtime overrides.
+    let (module, info) = naga::back::pipeline_constants::process_overrides(
+        &module, &info, Some((ep.stage, &ep.name)), &Default::default()
+    ).with_context(|| format!("Vita pipeline constants for {module_name}/{native_entry}"))?;
+    let ep = &module.entry_points[0];
+    let mut uniforms = Vec::new();
+    for (_, g) in module.global_variables.iter().filter(|(_,g)| g.space == naga::AddressSpace::Uniform) {
+        let mut fields = Vec::new();
+        if let naga::TypeInner::Struct { members, .. } = &module.types[g.ty].inner {
+            for m in members {
+                let mut field = json!({"name":m.name, "byte_offset":m.offset, "type":format!("{:?}",module.types[m.ty].inner)});
+                if module_name.starts_with("canvas_") || is_effect(module_name) {
+                    let (lanes, vectors, floating) = uniform_shape(&module, m.ty)?;
+                    field["shape"] = json!({"lanes":lanes,"vectors":vectors,"float":floating});
+                }
+                fields.push(field);
+            }
+        }
+        uniforms.push(json!({"name":g.name,"group":g.binding.as_ref().map(|b|b.group),"binding":g.binding.as_ref().map(|b|b.binding),"members":fields}));
+    }
     let options = hlsl::Options {
         restrict_indexing: false,
         force_loop_bounding: false,
@@ -1066,8 +1202,7 @@ fn export_one(
     // Level 3 produces unsupported Vita3K predicates/branches in the full
     // filtered fragments. Keep the stored integer blend family at level 3:
     // level 1 exceeds the bounded native compiler invocation for that family.
-    // Pixel acceptance remains scoped in the validation note, not implied by
-    // this compilation policy.
+    // Pixel acceptance is not implied by this compilation policy.
     Ok(
         json!({"name":format!("{module_name}-{original_entry}{variant}"),"module":module_name,"entry":original_entry,"distortion_variant":distortion,"sampling_variant":sampling,"compiler_optimization":if distortion.is_some() && original_entry!="fs_stored"{1}else{3},"wipe_variant":wipe_kind,"native_entry":"main","stage":stage,"status":"native_source_uncompiled","file":file,"bindings":bindings,"uniforms":uniforms,"wgsl_blake3":blake3::hash(source.as_bytes()).to_hex().to_string(),"filter_record":"one LayerFilter per draw, split batches by flat filter index","position":"vertex attributes / fragment WPOS, top-left pixel centers","loop_limits":[10,3,3,16],"compute_lowering":if original_stage==naga::ShaderStage::Compute{Some("three fragment passes: U8x4 high/low-byte RG/BA horizontal sums (extra.y=0/1), exact f32 long division vertically")}else{None}}),
     )
@@ -1255,9 +1390,23 @@ pub fn import(args: Vec<String>) -> Result<()> {
         serde_json::to_vec_pretty(&manifest)?,
     )?;
     println!(
-        "{} GXP programs imported ({} shared 2D sources), no renderer/device behavior claimed",
+        "{} GXP programs imported ({} shared sources), no renderer/device behavior claimed",
         programs.len(),
         cg_files.len()
     );
     Ok(())
+}
+
+#[test]
+fn canvas_uniform_columns_and_array_slots_are_retained() {
+    let module = naga::front::wgsl::parse_str(
+        "struct Params { model: mat4x4<f32>, normal: mat3x3<f32>, weights: array<vec4<f32>, 129> }
+         @group(0) @binding(0) var<uniform> params: Params;",
+    ).unwrap();
+    let (_, g) = module.global_variables.iter().next().unwrap();
+    let naga::TypeInner::Struct { members, .. } = &module.types[g.ty].inner else {
+        panic!("uniform block")
+    };
+    let shapes: Vec<_> = members.iter().map(|m| uniform_shape(&module, m.ty).unwrap()).collect();
+    assert_eq!(shapes, [(4, 4, true), (3, 3, true), (4, 129, true)]);
 }

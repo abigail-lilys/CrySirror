@@ -13,6 +13,7 @@ use crate::native::{
     loader::ASSET_SCENE,
     world::Kind,
 };
+use crate::native::bind::tilemap::{self, present::{self, Quad}};
 use crysirror_dotnet::clr::Runtime;
 use crysirror_scene::projected_mesh::Part;
 use glam::{Vec2, Vec3, Vec4};
@@ -55,6 +56,15 @@ enum ItemKind {
     },
     /// A SpriteRendererGroup row (index into the group).
     Group(usize),
+    /// Consecutive tiles of one Tilemap.
+    Tiles {
+        renderer: i32,
+        go: i32,
+        quads: std::sync::Arc<Vec<Quad>>,
+        range: std::ops::Range<usize>,
+        matrix: glam::Mat4,
+        color: Vec4,
+    },
 }
 
 struct SortedItem {
@@ -113,6 +123,7 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
             view.pixel[1] + view.pixel[3],
         ];
 
+        let depth_of = sorting::Depth::of(e, &cam_fields, view.world_to_camera)?;
         let mut items = Vec::new();
         {
             let w = e.world()?;
@@ -137,7 +148,7 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
                     sorting_layer,
                     sorting_order,
                     depth,
-                    path: sorting::path(e,&w,tr,view.world_to_camera,sorting::Key(sorting_layer,sorting_order,depth,rid))?,
+                    path: sorting::path(e,&w,tr,&depth_of,sorting::Key(sorting_layer,sorting_order,depth_of.at(pos),rid))?,
                     sort_center: sort_centers_for_view && modern_sort_point::uses_center(o.class, &c.fields),
                     kind: ItemKind::Sprite {
                         renderer: rid,
@@ -177,7 +188,7 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
                     sorting_layer,
                     sorting_order,
                     depth,
-                    path: sorting::path(e,&w,tr,view.world_to_camera,sorting::Key(sorting_layer,sorting_order,depth,tid))?,
+                    path: sorting::path(e,&w,tr,&depth_of,sorting::Key(sorting_layer,sorting_order,depth_of.at(pos),tid))?,
                     sort_center: false,
                     kind: ItemKind::TextMesh {
                         text_mesh: tid,
@@ -213,6 +224,68 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
             }
         }
 
+        for rid in e.world()?.component_ids(tilemap::CLASS_RENDERER).to_vec() {
+            let (go, matrix, sorting_layer, sorting_order, mut path, depth) = {
+                let w = e.world()?;
+                let Kind::Component(c) = &w.obj(rid)?.kind else { continue };
+                if !c.enabled || c.fields.bool("m_ForceRenderingOff") == Some(true) || !w.active_in_hierarchy(c.go) {
+                    continue;
+                }
+                let go = w.go(c.go)?;
+                if go.scene == ASSET_SCENE || !super::static_world::layer_matches(culling_mask, go.layer) {
+                    continue;
+                }
+                let tr = w.transform_of(c.go)?;
+                let position = w.world_position(tr)?;
+                let depth = -(view.world_to_camera * position.extend(1.0)).z;
+                let (layer, order) = misc_core::sorting_key(e, &c.fields);
+                let path = sorting::path(e, &w, tr, &depth_of, sorting::Key(layer, order, depth_of.at(position), rid))?;
+                (c.go, w.world_matrix(tr)?, layer, order, path, depth)
+            };
+            if depth < near - 1e-3 || depth > far + 1e-3 {
+                continue;
+            }
+            let Some(map) = present::tilemap_beside(e, rid)? else { continue };
+            let quads = present::quads(e, vm, map, present::sort_order(e, rid)?)?;
+            let (fields, _) = props::component_fields(e, map)?;
+            let mut color = rgba_color(&fields, "m_Color", [1.0; 4]);
+            if let Some(Some(material)) = renderer::shared_materials(e, vm, rid)?.first().copied()
+                && let Some(tint) = material::material(e, vm, material)?.colors.get("_Color").copied()
+            {
+                color *= tint;
+            }
+            if color.w <= 0.0 || quads.is_empty() {
+                continue;
+            }
+            // Individual mode lets other renderers sort between the tiles.
+            let individual = props::get_num(e, rid, "m_Mode", 0.0)? as i32 == 1 && path.len() == 1;
+            let depths: Vec<f32> = if individual {
+                quads.iter().map(|q| depth_of.at(matrix.transform_point3(q.at))).collect()
+            } else {
+                Vec::new()
+            };
+            let mut start = 0;
+            while start < quads.len() {
+                let end = if individual {
+                    start + depths[start..].iter().take_while(|d| **d == depths[start]).count().max(1)
+                } else {
+                    quads.len()
+                };
+                if individual {
+                    path[0].2 = depths[start];
+                }
+                items.push(SortedItem {
+                    path: path.clone(),
+                    sorting_layer,
+                    sorting_order,
+                    depth,
+                    sort_center: false,
+                    kind: ItemKind::Tiles { renderer: rid, go, quads: quads.clone(), range: start..end, matrix, color },
+                });
+                start = end;
+            }
+        }
+
         let group = e.gfx()?.sprites.group.clone();
         for (index, row) in group.iter().enumerate() {
             if !super::static_world::layer_matches(culling_mask, row.layer) {
@@ -230,7 +303,7 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
                 sorting_layer,
                 sorting_order,
                 depth,
-                path: vec![sorting::Key(sorting_layer, sorting_order, depth, i32::MIN + index as i32)],
+                path: vec![sorting::Key(sorting_layer, sorting_order, depth_of.at(row.matrix.w_axis.truncate()), i32::MIN + index as i32)],
                 sort_center: false,
                 kind: ItemKind::Group(index),
             });
@@ -290,16 +363,7 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
                     };
                     let ox = -s.pivot.x * w_full;
                     let oy = -s.pivot.y * h_full;
-                    let (x0, y0, x1, y1) = if mode == 0
-                        && s.texture_rect[2] > 0.0
-                        && s.texture_rect[3] > 0.0
-                    {
-                        let lx = ox + s.texture_offset.x / s.ppu;
-                        let ly = oy + s.texture_offset.y / s.ppu;
-                        (lx, ly, lx + s.texture_rect[2] / s.ppu, ly + s.texture_rect[3] / s.ppu)
-                    } else {
-                        (ox, oy, ox + w_full, oy + h_full)
-                    };
+                    let [x0, y0, x1, y1] = if mode == 0 { s.simple_rect() } else { [ox, oy, ox + w_full, oy + h_full] };
                     let uv = material::sprite_uv(e, &s, false)?;
                     let flip_x = props::get_num(e, rid, "m_FlipX", 0.0)? != 0.0;
                     let flip_y = props::get_num(e, rid, "m_FlipY", 0.0)? != 0.0;
@@ -366,6 +430,33 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
                             part,
                             label,
                         });
+                    }
+                }
+                ItemKind::Tiles { renderer: rid, go, quads, range, matrix, color } => {
+                    for run in quads[range].chunk_by(|a, b| a.texture == b.texture) {
+                        let mut part = new_part();
+                        let mut geom = canvas_geometry::Geometry::new(&mut part, screen.y);
+                        for quad in run {
+                            let p = quad.corners.map(|c| view.world_to_screen(matrix.transform_point3(c)).truncate());
+                            let (lo, hi) = p.iter().fold((p[0], p[0]), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+                            if hi.x < clip[0] || lo.x > clip[2] || hi.y < clip[1] || lo.y > clip[3] {
+                                continue;
+                            }
+                            let tint = color * Vec4::from_array(quad.color);
+                            let c: [Corner; 4] = std::array::from_fn(|i| Corner { p: p[i], uv: quad.uv[i], color: tint });
+                            geom.triangle([c[0], c[1], c[2]], Some(clip));
+                            geom.triangle([c[0], c[2], c[3]], Some(clip));
+                        }
+                        if part.indices.is_empty() {
+                            continue;
+                        }
+                        let label = if draw_report().is_some() {
+                            Some(format!("Tilemap {} layer={} order={}", e.world()?.path(go), item.sorting_layer, item.sorting_order))
+                        } else {
+                            None
+                        };
+                        visible.insert(rid);
+                        parts.push(DrawPart { texture: run[0].texture, part, label });
                     }
                 }
                 ItemKind::Group(index) => {
@@ -493,6 +584,7 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
         }
         if !parts.is_empty() {
             groups.push(Group {
+                camera: None,
                 key: (-1, cam_idx as i32, 0, cam_idx),
                 parts,
             });

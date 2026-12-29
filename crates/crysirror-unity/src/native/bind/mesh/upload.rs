@@ -55,8 +55,17 @@ fn legacy47(version: &str) -> bool {
     matches!(version, "4.7.2" | "4.7.2f1")
 }
 
-fn direct_channels(version: &str) -> bool {
+fn verified(version: &str) -> bool {
     legacy47(version) || matches!(version, "5.0.4f1" | "5.1.5f1" | "5.2.5f1" | "5.3.8f2")
+}
+
+fn direct_channels(version: &str) -> bool {
+    let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    match (parts.next(), parts.next()) {
+        (Some(1..=4), _) => true,
+        (Some(5), Some(minor)) => minor < 4,
+        _ => false,
+    }
 }
 
 fn uses_public_upload(version: &str) -> bool {
@@ -86,14 +95,17 @@ fn install_direct_channels(vm: &mut Runtime, e: &Shared) {
         ("colors", color, "UnityEngine.Color", 4),
         ("colors32", color, "UnityEngine.Color32", 4),
     ] {
-        if legacy47(&e.unity_version) && matches!(property, "uv3" | "uv4") {
+        // uv3 and uv4 arrived with 5.0.
+        if !e.legacy_channels() && matches!(property, "uv3" | "uv4") {
             continue;
         }
-        on(
+        let getter = format!("get_{property}");
+        let verified_reader = !verified(&e.unity_version) && vm.has_any_binding(M, &getter, 0, false);
+        if !verified_reader { on(
             vm,
             e,
             M,
-            &[&format!("get_{property}")],
+            &[&getter],
             0,
             false,
             move |e, vm, a| {
@@ -110,7 +122,7 @@ fn install_direct_channels(vm: &mut Runtime, e: &Shared) {
                 };
                 Ok(Some(Value::Object(vm.new_array(layout, data)?)))
             },
-        );
+        ); }
         on(
             vm,
             e,

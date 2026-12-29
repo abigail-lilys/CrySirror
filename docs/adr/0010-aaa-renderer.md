@@ -1,7 +1,6 @@
 # ADR 0010: AAA rendering: physically based HDR pipeline and showcase ports
 
-Status: implemented (first slice) on 2026-10-24. This is the owner's
-primary objective: the new engine comes first, compatibility layers second.
+Status: accepted.
 
 ## Requirement
 
@@ -48,17 +47,7 @@ porting open-source showcase demos almost 1:1.
 | examples/aaa-helmet | three.js `webgl_loader_gltf` (camera, HDR, ACES, IBL-only) | DamagedHelmet (CC-BY 4.0), Royal Esplanade (CC0) |
 | examples/aaa-sponza | Filament/Bevy-style Sponza showcase | Sponza (CC-BY 3.0, Crytek), Venice Sunset (CC0) |
 
-## Evidence (Apple M5, Metal)
-
-- `cargo test -p crysirror-wgpu -- --ignored`: 5 passed, including
-  `pbr_path_renders_sky_lit_geometry_and_sun_shadows` (sky, lit material,
-  shadow difference, and compute-RT refusal of PBR scenes).
-- dist/aaa-helmet.png and dist/aaa-sponza.png come from the desktop
-  `render --script` path. Sponza has 103 primitives and about 70 textures;
-  a release render including the asset load takes about 1.8 s wall time.
-  These are not frame-time measurements.
-
-## Added 2026-10-24 (second slice)
+## Shadows, post-processing and additional features
 
 - 4 stable cascaded shadow maps (practical splits λ=0.75, texel-snapped
   centers, cascade blending, 2048² array), replacing the single map.

@@ -9,10 +9,9 @@
 //! here is an observed engine behaviour. Four of the 26 `0x37` sites end an
 //! **engine-entry body** — `title`@0xf47, `opening`@0x118f,
 //! `staffroll`@0x2555, `map_main`@0x514a — and those four hand off to this
-//! adapter-owned scene manager under a declared mapping
-//! (`SATD-bishop-entry-rewrite`). The other 22 sites stage expression strings
-//! inside `eyecatch_*` blocks and keep their named refusal in the VM
-//! (`SATD-bishop-bsx-semantics`).
+//! adapter-owned scene manager under a declared mapping.
+//! The other 22 sites stage expression strings
+//! inside `eyecatch_*` blocks and keep their named refusal in the VM.
 //!
 //! The handoff key is the **staged name operand**, which is what the runtime
 //! command reads: Fetch handler 0x44AA64 increments the pc by one and returns
@@ -166,6 +165,10 @@ impl SceneManager {
         Self::default()
     }
 
+    pub fn set_archives(&mut self, graphics: String, config: String) {
+        self.menu.set_archives(graphics, config);
+    }
+
     /// Applies one entry-body handoff to the machine and the scene state.
     ///
     /// `title` measures the title body it hands off from before it moves the
@@ -174,7 +177,7 @@ impl SceneManager {
     /// because the adapter's rewritten menu would draw over the script's
     /// surface and the copy's title face would be masked. The retail body
     /// carries neither, which is what makes the rewritten menu the delivery's
-    /// documented fallback (`SATD-bishop-title-scene`).
+    /// documented fallback.
     ///
     /// `opening` names the `op` movie: the rewrite does not play it, so the
     /// machine resumes at the measured continuation after the site.
@@ -186,7 +189,7 @@ impl SceneManager {
             EntryKind::Title => {
                 let program = machine.program().context(
                     "Bishop title handoff without a decoded BSXScript program; the title body \
-                     cannot be measured (SATD-bishop-title-scene)",
+                     cannot be measured",
                 )?;
                 let body = program.label_body(&handoff.label)?;
                 self.title_body = Some(body);
@@ -195,8 +198,7 @@ impl SceneManager {
                     "Bishop title body label {} 0x{:x}..0x{:x} carries {} 0x33 select-option \
                      site(s) and {} 0x1d display-message site(s): the script provides a title \
                      surface of its own, and the adapter's rewritten menu would mask it, so the \
-                     handoff stops by name instead of drawing the fallback over the script's \
-                     (SATD-bishop-title-scene)",
+                     handoff stops by name instead of drawing the fallback over the script's",
                     body.label,
                     body.entry,
                     body.end,
@@ -211,7 +213,7 @@ impl SceneManager {
                      so no title menu is script-provided and the delivery runs the adapter's \
                      rewritten title menu as the documented fallback; the script stays suspended \
                      at the site and resumes at its measured continuation 0x{continuation:x} when \
-                     開始 is confirmed (SATD-bishop-title-scene, SATD-bishop-entry-rewrite)",
+                     開始 is confirmed",
                     pc = handoff.pc,
                     name_id = handoff.name_id,
                     name = handoff.name,
@@ -228,8 +230,7 @@ impl SceneManager {
                 self.diagnostics.push(format!(
                     "entry handoff `opening`@0x{:x} stages scene name {name_id} `{name}`: the \
                      opening movie `data/movie/op.mpg` is not played by the rewrite; the machine \
-                     resumes at its measured continuation 0x{:x} after the site \
-                     (SATD-bishop-entry-rewrite)",
+                     resumes at its measured continuation 0x{:x} after the site",
                     handoff.pc,
                     handoff.continuation,
                     name_id = handoff.name_id,
@@ -241,8 +242,7 @@ impl SceneManager {
                 let label = handoff.label.clone();
                 self.diagnostics.push(format!(
                     "entry handoff `{label}`@0x{:x} stages scene name {} `{}`: the {label} scene \
-                     stays Open in the minimal rewrite; the machine stays suspended at the site \
-                     (SATD-bishop-entry-rewrite)",
+                     stays Open in the minimal rewrite; the machine stays suspended at the site",
                     handoff.pc, handoff.name_id, handoff.name
                 ));
             }
@@ -261,18 +261,18 @@ impl SceneManager {
     /// the retail program) to the title scene. The `opening` body then stages
     /// `black`, reaches its own `0x37 op` movie switch (a named skip in the
     /// rewrite) and `0x03 goto prologue(17)`, so the title command continues into the game
-    /// flow through the measured commands (`SATD-bishop-entry-rewrite`).
+    /// flow through the measured commands.
     pub fn start_game(&mut self, machine: &mut Machine) -> Result<()> {
         ensure!(
             matches!(self.scene, Scene::Title),
             "Bishop scene manager cannot start the game from {:?}; the start item belongs to the \
-             Title scene (SATD-bishop-entry-rewrite)",
+             Title scene",
             self.scene
         );
         ensure!(
             machine.suspended(),
             "Bishop scene manager cannot start the game: the machine is not suspended at the \
-             title handoff, so no measured continuation is recorded (SATD-bishop-entry-rewrite)"
+             title handoff, so no measured continuation is recorded"
         );
         machine.advance_past_handoff()?;
         machine.begin_game_execution()?;
@@ -291,7 +291,7 @@ impl SceneManager {
         ensure!(
             matches!(self.scene, Scene::Title),
             "Bishop scene manager cannot start the opening from {:?}; the item belongs to the \
-             Title scene (SATD-bishop-entry-rewrite)",
+             Title scene",
             self.scene
         );
         let label = machine
@@ -302,8 +302,7 @@ impl SceneManager {
         self.diagnostics.push(format!(
             "开场: entered the script's `opening` label (id {label}); its `0x37 op` movie switch \
              stays the named skip (`data/movie/op.mpg` is not played) and the measured \
-             continuation runs under the Game-scene execution policy \
-             (SATD-bishop-entry-rewrite)"
+             continuation runs under the Game-scene execution policy"
         ));
         Ok(())
     }
@@ -312,13 +311,12 @@ impl SceneManager {
     pub fn quit(&mut self) -> Result<()> {
         ensure!(
             matches!(self.scene, Scene::Title),
-            "Bishop scene manager cannot quit from {:?}; the item belongs to the Title scene \
-             (SATD-bishop-title-scene)",
+            "Bishop scene manager cannot quit from {:?}; the item belongs to the Title scene",
             self.scene
         );
         self.scene = Scene::Quit;
         self.diagnostics
-            .push("退出: the title menu halted the session (SATD-bishop-title-scene)".to_owned());
+            .push("退出: the title menu halted the session".to_owned());
         Ok(())
     }
 
@@ -339,8 +337,7 @@ impl SceneManager {
     ) -> Result<()> {
         ensure!(
             matches!(self.scene, Scene::Game | Scene::Blocked { .. }),
-            "Bishop scene manager returns to Title from the Game or Blocked scene, not {:?} \
-             (SATD-bishop-title-scene)",
+            "Bishop scene manager returns to Title from the Game or Blocked scene, not {:?}",
             self.scene
         );
         machine.clear_game_visuals(host)?;
@@ -357,18 +354,18 @@ impl SceneManager {
             ensure!(
                 steps <= TITLE_REENTRY_STEPS,
                 "Bishop return-to-title ran {TITLE_REENTRY_STEPS} steps without reaching the \
-                 `title` entry handoff (SATD-bishop-title-scene)"
+                 `title` entry handoff"
             );
         };
         self.on_handoff(machine, handoff)?;
         ensure!(
             matches!(self.scene, Scene::Title),
-            "Bishop return-to-title ended in {:?}, not Title (SATD-bishop-title-scene)",
+            "Bishop return-to-title ended in {:?}, not Title",
             self.scene
         );
         self.diagnostics.push(
             "returned to Title: the game layers were cleared and the script re-entered its own \
-             `title` body to the measured handoff (SATD-bishop-title-scene)"
+             `title` body to the measured handoff"
                 .to_owned(),
         );
         Ok(())
@@ -378,8 +375,7 @@ impl SceneManager {
     pub fn note_game_stop(&mut self, message: String) -> Result<()> {
         ensure!(
             matches!(self.scene, Scene::Game),
-            "Bishop scene manager notes a game stop only in the Game scene, not {:?} \
-             (SATD-bishop-title-scene)",
+            "Bishop scene manager notes a game stop only in the Game scene, not {:?}",
             self.scene
         );
         self.diagnostics.push(message.clone());
@@ -389,8 +385,8 @@ impl SceneManager {
 
     /// Starts the declared game text from the `Blocked` Game state.
     ///
-    /// **Declared rewrite, not an observed engine behaviour**
-    /// (`SATD-bishop-game-scene`): the retail flow out of `prologue` reaches
+    /// **Declared rewrite, not an observed engine behaviour**:
+    /// the retail flow out of `prologue` reaches
     /// `main`, whose first instruction is the 12-byte unary `0x1B` (effect not in
     /// the shipped data) and whose `morning`/`map`/`night` selection is the
     /// undecoded 18-byte operator family, so the machine stops by name instead of
@@ -404,13 +400,13 @@ impl SceneManager {
         ensure!(
             matches!(self.scene, Scene::Blocked { .. } | Scene::Game),
             "Bishop scene manager starts the declared game text only in the Game or Blocked scene, \
-             not {:?} (SATD-bishop-game-scene)",
+             not {:?}",
             self.scene
         );
         let site = machine.begin_declared_game_text()?;
         self.diagnostics.push(format!(
             "declared game text starts at the program's first 0x1d site 0x{site:x}; the retail \
-             flow selection out of `main` is undecoded (SATD-bishop-game-scene)"
+             flow selection out of `main` is undecoded"
         ));
         self.scene = Scene::Game;
         Ok(site)
@@ -431,19 +427,19 @@ impl SceneManager {
     ) -> Result<()> {
         ensure!(
             snapshot.schema == SNAPSHOT_SCHEMA,
-            "Bishop rewritten save schema {} != {SNAPSHOT_SCHEMA} (SATD-bishop-save)",
+            "Bishop rewritten save schema {} != {SNAPSHOT_SCHEMA}",
             snapshot.schema
         );
         ensure!(
             snapshot.scene == SavedScene::Game,
             "Bishop rewritten save scene is {:?}; schema {SNAPSHOT_SCHEMA} carries Game saves \
-             only (SATD-bishop-save)",
+             only",
             snapshot.scene
         );
         ensure!(
             snapshot.machine.game_execution,
             "Bishop rewritten save carries a Game scene without the Game-scene execution policy; \
-             the snapshot is inconsistent (SATD-bishop-save)"
+             the snapshot is inconsistent"
         );
         // The title selection is validated here, before the machine restore:
         // `TitleMenu::set_cursor` would otherwise be the first fallible step
@@ -451,8 +447,7 @@ impl SceneManager {
         // changes nothing).
         ensure!(
             snapshot.title_cursor < crate::title_scene::MENU.len(),
-            "Bishop rewritten save title selection {} is outside the {}-item title menu \
-             (SATD-bishop-save)",
+            "Bishop rewritten save title selection {} is outside the {}-item title menu",
             snapshot.title_cursor,
             crate::title_scene::MENU.len()
         );
@@ -460,8 +455,7 @@ impl SceneManager {
         self.menu.set_cursor(snapshot.title_cursor)?;
         self.scene = Scene::Game;
         self.diagnostics.push(format!(
-            "loaded rewritten save: pc 0x{:x}, label {:?}, {} script variables \
-             (SATD-bishop-save)",
+            "loaded rewritten save: pc 0x{:x}, label {:?}, {} script variables",
             snapshot.machine.pc,
             snapshot.machine.label_name.as_deref(),
             snapshot.machine.variables.len()
@@ -479,7 +473,7 @@ impl SceneManager {
     /// (label 4, 0xefa–0xf48) carries one marker, three variable resets, the
     /// `title` name stage and the `0x37`, and no `0x33`/`0x1d` site, so the
     /// title menu cannot be script-provided and the rewritten menu is the
-    /// delivery's fallback (`SATD-bishop-title-scene`).
+    /// delivery's fallback.
     pub fn title_body(&self) -> Option<LabelBody> {
         self.title_body
     }

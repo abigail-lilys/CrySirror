@@ -70,10 +70,10 @@
 //!   `src/core/environ/win32/TVPWindow.cpp:636-761`. krkr2 trunk keeps this
 //!   geometry in `Win32/WindowImpl.cpp` instead, which is why the two trees'
 //!   line numbers differ);
-//! * `Window.ncHitTest`'s argument count check and the reference's own
-//!   null-handle answer: nothing in this engine writes `Window.HWND`, so
-//!   `SendMessage` reaches no window and answers 0, never an `HT*` code
-//!   (`main.cpp:332-339`);
+//! * Window.ncHitTest and modeless movement use logical client rectangles.
+//!   System commands drive the canvas window stack, with a restore rectangle,
+//!   caption menu, icon and frozen RGB overlay scoped to the client.
+//!   Mouse callbacks match wtnbgo/windowEx 518a5897 main.cpp:759-842.
 //! * `MenuItem.rightJustify` / `bmpItem` / `bmpChecked` / `bmpUnchecked`
 //!   including the `no layer object.` error for a non-`Layer` value
 //!   (`main.cpp:1116-1170`).
@@ -84,26 +84,10 @@
 //! does, then take the reference's own "no window handle" path and report the
 //! gap once through the host log:
 //!
-//! * **desktop window operations** — `minimize`/`maximize`/`showRestore`/
-//!   `focusMenuByKey`/`bringTo`/`sendToBack`/`resetWindowIcon`/
-//!   `setWindowIcon`/`resetExSystemMenu`/`setOverlayBitmap` and the
-//!   `maximizeBox`/`minimizeBox`/`maximized`/`minimized` state: the reference
-//!   `PostMessage`s `SC_*` commands and reads `GetWindowLong`/
-//!   `IsZoomed`/`IsIconic`/`GetWindowPlacement` from a real `HWND`
-//!   (`main.cpp:76-405`);
-//! * **window/application icons** — `setWindowIcon`/`setApplicationIcon`
-//!   resolve their storage argument here (throwing the reference's
-//!   `file not found.` / `cannot get in archive icon.`), but loading an
-//!   `.ico` and posting `WM_SETICON` needs a platform icon loader;
 //! * **monitors and cursor** — `System.getDisplayMonitors` /
 //!   `getMonitorInfo` / `getCursorPos` / `setCursorPos` (`main.cpp:1826-1918`);
 //! * **host metrics** — `System.getSystemMetrics` for every metric the engine
 //!   does not publish, and `System.getDoubleClickTime`;
-//! * **a window message channel** — the `on*` extended events
-//!   (`WINDOW_EX_EVENTS` below), `Window.setMessageHook`'s hooks and
-//!   `Pad.registerExEvent`'s `onClose`;
-//! * **Win32 menu backing** — `MenuItem.popupEx`, and the menu-bar update the
-//!   `MenuItem` icon properties perform after storing their value;
 //! * **a `Pad` class** (krkr2 `src/core/utils/PadIntf.cpp`) and a
 //!   `Debug.console` object (console.dll): `NCB_ATTACH_CLASS_WITH_HOOK`
 //!   attaches to the existing class only, which is what
@@ -135,21 +119,10 @@
 //!   (`name`, `primary`, monitor rect, work rect) fed from the shell's
 //!   `winit::monitor` list; `System.getDisplayMonitors` / `getMonitorInfo`
 //!   map onto it (`main.cpp:1782-1893`).
-//! * **desktop window operations** — a `pub fn window_action(&mut self,
-//!   window: ObjectHandle, action: WindowAction) -> bool` the shell drains,
-//!   the pattern `take_external_resource_requests` (`host.rs:1273`) already
-//!   uses, plus `pub fn window_state(&self, window: ObjectHandle) ->
-//!   WindowState` for `maximized`/`minimized` and the two box flags. Their
-//!   initial values come from the window style the reference creates —
-//!   `WS_OVERLAPPEDWINDOW`, i.e. `WS_MAXIMIZEBOX`/`WS_MINIMIZEBOX` on — which
-//!   is also why a window-less port answering 0 is a value the reference would
-//!   not produce for a live game window.
-//! * **icons** — the same action channel carrying a decoded icon; the `.ico`
-//!   decoder can live on either side, the window update cannot.
 //! * **message channel** — a `pub fn push_window_event(&mut self,
 //!   WindowEvent) -> Result<()>` the shell calls from its window-event loop,
 //!   dispatching the names tabulated in [`WINDOW_EX_EVENTS`] and reaching
-//!   `setMessageHook`'s bit hooks.
+//!   `setMessageHook` for messages beyond input, activation and close.
 //! * **`Pad` class** — a `Pad` native class in `native/classes.rs` (krkr2
 //!   `src/core/utils/PadIntf.cpp`), installed through `install_native_class`
 //!   (`classes.rs:43`); `install_pad_ex` above attaches `registerExEvent` as
@@ -419,11 +392,8 @@ const WINDOW_EX_EVENTS: &[WindowExEvent] = &[
 
 /// `main.cpp:698`, `:705`.
 const CACHE_SETUP_FAILED: &str = "cache setup failed.";
-/// `main.cpp:104`. (`:108` adds `icon not found.` for a file that exists but
-/// carries no icon; without a platform icon loader this port cannot ask.)
+/// WindowEx::loadExternalIcon (main.cpp:104-108).
 const FILE_NOT_FOUND: &str = "file not found.";
-/// `main.cpp:106`.
-const CANNOT_GET_IN_ARCHIVE_ICON: &str = "cannot get in archive icon.";
 /// `main.cpp:1155`.
 const NO_LAYER_OBJECT: &str = "no layer object.";
 
@@ -685,13 +655,10 @@ fn install_scripts_ex(runtime: &mut Runtime<KrkrHost>) {
 
 /// Capability names for the once-per-member gap log.
 const CAP_WINDOW_OPS: &str = "desktop window operations (maximize/minimize/restore, z-order, icons)";
-const CAP_ICONS: &str = "platform icon handling (an .ico loader plus WM_SETICON)";
 const CAP_MONITORS: &str = "monitor enumeration";
 const CAP_CURSOR: &str = "a host cursor position";
 const CAP_METRICS: &str = "a host system-metrics source";
 const CAP_MESSAGE_CHANNEL: &str = "a window message channel into TJS";
-const CAP_MENUS: &str = "Win32 menu backing (Window.menu)";
-const CAP_OVERLAY: &str = "an overlay child window";
 const CAP_CONSOLE: &str = "a console window (console.dll's Debug.console)";
 
 /// Members whose effect stops where engine support stops. The reference is
@@ -800,7 +767,7 @@ fn this_object(runtime: &Runtime<KrkrHost>, this_obj: Option<ObjectHandle>) -> O
 }
 
 /// `hasMember` (`main.cpp:411-414`): property lookup, class chain included.
-fn member_in_class_chain(runtime: &Runtime<KrkrHost>, object: ObjectHandle, name: &str) -> bool {
+pub(crate) fn member_in_class_chain(runtime: &Runtime<KrkrHost>, object: ObjectHandle, name: &str) -> bool {
     let mut current = Some(object);
     while let Some(handle) = current {
         if !matches!(runtime.object_member(handle, name), Variant::Void) {
@@ -863,7 +830,7 @@ fn rect_object(runtime: &mut Runtime<KrkrHost>, x: i64, y: i64, w: i64, h: i64) 
 /// Reads one of `Window`'s own numeric members (`left`, `top`, `width`,
 /// `innerWidth`, …) through the dispatch path, so the engine's native
 /// properties answer like they do for script.
-fn window_number(runtime: &mut Runtime<KrkrHost>, window: ObjectHandle, name: &str) -> i64 {
+pub(crate) fn window_number(runtime: &mut Runtime<KrkrHost>, window: ObjectHandle, name: &str) -> i64 {
     runtime
         .resolve_object_member(window, name)
         .ok()
@@ -921,13 +888,159 @@ fn set_state_value(
     }
 }
 
-fn state_flag(runtime: &Runtime<KrkrHost>, this_obj: Option<ObjectHandle>, name: &str) -> bool {
+pub(crate) fn state_flag(runtime: &Runtime<KrkrHost>, this_obj: Option<ObjectHandle>, name: &str) -> bool {
     state_value(runtime, this_obj, name).is_truthy()
 }
 
 /// `DWORD bitHooks[0x0400 / 32]` (`main.cpp:818`): one bit per message number,
 /// stored as a 32-element integer array.
 const MESSAGE_HOOK_WORDS: usize = 0x0400 / 32;
+
+/// WindowEx::WindowProc, main.cpp:490. Native callback arguments are signed
+/// 32-bit values and the result must be known before the normal event runs.
+pub(crate) fn dispatch_message(
+    rt: &mut Runtime<KrkrHost>,
+    window: ObjectHandle,
+    message: i64,
+    wparam: i64,
+    lparam: i64,
+) -> anyhow::Result<bool> {
+    crate::classic_plugins::trace(rt, window, message, wparam, lparam);
+    if message_result(rt, window, message, wparam, lparam)? != 0 || !rt.object_valid(window) {
+        return Ok(true);
+    }
+    if !rt.host().loaded_plugins.contains("windowex.dll") {
+        return Ok(false);
+    }
+    let (x, y) = (lparam & 65535, (lparam >> 16) & 65535);
+    let (name, values) = match message {
+        0x20 if state_flag(rt, Some(window), "enableNCMouseEvent") => {
+            ("onNonCapMouseEvent", vec![x, y])
+        }
+        0x112 if wparam & 0xfff0 == 0xf030 => ("onMaximizeQuery", vec![]),
+        0x112 if wparam & 0xfff0 == 0xf100 => ("onStartKeyMenu", vec![lparam, 0]),
+        0x120 => (
+            "onAccelKeyMenu",
+            vec![wparam & 65535, (wparam >> 16) & 65535],
+        ),
+        5 if wparam == 1 => ("onMinimize", vec![]),
+        5 if wparam == 2 => ("onMaximize", vec![]),
+        0x13 => ("onShow", vec![]),
+        6 => (
+            "onActivateChanged",
+            vec![wparam & 65535, (wparam >> 16) & 65535],
+        ),
+        0x211 => ("onEnterMenuLoop", vec![]),
+        0x212 => ("onExitMenuLoop", vec![]),
+        0xa0 => ("onNcMouseMove", vec![x, y, wparam, 0]),
+        0xa1 | 0xa4 | 0xa7 => ("onNcMouseDown", vec![x, y, (message - 0xa1) / 3, wparam]),
+        0xa2 | 0xa5 | 0xa8 => ("onNcMouseUp", vec![x, y, (message - 0xa2) / 3, wparam]),
+        0x2a2 => ("onNcMouseLeave", vec![]),
+        0x231 => ("onMoveSizeBegin", vec![]),
+        0x232 => ("onMoveSizeEnd", vec![]),
+        3 => ("onMove", vec![x, y]),
+        _ => return Ok(false),
+    };
+    let Some(event) = WINDOW_EX_EVENTS.iter().find(|e| e.name == name) else {
+        return Ok(false);
+    };
+    if event.deferred && !state_flag(rt, Some(window), name)
+        || !member_in_class_chain(rt, window, name)
+    {
+        return Ok(false);
+    }
+    debug_assert_eq!(event.params as usize, values.len());
+    let old = std::mem::replace(&mut rt.host_mut().can_suspend, false);
+    let answer = rt.call_object_method_during_suspend(
+        window,
+        name,
+        values.into_iter().map(Variant::Integer).collect(),
+    );
+    rt.host_mut().can_suspend = old;
+    let answer = answer?;
+    Ok(!rt.object_valid(window) || matches!(message, 0x20 | 0x112 | 0x120) && answer.is_truthy())
+}
+
+pub(crate) fn hit_code(rt: &Runtime<KrkrHost>, h: ObjectHandle, x: i64, y: i64) -> i64 {
+    let hit = rt.host().windows.get(&h.0).map_or(0, |w| w.hit_code(x, y));
+    if matches!(hit, 10..=17) && state_flag(rt, Some(h), "disableResize") {
+        18
+    } else {
+        hit
+    }
+}
+
+pub(crate) fn adjust_rect(
+    rt: &mut Runtime<KrkrHost>,
+    h: ObjectHandle,
+    hit: i64,
+) -> anyhow::Result<()> {
+    let name = if hit == 2 { "onMoving" } else { "onResizing" };
+    if !rt.object_valid(h) || !state_flag(rt, Some(h), name) || !member_in_class_chain(rt, h, name)
+    {
+        return Ok(());
+    }
+    let Some(w) = rt.host().windows.get(&h.0) else {
+        return Ok(());
+    };
+    let ([x, y], [w, hgt]) = (w.origin, w.inner);
+    let rect = rect_object(rt, x, y, w, hgt);
+    if hit != 2 {
+        let edge = match hit {
+            10 => 1,
+            11 => 2,
+            12 => 3,
+            13 => 4,
+            14 => 5,
+            15 => 6,
+            16 => 7,
+            17 => 8,
+            _ => 0,
+        };
+        rt.set_object_member(rect, "type", Variant::Integer(edge));
+    }
+    let old = std::mem::replace(&mut rt.host_mut().can_suspend, false);
+    let answer = rt.call_object_method_during_suspend(h, name, vec![Variant::Object(rect)]);
+    rt.host_mut().can_suspend = old;
+    if answer?.is_truthy() && rt.object_valid(rect) {
+        let number = |key: &str| rt.object_member(rect, key).to_integer();
+        let pos = [number("x")?, number("y")?];
+        let size = [number("w")?.clamp(1, 16384), number("h")?.clamp(1, 16384)];
+        rt.host_mut().place(h.0, pos, size);
+    }
+    Ok(())
+}
+pub(crate) fn message_result(
+    rt: &mut Runtime<KrkrHost>,
+    window: ObjectHandle,
+    message: i64,
+    wparam: i64,
+    lparam: i64,
+) -> anyhow::Result<i64> {
+    if !rt.object_valid(window) {
+        return Ok(0);
+    }
+    let Some(h) = state_value(rt, Some(window), "messageHooks").object_handle() else {
+        return Ok(0);
+    };
+    let word = rt
+        .array_elements(h)
+        .and_then(|words| words.get((message >> 5) as usize))
+        .and_then(|v| v.to_integer().ok())
+        .unwrap_or(0);
+    const CALLBACK: &str = "onWindowsMessageHook";
+    if word & (1 << (message & 31)) == 0 || !member_in_class_chain(rt, window, CALLBACK) {
+        return Ok(0);
+    }
+    let args = [message, wparam, lparam, 0].map(|n| Variant::Integer(n as i32 as i64));
+    let old = rt.host().can_suspend;
+    rt.host_mut().can_suspend = false;
+    let answer = rt.call_object_method_during_suspend(window, CALLBACK, args.to_vec());
+    rt.host_mut().can_suspend = old;
+    answer
+        .and_then(|v| v.to_integer())
+        .map_err(|e| anyhow::anyhow!("{CALLBACK}: {e}"))
+}
 
 fn message_hook_words(
     runtime: &Runtime<KrkrHost>,
@@ -1089,8 +1202,7 @@ fn window_get_notification_name(
 
 /// `WindowEx::checkExEvents` (`main.cpp:662-667`): the four deferred event
 /// names are looked up once, when the script asks for the extended events.
-/// Nothing delivers messages here yet, so a handler that *is* present is
-/// reported once together with the argument shape the dispatcher must use.
+/// The window stack checks the recorded flags when dispatching input.
 fn window_register_ex_event(
     runtime: &mut Runtime<KrkrHost>,
     this_obj: Option<ObjectHandle>,
@@ -1100,15 +1212,6 @@ fn window_register_ex_event(
         for event in WINDOW_EX_EVENTS.iter().filter(|event| event.deferred) {
             let present = member_in_class_chain(runtime, this, event.name);
             set_state_flag(runtime, Some(this), event.name, present);
-            if present {
-                log_once(runtime, event.name, || {
-                    format!(
-                        "windowEx.dll: {} handler present ({} argument(s)); no window message \
-                         channel delivers it yet",
-                        event.name, event.params
-                    )
-                });
-            }
         }
     }
     Ok(Variant::Void)
@@ -1127,96 +1230,113 @@ fn set_state_flag(
 // Window members
 // ---------------------------------------------------------------------------
 
-/// `postSysCommand` (`main.cpp:76-79`) posts an `SC_*` command to the window's
-/// handle. With no handle the post has no receiver — the reference's own
-/// outcome for a `Window` object without an `HWND`.
-fn window_post_sys_command(runtime: &mut Runtime<KrkrHost>, member: &'static str) -> Variant {
-    log_gap_once(runtime, member, CAP_WINDOW_OPS);
-    Variant::Void
-}
-
-fn window_minimize(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
+// main.cpp:76-88 posts SC_* to a window. The shared host processes
+// the logical placement and callbacks in the current input turn.
+fn window_command(
+    rt: &mut Runtime<KrkrHost>,
+    this: Option<ObjectHandle>,
+    command: i64,
+    key: i64,
 ) -> Result<Variant> {
-    // `SC_MINIMIZE` (`main.cpp:85`).
-    Ok(window_post_sys_command(runtime, "Window.minimize"))
-}
-
-fn window_maximize(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    // `SC_MAXIMIZE` (`main.cpp:86`).
-    Ok(window_post_sys_command(runtime, "Window.maximize"))
-}
-
-fn window_show_restore(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    // `SC_RESTORE` (`main.cpp:87`).
-    Ok(window_post_sys_command(runtime, "Window.showRestore"))
-}
-
-fn window_focus_menu_by_key(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    // `SC_KEYMENU` with the key as the message parameter (`main.cpp:88`). The
-    // reference dereferences `param[0]` even when no argument was passed, so
-    // an argument-less call is as undefined there as it is harmless here.
-    Ok(window_post_sys_command(runtime, "Window.focusMenuByKey"))
-}
-
-fn window_reset_window_icon(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
-) -> Result<Variant> {
-    // `_resetWindowIcon` (`main.cpp:124-131`) posts `WM_SETICON`; it does
-    // nothing when there is no handle.
-    log_gap_once(runtime, "Window.resetWindowIcon", CAP_ICONS);
+    if let Some(h) = window_instance(rt, this) {
+        crate::window_stack::system_command(rt, h, command, key)
+            .map_err(|e| TjsError::runtime(e.to_string()))?;
+    }
     Ok(Variant::Void)
 }
-
-fn window_set_window_icon(
-    runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
+fn window_minimize(
+    rt: &mut Runtime<KrkrHost>,
+    this: Option<ObjectHandle>,
+    _: Vec<Variant>,
+) -> Result<Variant> {
+    window_command(rt, this, 0xf020, 0)
+}
+fn window_maximize(
+    rt: &mut Runtime<KrkrHost>,
+    this: Option<ObjectHandle>,
+    _: Vec<Variant>,
+) -> Result<Variant> {
+    window_command(rt, this, 0xf030, 0)
+}
+fn window_show_restore(
+    rt: &mut Runtime<KrkrHost>,
+    this: Option<ObjectHandle>,
+    _: Vec<Variant>,
+) -> Result<Variant> {
+    window_command(rt, this, 0xf120, 0)
+}
+fn window_focus_menu_by_key(
+    rt: &mut Runtime<KrkrHost>,
+    this: Option<ObjectHandle>,
     args: Vec<Variant>,
 ) -> Result<Variant> {
-    // `setWindowIcon(file, withapp)` (`main.cpp:96-123`). The storage lookup
-    // happens before the window is touched and is reproduced here: an empty
-    // string is the documented "reset" form and skips it entirely.
-    if let Some(Variant::String(file)) = args.first() {
-        if !file.is_empty() {
-            resolve_icon_storage(runtime, file)?;
-        }
+    window_command(
+        rt,
+        this,
+        0xf100,
+        args.first()
+            .map(Variant::to_integer)
+            .transpose()?
+            .unwrap_or(0),
+    )
+}
+// WM_SETICON applies the external icon again. Only setWindowIcon with
+// an empty argument clears it. The retained title uses the client asset.
+fn window_reset_window_icon(
+    rt: &mut Runtime<KrkrHost>,
+    this: Option<ObjectHandle>,
+    _: Vec<Variant>,
+) -> Result<Variant> {
+    if let Some(window) = window_instance(rt, this) {
+        dispatch_message(rt, window, 0x80, 0, 0).map_err(|e| TjsError::runtime(e.to_string()))?;
     }
-    // `p[1]->operator bool()` — truthiness, not `AsInteger` (`main.cpp:98`).
-    let _with_app = args.get(1).map(Variant::is_truthy).unwrap_or(false);
-    log_gap_once(runtime, "Window.setWindowIcon", CAP_ICONS);
     Ok(Variant::Void)
 }
-
-/// `_loadExternalIcon` (`main.cpp:100-111`, the krkr2 line): a name that does
-/// not resolve at all is `file not found.`, and a name that resolves but has no
-/// *locally accessible* form is `cannot get in archive icon.` — the icon is
-/// extracted from a file on disk, so an XP3 member or a `media://` or
-/// memory-backed resource cannot yield one. `KrkrHost::placed_path`
-/// (`host.rs:1009-1015`) is exactly that test: it answers `None` for everything
-/// that is not a local file.
-fn resolve_icon_storage(runtime: &mut Runtime<KrkrHost>, file: &str) -> Result<()> {
-    // CrySirror change: storage is capability-scoped VFS, never a local OS
-    // file, so a resolvable name always takes the in-archive branch.
-    match runtime.host().storage()?.resolve(file) {
-        None => Err(TjsError::runtime(FILE_NOT_FOUND)),
-        Some(_) => Err(TjsError::runtime(CANNOT_GET_IN_ARCHIVE_ICON)),
+fn window_set_window_icon(
+    rt: &mut Runtime<KrkrHost>,
+    this: Option<ObjectHandle>,
+    args: Vec<Variant>,
+) -> Result<Variant> {
+    let path = icon_asset(rt, args.first())?;
+    if let Some(w) = this.and_then(|h| rt.host_mut().windows.get_mut(&h.0)) {
+        w.placement.icon = path.clone()
     }
+    if args.get(1).is_some_and(Variant::is_truthy) {
+        rt.host_mut().stack.application_icon = path
+    }
+    window_reset_window_icon(rt, this, vec![])
+}
+fn icon_asset(rt: &Runtime<KrkrHost>, arg: Option<&Variant>) -> Result<Option<String>> {
+    let Some(Variant::String(file)) =
+        arg.filter(|v| !matches!(v,Variant::String(s) if s.is_empty()))
+    else {
+        return Ok(None);
+    };
+    let storage = rt.host().storage()?;
+    let path = storage
+        .resolve(file)
+        .ok_or_else(|| TjsError::runtime(FILE_NOT_FOUND))?;
+    // The shared image provider decodes these formats on presentation.
+    // Executable resource icons require a separate PE resource lookup.
+    let bytes = storage
+        .read_prefix(&path, 8)
+        .map_err(|e| TjsError::runtime(e.to_string()))?;
+    let valid = match path
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ico" => bytes.starts_with(&[0, 0, 1, 0]),
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "bmp" => bytes.starts_with(b"BM"),
+        _ => false,
+    };
+    if !valid {
+        return Err(TjsError::runtime("icon not found."));
+    }
+    Ok(Some(path))
 }
 
 fn window_get_window_rect(
@@ -1266,11 +1386,11 @@ fn window_get_normal_rect(
     let Some(this) = window_instance(runtime, this_obj) else {
         return Ok(Variant::Void);
     };
-    // `nofix` (`main.cpp:181`) drops the work-area correction the reference
-    // applies to `WINDOWPLACEMENT.rcNormalPosition`; the engine has no monitor
-    // work area, so both forms report the same rectangle — and with no
-    // maximize state the restored rectangle is the current one.
+    // The canvas work area has no monitor offset.
     let _nofix = args.first().map(as_integer_flag).transpose()?.unwrap_or(false);
+    if let Some(([x,y],[w,h]))=runtime.host().windows.get(&this.0).and_then(|w|w.placement.normal){
+        return Ok(Variant::Object(rect_object(runtime,x,y,w,h)))
+    }
     let x = window_number(runtime, this, "left");
     let y = window_number(runtime, this, "top");
     let w = window_number(runtime, this, "width");
@@ -1288,15 +1408,14 @@ fn window_nc_hit_test(
     if args.len() < 2 {
         return Err(TjsError::bad_param_count());
     }
-    let _x = args[0].to_integer()? & 0xFFFF;
-    let _y = args[1].to_integer()? & 0xFFFF;
-    // `*r = (tjs_int)::SendMessage(GetHWND(obj), WM_NCHITTEST, 0, …)`
-    // (`main.cpp:337`) reads the handle off the object's `HWND` property
-    // (`:47-51`). Nothing in this engine ever writes `Window.HWND`, so the
-    // reference's own null-handle path is the one that applies: the message
-    // goes nowhere and `SendMessage` answers 0 — never an `HT*` code, which a
-    // window-less object cannot produce.
-    Ok(Variant::Integer(0))
+    let x=args[0].to_integer()?;
+    let y=args[1].to_integer()?;
+    let Some(h)=window_instance(_runtime,_this_obj) else {return Ok(Variant::Integer(0));};
+    let code=message_result(_runtime,h,0x84,0,(x&65535)|((y&65535)<<16))
+        .map_err(|e|TjsError::runtime(e.to_string()))?;
+    Ok(Variant::Integer(if code!=0 {code} else {
+        hit_code(_runtime,h,x,y)
+    }))
 }
 
 fn window_set_message_hook(
@@ -1330,10 +1449,7 @@ fn window_bring_to(
     _this_obj: Option<ObjectHandle>,
     _args: Vec<Variant>,
 ) -> Result<Variant> {
-    // `SetWindowPos` z-ordering (`main.cpp:364-397`). The argument is only
-    // parsed inside the `hwnd != NULL` branch, so there is nothing to validate
-    // for a window without a handle.
-    log_gap_once(runtime, "Window.bringTo", CAP_WINDOW_OPS);
+    if let Some(h)=window_instance(runtime,_this_obj) {runtime.host_mut().arrange(h.0,true);}
     Ok(Variant::Void)
 }
 
@@ -1342,8 +1458,7 @@ fn window_send_to_back(
     _this_obj: Option<ObjectHandle>,
     _args: Vec<Variant>,
 ) -> Result<Variant> {
-    // `HWND_BOTTOM` (`main.cpp:398-405`).
-    log_gap_once(runtime, "Window.sendToBack", CAP_WINDOW_OPS);
+    if let Some(h)=window_instance(runtime,_this_obj) {runtime.host_mut().arrange(h.0,false);}
     Ok(Variant::Void)
 }
 
@@ -1352,27 +1467,85 @@ fn window_reset_ex_system_menu(
     _this_obj: Option<ObjectHandle>,
     _args: Vec<Variant>,
 ) -> Result<Variant> {
-    // `_resetExSystemMenu` (`main.cpp:310-317`) returns early unless a
-    // modified system menu exists; rebuilding one needs the Win32 menu.
-    log_gap_once(runtime, "Window.resetExSystemMenu", CAP_MENUS);
+    if let Some(h) = window_instance(runtime, _this_obj) {
+        crate::menus::reset_system_menu(runtime, h)
+    }
     Ok(Variant::Void)
 }
 
+pub(crate) fn caption_menu(
+    rt: &mut Runtime<KrkrHost>,
+    window: ObjectHandle,
+    x: i64,
+    y: i64,
+) -> anyhow::Result<()> {
+    if rt.host().loaded_plugins.contains("windowex.dll") {
+        let list = state_value(rt, Some(window), "exSystemMenu").object_handle();
+        crate::menus::system_menu(rt, window, list, [x, y])?;
+    }
+    Ok(())
+}
+
+// krkr2 dec49af9 windowEx/main.cpp:711-724, 860-936. CopyLayerToBitmap
+// uses a 24-bit DIB at the source's left/top. Freeze only the image plane.
 fn window_set_overlay_bitmap(
     runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
+    this: Option<ObjectHandle>,
     args: Vec<Variant>,
 ) -> Result<Variant> {
-    // `setOverlayBitmap(layer)` (`main.cpp:282-286`, `:711-724`): a non-object
-    // (void included) hides an existing overlay and succeeds, an object that is
-    // not a `Layer` fails with `TJS_E_FAIL` (`:718-721` + `:907-908`).
-    let Some(layer) = args.first().and_then(Variant::object_handle) else {
+    let window = window_instance(runtime, this).ok_or_else(tjs_fail)?;
+    let previous = runtime
+        .host()
+        .windows
+        .get(&window.0)
+        .ok_or_else(tjs_fail)?
+        .overlay;
+    if let Some(h) = previous {
+        let old=runtime.host_mut().layer_mut(h)?;
+        old.visible=false;
+        old.dirty=true;
+    }
+    let Some(source) = args.first().and_then(Variant::object_handle) else {
+        if let Some(h) = previous {
+            runtime.host_mut().invalidate_layer(h.0);
+        }
         return Ok(Variant::Void);
     };
-    if !object_is_instance_of(runtime, layer, "Layer") {
+    if !object_is_instance_of(runtime, source, "Layer") {
         return Err(tjs_fail());
     }
-    log_gap_once(runtime, "Window.setOverlayBitmap", CAP_OVERLAY);
+    let l = runtime.host().layer(source)?;
+    if !l.has_image {
+        return Err(tjs_fail());
+    }
+    let (id, width, height, x, y) = (l.slot, l.image_width, l.image_height, l.left, l.top);
+    let overlay = if let Some(h) = previous {
+        h
+    } else {
+        let h = runtime.alloc_ordinary_object();
+        runtime.host_mut().reserve_layer(h, window.0)?;
+        runtime
+            .host_mut()
+            .windows
+            .get_mut(&window.0)
+            .unwrap()
+            .overlay = Some(h);
+        h
+    };
+    let host = runtime.host_mut();
+    host.reset_surface(overlay, width, height, [0, 0, 0, 255])?;
+    let l = host.layer_mut(overlay)?;
+    l.constructed = true;
+    l.visible = true;
+    l.left = x;
+    l.top = y;
+    l.width = width;
+    l.height = height;
+    let dest = l.slot;
+    host.canvas_op(
+        serde_json::json!({"op":"copy","source":id,"destination":dest,
+        "rect":[0,0,width,height],"position":[0,0],"opacity":255,"atop":"copy"}),
+    );
     Ok(Variant::Void)
 }
 
@@ -1383,10 +1556,15 @@ fn window_property_get(
     name: &'static str,
 ) -> Result<Variant> {
     match name {
-        // `GetWindowLong` on a null handle is 0, and `IsZoomed`/`IsIconic`
-        // answer false for one (`main.cpp:194-196`, `:210-212`, `:226-229`,
-        // `:241-244`). A window that can never be maximized reads the same.
-        "maximizeBox" | "minimizeBox" | "maximized" | "minimized" => Ok(Variant::Integer(0)),
+        "maximizeBox"|"minimizeBox"|"maximized"|"minimized"=>{
+            let value=this_obj.and_then(|h|runtime.host().windows.get(&h.0)).is_some_and(|w|match name{
+                "maximizeBox"=>w.placement.maximize_box,
+                "minimizeBox"=>w.placement.minimize_box,
+                "maximized"=>w.placement.mode==2,
+                _=>w.placement.mode==1,
+            });
+            Ok(Variant::Integer(value.into()))
+        }
         // The three flags the reference stores in its native instance
         // (`main.cpp:258`, `:271`, `:322`, `:1243-1245`); they start false.
         "disableResize" | "disableMove" | "enableNCMouseEvent" => {
@@ -1417,30 +1595,30 @@ fn window_property_set(
         "disableResize" | "disableMove" | "enableNCMouseEvent" => {
             set_state_flag(runtime, this_obj, name, as_integer_flag(&value)?);
         }
-        // The window-style writes and the `SC_MAXIMIZE`/`SC_RESTORE` commands
-        // (`main.cpp:199-253`) need the live window. The argument is converted
-        // the reference's way first, so an object argument still fails with the
-        // same conversion error.
-        "maximizeBox" | "minimizeBox" | "maximized" | "minimized" => {
-            let _requested = as_integer_flag(&value)?;
-            let member = match name {
-                "maximizeBox" => "Window.maximizeBox",
-                "minimizeBox" => "Window.minimizeBox",
-                "maximized" => "Window.maximized",
-                _ => "Window.minimized",
-            };
-            log_gap_once(runtime, member, CAP_WINDOW_OPS);
+        "maximizeBox"|"minimizeBox"|"maximized"|"minimized"=>{
+            let enabled=as_integer_flag(&value)?;
+            if let Some(w)=this_obj.and_then(|h|runtime.host_mut().windows.get_mut(&h.0)){
+                match name{
+                    "maximizeBox"=>w.placement.maximize_box=enabled,
+                    "minimizeBox"=>w.placement.minimize_box=enabled,
+                    _=>{
+                        let max=name=="maximized";
+                        if enabled!=(w.placement.mode==if max {2}else{1}){
+                            window_command(runtime,this_obj,if !enabled{0xf120}else if max{0xf030}else{0xf020},0)?;
+                        }
+                    }
+                }
+            }
         }
         // `setExSystemMenu` (`main.cpp:294-304`) keeps the script object and
-        // rebuilds the menu from it; the object is kept here so the getter
-        // matches, and the rebuild reports the gap.
+        // rebuilds the menu from it on the next caption request.
         "exSystemMenu" => {
             let stored = match value {
                 value @ (Variant::Object(_) | Variant::Closure(_)) => value,
                 _ => Variant::Void,
             };
             set_state_value(runtime, this_obj, "exSystemMenu", stored);
-            log_gap_once(runtime, "Window.exSystemMenu", CAP_MENUS);
+            if let Some(h)=this_obj{crate::menus::reset_system_menu(runtime,h)}
         }
         _ => {}
     }
@@ -1521,33 +1699,19 @@ fn menu_item_property_set(
                 // up empty and reads 0.
                 _ => Variant::Void,
             };
+            if let Some(h)=this_object(runtime,this_obj) {crate::menus::set_bitmap(runtime,h,name,&stored)?;}
             set_state_value(runtime, this_obj, name, stored);
         }
     }
-    let member = match name {
-        "rightJustify" => "MenuItem.rightJustify",
-        "bmpChecked" => "MenuItem.bmpChecked",
-        "bmpUnchecked" => "MenuItem.bmpUnchecked",
-        _ => "MenuItem.bmpItem",
-    };
-    log_gap_once(runtime, member, CAP_MENUS);
     Ok(())
 }
 
 fn menu_item_popup_ex(
-    _runtime: &mut Runtime<KrkrHost>,
-    _this_obj: Option<ObjectHandle>,
-    _args: Vec<Variant>,
+    runtime: &mut Runtime<KrkrHost>,
+    this_obj: Option<ObjectHandle>,
+    args: Vec<Variant>,
 ) -> Result<Variant> {
-    // `popupEx(flags, x, y, window, rect, menulist)` (`main.cpp:1369-1408`)
-    // builds and tracks a Win32 popup, returning the selected MenuItem object.
-    // No host popup was displayed here, so returning void would incorrectly
-    // acknowledge a user cancellation. Menu bars do not supply this synchronous
-    // popup continuation.
-    Err(crate::natives::unsupported(
-        "MenuItem.popupEx",
-        "native synchronous popup continuation",
-    ))
+    crate::menus::popup(runtime, this_obj, args, true)
 }
 
 // ---------------------------------------------------------------------------
@@ -1865,8 +2029,8 @@ fn host_metric_value(
         .ok()
 }
 
-fn system_read_env_value(
-    _runtime: &mut Runtime<KrkrHost>,
+pub(crate) fn system_read_env_value(
+    runtime: &mut Runtime<KrkrHost>,
     _this_obj: Option<ObjectHandle>,
     args: Vec<Variant>,
 ) -> Result<Variant> {
@@ -1881,14 +2045,14 @@ fn system_read_env_value(
     if name.is_empty() {
         return Err(TjsError::invalid_param());
     }
-    Ok(match std::env::var_os(name) {
-        Some(value) => Variant::String(value.to_string_lossy().into_owned()),
+    Ok(match crate::system_ex::env_value(runtime.host(), name) {
+        Some(value) => Variant::String(value),
         None => Variant::Void,
     })
 }
 
-fn system_expand_env_string(
-    _runtime: &mut Runtime<KrkrHost>,
+pub(crate) fn system_expand_env_string(
+    runtime: &mut Runtime<KrkrHost>,
     _this_obj: Option<ObjectHandle>,
     args: Vec<Variant>,
 ) -> Result<Variant> {
@@ -1902,10 +2066,16 @@ fn system_expand_env_string(
         Variant::String(value) => value.clone(),
         value => value.to_tjs_string().unwrap_or_default(),
     };
-    Ok(Variant::String(expand_environment_variables(&text)))
+    let host = runtime.host();
+    Ok(Variant::String(expand_environment_variables(&text, |name| {
+        crate::system_ex::env_value(host, name)
+    })))
 }
 
-fn expand_environment_variables(text: &str) -> String {
+pub(crate) fn expand_environment_variables(
+    text: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
     let mut result = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find('%') {
@@ -1915,10 +2085,10 @@ fn expand_environment_variables(text: &str) -> String {
             // A variable name: `%name%`.
             Some(end) if end > 0 => {
                 let name = &after[..end];
-                match std::env::var(name) {
-                    Ok(value) => result.push_str(&value),
+                match lookup(name) {
+                    Some(value) => result.push_str(&value),
                     // An undefined name keeps its `%…%` spelling.
-                    Err(_) => result.push_str(&rest[start..start + end + 2]),
+                    None => result.push_str(&rest[start..start + end + 2]),
                 }
                 rest = &after[end + 1..];
             }
@@ -1938,15 +2108,7 @@ fn system_set_application_icon(
     _this_obj: Option<ObjectHandle>,
     args: Vec<Variant>,
 ) -> Result<Variant> {
-    // `setApplicationIcon(file)` (`main.cpp:2018-2021`): a string argument goes
-    // through `_loadExternalIcon` and its storage errors; anything else resets
-    // the icon to the executable's.
-    if let Some(Variant::String(file)) = args.first() {
-        if !file.is_empty() {
-            resolve_icon_storage(runtime, file)?;
-        }
-    }
-    log_gap_once(runtime, "System.setApplicationIcon", CAP_ICONS);
+    runtime.host_mut().stack.application_icon=icon_asset(runtime,args.first())?;
     Ok(Variant::Void)
 }
 
@@ -2007,7 +2169,7 @@ fn system_clear_graphic_cache(
     Ok(Variant::Void)
 }
 
-fn system_get_about_string(
+pub(crate) fn system_get_about_string(
     runtime: &mut Runtime<KrkrHost>,
     _this_obj: Option<ObjectHandle>,
     _args: Vec<Variant>,

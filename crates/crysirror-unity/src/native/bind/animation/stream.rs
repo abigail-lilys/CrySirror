@@ -21,7 +21,8 @@
 //! Not modelled: humanoid muscle curves and retargeting (the human stream
 //! keeps its values for scripts; IK solving is reported), avatar masks,
 //! root motion extraction, AnimatorControllerPlayable inputs (evaluated as
-//! the default pose, reported once) and object-reference properties.
+//! the default pose, reported once). Object-reference job channels require
+//! the EntityId ABI (Linux Mono 6000.2–7).
 use super::{on, pose};
 use crate::animator::{Binding, crc32};
 use crate::native::{
@@ -34,6 +35,8 @@ use crysirror_dotnet::clr::{Runtime, Value};
 use glam::{Mat4, Quat, Vec3};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
+
+mod entities;
 
 const NAMESPACES: [&str; 2] = ["UnityEngine.Animations", "UnityEngine.Experimental.Animations"];
 const STREAM_BASE: isize = 0x5354_0000_0000;
@@ -51,9 +54,15 @@ pub(crate) struct Trs {
 /// A float property: GameObject, class id (114 for scripts, -1 for custom
 /// stream properties) and attribute hash.
 type PropKey = (i32, i32, u32);
+impl Stream {
+    fn is_reference(&self, k: &PropKey) -> bool {
+        self.clip_bindings.get(k).is_some_and(|(b, _)| b.pptr)
+    }
+}
 
 #[derive(Clone, Debug)]
 struct PropBind {
+    reference: bool,
     go: i32,
     class: i32,
     property: String,
@@ -92,6 +101,9 @@ pub(crate) struct Stream {
     pub root: i32,
     pub trs: HashMap<i32, Trs>,
     pub props: HashMap<PropKey, f32>,
+    // Job-written EntityIds are not floating-point clip table indices.
+    entities: HashMap<PropKey, u64>,
+    entity_inputs: std::collections::HashSet<PropKey>,
     /// Clip bindings of sampled non-transform properties, for writing.
     clip_bindings: HashMap<PropKey, (Binding, Vec<String>)>,
     pub velocity: Vec3,
@@ -256,7 +268,8 @@ fn parent_world(e: &Engine, s: &Stream, t: i32) -> R<Mat4> {
 /// A scene property value.
 fn scene_prop(e: &Engine, vm: &mut Runtime, b: &PropBind) -> R<f32> {
     if b.class == 4 {
-        let l = scene_local(e, e.world()?.transform_of(b.go)?)?;
+        let transform = e.world()?.transform_of(b.go)?;
+        let l = scene_local(e, transform)?;
         return Ok(transform_channel(&l, &b.property).unwrap_or(0.0));
     }
     let comp = component(e, vm, b)?;
@@ -354,7 +367,11 @@ fn sample_clip(e: &Engine, id: isize, clip: i32, time: f32) -> R<()> {
     let mut types = Vec::new();
     let decoded = match src {
         Some(src) => super::read_clip(&mut *e.files()?, src, &mut HashMap::new(), &mut types)?,
-        None => props::with_fields(e, clip, |f, _| crate::animator::Clip::decode(f))?.map_err(crate::native::anyhow_err)?,
+        None => {
+            let mut decoded = props::with_fields(e, clip, |f, _| crate::animator::Clip::decode(f))?.map_err(crate::native::anyhow_err)?;
+            super::slots::intern(&mut *e.files()?, None, &mut decoded);
+            decoded
+        }
     };
     let root = stream(e, id, |s| s.root)?;
     let paths = pose::targets(&*e.world()?, root)?;
@@ -387,7 +404,7 @@ fn sample_clip(e: &Engine, id: isize, clip: i32, time: f32) -> R<()> {
                 }
             }
             trs.insert(t, x);
-        } else if b.pptr || b.class_id == 95 {
+        } else if b.class_id == 95 {
             continue;
         } else {
             floats.push(((go, b.class_id, b.attribute), b, v));
@@ -433,10 +450,23 @@ fn blend_into(e: &Engine, out: &mut Stream, inputs: &[(Stream, f32)], normalize:
         }
         out.trs.insert(t, Trs { position: p, rotation: q.normalize(), scale: sc, mask });
     }
+    entities::mix(out, inputs);
     let mut pkeys: Vec<PropKey> = inputs.iter().flat_map(|(s, _)| s.props.keys().copied()).collect();
     pkeys.sort_unstable();
     pkeys.dedup();
     for k in pkeys {
+        if out.entities.contains_key(&k) { continue; }
+        if inputs.iter().any(|(s, _)| s.is_reference(&k)) {
+            // References do not blend: the heaviest input shows.
+            let best = inputs.iter().filter(|(s, w)| *w > 0.0 && s.props.contains_key(&k)).max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((s, _)) = best {
+                out.props.insert(k, s.props[&k]);
+                if let Some(b) = s.clip_bindings.get(&k) {
+                    out.clip_bindings.insert(k, b.clone());
+                }
+            }
+            continue;
+        }
         let base = out.props.get(&k).copied().unwrap_or_else(|| inputs.iter().find_map(|(s, _)| s.props.get(&k).copied()).unwrap_or(0.0));
         let mut v = base * rest;
         for (s, w) in inputs {
@@ -468,9 +498,23 @@ fn layer_into(e: &Engine, out: &mut Stream, layers: &[(Stream, f32, bool)]) -> R
             };
             out.trs.insert(t, x);
         }
+        if w >= 0.5 && !(*additive && i > 0) {
+            for (&k, &v) in &layer.entities {
+                out.entities.insert(k, v);
+                out.props.remove(&k);
+            }
+        }
         for (&k, &v) in &layer.props {
+            if out.entities.contains_key(&k) {
+                if w < 0.5 || (*additive && i > 0) { continue; }
+                out.entities.remove(&k);
+            }
             let cur = out.props.get(&k).copied().unwrap_or(v);
-            out.props.insert(k, if *additive && i > 0 { cur + v * w } else { cur + (v - cur) * w });
+            if layer.is_reference(&k) {
+                out.props.insert(k, if w >= 0.5 && !(*additive && i > 0) { v } else { cur });
+            } else {
+                out.props.insert(k, if *additive && i > 0 { cur + v * w } else { cur + (v - cur) * w });
+            }
             if let Some(b) = layer.clip_bindings.get(&k) {
                 out.clip_bindings.insert(k, b.clone());
             }
@@ -500,9 +544,12 @@ fn eval(e: &Engine, vm: &mut Runtime, h: isize, animator: i32, delta: f32, depth
     let snapshots = children.iter().map(|(s, w)| Ok((snapshot(e, *s)?, *w))).collect::<R<Vec<_>>>()?;
     match short {
         "AnimationClipPlayable" => {
-            if let Some(clip) = node.clip.as_ref()
-                && let Some(id) = e.world()?.try_id(&Value::Object(clip.object()))
-            {
+            // Drop the world guard before sample_clip looks up the clip asset.
+            let clip_id = match &node.clip {
+                Some(clip) => e.world()?.try_id(&Value::Object(clip.object())),
+                None => None,
+            };
+            if let Some(id) = clip_id {
                 sample_clip(e, out, id, node.time as f32)?;
             }
         }
@@ -526,13 +573,17 @@ fn eval(e: &Engine, vm: &mut Runtime, h: isize, animator: i32, delta: f32, depth
                 stream(e, out, |o| {
                     o.trs = first.trs;
                     o.props = first.props;
+                    o.entities = first.entities;
                     o.clip_bindings = first.clip_bindings;
                 })?;
             }
         }
     }
     if short == "AnimationScriptPlayable" && node.job != 0 && node.job_data != 0 {
-        stream(e, out, |o| o.inputs = children.clone())?;
+        stream(e, out, |o| {
+            o.inputs = children.clone();
+            entities::capture_inputs(o);
+        })?;
         run_job(e, vm, out, node.job, node.job_data)?;
     }
     for (s, _) in children {
@@ -548,7 +599,7 @@ fn run_job(e: &Engine, vm: &mut Runtime, id: isize, job: isize, data: isize) -> 
     let size = vm.unmanaged_size(&ty)?.unwrap_or(64).max(8);
     let buf = vm.allocate_domain_storage(size, 16)?;
     let result = (|| {
-        vm.write_byref(&crysirror_dotnet::clr::value::ManagedByRef::Native { address: buf, element: ty.clone(), read_only: false }, value)?;
+        vm.write_byref(&crysirror_dotnet::clr::value::ManagedByRef::Native { address: buf, element: ty.clone().into(), read_only: false }, value)?;
         let what = "IAnimationJob.ProcessAnimation";
         crate::native::lifecycle::guarded(e, vm, what, |vm| crate::native::bind::jobs::run_producer(e, vm, job, data as usize, buf as isize, 1).map(|_| None))?;
         Ok(())
@@ -581,12 +632,17 @@ fn apply(e: &Engine, vm: &mut Runtime, id: isize, weight: f32) -> R<()> {
             if v.mask & 1 != 0 {
                 world.set_local_position(t, cur_pos.lerp(v.position, w))?;
             }
-            world.mark_changed(t);
+            world.mark_animated(t, v.mask);
         }
     }
     let bound = bindings(e, s.animator, |b| b.props.clone())?;
+    for b in bound.iter().filter(|b| b.reference) {
+        if let Some(&raw) = s.entities.get(&b.key()) {
+            entities::apply_value(e, vm, b, raw)?;
+        }
+    }
     for (k, v) in &s.props {
-        if let Some(b) = bound.iter().find(|b| b.key() == *k) {
+        if let Some(b) = bound.iter().find(|b| !b.reference && b.key() == *k) {
             write_prop(e, vm, b, *v)?;
         } else if let Some((binding, types)) = s.clip_bindings.get(k) {
             pose::apply(e, vm, s.root, types, &[(binding.clone(), 0, *v)])?;
@@ -815,6 +871,33 @@ fn transform_handles(vm: &mut Runtime, e: &Shared, ns: &'static str) {
             Ok(None)
         });
     }
+    for (name, local) in [("GetLocalToParentMatrixInternal_Injected", true), ("GetLocalToWorldMatrixInternal_Injected", false)] {
+        on(vm, e, scene, &[name], 3, true, move |e, vm, a| {
+            let sid = handle_stream(vm, a)?;
+            let t = bound_transform(e, vm, sid, &a[0], true)?;
+            let m = if local {
+                let l = scene_local(e, t)?;
+                glam::Mat4::from_scale_rotation_translation(l.scale, l.rotation, l.position)
+            } else {
+                e.world()?.world_matrix(t)?
+            };
+            e.layouts.put_mat4(vm, &a[2], m)?;
+            Ok(None)
+        });
+        on(vm, e, ty, &[name], 3, true, move |e, vm, a| {
+            let sid = handle_stream(vm, a)?;
+            let t = bound_transform(e, vm, sid, &a[0], false)?;
+            let s = snapshot(e, sid)?;
+            let m = if local {
+                let l = local_of(e, &s, t)?;
+                glam::Mat4::from_scale_rotation_translation(l.scale, l.rotation, l.position)
+            } else {
+                stream_world(e, &s, t)?
+            };
+            e.layouts.put_mat4(vm, &a[2], m)?;
+            Ok(None)
+        });
+    }
     on(vm, e, scene, &["GetLocalTRSInternal_Injected"], 5, true, |e, vm, a| {
         let sid = handle_stream(vm, a)?;
         let t = bound_transform(e, vm, sid, &a[0], true)?;
@@ -958,6 +1041,44 @@ fn stream_api(vm: &mut Runtime, e: &Shared, ns: &'static str) {
         let v = crate::native::math::deref(vm, &a[0])?;
         stream_of(vm, &v)
     }
+    // Linux 2023.2.22f1 0x100b020 and 6000.7.0f1 0x1bf40c0
+    // both test the destination stream input flag / human rig before
+    // transferring output motion. No changes to input weights or pose.
+    fn motion_profile(e: &Engine) -> bool {
+        matches!(e.unity_version.as_str(), "2020.3.49f1" | "2021.3.45f2" | "2022.3.62f3")
+            || (e.build_target == Some(24)
+                && matches!(e.unity_version.as_str(), "2023.2.22f1" | "6000.0.85f2" | "6000.1.17f1"
+                    | "6000.2.15f1" | "6000.3.30f1" | "6000.4.12f1" | "6000.5.11f1"
+                    | "6000.6.12f1" | "6000.7.0f1"))
+    }
+    // Get/SetVelocity and their angular counterparts use the same input
+    // flag and human-rig check as motion copy (8438f0/1094900/10a42f0).
+    fn motion_enabled(e: &Engine, id: isize) -> R<bool> {
+        if !motion_profile(e) {
+            return Ok(true);
+        }
+        let (animator, human) = stream(e, id, |s| (s.animator, s.human.is_some()))?;
+        if !human && props::get_num(e, animator, "m_ApplyRootMotion", 0.)? == 0. {
+            report(e, "Root Motion is OFF")?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+    // Linux Mono 2020.3.49f1/2021.3.45f2/2022.3.62f3 at
+    // 843d70/1094de0/10a4860: only the output motion block transfers.
+    // Keep the receiving stream's input time step, channels and pose.
+    if motion_profile(e) {
+        on(vm, e, ty, &["CopyAnimationStreamMotionInternal_Injected"], 2, true, |e, vm, a| {
+            let dst = sid(vm, a)?;
+            let src = sid(vm, &a[1..])?;
+            if !motion_enabled(e, dst)? {
+                return Ok(None);
+            }
+            let motion = stream(e, src, |s| (s.velocity, s.angular_velocity))?;
+            stream(e, dst, |s| (s.velocity, s.angular_velocity) = motion)?;
+            Ok(None)
+        });
+    }
     on(vm, e, ty, &["GetDeltaTime_Injected"], 1, true, |e, vm, a| {
         let id = sid(vm, a)?;
         Ok(Some(Value::F32(stream(e, id, |s| s.delta)?)))
@@ -968,26 +1089,26 @@ fn stream_api(vm: &mut Runtime, e: &Shared, ns: &'static str) {
     });
     on(vm, e, ty, &["GetVelocity_Injected"], 2, true, |e, vm, a| {
         let id = sid(vm, a)?;
-        let v = stream(e, id, |s| s.velocity)?;
+        let v = if motion_enabled(e, id)? { stream(e, id, |s| s.velocity)? } else { Vec3::ZERO };
         vec3_out(e, vm, &a[1], v)?;
         Ok(None)
     });
     on(vm, e, ty, &["SetVelocity_Injected"], 2, true, |e, vm, a| {
         let id = sid(vm, a)?;
         let v = e.layouts.vec3(vm, &a[1])?;
-        stream(e, id, |s| s.velocity = v)?;
+        if motion_enabled(e, id)? { stream(e, id, |s| s.velocity = v)?; }
         Ok(None)
     });
     on(vm, e, ty, &["GetAngularVelocity_Injected"], 2, true, |e, vm, a| {
         let id = sid(vm, a)?;
-        let v = stream(e, id, |s| s.angular_velocity)?;
+        let v = if motion_enabled(e, id)? { stream(e, id, |s| s.angular_velocity)? } else { Vec3::ZERO };
         vec3_out(e, vm, &a[1], v)?;
         Ok(None)
     });
     on(vm, e, ty, &["SetAngularVelocity_Injected"], 2, true, |e, vm, a| {
         let id = sid(vm, a)?;
         let v = e.layouts.vec3(vm, &a[1])?;
-        stream(e, id, |s| s.angular_velocity = v)?;
+        if motion_enabled(e, id)? { stream(e, id, |s| s.angular_velocity = v)?; }
         Ok(None)
     });
     // Root motion is not extracted: the root's position/rotation delta is zero.
@@ -1200,6 +1321,7 @@ fn job_extensions(vm: &mut Runtime, e: &Shared, ns: &'static str) {
     }
     // 2019: (animator, transform, type, property, isObjectReference, out);
     // 2018.2: no isObjectReference.
+    let entity_profile = entities::profile(vm, e);
     for (name, scene) in [("InternalBindStreamProperty", false), ("InternalBindSceneProperty", true)] {
         for arity in [6usize, 5] {
             on(vm, e, ty, &[name], arity, true, move |e, vm, a| {
@@ -1207,22 +1329,24 @@ fn job_extensions(vm: &mut Runtime, e: &Shared, ns: &'static str) {
                 let go = { let w = e.world()?; w.owner(w.id(&a[1])?)? };
                 let (class, script) = class_of(vm, e, &a[2])?;
                 let property = crate::native::text(vm, &a[3])?;
-                if arity == 6 && a[4].as_i32()? != 0 {
+                let object = arity == 6 && a[4].as_i32()? != 0;
+                let reference = object && entity_profile;
+                if object && !reference {
                     report(e, "object-reference stream properties are not animated")?;
                 }
-                let bind = PropBind { go, class, property, script };
+                let bind = PropBind { go, class, property, script, reference };
                 let (version, index) = bindings(e, animator, |b| {
                     let list = if scene { &mut b.scene_props } else { &mut b.props };
-                    let i = list.iter().position(|x| x.key() == bind.key()).unwrap_or_else(|| {
+                    let i = list.iter().position(|x| x.key() == bind.key() && x.reference == reference).unwrap_or_else(|| {
                         list.push(bind.clone());
                         list.len() - 1
                     });
                     (b.version, i as i32)
                 })?;
                 let v = if scene {
-                    new_handle(e, vm, ns, "PropertySceneHandle", &[("valid", Value::I32(version as i32)), ("handleIndex", Value::I32(index))])?
+                    new_handle(e, vm, ns, "PropertySceneHandle", &[("valid", Value::I32(if reference { 1 } else { version as i32 })), ("handleIndex", Value::I32(index))])?
                 } else {
-                    new_handle(e, vm, ns, "PropertyStreamHandle", &[("m_AnimatorBindingsVersion", Value::I32(version as i32)), ("handleIndex", Value::I32(index)), ("valueArrayIndex", Value::I32(-1)), ("bindType", Value::I32(5))])?
+                    new_handle(e, vm, ns, "PropertyStreamHandle", &[("m_AnimatorBindingsVersion", Value::I32(version as i32)), ("handleIndex", Value::I32(index)), ("valueArrayIndex", Value::I32(-1)), ("bindType", Value::I32(if reference { 9 } else { 5 }))])?
                 };
                 put(vm, &a[arity - 1], v)?;
                 Ok(None)
@@ -1234,7 +1358,7 @@ fn job_extensions(vm: &mut Runtime, e: &Shared, ns: &'static str) {
         let go = e.world()?.owner(animator)?;
         let property = crate::native::text(vm, &a[1])?;
         let kind = a[2].as_i32()?;
-        let bind = PropBind { go, class: -1, property, script: None };
+        let bind = PropBind { go, class: -1, property, script: None, reference: entity_profile && kind == 9 };
         let (version, index) = bindings(e, animator, |b| {
             let i = b.props.iter().position(|x| x.key() == bind.key()).unwrap_or_else(|| {
                 b.props.push(bind.clone());
@@ -1314,7 +1438,7 @@ fn scene_writes(vm: &mut Runtime, e: &Shared, ns: &'static str) {
                     w.tr_mut(t)?.rotation = (pr.inverse() * q).normalize();
                 }
             }
-            w.mark_changed(t);
+            w.mark_animated(t, 1 << kind);
             Ok(None)
         });
     }
@@ -1371,4 +1495,70 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         human_api(vm, e, ns);
         job_extensions(vm, e, ns);
     }
+    entities::install(vm, e);
 }
+
+#[test]
+#[ignore = "requires original Unity Core and Animation modules"]
+fn original_playable_clip_updates_scene_transform() -> anyhow::Result<()> {
+    use crate::managed::{Fields, Value as F};
+    use crate::native::{bind, session};
+    use crysirror_dotnet::clr::value::ManagedByRef;
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let mut vm = Runtime::with_game_config(Default::default());
+    for module in [
+        "mscorlib", "netstandard", "UnityEngine.SharedInternalsModule",
+        "UnityEngine.ManagedKernelModule", "UnityEngine.ScriptingModule",
+        "UnityEngine.CoreModule", "UnityEngine.AnimationModule",
+    ] {
+        let file = dir.join(format!("{module}.dll"));
+        if file.is_file() {
+            vm.load_assembly(&std::fs::read(file)?)?;
+        }
+    }
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let e = session::empty_engine_for_target(&version, [320, 180], Some(24));
+    bind::install(&mut vm, &e);
+    let scene = e.world()?.new_scene("Clip", "Clip.unity", 0);
+    e.world()?.active_scene = scene;
+    let go = bind::core::create_game_object(&e, &mut vm, None, "Target", false)?;
+    let ty = e.managed_type(&vm, "UnityEngine.Animator")?;
+    let animator = bind::core::add_component(&e, &mut vm, go, &ty)?;
+    let clip_type = e.managed_type(&vm, "UnityEngine.AnimationClip")?;
+    let clip = vm.new_object(&clip_type)?;
+    let record = |pairs: Vec<(&str, F)>| {
+        F::Struct(Fields(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()))
+    };
+    let constant = record(vec![("data", F::Floats(vec![11., 22., 33.]))]);
+    let curves = record(vec![("m_ConstantClip", constant)]);
+    let binding = record(vec![("typeID", F::Int(4)), ("attribute", F::Int(1)), ("path", F::Int(0))]);
+    let fields = Fields(vec![
+        ("m_MuscleClip".into(), record(vec![("m_StopTime", F::Float(4.)), ("m_Clip", curves)])),
+        ("m_ClipBindingConstant".into(), record(vec![("genericBindings", F::Array(vec![binding]))])),
+    ]);
+    bind::material::new_asset(&e, &mut vm, clip, 74, "Move", fields)?;
+    let graph_name = "UnityEngine.Playables.PlayableGraph";
+    let graph_ty = e.managed_type(&vm, graph_name)?;
+    let graph = vm.invoke_static(graph_ty.assembly, graph_name, "Create", &[])?.unwrap();
+    let node = vm.invoke_static(
+        clip_type.assembly, "UnityEngine.Animations.AnimationClipPlayable", "Create",
+        &[graph.clone(), Value::Object(clip)],
+    )?.unwrap();
+    let handle = get_field(&vm, &node, "m_Handle")?;
+    let id = get_field(&vm, &handle, "m_Handle")?.as_native_int()?;
+    let x = PropBind { reference: false, go, class: 4, property: "m_LocalPosition.x".into(), script: None };
+    assert_eq!(scene_prop(&e, &mut vm, &x)?, 0.);
+    let stream = eval(&e, &mut vm, id, animator, 0.016, 0)?;
+    apply(&e, &mut vm, stream, 1.)?;
+    free_stream(&e, stream)?;
+    assert_eq!(scene_prop(&e, &mut vm, &x)?, 11.);
+    let t = e.world()?.transform_of(go)?;
+    assert_eq!(e.world()?.local_position(t)?, Vec3::new(11., 22., 33.));
+    let boxed = vm.box_value(graph, &graph_ty)?.as_object()?;
+    let destroy = vm.find_method(graph_ty.assembly, graph_name, "Destroy", 0)?;
+    vm.invoke(destroy, &[Value::ByRef(ManagedByRef::Boxed(boxed))])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod motion_tests;

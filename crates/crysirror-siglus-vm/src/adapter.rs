@@ -1062,6 +1062,15 @@ impl VmAdapter for SiglusVm {
         self.buttons.reset_input();
         Ok(())
     }
+    fn visit_snapshot_uploads(&self, visit: &mut dyn FnMut(&str)) {
+        if let Some(vm) = &self.state.vm {
+            for (&index, path) in &vm.ctx.images.published {
+                if index < vm.ctx.images.images.len() {
+                    visit(path);
+                }
+            }
+        }
+    }
     fn restore_resources(&mut self, host: &mut dyn HostServices) -> crysirror_core::Result<()> {
         if let Some(vm) = self.state.vm.as_mut() {
             vm.ctx.images.published.clear();

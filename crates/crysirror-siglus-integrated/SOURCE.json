@@ -1,61 +1,9 @@
 {
   "repository": "https://github.com/xmoezzz/siglus_rs",
-  "revision": "04deac3433ded8b9847eb930cbdcf8249e2e39b5",
+  "revision": "1d9a4781fe11cb8ef88e0ffc50bd3cc7c2ebc2f7",
   "license": "MPL-2.0",
   "mode": "integrated",
   "files": [
-    {
-      "source": "crates/shion-xfile/src/binary.rs",
-      "sha256": "68afda2e71a5af7a62d83a29d631edaa19ce3dfd2ea67556449f4c20a0d0b035"
-    },
-    {
-      "source": "crates/shion-xfile/src/builtin_templates.rs",
-      "sha256": "a434487c25f552ce63add9d2cf96ed5e4f1b19e00db76beba42c72019175805a"
-    },
-    {
-      "source": "crates/shion-xfile/src/compression.rs",
-      "sha256": "ccb05cf75d9844d7e8df8bb399a49129de2ce3997764ba335ff831ca504aa3cc"
-    },
-    {
-      "source": "crates/shion-xfile/src/error.rs",
-      "sha256": "a5f3e05213099baf64321dbda6313005b5a9e164137fe2c92df5b2a8a76f71dc"
-    },
-    {
-      "source": "crates/shion-xfile/src/guid.rs",
-      "sha256": "878051f7de6e45cdb6d0783b4bae4e82a7cd507ebfd7bd5bc0e853a1e2b431cf"
-    },
-    {
-      "source": "crates/shion-xfile/src/header.rs",
-      "sha256": "53f0ba10c84dd6a5def10f4f29a818402aada7085cf6f3140ea084d5c856e58e"
-    },
-    {
-      "source": "crates/shion-xfile/src/lib.rs",
-      "sha256": "3d698c01e6a3945b21e9d5427493b8b8a5029cf608877e398c1e25db716b28be"
-    },
-    {
-      "source": "crates/shion-xfile/src/model.rs",
-      "sha256": "55396635520f79327bfb7bd3619f5b32e3149fe3819535c026ff6ac6ce0a073e"
-    },
-    {
-      "source": "crates/shion-xfile/src/repair.rs",
-      "sha256": "f3dfe0424d22e50e813d187eea417b5db60c521865f694de9db3af1481d68adf"
-    },
-    {
-      "source": "crates/shion-xfile/src/semantic.rs",
-      "sha256": "138cdbf9ac91d6744d9883523206c57d93cc22dd0bb2664768a8c4ff95e3a2a1"
-    },
-    {
-      "source": "crates/shion-xfile/src/text_lexer.rs",
-      "sha256": "9f73f8f7dc3b995a5ddcf154af3e151a41df014b2996a2e3d2aed52517a2a9f3"
-    },
-    {
-      "source": "crates/shion-xfile/src/text_parser.rs",
-      "sha256": "074b7be4167061af7b1ef5b11662031843d3536248b4051f1fff2585d11e27b7"
-    },
-    {
-      "source": "crates/shion-xfile/src/validation.rs",
-      "sha256": "edbc2bd76f2ca0650347def7f29c3e5bce8b8aed0b29cb882df1eacac47505be"
-    },
     {
       "source": "crates/siglus_assets/src/angou.rs",
       "sha256": "4f6088ca9b8c2b5cfc5a5ab01ab9461bc42e6cac83322aa4f0ec7007fcc572ad"
@@ -74,7 +22,7 @@
     },
     {
       "source": "crates/siglus_assets/src/gameexe.rs",
-      "sha256": "631b294a641debccb42d614b499f25eff4e7ce410f8e2e7a706a7963dd1e16dd"
+      "sha256": "e716ae7f06783f42b1979f5a999692fa421885b4246d41350f3a0d8b1a97d69a"
     },
     {
       "source": "crates/siglus_assets/src/key_toml.rs",
@@ -90,7 +38,11 @@
     },
     {
       "source": "crates/siglus_assets/src/lzss.rs",
-      "sha256": "45f4202821f6d953eff3bec37da30e1ea07840a001783b26a22edef017925c06"
+      "sha256": "ab515587ad2a51697d39cdf147fcaf0b7c6e3f37fa9cc0cb4670fbfa0fb4e102"
+    },
+    {
+      "source": "crates/siglus_assets/src/lzss/pack.rs",
+      "sha256": "e0abfee24942c84f3b2f774e72179d276ae768b753ee64e02dee699e812ddeb3"
     },
     {
       "source": "crates/siglus_assets/src/mpeg2.rs",
@@ -130,11 +82,12 @@
     },
     {
       "source": "crates/siglus_key_recovery/src/lib.rs",
-      "sha256": "958a47612635944e1027469e743da97325b08994d35ced43966c006af15de1d3"
+      "sha256": "958a47612635944e1027469e743da97325b08994d35ced43966c006af15de1d3",
+      "revision": "04deac3433ded8b9847eb930cbdcf8249e2e39b5"
     },
     {
       "source": "crates/siglus_scene_vm/src/android_host.rs",
-      "sha256": "c6901c073ffb12926a8ab593550fb816d8950b925a18673279539766b9347596"
+      "sha256": "56623753af69d1944a80db5df201d6aa3b7abf48f25828ab64335c70490cd46f"
     },
     {
       "source": "crates/siglus_scene_vm/src/app_path.rs",
@@ -146,7 +99,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/assets/mod.rs",
-      "sha256": "6804f71c6abccc712532acda7249dbe01ee9a7fb2337d1a336b9ef80f1b7962f"
+      "sha256": "860161fe56654f6151f47717e0d99651d5ad1d92559b16f14edc184be4d427ad"
     },
     {
       "source": "crates/siglus_scene_vm/src/audio/bgm.rs",
@@ -162,7 +115,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/audio/kira_hub.rs",
-      "sha256": "d32a67162700a73192e98378900d50cb22fd3bc68817acce914703dfbaef6a4b"
+      "sha256": "adff884dbfab97076e348d435174d8f7614a3b5220081870057e533e508511df"
     },
     {
       "source": "crates/siglus_scene_vm/src/audio/mod.rs",
@@ -186,11 +139,15 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/desktop_config.rs",
-      "sha256": "be97d9ca0b3252c8d155b09719fa08dcf7a46c27f5c8de9af257a3a5744eaa6b"
+      "sha256": "09ff7e69ea5c40ef66a89f5d0c79510754292b9623bd3ef492eac1775101e2ac"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/desktop_controller.rs",
+      "sha256": "1b0da5a6e2cf70892d2dcc94386375da10b7e9d2bcfbbd9e247947ebb0adfdcf"
     },
     {
       "source": "crates/siglus_scene_vm/src/desktop_icon.rs",
-      "sha256": "15309543b7c93107d0f173fbea7141e2448cbc498bbb3d724fb7f17901408f98"
+      "sha256": "d72f1f9a05196f8778ebc438e7586c3e8d69ee1577250dae7010be8ae78f7a94"
     },
     {
       "source": "crates/siglus_scene_vm/src/desktop_messagebox.rs",
@@ -198,7 +155,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/desktop_twitter.rs",
-      "sha256": "bb473ed74263686334c393fa01392c176f645cf4b1d6d9e865c79bd7c6f96e6c"
+      "sha256": "632716bbdbbaf08547070f2916ad9fa413c17eec71ce2b9b136e8c1d819ddb46"
     },
     {
       "source": "crates/siglus_scene_vm/src/desktop_viewport.rs",
@@ -226,11 +183,11 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/host.rs",
-      "sha256": "b41467484001aa120fe7c61e676c916565fc435461d367767bced8619e59c61f"
+      "sha256": "37f567be6f61fb7dcc211e80a7dab5524f05ff18c5f19f3eb97cfe6125f149de"
     },
     {
       "source": "crates/siglus_scene_vm/src/image_manager.rs",
-      "sha256": "5ea35596416464ed295a186bc7f5b7cc48b82b65fefdc2455bd907d6e601be5a"
+      "sha256": "6eedf6ba6b75308ff6ceacf340c86a92206fa55653d31c6489e0f03ce758f4c1"
     },
     {
       "source": "crates/siglus_scene_vm/src/ime.rs",
@@ -250,19 +207,19 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/lib.rs",
-      "sha256": "de9ba2089d508b9512f37a6a9cc697a4472bdd99baeb57c93e2fafe894decb80"
+      "sha256": "5592dd6ea4116a61199bbf788520663f6442fd7ede44dcbf3125988d3da48477"
     },
     {
       "source": "crates/siglus_scene_vm/src/mesh3d.rs",
-      "sha256": "f1820cc1faeec709f1f50525810d936150d92b869f6dff68b2ae746cd9e09bb3"
+      "sha256": "f915039902c2ef07a47b73adf736fec1449fbacfe10469df1e5166f3cda15b50"
     },
     {
       "source": "crates/siglus_scene_vm/src/movie/mod.rs",
-      "sha256": "f06a724d33ca0096893d015db5122827f85d8608cdbc3829c516246d985d7f18"
+      "sha256": "530d000974bffbc26364f97f44579ce02b7412e6e8af682cb959ca6d86634d40"
     },
     {
       "source": "crates/siglus_scene_vm/src/original_save.rs",
-      "sha256": "ce9b2b88f3b93079d5a8d64aa1b4f5c76a016e28351aaa2c5d66856f1d278301"
+      "sha256": "7eb505ce5971a2ad2271aa3adfae680c990a35606e24c289301c563724f5a400"
     },
     {
       "source": "crates/siglus_scene_vm/src/platform_time.rs",
@@ -270,7 +227,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/pump_host.rs",
-      "sha256": "3eaf35952a9bd29d3f3aae19f8689bc7a3d394e5584d4c26cdaefb7e8d3b3b19"
+      "sha256": "282269497ce1e6c13e963da075be6ebdacd7f9cf14a4cdfb6edd23ffacdb9cc0"
     },
     {
       "source": "crates/siglus_scene_vm/src/render/emote.rs",
@@ -458,7 +415,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/render_math.rs",
-      "sha256": "aca5f53e112c8647fb204adb93254c6f3d84232eb079124eda710c3d2e81f90f"
+      "sha256": "d77750b3138a72cb47d8ee36880ec4fba06768606acf72c59c866f071bfffa6b"
     },
     {
       "source": "crates/siglus_scene_vm/src/render_plan/emote.rs",
@@ -466,19 +423,27 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/render_plan/mod.rs",
-      "sha256": "096c65c936751d5f8fcb1ceb06feaac8bc8c64b93997f221f8d095f7ac0da315"
+      "sha256": "04f5ef8a8ccd865920a91cd443013279619603af80bd70d1a120374effb18346"
     },
     {
       "source": "crates/siglus_scene_vm/src/resource.rs",
-      "sha256": "b77b074b5b93759ffdb28e1ef89ea33fd8a7c3ea2ac7f5979e49df475725089b"
+      "sha256": "ea0ff29c23a4fa976bac6ab4391641656fc71672e5b5365298d2970d49d2dacb"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/runtime/achievement.rs",
+      "sha256": "a6c4a3f275dbb6fb5c95cf960f540766c49f8a5822733029b31020541ae13013"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/button_navigation.rs",
-      "sha256": "0cf9b022b5e0e17c4a6205c5fd53808994d21bcc52fbd2c1e8b94d807c693732"
+      "sha256": "8f040fcb7d33dd0335949744c2781b2c95870b3a8c9fe804f2437ce81ac37944"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/constants.rs",
-      "sha256": "66ecbe21dbe86843aad363b81013e75826d3ca857b70d7f4058bbaa65b0d9fea"
+      "sha256": "d6ef4c0b06fd664a9ce85f58fc6a22e76d6a94a219a048f794aea068a2f2928d"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/runtime/controller.rs",
+      "sha256": "7dadfd5230d46498c210d02119572fb44edd17ea4fd0f02b25136f8d9cc91e18"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/bgm.rs",
@@ -498,7 +463,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/counter.rs",
-      "sha256": "07e28e7f0d2a1f701b578154c6b90d1548b668cc8c94ca2dddf2d93fcd703e1f"
+      "sha256": "cb1310390dea39acfd1b2be75ece26276298847d0a2650de8667281a14a8273a"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/database.rs",
@@ -510,7 +475,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/excall.rs",
-      "sha256": "b200c2914970c356d90254075541da1d2928a507345270f710a7438e967986c9"
+      "sha256": "2fc4a977e31b4df080587b91fae9d5312858bd8c272604ec487034163bf21d8c"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/file.rs",
@@ -518,19 +483,19 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/frame_action.rs",
-      "sha256": "3717a8c7ec6590536328359063ab2734bb6f15c5f8feb768c1eab9119d56b10f"
+      "sha256": "c47cc272eba42937c22288db783611031f6a487592ad5da01add0bc696d0e63c"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/frame_action_ch.rs",
-      "sha256": "9caa2bf45565d40d0f9c14b9ca14bef56afd107b0302a47a9c1fd769c00b023b"
+      "sha256": "1173e7fe8e72953a7dd7bac1918878cd499aa4603cd347b88625c76c5b2ff98e"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/g00buf.rs",
-      "sha256": "376c96d96918ddfe48c1a4714eb88aa0350c40dcc76ef5052aa44920be162dc2"
+      "sha256": "414762f60a2fa98cdb80697dcb577b9c9dd06a895211b6728c121b5e80c34d1f"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/global.rs",
-      "sha256": "77c6b0cfd524f08757c1b10b82ea5eb669cbb1f2c0908b2faa8daf00f6db21a0"
+      "sha256": "5e43d02c7c6540f400c63e5d7571b47e3e42b9464ca001e5c0fb917c021112bb"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/input.rs",
@@ -538,7 +503,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/int_event.rs",
-      "sha256": "7d722dca6bbc0478d7f3fff1cd7f0f4400255f56d02b8131de140612559c523b"
+      "sha256": "eecb58cb2a1fd1f32f7956c4aadf711a1ae4843554af3a39f82c31a05a933b00"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/int_list.rs",
@@ -546,11 +511,11 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/joypad.rs",
-      "sha256": "adb692e22474e24a655fbb7d31f50e1b89a9a2465ab8240c2407d099630bd3a6"
+      "sha256": "4fa2368e315d96d725c9446376e2b3a91c96cce598d4e22c56ce5d09e1c3642a"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/key.rs",
-      "sha256": "741e092a4a31095f5876707c5dc9f2bc711b0cc0e96194ec0e571d9ddd387985"
+      "sha256": "f4f022ba4da36850d419b6196bac6235f889e3a5d61bb0c926ad1cda94ccd25a"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/keylist.rs",
@@ -562,7 +527,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/mask.rs",
-      "sha256": "cf1eb09afbe89fad8aa30a2315944ce3317d07d82d0aaa091b693afda95ec8b2"
+      "sha256": "e89d4866ab151d760eed584aa0c334ed0629838f5e23e9813aa52c46fe2fc374"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/math.rs",
@@ -574,7 +539,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/mouse.rs",
-      "sha256": "e73b1408c04abdb9b79e2a605e811abb4856ce6d95fb141601671aa670ec74c9"
+      "sha256": "a34a46dd102126acbbebc1b4a40c82ffe04e1cd6f55b65610ac04e2254ad39e1"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/mov.rs",
@@ -582,7 +547,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/msgbk.rs",
-      "sha256": "58b66b432a253f9a338cd611da671f066f27540c5a3b33a91b698584bfd7c2e3"
+      "sha256": "e31ea08fcf88ef04308c1ba3bbb622348c85c78d03ed94595e3ab3d834e27d42"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/object_event.rs",
@@ -606,7 +571,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/screen.rs",
-      "sha256": "dfb65c5b1a1d02bff82e868793aa38a0f10b9bf379011b7a610378bb4d334d93"
+      "sha256": "7dd470ccd036c9d0336dc92e2574aa242b5bbe446844b4ef47c0449e5d89645f"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/script.rs",
@@ -618,11 +583,11 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/stage.rs",
-      "sha256": "e65d6471f5f79d411cb218436e63337ec8510b5fcb648b5da543b13ea1ed894b"
+      "sha256": "396385db389ba2163f53756c912525e88e5e67584434e55ffc17d0a2fba0ae50"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/steam.rs",
-      "sha256": "78126160c08d8165e3d73df31b6e0b588a51cd7769bb8e9e5296fbc2ac0d9582"
+      "sha256": "5a3cf56ae33248acf7a3c330a3311e0e8cdac29994736ee1fb1b958532ea21dd"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/str_list.rs",
@@ -630,7 +595,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/syscom.rs",
-      "sha256": "228eb148c0056ffb6aaa63513802ff0b80a73139c91be9a8701720f20270e1f5"
+      "sha256": "65d98aa64d9f0414b0abe3e84c5540c671b5b528236d9fb49b979dd0d6d31d3c"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/forms/syscom/save_versions.rs",
@@ -658,7 +623,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/globals.rs",
-      "sha256": "74d23681adfcd26f57b63b318f015f6d1c4c2b89438263d22f237c86de4efb2b"
+      "sha256": "7146d02d205316ae30ffe1b67267d070807c72728b07c5e3cd3f4a90b1619ab7"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/graphics.rs",
@@ -666,7 +631,11 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/input.rs",
-      "sha256": "db14cec9adcea4f1407f8305cb56af280abe1f6eda031ce0dafeb6d6203389d0"
+      "sha256": "79c7abebebe03d30c691d15a370b6ad579efbcc915c84e4ef2b19b05efbaa843"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/runtime/input_scenes.rs",
+      "sha256": "0b7d99f719a2401001f79bf213c95ceb405f3c13c4793e7716462aae4c43ae20"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/int_event.rs",
@@ -674,7 +643,15 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/mod.rs",
-      "sha256": "924b8ed16bf91389cca0dd56dfa01abb93a5b08e094265c23b4061387776add8"
+      "sha256": "958010712c9c710e8bab8e086fe665580637b999eac4732543bd14538769fab4"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/runtime/mwnd_selection.rs",
+      "sha256": "24c3c6f6696a8a48f72ae0543cb20628ae0f1cb11e513c9f9bed4f37b5cb65d9"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/runtime/native_behavior_tests.rs",
+      "sha256": "928340cba820b115a37d4a3aaa45c6856d09dc378445c65cac68d07b037012bf"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/native_ui.rs",
@@ -702,7 +679,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/tables.rs",
-      "sha256": "e90ff2cbece28d9d749e7f5d274471185ce833204509a72bb130e720948191be"
+      "sha256": "41544bb805da0d880c836455e9196cdd5b55aea33d989a3f2b5c0f29865382b3"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/tonecurve.rs",
@@ -714,7 +691,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/ui.rs",
-      "sha256": "3676b8363671ba32df4d652ac883b78a2404fa12c66aa9e04888b7a5e6187c9a"
+      "sha256": "d2fe410f19e3ae7e5d83621b2bf5b50036dabc7b39400aad01ccf5b8281c4fcb"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/unknown.rs",
@@ -722,7 +699,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/wait.rs",
-      "sha256": "75aae7791c1683e9f5fb22f3b0d377a957efe18ebdc72febdef94e1f14fbe9f3"
+      "sha256": "1bdd3841944bc6db8e9e26b5dcded783a688ce65a6536a52dbd956cdcb27d60b"
     },
     {
       "source": "crates/siglus_scene_vm/src/runtime/wipe.rs",
@@ -738,7 +715,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/switch_host.rs",
-      "sha256": "d3c49341dde1bd31d2284dacf19f0641e24647d5641a522c7d03cd1f32994558"
+      "sha256": "c9ad053e4a2c2f17e66703c2f2ec72e589d877c6dfdf11d062844a86d44d1847"
     },
     {
       "source": "crates/siglus_scene_vm/src/text_layout.rs",
@@ -750,15 +727,19 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/vm.rs",
-      "sha256": "3997441c19806bb1bf4aab7c795a7e9732fe43ef1087f9d881fcc8061b4ccdc4"
+      "sha256": "22d60cec33984b375d1b043c97b3f5aa7f78fc71089ee5ddad561b1db48e0e5a"
     },
     {
       "source": "crates/siglus_scene_vm/src/vm/close.rs",
       "sha256": "382de7ee4e6b4ed323df3ad48852e18563e624515d2ff0bc9c76c6c21b935422"
     },
     {
+      "source": "crates/siglus_scene_vm/src/vm/collection_tests.rs",
+      "sha256": "0df26c70d7e1fd09a11e3c7247e94df52366f1d2ff691d0ce83867eccc0ec34d"
+    },
+    {
       "source": "crates/siglus_scene_vm/src/vm/early_save.rs",
-      "sha256": "6db23345cb594ba01315d9c92bd87e28c8a521906488084aea20495d6aa6ea6a"
+      "sha256": "eca207d891475de67099bab279659e32a97d7e948415a831cb413154d3071b50"
     },
     {
       "source": "crates/siglus_scene_vm/src/vm/indexed_save.rs",
@@ -766,7 +747,7 @@
     },
     {
       "source": "crates/siglus_scene_vm/src/vm/short_save.rs",
-      "sha256": "03856c8bda592569be321f7ce8d9ef5d2be86d8f73761e1d26c697f1fa5eb3ec"
+      "sha256": "9c29b914051c95574a5a502939c601484d3ecb79c35a7857507a1ea41408e3fc"
     },
     {
       "source": "crates/siglus_scene_vm/src/wasm_entry.rs",
@@ -775,6 +756,58 @@
     {
       "source": "crates/siglus_scene_vm/src/wasm_vfs.rs",
       "sha256": "52c58ee041b3c8bfda01ab0fcd7a5626bb07e7ffd30bc8e9a4201271c52e5923"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/binary.rs",
+      "sha256": "259fbb08006e9597f98f900d14203272a9a6e3dfdbfbe5dafe0b63faa089aa5c"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/builtin_templates.rs",
+      "sha256": "1debb377d06fa96ed3b8f9810181df7188cba0f72782d9425c94c45b19a421ea"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/compression.rs",
+      "sha256": "5118a95e36702ff4f7748ee69a09b63e6cd30ddef5782e700fd76dfbf6d4b344"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/error.rs",
+      "sha256": "a5f3e05213099baf64321dbda6313005b5a9e164137fe2c92df5b2a8a76f71dc"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/guid.rs",
+      "sha256": "24224ad440b4e70c4ea4aa3148f21eabc1dce63d702ae04d9b5baa441fa1e843"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/header.rs",
+      "sha256": "6f9ab60ccdd8d29425cef9ddb1327dedd67233af7e33497496e6f0fea26cc10c"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/mod.rs",
+      "sha256": "45f7a04072fc53d0fcea8a11639fc477a415d2df1b5da1e55b8c42f09a20cb46"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/model.rs",
+      "sha256": "ce1ea48ac2cd42abd2824d6aa624a19a2c38031d480b627ac48c671b9fafb746"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/repair.rs",
+      "sha256": "fb7e9961b63fb68c4a4f78a5ec9d792f2c2d46f1afd8785ff26da7d03ddb889a"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/semantic.rs",
+      "sha256": "6e8dee17f832f5192c817ed7c6471f181ad00f09fb83aa7afd816547ded5ac34"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/text_lexer.rs",
+      "sha256": "009a9019806b4d164399f8ef781c4d884e941cee485ae2c5246d88cd789a4e1c"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/text_parser.rs",
+      "sha256": "6666e62b5666c0968e4dcd120fd835fcd654898b4a703faa3c9681e0470f124e"
+    },
+    {
+      "source": "crates/siglus_scene_vm/src/xfile/validation.rs",
+      "sha256": "96a34b948138db46fcf8d4cf8e948cc2f4c730b9e03cbef5a642913390771596"
     }
   ],
   "local_changes": [
@@ -785,7 +818,9 @@
     "Inject host resource, writable-save and font roots; use upstream resource-pair material recovery without writing caller game data.",
     "Forward host keyboard, pointer, focus and modal message-box results; preserve native key policy and global/native save handling.",
     "Use the project icon and caller font fallback; no upstream font or proprietary game resources are copied.",
-    "Preserve CrySirror host roots, injected file/byte fonts and face index, native UI/PCM hooks, offscreen output and native console adaptations during upstream three-way synchronization."
+    "Preserve CrySirror host roots, injected file/byte fonts and face index, native UI/PCM hooks, offscreen output and native console adaptations during upstream three-way synchronization.",
+    "Keep the session-owned rewind stream, transactional save paths, host-clock message waits and controller input ownership. Adapt upstream selection, shortcut, object and menu semantics to those paths.",
+    "Route script cursor requests through the host. Emit local achievement events to the log without launching notification helpers."
   ],
   "network_integration": {
     "revision": "7555aaa",
@@ -794,9 +829,9 @@
   "normalization": {
     "crates/siglus_scene_vm/src": "src/native_vm (lib.rs becomes mod.rs, standalone bins excluded)",
     "crates/siglus_assets/src": "src/native_assets (lib.rs becomes mod.rs)",
-    "crates/shion-xfile/src": "src/native_xfile (lib.rs becomes mod.rs)",
     "crates/siglus_key_recovery/src/lib.rs": "src/native_assets/key_recovery.rs",
-    "paths": "Rewrite crate-relative and sibling-crate references to internal modules."
+    "paths": "Rewrite crate-relative and sibling-crate references to internal modules.",
+    "crates/siglus_scene_vm/src/desktop_controller.rs": "src/adapter.rs (button and axis mapping only, devices belong to the shared host)"
   },
-  "previous_revision": "739cd34d34ef00fec9d8f9fd20059d980686dfca"
+  "previous_revision": "04deac3433ded8b9847eb930cbdcf8249e2e39b5"
 }
