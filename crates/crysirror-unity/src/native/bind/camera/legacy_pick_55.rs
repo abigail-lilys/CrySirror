@@ -49,7 +49,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, C, &[CALL], 5, true, pick);
 }
 
-fn pick(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
+pub(in crate::native::bind) fn pick(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
     let max_distance = f32_arg(&a[2])?;
     let (origin, direction) = physics::ray(e, vm, &a[1])?;
     let length = direction.length();

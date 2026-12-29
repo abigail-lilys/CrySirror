@@ -109,7 +109,7 @@ fn resources(e: &Engine, avatar: i32, root: i32) -> R<Resources> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2017.4.24f1" {
+    if e.unity_version != "2017.4.24f1" && !e.unity_version.starts_with("5.") {
         return;
     }
     // AnimationModule 2017 wraps native 809040 -> 7CD6C0 with managed

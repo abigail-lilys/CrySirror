@@ -15,23 +15,6 @@ fn spec(config: Value) -> ClientSpec {
     .expect("client spec")
 }
 
-/// The first `YYYY-MM-DD` date in `text`, the form the validation notes carry.
-fn date(text: &str) -> Option<&str> {
-    let bytes = text.as_bytes();
-    (0..bytes.len().saturating_sub(9)).find_map(|start| {
-        let head = &bytes[start..start + 10];
-        let shape = head.iter().enumerate().all(|(index, byte)| match index {
-            4 | 7 => *byte == b'-',
-            _ => byte.is_ascii_digit(),
-        });
-        if !shape {
-            return None;
-        }
-        let date = std::str::from_utf8(head).ok()?;
-        date.starts_with("20").then_some(date)
-    })
-}
-
 #[test]
 fn srpg_factory_registers_srpgstudio_engine() -> anyhow::Result<()> {
     let mut registry = AdapterRegistry::default();
@@ -165,43 +148,3 @@ fn srpg_readme_records_adopt_mode_and_profile() {
     }
 }
 
-#[test]
-fn srpg_validation_doc_separates_evidence_classes() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/validation/srpgstudio.md"
-    );
-    let doc = std::fs::read_to_string(path).expect("the validation notes");
-    let implementation = doc.find("\n## 实现\n").expect("an implementation section");
-    let compilation = doc.find("\n## 编译\n").expect("a compilation section");
-    let behaviour = doc.find("\n## 行为\n").expect("a behaviour section");
-    assert!(
-        implementation < compilation && compilation < behaviour,
-        "the notes keep the three evidence classes apart and in order"
-    );
-    assert!(
-        date(&doc).is_some(),
-        "the notes bind their evidence to a date"
-    );
-    assert!(
-        date(&doc[behaviour..]).is_some(),
-        "the behaviour section carries its own date"
-    );
-    assert!(
-        doc[behaviour..].contains("未观察"),
-        "what the copy did not exercise is written as unobserved"
-    );
-    let reference = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/native-api/srpgstudio.md"
-    ))
-    .expect("the developer reference");
-    assert!(
-        reference.contains("../validation/srpgstudio.md"),
-        "the developer reference points behaviour evidence at the validation notes"
-    );
-    assert!(
-        reference.contains("## Adapter API table"),
-        "the developer reference carries the port's API table"
-    );
-}

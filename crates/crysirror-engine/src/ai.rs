@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Navigation and behaviour-tree execution (ADR 0014).
+//! Navigation and behaviour-tree execution.
 //!
 //! Navigation: a 2.5D grid baked from level collision with downward rays
 //! (walkable slope, agent headroom, step height), A* over 8-neighbours, then

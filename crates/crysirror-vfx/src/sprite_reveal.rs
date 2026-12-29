@@ -56,6 +56,7 @@ pub fn pack(
         indices: Vec::new(),
         masks: Vec::new(),
         blend: PartBlend::Normal,
+        alpha_transfer: None,
         invert_mask: false,
         visible: true,
     };

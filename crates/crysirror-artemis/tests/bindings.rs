@@ -3,7 +3,7 @@
 //!
 //! Fixtures are hand-written scripts; real game data never enters the
 //! repository (the census over the shipped pack is the gated example
-//! `artemis_census`, see `docs/validation/artemis.md`).
+//! `artemis_census`).
 
 use anyhow::{anyhow, Result};
 use crysirror_artemis::bindings::{Bindings, Census, EventSlot, MagicPath, Route, ScriptSource};

@@ -1,6 +1,6 @@
 # ADR 0038: native image operations become shared Bitmap capabilities
 
-Status: implementation and validation recorded with this change.
+Status: accepted.
 
 ## Requirement
 
@@ -45,16 +45,6 @@ by client and slot; paths never grant access to another client's surface.
 - Adding a renderer/filter implementation when Layers already supplies it.
 - Pretending nearest stretch implements RealLive's bilinear scaling.
 
-## Compilation and behavior acceptance
-
-Record actual results in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) and bitmap-capabilities-results.json.
-Acceptance includes comparison with the pinned original implementations,
-pixel assertions for clipping/masks/rounding/scaling, client isolation,
-provider-aware loading, overlap handling, failure rollback, actual JS/TS calls,
-and composing the bitmap with existing shared Layer transform/filter data.
-No device or game-data fixture is needed for these CPU checks. This iteration
-does not claim that the RealLive/AVG32/BGI VM adapters have been ported.
-
 ## Limits
 
 The preserved Siglus extraction adapter retains native CENTER_REP anchor,
@@ -70,4 +60,4 @@ save semantics before declaring save compatibility. The explicit AVG32-style
 premultiplied mode interprets source RGB as already premultiplied and alpha as
 its mask; it preserves destination alpha. This is not automatic conversion to
 straight-alpha display storage. Current sampling, mask and effect profiles are documented in
-[bitmap operations](../BITMAPS.md) and the [API reference](../api/REFERENCE.md).
+[bitmap operations](../BITMAPS.md) and the generated [api.json](../api/api.json).

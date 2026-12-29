@@ -9,6 +9,11 @@ use std::{
 
 pub const BASE: &str = "Scene.pck";
 pub const PATCH: &str = "Scene-loc.pck";
+/// Localized scene/config pairs in directory preference order.
+pub const LOCALIZED_PAIRS: [(&str, &str); 2] = [
+    ("SceneZH.pck", "GameexeZH.dat"),
+    ("SceneEN.pck", "GameexeEN.dat"),
+];
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -74,7 +79,28 @@ pub fn load<R: Read + Seek>(
 
 /// Check the fixed 23-word pack header and the complete scene index before
 /// switching packs. Stream only the index, even on a remote source.
-pub fn validate(mut file: impl Read + Seek) -> Result<()> {
+pub fn validate(file: impl Read + Seek) -> Result<()> {
+    inspect_index(file).map(|_| ())
+}
+
+/// Validate a localized release before handing the pair to the VM. Plain text
+/// Gameexe files have no binary mode word. No scene payload is needed here.
+pub fn validate_localized(
+    file: impl Read + Seek,
+    game: &[u8],
+    has_title_key: bool,
+) -> Result<()> {
+    let protected_scene = inspect_index(file).context("invalid Siglus scene index")?;
+    let protected_game = game.starts_with(&[0, 0, 0, 0, 1, 0, 0, 0]);
+    ensure!(
+        has_title_key || !(protected_scene || protected_game),
+        "protected Siglus release requires an authorized key.toml for this edition"
+    );
+    Ok(())
+}
+
+/// Returns whether the pack header declares title-specific protection.
+fn inspect_index(mut file: impl Read + Seek) -> Result<bool> {
     let len = file.seek(SeekFrom::End(0))?;
     ensure!(len <= MAX_BYTES as u64, "scene pack exceeds size limit");
     file.rewind()?;
@@ -125,7 +151,7 @@ pub fn validate(mut file: impl Read + Seek) -> Result<()> {
         populated = true;
     }
     ensure!(populated, "empty scene pack");
-    Ok(())
+    Ok(field(21) != 0)
 }
 
 #[cfg(test)]

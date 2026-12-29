@@ -3079,9 +3079,9 @@ impl Default for RuntimeConstants {
             // FILE element codes (disabled by default).
             file_preload_omv: 0,
 
-            // STEAM element codes (disabled by default).
-            steam_set_achievement: 0,
-            steam_reset_all_status: 0,
+            // SET_ACHIEVEMENT is a valid zero-valued opcode.
+            steam_set_achievement: elm_value::STEAM_SET_ACHIEVEMENT,
+            steam_reset_all_status: elm_value::STEAM_RESET_ALL_STATUS,
 
             elm_array: -1,
             elm_up: -5,

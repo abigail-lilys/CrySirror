@@ -1,0 +1,36 @@
+[package]
+name = "crysirror-ai5win"
+description = "elf AI5WIN and AIWIN scenario interpreter over CrySirror services"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["runtime"]
+# The adapter and the shared services. The interpreter alone needs only std.
+runtime = [
+    "dep:anyhow",
+    "dep:serde",
+    "dep:crysirror-core",
+    "dep:crysirror-resource",
+    "dep:crysirror-runtime",
+    "crysirror-system35/runtime",
+]
+
+[dependencies]
+crysirror-scene.workspace = true
+crysirror-puppet.workspace = true
+encoding_rs = "0.8"
+anyhow = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+crysirror-core = { workspace = true, optional = true }
+crysirror-resource = { workspace = true, optional = true }
+crysirror-runtime = { workspace = true, optional = true }
+# The host side and the glyph lines are those of System 3.5.
+crysirror-system35 = { path = "../crysirror-system35", default-features = false }
+
+[[example]]
+name = "ai5win_inspect"
+required-features = ["runtime"]

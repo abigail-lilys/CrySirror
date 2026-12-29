@@ -1,6 +1,6 @@
 # 0024: Box-projected reflection probes
 
-Date: 2026-10-25. Status: implemented and locally validated.
+Status: accepted.
 
 ## Context
 
@@ -43,25 +43,6 @@ yet). Either way, the engine needs local, parallax-corrected radiance maps.
   remainder keeps the environment. SSR (ADR 0023) is applied on top. The
   frame group gains binding 15, its ninth sampled texture (9 + 7 material =
   16, the downlevel limit).
-
-## Validation (2026-10-25, Apple M5 / Metal)
-
-- GPU `box_reflection_probes_capture_offscreen_walls_in_the_right_directions`:
-  red/green/blue unlit walls on the front/left/right box faces, all
-  off-screen, and a metallic roughness-0.05 floor.
-  - Looking down toward each wall, the floor centre shows that wall's colour
-    only with the probe; without it, it shows sky.
-  - The side views show the front wall on the correct side, so face bases are
-    not mirrored or swapped (`dist/probe-test-*.png`).
-- The full explicit GPU suite passes (20) after the frame layout change.
-- Engine `script_reflection_probes_extract_world_positions_and_validate`:
-  parented world position, invalid extent and unknown field rejected,
-  revision bump, null removal. API coverage includes the new command.
-- Python mirror cases in `tests/test_lights.py`.
-- Real content: OLY100 hall with one 140×90×140 m probe changes 40% of pixels
-  by more than 8/255 against the sky-only render. The sky tint on stone is
-  replaced by captured hall radiance (external cache `hall-probe.png`). There
-  is no reference image of the original game for comparison.
 
 ## Gaps
 

@@ -172,8 +172,8 @@ kernel32.dll	DuplicateHandle	events::Events::duplicate / process handles	RGSS Wi
 kernel32.dll	EncodePointer	process::Process	RGSS Win32API (win32_call)	win32_kernel_probe.rb	Per-process pointer cookie; processor features match the guest CPU (MMX, SSE, SSE2, RDTSC, CMPXCHG8B; no SSE3 or XSAVE); previous-value returns; guest exceptions dispatch through vectored handlers, the FS:[0] SEH chain and the unhandled-exception filter.
 kernel32.dll	EnterCriticalSection	sync::*_critical_section	RGSS Win32API (win32_call)	win32_kernel_probe.rb	Vista+ x86 CRITICAL_SECTION fields with recursion and owner; contention or a foreign release ends the script.
 kernel32.dll	EnumSystemLocalesA	-	RGSS Win32API (win32_call)	win32_locale_probe.rb, tests/nls.rs	Enumeration calls a guest callback, which needs a guest CPU: 87 for NULL, otherwise 50.
-kernel32.dll	ExitProcess	RGSS Event::End	RGSS Win32API (win32_call)	win32_kernel_probe.rb, exit check in docs/validation	Game DLLs receive DLL_PROCESS_DETACH, then the session ends.
-kernel32.dll	ExitThread	RGSS Event::End	RGSS Win32API (win32_call)	win32_kernel_probe.rb, exit check in docs/validation	Current process/thread ends the session; other handles return 6.
+kernel32.dll	ExitProcess	RGSS Event::End	RGSS Win32API (win32_call)	win32_kernel_probe.rb exit check	Game DLLs receive DLL_PROCESS_DETACH, then the session ends.
+kernel32.dll	ExitThread	RGSS Event::End	RGSS Win32API (win32_call)	win32_kernel_probe.rb exit check	Current process/thread ends the session; other handles return 6.
 kernel32.dll	FileTimeToDosDateTime	bridge/win32/system.rs	RGSS Win32API	win32_system_probe.rb	Rounds to two-second resolution with midnight rollover and rejects out-of-range FAT timestamps.
 kernel32.dll	FileTimeToLocalFileTime	bridge/win32/system.rs	RGSS Win32API	win32_system_probe.rb	Applies the host time zone’s current bias to a UTC timestamp.
 kernel32.dll	FileTimeToSystemTime	bridge/win32/system.rs	RGSS Win32API	win32_system_probe.rb	Decodes the NT and Unix epochs and leap dates, rejects invalid high-bit inputs.
@@ -363,8 +363,8 @@ kernel32.dll	SizeofResource	pe::Image::find	RGSS Win32API (win32_call)	win32_res
 kernel32.dll	Sleep	bridge wall-clock wait	RGSS Win32API (win32_call)	win32_kernel_probe.rb	Blocks the game thread without presenting; INFINITE fails visibly.
 kernel32.dll	SleepEx	bridge wall-clock wait	RGSS Win32API (win32_call)	win32_kernel_probe.rb	Blocks the game thread without presenting; INFINITE fails visibly.
 kernel32.dll	SystemTimeToFileTime	bridge/win32/system.rs	RGSS Win32API	win32_system_probe.rb	Encodes valid Gregorian fields and leaves the output intact on invalid dates.
-kernel32.dll	TerminateProcess	RGSS Event::End	RGSS Win32API (win32_call)	win32_kernel_probe.rb, exit check in docs/validation	The current process ends the session without DLL notifications; other handles return 6.
-kernel32.dll	TerminateThread	guest threads	RGSS Win32API (win32_call)	win32_kernel_probe.rb, exit check in docs/validation	Another guest thread stops with the exit code and signals its handle (no DLL notifications); the current thread ends the session; unknown handles return 6.
+kernel32.dll	TerminateProcess	RGSS Event::End	RGSS Win32API (win32_call)	win32_kernel_probe.rb exit check	The current process ends the session without DLL notifications; other handles return 6.
+kernel32.dll	TerminateThread	guest threads	RGSS Win32API (win32_call)	win32_kernel_probe.rb exit check	Another guest thread stops with the exit code and signals its handle (no DLL notifications); the current thread ends the session; unknown handles return 6.
 kernel32.dll	TlsAlloc	bridge/win32/system.rs	RGSS Win32API	win32_system_probe.rb	Allocates distinct indices and zero-initializes reused slots.
 kernel32.dll	TlsFree	bridge/win32/system.rs	RGSS Win32API	win32_system_probe.rb	Invalidates a slot and returns error 87 on a second free.
 kernel32.dll	TlsGetValue	bridge/win32/system.rs	RGSS Win32API	win32_system_probe.rb	Reads the guest thread’s slot and clears last error on a successful read.

@@ -29,7 +29,7 @@ resource does not establish its script/actor compatibility.
 
 Source/provenance: [SOURCE.json](../../crates/crysirror-system-nnn/SOURCE.json),
 [command bridge](../../crates/crysirror-system-nnn/src/bridge.rs).
-Behavior: [focused validation](../validation/system-nnn-alice-2026-11-09.md).
+Behavior: focused validation.
 
 <!-- BEGIN GENERATED DISPATCH TABLES -->
 
@@ -182,7 +182,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / NativeAdapter::advance
+### Adapter.rs / NativeAdapter::advance
 
 ```rust
 fn advance(
@@ -198,7 +198,7 @@ fn advance(
 | --- | --- | --- | --- | --- |
 | `condition; under session.poll(1)?=Step::Native(call)` | `session.depth()==0&&matches!(call.payload,crate::machine::Payload::Control{code:0x55560006,..})` | Local state/value operations | Handled | [1017](../../crates/crysirror-system-nnn/src/adapter.rs#L1017) |
 
-### adapter.rs / NativeAdapter::apply_menu_setting
+### Adapter.rs / NativeAdapter::apply_menu_setting
 
 ```rust
 fn apply_menu_setting(
@@ -215,7 +215,7 @@ fn apply_menu_setting(
 | `id` | `104 \| 204` | Local state/value operations | Handled | [100](../../crates/crysirror-system-nnn/src/adapter.rs#L100) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [107](../../crates/crysirror-system-nnn/src/adapter.rs#L107) |
 
-### adapter.rs / NativeAdapter::produce_native_save
+### Adapter.rs / NativeAdapter::produce_native_save
 
 ```rust
 fn produce_native_save(
@@ -229,7 +229,7 @@ fn produce_native_save(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = configuration.variable_names.index(b"year")` | Local state/value operations | Handled | [377](../../crates/crysirror-system-nnn/src/adapter.rs#L377) |
 
-### adapter/scene.rs / NativeAdapter::try_scene_boundary
+### Adapter/scene.rs / NativeAdapter::try_scene_boundary
 
 ```rust
 fn try_scene_boundary(&mut self, host: &mut dyn HostServices) -> Result<bool>
@@ -240,7 +240,7 @@ fn try_scene_boundary(&mut self, host: &mut dyn HostServices) -> Result<bool>
 | `condition` | `call.identify != 0x66660002 \|\| !matches!(call.code, 0x5556000c \| 0x55560006)` | Local state/value operations | Handled | [92](../../crates/crysirror-system-nnn/src/adapter/scene.rs#L92) |
 | `condition` | `call.code == 0x5556000c` | Local state/value operations | Handled | [96](../../crates/crysirror-system-nnn/src/adapter/scene.rs#L96) |
 
-### adapter/user_gaiji.rs / NativeAdapter::change_user_gaiji
+### Adapter/user_gaiji.rs / NativeAdapter::change_user_gaiji
 
 ```rust
 fn change_user_gaiji(
@@ -255,7 +255,7 @@ fn change_user_gaiji(
 | --- | --- | --- | --- | --- |
 | `condition` | `command == 0x8f49` | Local state/value operations | Handled | [77](../../crates/crysirror-system-nnn/src/adapter/user_gaiji.rs#L77) |
 
-### bridge.rs / native_optional_cutin_and_film_latches_keep_inert_profiles_and_guard_active_consumers
+### Bridge.rs / native_optional_cutin_and_film_latches_keep_inert_profiles_and_guard_active_consumers
 
 ```rust
 fn native_optional_cutin_and_film_latches_keep_inert_profiles_and_guard_active_consumers() -> ()
@@ -266,7 +266,7 @@ fn native_optional_cutin_and_film_latches_keep_inert_profiles_and_guard_active_c
 | `condition` | `code==0x3333005b` | Local state/value operations | Handled | [4964](../../crates/crysirror-system-nnn/src/bridge.rs#L4964) |
 | `condition` | `code==0x3333005b` | Local state/value operations | Handled | [4972](../../crates/crysirror-system-nnn/src/bridge.rs#L4972) |
 
-### bridge.rs / Bridge::adopt_draw_result
+### Bridge.rs / Bridge::adopt_draw_result
 
 ```rust
 fn adopt_draw_result(
@@ -281,7 +281,7 @@ fn adopt_draw_result(
 | --- | --- | --- | --- | --- |
 | `condition; under effect=NativeFrameEffect::Move(frame)` | `frame.native_command == 0` | Local state/value operations | Handled | [2978](../../crates/crysirror-system-nnn/src/bridge.rs#L2978) |
 
-### bridge.rs / Bridge::commit
+### Bridge.rs / Bridge::commit
 
 ```rust
 fn commit(
@@ -328,7 +328,7 @@ fn commit(
 | `(self.profile, call.code, &call.payload)` | `(_, 0x33330013, Payload::Words { count, words }) if *count >= 2 && words[1] == 0` | self.layer_id, self.restore_picture_source, self.fill_effects.remove, self.patterns.remove, self.fades.remove | Handled | [4211](../../crates/crysirror-system-nnn/src/bridge.rs#L4211) |
 | `(self.profile, call.code, &call.payload)` | `_` | Local state/value operations | Unsupported: unsupported System-NNN native pc={:#x} code={:#x}; exact pending call retained | [4233](../../crates/crysirror-system-nnn/src/bridge.rs#L4233) |
 
-### bridge.rs / Bridge::frame_effects
+### Bridge.rs / Bridge::frame_effects
 
 ```rust
 fn frame_effects(&self) -> BTreeMap<i32, crate::native_presentation::NativeFrameEffect>
@@ -338,7 +338,7 @@ fn frame_effects(&self) -> BTreeMap<i32, crate::native_presentation::NativeFrame
 | --- | --- | --- | --- | --- |
 | `condition` | `!uses_mask \|\| ((matches!(state.command(),65\|124\|125\|127\|131\|136) \|\| matches!(state.kind,crate::native_picture_effect::PictureEffectKind::Koma{parameters} if parameters[8]==2)) && !p.has_mask)` | Local state/value operations | Handled | [2401](../../crates/crysirror-system-nnn/src/bridge.rs#L2401) |
 
-### bridge.rs / Bridge::frame_underlays
+### Bridge.rs / Bridge::frame_underlays
 
 ```rust
 fn frame_underlays(
@@ -352,7 +352,7 @@ fn frame_underlays(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.layer_visible.get(slot) == Some(&false) \|\| self.chara_trans.contains_key(slot) \|\| self.old_lamps.contains_key(slot) \|\| self.moves.contains_key(slot) \|\| self.shakes.get(slot).is_some_and(\|state\| !state.needs_picture_underlay()) \|\| matches!( effects.get(slot), Some( NativeFrameEffect::Move(_) \| NativeFrameEffect::Scroll(_) \| NativeFrameEffect::Fusuma(_) ) ) \|\| matches!(effects.get(slot),Some(NativeFrameEffect::Picture(frame)) if !matches!(frame.state.kind,crate::native_picture_effect::PictureEffectKind::Circle{command:0,active:true,..})&&!matches!(frame.state.command(),12\|13\|14\|15\|57\|71\|83\|20\|22\|23\|78\|24\|26\|28\|32\|33\|42\|50\|51\|55\|68\|73\|85\|87\|88\|89\|103\|114\|115\|116\|117\|118))` | Local state/value operations | Handled | [2616](../../crates/crysirror-system-nnn/src/bridge.rs#L2616) |
 
-### bridge.rs / Bridge::initialize_outer_newgame
+### Bridge.rs / Bridge::initialize_outer_newgame
 
 ```rust
 fn initialize_outer_newgame(
@@ -366,7 +366,7 @@ fn initialize_outer_newgame(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(op)=Self::native_layer_removal(self.client,host,self.bindings.effect_base+u32::from(self.bindings.layers)+1)?` | Local state/value operations | Handled | [828](../../crates/crysirror-system-nnn/src/bridge.rs#L828) |
 
-### bridge.rs / Bridge::poll_replay_voice
+### Bridge.rs / Bridge::poll_replay_voice
 
 ```rust
 fn poll_replay_voice(&mut self, host:&mut dyn HostServices, name:&[u8]) -> Result<bool>
@@ -376,7 +376,7 @@ fn poll_replay_voice(&mut self, host:&mut dyn HostServices, name:&[u8]) -> Resul
 | --- | --- | --- | --- | --- |
 | `condition` | `names.total_off(file)? \|\| file.system_word(196)? == 0 \|\| !names.allows_with_config(name,file,p.config_present)?` | Local state/value operations | Handled | [706](../../crates/crysirror-system-nnn/src/bridge.rs#L706) |
 
-### bridge.rs / Bridge::try_commit
+### Bridge.rs / Bridge::try_commit
 
 ```rust
 fn try_commit(
@@ -403,7 +403,7 @@ fn try_commit(
 | `condition` | `call.code == 0x33330007 && matches!(&call.payload,Payload::Words{words,..} if words.first().is_some_and(\|n\|*n>0)) && (self.must_set_music \|\| !(self.skip.next_command && self.skip.effect_command))` | Local state/value operations | Handled | [1981](../../crates/crysirror-system-nnn/src/bridge.rs#L1981) |
 | `condition` | `call.code == 0x33330013 && *count >= 2 && words[1] == 29` | self.freeze_effect_backing, self.layer_id, SunaParameters::parse, host.begin_pattern, serde_json::to_vec | Handled | [2018](../../crates/crysirror-system-nnn/src/bridge.rs#L2018) |
 
-### bridge.rs / Bridge::try_draw
+### Bridge.rs / Bridge::try_draw
 
 ```rust
 fn try_draw(
@@ -418,7 +418,7 @@ fn try_draw(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.draw_wait.is_none() && frames > 0 && self.skip.next_command && self.background_read_marks.is_none()` | self.message_control, self.text.as_mut, self.adopt_message_control | Handled | [2750](../../crates/crysirror-system-nnn/src/bridge.rs#L2750) |
 
-### bridge.rs / Bridge::try_image
+### Bridge.rs / Bridge::try_image
 
 ```rust
 fn try_image(
@@ -434,7 +434,7 @@ fn try_image(
 | `condition` | `let Err(error) = self.submit(host, json!({"layers":[op]}))` | host.release_image_resource | Unsupported: Unconditional rejection | [2153](../../crates/crysirror-system-nnn/src/bridge.rs#L2153) |
 | `condition` | `let Err(error) = self.submit(host, json!({"layers":[operation]}))` | host.release_image_resource | Unsupported: Unconditional rejection | [2204](../../crates/crysirror-system-nnn/src/bridge.rs#L2204) |
 
-### bridge/actor_frame.rs / Bridge::poll_message_frame
+### Bridge/actor_frame.rs / Bridge::poll_message_frame
 
 ```rust
 fn poll_message_frame(
@@ -451,7 +451,7 @@ fn poll_message_frame(
 | `condition` | `let Some(op)=Self::native_layer_removal(self.client,host,display+1)?` | Local state/value operations | Handled | [268](../../crates/crysirror-system-nnn/src/bridge/actor_frame.rs#L268) |
 | `condition` | `let Err(error)=host.submit_engine(self.client,1,&serde_json::to_vec(&json!({"layers":[{"op":"put","layer":{"id":id,"parent":self.bindings.root,"rect":[0,0,w,h],"order":[i32::MAX-1,0],"paint":{"kind":"image","asset":published.path.relative()}}}]}))?)` | host.release_image_resource | Unsupported: Unconditional rejection | [403](../../crates/crysirror-system-nnn/src/bridge/actor_frame.rs#L403) |
 
-### bridge/chart.rs / Bridge::chart_final_variables
+### Bridge/chart.rs / Bridge::chart_final_variables
 
 ```rust
 fn chart_final_variables(
@@ -467,7 +467,7 @@ fn chart_final_variables(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = config.variable_names.index( setup .parameter(b"newMarkVarName") .unwrap_or(b"newchartflag"), )` | Local state/value operations | Handled | [618](../../crates/crysirror-system-nnn/src/bridge/chart.rs#L618) |
 
-### bridge/general_audio.rs / Bridge::poll_foreground_general_audio
+### Bridge/general_audio.rs / Bridge::poll_foreground_general_audio
 
 ```rust
 fn poll_foreground_general_audio(
@@ -489,7 +489,7 @@ fn poll_foreground_general_audio(
 | `condition` | `mode==9` | Local state/value operations | Handled | [96](../../crates/crysirror-system-nnn/src/bridge/general_audio.rs#L96) |
 | `condition` | `mode == 9` | Local state/value operations | Handled | [104](../../crates/crysirror-system-nnn/src/bridge/general_audio.rs#L104) |
 
-### bridge/saved_effects.rs / Bridge::load_saved_effect_state
+### Bridge/saved_effects.rs / Bridge::load_saved_effect_state
 
 ```rust
 fn load_saved_effect_state(
@@ -504,7 +504,7 @@ fn load_saved_effect_state(
 | `condition; under words[2]=command @ (70\|71\|138)` | `command==138` | crate::native_hotaru_new::restored, crate::native_picture_effect::PictureEffectState::parse_for_canvas | Handled | [91](../../crates/crysirror-system-nnn/src/bridge/saved_effects.rs#L91) |
 | `condition; under words[2]=command @ (70\|71\|138)` | `command==70` | Local state/value operations | Handled | [95](../../crates/crysirror-system-nnn/src/bridge/saved_effects.rs#L95) |
 
-### bridge/saved_restore.rs / Bridge::initialize_saved_cpu_effect
+### Bridge/saved_restore.rs / Bridge::initialize_saved_cpu_effect
 
 ```rust
 fn initialize_saved_cpu_effect(&mut self,slot:i32,command:i32,random:&mut PatternRng) -> Result<()>
@@ -523,7 +523,7 @@ fn initialize_saved_cpu_effect(&mut self,slot:i32,command:i32,random:&mut Patter
 | `command` | `96` | self.initialize_saved_rainbow | Handled | [374](../../crates/crysirror-system-nnn/src/bridge/saved_restore.rs#L374) |
 | `command` | `_` | Local state/value operations | Unsupported: NNN unknown queued native RNG class {command} | [375](../../crates/crysirror-system-nnn/src/bridge/saved_restore.rs#L375) |
 
-### bridge/settings.rs / Bridge::commit_setting_file
+### Bridge/settings.rs / Bridge::commit_setting_file
 
 ```rust
 fn commit_setting_file(
@@ -543,7 +543,7 @@ fn commit_setting_file(
 | `id` | `106` | self.text.as_mut, self.window_binding.as_mut | Handled | [153](../../crates/crysirror-system-nnn/src/bridge/settings.rs#L153) |
 | `id` | `_` | Local state/value operations | Handled | [162](../../crates/crysirror-system-nnn/src/bridge/settings.rs#L162) |
 
-### bridge/user_command.rs / default_user_commands
+### Bridge/user_command.rs / default_user_commands
 
 ```rust
 fn default_user_commands(
@@ -555,7 +555,7 @@ fn default_user_commands(
 | --- | --- | --- | --- | --- |
 | `condition` | `configuration.setup.integer(&key)?.unwrap_or(0) == 0` | Local state/value operations | Handled | [37](../../crates/crysirror-system-nnn/src/bridge/user_command.rs#L37) |
 
-### config.rs / configured_variables
+### Config.rs / configured_variables
 
 ```rust
 fn configured_variables(
@@ -570,7 +570,7 @@ fn configured_variables(
 | `condition` | `let Some(id) = names.index(b"date")` | Local state/value operations | Handled | [150](../../crates/crysirror-system-nnn/src/config.rs#L150) |
 | `condition` | `let Some(id) = names.index(b"year")` | Local state/value operations | Handled | [155](../../crates/crysirror-system-nnn/src/config.rs#L155) |
 
-### control.rs / case_target
+### Control.rs / case_target
 
 ```rust
 fn case_target(program: &Program, mut pc: u32, selected: u16) -> Result<u32>
@@ -580,7 +580,7 @@ fn case_target(program: &Program, mut pc: u32, selected: u16) -> Result<u32>
 | --- | --- | --- | --- | --- |
 | `condition` | `case.identify != CONTROL \|\| case.code != 0x55560008` | Local state/value operations | Handled | [16](../../crates/crysirror-system-nnn/src/control.rs#L16) |
 
-### control.rs / conditional
+### Control.rs / conditional
 
 ```rust
 fn conditional(
@@ -596,7 +596,7 @@ fn conditional(
 | `condition` | `branch.identify == CONTROL && branch.code == 0x55560004` | Local state/value operations | Handled | [78](../../crates/crysirror-system-nnn/src/control.rs#L78) |
 | `condition` | `branch.identify != CONTROL \|\| branch.code != 0x55560003` | Local state/value operations | Handled | [81](../../crates/crysirror-system-nnn/src/control.rs#L81) |
 
-### expression.rs / evaluate
+### Expression.rs / evaluate
 
 ```rust
 fn evaluate(words: &[u32], p: &Program, vars: &mut Variables) -> Result<(i32, usize)>
@@ -619,7 +619,7 @@ fn evaluate(words: &[u32], p: &Program, vars: &mut Variables) -> Result<(i32, us
 | `(kind, op as u8)` | `(0xa5000000, b'!')` | Cell::Value, i32::from | Handled | [375](../../crates/crysirror-system-nnn/src/expression.rs#L375) |
 | `(kind, op as u8)` | `_` | Local state/value operations | Unsupported: unsupported System-NNN postfix operator {token:#x} | [378](../../crates/crysirror-system-nnn/src/expression.rs#L378) |
 
-### expression.rs / Variables::read_calculated
+### Expression.rs / Variables::read_calculated
 
 ```rust
 fn read_calculated(&self, id: u16) -> Result<i32>
@@ -630,7 +630,7 @@ fn read_calculated(&self, id: u16) -> Result<i32>
 | `condition` | `matches!(name.as_slice(), b"week" \| b"holiday")` | Local state/value operations | Handled | [166](../../crates/crysirror-system-nnn/src/expression.rs#L166) |
 | `condition` | `name == b"rnd"` | self.random.borrow_mut | Handled | [173](../../crates/crysirror-system-nnn/src/expression.rs#L173) |
 
-### expression.rs / Variables::read_stored
+### Expression.rs / Variables::read_stored
 
 ```rust
 fn read_stored(&self, id: u16) -> i32
@@ -640,7 +640,7 @@ fn read_stored(&self, id: u16) -> i32
 | --- | --- | --- | --- | --- |
 | `condition` | `id & 0x8000 != 0` | i32::from | Handled | [157](../../crates/crysirror-system-nnn/src/expression.rs#L157) |
 
-### installed.rs / InstalledAdapter::poll_script_movie
+### Installed.rs / InstalledAdapter::poll_script_movie
 
 ```rust
 fn poll_script_movie(&mut self, host: &mut dyn HostServices, input: InputFrame) -> Result<bool>
@@ -650,7 +650,7 @@ fn poll_script_movie(&mut self, host: &mut dyn HostServices, input: InputFrame) 
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == 22` | self.open_menu | Handled | [1167](../../crates/crysirror-system-nnn/src/installed.rs#L1167) |
 
-### installed/actor_entry.rs / ActorEntry::poll
+### Installed/actor_entry.rs / ActorEntry::poll
 
 ```rust
 fn poll(
@@ -667,7 +667,7 @@ fn poll(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.display_path.is_none() && self.spec.kind != EntryKind::NoPrint && self.spec.frames > 0` | self.old.clone, self.show | Handled | [223](../../crates/crysirror-system-nnn/src/installed/actor_entry.rs#L223) |
 
-### installed/actor_entry.rs / ActorEntry::show
+### Installed/actor_entry.rs / ActorEntry::show
 
 ```rust
 fn show(
@@ -682,7 +682,7 @@ fn show(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Err(error)=host.submit_engine(client,1,&serde_json::to_vec(&json!({"layers":[{"op":"put","layer":{"id":self.display,"rect":[0,0,800,600],"order":[i32::MAX-1,0],"paint":{"kind":"image","asset":path}}}]}))?)` | host.release_image_resource | Unsupported: Unconditional rejection | [107](../../crates/crysirror-system-nnn/src/installed/actor_entry.rs#L107) |
 
-### installed/chart.rs / ChartPlayer::draw
+### Installed/chart.rs / ChartPlayer::draw
 
 ```rust
 fn draw(
@@ -700,7 +700,7 @@ fn draw(
 | `condition` | `key == "unknown"` | Local state/value operations | Handled | [1131](../../crates/crysirror-system-nnn/src/installed/chart.rs#L1131) |
 | `condition` | `command["widget"]["kind"] == "label"` | Local state/value operations | Handled | [1423](../../crates/crysirror-system-nnn/src/installed/chart.rs#L1423) |
 
-### installed/chart.rs / ChartPlayer::load
+### Installed/chart.rs / ChartPlayer::load
 
 ```rust
 fn load(&mut self, runtime: &ChartRuntime, host: &mut dyn HostServices) -> Result<()>
@@ -710,7 +710,7 @@ fn load(&mut self, runtime: &ChartRuntime, host: &mut dyn HostServices) -> Resul
 | --- | --- | --- | --- | --- |
 | `condition` | `key.starts_with("slot")` | u64::from | Handled | [293](../../crates/crysirror-system-nnn/src/installed/chart.rs#L293) |
 
-### installed/chart.rs / ChartPlayer::poll
+### Installed/chart.rs / ChartPlayer::poll
 
 ```rust
 fn poll(
@@ -730,7 +730,7 @@ fn poll(
 | `condition` | `id == ROOT + 3 && self.confirmed.is_some()` | Local state/value operations | Handled | [700](../../crates/crysirror-system-nnn/src/installed/chart.rs#L700) |
 | `condition` | `id >= ROOT + 100 && id < ROOT + 100 + runtime.definition.maps.len() as u32` | Local state/value operations | Handled | [708](../../crates/crysirror-system-nnn/src/installed/chart.rs#L708) |
 
-### installed/chart.rs / InstalledAdapter::poll_chart
+### Installed/chart.rs / InstalledAdapter::poll_chart
 
 ```rust
 fn poll_chart(
@@ -745,7 +745,7 @@ fn poll_chart(
 | --- | --- | --- | --- | --- |
 | `condition` | `!vm.start_menu_background( script.name, script.program, script.looping, 34, host, )?` | Local state/value operations | Handled | [1578](../../crates/crysirror-system-nnn/src/installed/chart.rs#L1578) |
 
-### installed/gallery.rs / prepare
+### Installed/gallery.rs / prepare
 
 ```rust
 fn prepare(
@@ -764,7 +764,7 @@ fn prepare(
 | --- | --- | --- | --- | --- |
 | `condition; under kind=Kind::Music` | `let Some(id) = config.variable_names.index(&record[6])` | Local state/value operations | Handled | [285](../../crates/crysirror-system-nnn/src/installed/gallery.rs#L285) |
 
-### installed/gallery_viewer.rs / PictureViewer::load
+### Installed/gallery_viewer.rs / PictureViewer::load
 
 ```rust
 fn load(&mut self) -> Result<()>
@@ -774,7 +774,7 @@ fn load(&mut self) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `!name[..2].eq_ignore_ascii_case(b"ta")` | Local state/value operations | Handled | [171](../../crates/crysirror-system-nnn/src/installed/gallery_viewer.rs#L171) |
 
-### installed/gallery_viewer/difference.rs / PictureViewer::poll_difference
+### Installed/gallery_viewer/difference.rs / PictureViewer::poll_difference
 
 ```rust
 fn poll_difference(
@@ -788,7 +788,7 @@ fn poll_difference(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Err(error) = host.submit_engine(self.client, 1, &serde_json::to_vec(&commands)?)` | host.release_image_resource | Unsupported: Unconditional rejection | [53](../../crates/crysirror-system-nnn/src/installed/gallery_viewer/difference.rs#L53) |
 
-### installed/menu.rs / Kind::from_native
+### Installed/menu.rs / Kind::from_native
 
 ```rust
 fn from_native(mode: i32) -> Result<Self>
@@ -809,7 +809,7 @@ fn from_native(mode: i32) -> Result<Self>
 | `mode` | `13` | Local state/value operations | Handled | [80](../../crates/crysirror-system-nnn/src/installed/menu.rs#L80) |
 | `mode` | `_` | Local state/value operations | Handled | [81](../../crates/crysirror-system-nnn/src/installed/menu.rs#L81) |
 
-### installed/menu.rs / Menu::new
+### Installed/menu.rs / Menu::new
 
 ```rust
 fn new(
@@ -825,7 +825,7 @@ fn new(
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind,Kind::Save\|Kind::System)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [253](../../crates/crysirror-system-nnn/src/installed/menu.rs#L253) |
 
-### installed/menu.rs / Menu::poll
+### Installed/menu.rs / Menu::poll
 
 ```rust
 fn poll(
@@ -856,7 +856,7 @@ fn poll(
 | `id - ROOT` | `i if self.kind != Kind::Config && self.confirm.is_none() && ((100..164).contains(&i) \|\| (200..264).contains(&i))` | self.kind.gallery, Action::Load, i32::try_from, Action::Save, u32::try_from | Handled | [1283](../../crates/crysirror-system-nnn/src/installed/menu.rs#L1283) |
 | `id - ROOT` | `_` | Local state/value operations | Handled | [1310](../../crates/crysirror-system-nnn/src/installed/menu.rs#L1310) |
 
-### installed/menu.rs / Menu::prepare_page
+### Installed/menu.rs / Menu::prepare_page
 
 ```rust
 fn prepare_page(
@@ -874,7 +874,7 @@ fn prepare_page(
 | `condition; under receiver=kind == Kind::System` | `mode > 0 && !super::system_menu::mode_enabled(&config,variables.as_ref().context("NNN system mode variable bank absent")?,mode)?` | Local state/value operations | Handled | [688](../../crates/crysirror-system-nnn/src/installed/menu.rs#L688) |
 | `condition` | `kind==Kind::System && !matches!(return_mode,9\|10)` | Local state/value operations | Handled | [704](../../crates/crysirror-system-nnn/src/installed/menu.rs#L704) |
 
-### installed/menu.rs / Menu::update_setting
+### Installed/menu.rs / Menu::update_setting
 
 ```rust
 fn update_setting(&mut self, id: i32, value: i32) -> ()
@@ -884,7 +884,7 @@ fn update_setting(&mut self, id: i32, value: i32) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(pair) = self.settings.iter_mut().find(\|v\| v.0 == id)` | crate::native_character_setting::Setting::decode | Handled | [1316](../../crates/crysirror-system-nnn/src/installed/menu.rs#L1316) |
 
-### installed/menu/general_entry.rs / PlainEntry::present
+### Installed/menu/general_entry.rs / PlainEntry::present
 
 ```rust
 fn present(
@@ -899,7 +899,7 @@ fn present(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Err(error)=host.submit_engine(client,1,&serde_json::to_vec(&json!({"layers":[{"op":"put","layer":{ "id":DISPLAY,"rect":[0,0,SIZE[0],SIZE[1]],"order":[i32::MAX-1,0],"paint":{"kind":"image","asset":path} }}]}))?)` | host.release_image_resource | Unsupported: Unconditional rejection | [76](../../crates/crysirror-system-nnn/src/installed/menu/general_entry.rs#L76) |
 
-### installed/menu_host.rs / InstalledAdapter::activate_menu_action
+### Installed/menu_host.rs / InstalledAdapter::activate_menu_action
 
 ```rust
 fn activate_menu_action(&mut self, action: Action, host: &mut dyn HostServices) -> Result<()>
@@ -916,7 +916,7 @@ fn activate_menu_action(&mut self, action: Action, host: &mut dyn HostServices) 
 | `id; under action=Action::Setting(id, value)` | `203` | Local state/value operations | Handled | [780](../../crates/crysirror-system-nnn/src/installed/menu_host.rs#L780) |
 | `id; under action=Action::Setting(id, value)` | `_` | Local state/value operations | Handled | [781](../../crates/crysirror-system-nnn/src/installed/menu_host.rs#L781) |
 
-### installed/menu_host.rs / InstalledAdapter::apply_config_effect
+### Installed/menu_host.rs / InstalledAdapter::apply_config_effect
 
 ```rust
 fn apply_config_effect(
@@ -932,7 +932,7 @@ fn apply_config_effect(
 | `id; under effect=Effect::Parameter(id, value)` | `203` | Local state/value operations | Handled | [808](../../crates/crysirror-system-nnn/src/installed/menu_host.rs#L808) |
 | `id; under effect=Effect::Parameter(id, value)` | `_` | Local state/value operations | Handled | [809](../../crates/crysirror-system-nnn/src/installed/menu_host.rs#L809) |
 
-### installed/native_load.rs / key_mask
+### Installed/native_load.rs / key_mask
 
 ```rust
 fn key_mask(code: i32) -> Result<u64>
@@ -977,7 +977,7 @@ fn key_mask(code: i32) -> Result<u64>
 | `code` | `112..=123` | Local state/value operations | Handled | [78](../../crates/crysirror-system-nnn/src/installed/native_load.rs#L78) |
 | `code` | `_` | Local state/value operations | Handled | [79](../../crates/crysirror-system-nnn/src/installed/native_load.rs#L79) |
 
-### installed/native_load.rs / InstalledAdapter::poll_slot_load
+### Installed/native_load.rs / InstalledAdapter::poll_slot_load
 
 ```rust
 fn poll_slot_load(
@@ -991,7 +991,7 @@ fn poll_slot_load(
 | --- | --- | --- | --- | --- |
 | `condition` | `input.buttons_pressed & load.policy.key == 0` | Local state/value operations | Handled | [247](../../crates/crysirror-system-nnn/src/installed/native_load.rs#L247) |
 
-### installed/native_load.rs / Policy::prepare
+### Installed/native_load.rs / Policy::prepare
 
 ```rust
 fn prepare(
@@ -1006,7 +1006,7 @@ fn prepare(
 | `condition` | `let Some(name) = setup.parameter(b"quickLoadKey")` | crate::config::integer, i32::from | Handled | [118](../../crates/crysirror-system-nnn/src/installed/native_load.rs#L118) |
 | `condition` | `number == 0 && name.first().is_some_and(\|byte\| *byte != b'0')` | i32::from | Handled | [120](../../crates/crysirror-system-nnn/src/installed/native_load.rs#L120) |
 
-### installed/native_save.rs / InstalledAdapter::poll_slot_save
+### Installed/native_save.rs / InstalledAdapter::poll_slot_save
 
 ```rust
 fn poll_slot_save(
@@ -1020,7 +1020,7 @@ fn poll_slot_save(
 | --- | --- | --- | --- | --- |
 | `condition` | `input.buttons_pressed & save.policy.key == 0` | Local state/value operations | Handled | [138](../../crates/crysirror-system-nnn/src/installed/native_save.rs#L138) |
 
-### installed/native_save.rs / Policy::prepare
+### Installed/native_save.rs / Policy::prepare
 
 ```rust
 fn prepare(
@@ -1035,7 +1035,7 @@ fn prepare(
 | `condition` | `let Some(name) = setup.parameter(b"quickSaveKey")` | crate::config::integer, i32::from, native_load::key_mask | Handled | [39](../../crates/crysirror-system-nnn/src/installed/native_save.rs#L39) |
 | `condition` | `number == 0 && name.first().is_some_and(\|b\| *b != b'0')` | i32::from | Handled | [41](../../crates/crysirror-system-nnn/src/installed/native_save.rs#L41) |
 
-### installed/system_menu.rs / backdrop
+### Installed/system_menu.rs / backdrop
 
 ```rust
 fn backdrop(
@@ -1051,7 +1051,7 @@ fn backdrop(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(source) = resources.optional_image_source( &config .resources .picture(&[b"sys/".as_slice(), name].concat(), levels)?, cancel, )?` | Box::new | Handled | [166](../../crates/crysirror-system-nnn/src/installed/system_menu.rs#L166) |
 
-### installed/system_menu.rs / mode_enabled
+### Installed/system_menu.rs / mode_enabled
 
 ```rust
 fn mode_enabled(
@@ -1066,7 +1066,7 @@ fn mode_enabled(
 | `condition` | `config .setup .integer(format!("expModeCheckByVarMode{index}").as_bytes())? .unwrap_or(0) == mode` | Local state/value operations | Handled | [27](../../crates/crysirror-system-nnn/src/installed/system_menu.rs#L27) |
 | `condition` | `let Some(name) = config .setup .parameter(format!("expModeCheckByVarName{index}").as_bytes())` | Local state/value operations | Handled | [33](../../crates/crysirror-system-nnn/src/installed/system_menu.rs#L33) |
 
-### machine.rs / Machine::poll_profile
+### Machine.rs / Machine::poll_profile
 
 ```rust
 fn poll_profile(&mut self, program: &Program, budget: u32, frame_yields: bool) -> Result<Step>
@@ -1099,7 +1099,7 @@ fn poll_profile(&mut self, program: &Program, budget: u32, frame_yields: bool) -
 | `(i.identify, i.code)` | `_` | Local state/value operations | Unsupported: unsupported System-NNN instruction pc={:#x} identify={:#x} code={:#x}; PC retained | [599](../../crates/crysirror-system-nnn/src/machine.rs#L599) |
 | `condition` | `i.identify == 0x66660002 && i.code == 0x55560006` | Local state/value operations | Handled | [606](../../crates/crysirror-system-nnn/src/machine.rs#L606) |
 
-### native_anime_parts.rs / AnimePartSpec::print
+### Native_anime_parts.rs / AnimePartSpec::print
 
 ```rust
 fn print(
@@ -1116,7 +1116,7 @@ fn print(
 | `condition` | `self.kind >= 5` | u64::from | Handled | [116](../../crates/crysirror-system-nnn/src/native_anime_parts.rs#L116) |
 | `condition` | `a.kind & 1 != 0` | Local state/value operations | Handled | [129](../../crates/crysirror-system-nnn/src/native_anime_parts.rs#L129) |
 
-### native_anime_parts.rs / AnimePartSpec::read
+### Native_anime_parts.rs / AnimePartSpec::read
 
 ```rust
 fn read(table: &Names, tag: &[u8]) -> Result<Self>
@@ -1127,7 +1127,7 @@ fn read(table: &Names, tag: &[u8]) -> Result<Self>
 | `condition` | `matches!(kind, 3 \| 4 \| 7 \| 8)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [69](../../crates/crysirror-system-nnn/src/native_anime_parts.rs#L69) |
 | `condition` | `matches!(kind, 2 \| 4 \| 6 \| 8)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [70](../../crates/crysirror-system-nnn/src/native_anime_parts.rs#L70) |
 
-### native_audio.rs / NativeAudioPolicy::plan
+### Native_audio.rs / NativeAudioPolicy::plan
 
 ```rust
 fn plan(
@@ -1143,7 +1143,7 @@ fn plan(
 | --- | --- | --- | --- | --- |
 | `(&call.payload, call.code)` | `_` | Local state/value operations | Unsupported: NNN audio callback requires exact Music/Sound/Voice payload | [332](../../crates/crysirror-system-nnn/src/native_audio.rs#L332) |
 
-### native_audio/skip.rs / NativeAudioPolicy::admit_with_skip
+### Native_audio/skip.rs / NativeAudioPolicy::admit_with_skip
 
 ```rust
 fn admit_with_skip(
@@ -1163,7 +1163,7 @@ fn admit_with_skip(
 | `condition; under (&call.payload, call.code)=(Payload::Voice { parameters, .. }, 0x33330008)` | `(skip.next_command \|\| context.message_skipping) && !context.auto_message && seed.voice_work[channel][0] != 0` | Local state/value operations | Handled | [98](../../crates/crysirror-system-nnn/src/native_audio/skip.rs#L98) |
 | `(&call.payload, call.code)` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [120](../../crates/crysirror-system-nnn/src/native_audio/skip.rs#L120) |
 
-### native_calendar.rs / NativeCalendar::value
+### Native_calendar.rs / NativeCalendar::value
 
 ```rust
 fn value(&self, name: &[u8], variables: &Variables) -> Result<i32>
@@ -1173,7 +1173,7 @@ fn value(&self, name: &[u8], variables: &Variables) -> Result<i32>
 | --- | --- | --- | --- | --- |
 | `condition` | `name == b"week"` | i32::from | Handled | [66](../../crates/crysirror-system-nnn/src/native_calendar.rs#L66) |
 
-### native_capture_effect.rs / parameters
+### Native_capture_effect.rs / parameters
 
 ```rust
 fn parameters(command: i32, p: &[i32]) -> Result<[i32; 16]>
@@ -1190,7 +1190,7 @@ fn parameters(command: i32, p: &[i32]) -> Result<[i32; 16]>
 | `command` | `66 \| 73` | Local state/value operations | Empty handler: Original no-op status not established | [83](../../crates/crysirror-system-nnn/src/native_capture_effect.rs#L83) |
 | `command` | `_` | Local state/value operations | Handled | [84](../../crates/crysirror-system-nnn/src/native_capture_effect.rs#L84) |
 
-### native_cg.rs / CgEntry::parse
+### Native_cg.rs / CgEntry::parse
 
 ```rust
 fn parse(raw: &[u8], code_byte: i32) -> Result<Self>
@@ -1202,7 +1202,7 @@ fn parse(raw: &[u8], code_byte: i32) -> Result<Self>
 | `sub` | `1` | Local state/value operations | Handled | [159](../../crates/crysirror-system-nnn/src/native_cg.rs#L159) |
 | `sub` | `_` | Local state/value operations | Handled | [160](../../crates/crysirror-system-nnn/src/native_cg.rs#L160) |
 
-### native_cg_difference.rs / DifferenceProfile::read
+### Native_cg_difference.rs / DifferenceProfile::read
 
 ```rust
 fn read(table: &Names) -> Result<Self>
@@ -1212,7 +1212,7 @@ fn read(table: &Names) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `selector > 0` | Local state/value operations | Handled | [18](../../crates/crysirror-system-nnn/src/native_cg_difference.rs#L18) |
 
-### native_cg_difference.rs / DifferenceState::navigate
+### Native_cg_difference.rs / DifferenceState::navigate
 
 ```rust
 fn navigate(
@@ -1228,7 +1228,7 @@ fn navigate(
 | --- | --- | --- | --- | --- |
 | `condition` | `changed && self.enabled && self.profile.selector != 0` | Local state/value operations | Handled | [77](../../crates/crysirror-system-nnn/src/native_cg_difference.rs#L77) |
 
-### native_cg_difference.rs / DifferenceState::plan
+### Native_cg_difference.rs / DifferenceState::plan
 
 ```rust
 fn plan(&self, column: u32) -> DifferencePrint
@@ -1238,7 +1238,7 @@ fn plan(&self, column: u32) -> DifferencePrint
 | --- | --- | --- | --- | --- |
 | `condition` | `column != 0 \|\| !self.enabled \|\| self.profile.selector == 0` | Local state/value operations | Handled | [95](../../crates/crysirror-system-nnn/src/native_cg_difference.rs#L95) |
 
-### native_cg_difference.rs / DifferenceState::printed
+### Native_cg_difference.rs / DifferenceState::printed
 
 ```rust
 fn printed(&mut self) -> ()
@@ -1248,7 +1248,7 @@ fn printed(&mut self) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `self.enabled && self.profile.selector != 0 && self.count < self.profile.frames` | self.count.wrapping_add | Handled | [111](../../crates/crysirror-system-nnn/src/native_cg_difference.rs#L111) |
 
-### native_character_setting.rs / Setting::decode
+### Native_character_setting.rs / Setting::decode
 
 ```rust
 fn decode(id: i32) -> Option<Self>
@@ -1258,7 +1258,7 @@ fn decode(id: i32) -> Option<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `id < 0` | Local state/value operations | Handled | [29](../../crates/crysirror-system-nnn/src/native_character_setting.rs#L29) |
 
-### native_chart/model.rs / ChartRuntime::apply
+### Native_chart/model.rs / ChartRuntime::apply
 
 ```rust
 fn apply(
@@ -1280,7 +1280,7 @@ fn apply(
 | `kind` | `5` | self.from, self.set_from, self.mark, self.slot | Handled | [542](../../crates/crysirror-system-nnn/src/native_chart/model.rs#L542) |
 | `kind` | `_` | Local state/value operations | Handled | [554](../../crates/crysirror-system-nnn/src/native_chart/model.rs#L554) |
 
-### native_config_layout.rs / Layout::read
+### Native_config_layout.rs / Layout::read
 
 ```rust
 fn read(
@@ -1295,7 +1295,7 @@ fn read(
 | `condition` | `let Some(name) = table.parameter(format!("filenameBG{page}").as_bytes())` | Local state/value operations | Handled | [195](../../crates/crysirror-system-nnn/src/native_config_layout.rs#L195) |
 | `condition` | `id == 4` | Local state/value operations | Handled | [340](../../crates/crysirror-system-nnn/src/native_config_layout.rs#L340) |
 
-### native_config_layout/appearance.rs / plan
+### Native_config_layout/appearance.rs / plan
 
 ```rust
 fn plan(
@@ -1315,7 +1315,7 @@ fn plan(
 | --- | --- | --- | --- | --- |
 | `condition` | `kind & 1 != 0` | Local state/value operations | Handled | [42](../../crates/crysirror-system-nnn/src/native_config_layout/appearance.rs#L42) |
 
-### native_config_layout/controls.rs / Button::calcu
+### Native_config_layout/controls.rs / Button::calcu
 
 ```rust
 fn calcu(&mut self, input: Option<ButtonInput>) -> i32
@@ -1326,7 +1326,7 @@ fn calcu(&mut self, input: Option<ButtonInput>) -> i32
 | `condition` | `self.state.mode == 0` | Local state/value operations | Handled | [93](../../crates/crysirror-system-nnn/src/native_config_layout/controls.rs#L93) |
 | `condition` | `self.state.mode == 1 && self.entered && !self.suppress_enter && self.state.count == self.spec.button.sound_waits[0] && (self.spec.raw_sounds[2] > 0 \|\| self.spec.voices[2] > 0)` | Local state/value operations | Handled | [103](../../crates/crysirror-system-nnn/src/native_config_layout/controls.rs#L103) |
 
-### native_config_layout/session.rs / Session::init
+### Native_config_layout/session.rs / Session::init
 
 ```rust
 fn init(
@@ -1346,7 +1346,7 @@ fn init(
 | --- | --- | --- | --- | --- |
 | `condition; under group.action=Action::SystemVoice(_)` | `let Some(id) = super::variable( table, configuration, &format!("systemVoice{index}OnVarName"), )` | Local state/value operations | Handled | [88](../../crates/crysirror-system-nnn/src/native_config_layout/session.rs#L88) |
 
-### native_config_volume.rs / Profile::source_check_volume_exists
+### Native_config_volume.rs / Profile::source_check_volume_exists
 
 ```rust
 fn source_check_volume_exists(&self, id: i32) -> bool
@@ -1365,7 +1365,7 @@ fn source_check_volume_exists(&self, id: i32) -> bool
 | `id` | `109` | Local state/value operations | Handled | [288](../../crates/crysirror-system-nnn/src/native_config_volume.rs#L288) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [289](../../crates/crysirror-system-nnn/src/native_config_volume.rs#L289) |
 
-### native_control.rs / ScriptSession::dispatch_control
+### Native_control.rs / ScriptSession::dispatch_control
 
 ```rust
 fn dispatch_control(
@@ -1381,7 +1381,7 @@ fn dispatch_control(
 | `*code` | `0x55560006` | self.frames.last, self.frames.len, self.frames.pop | Handled | [204](../../crates/crysirror-system-nnn/src/native_control.rs#L204) |
 | `*code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [226](../../crates/crysirror-system-nnn/src/native_control.rs#L226) |
 
-### native_curve.rs / curve
+### Native_curve.rs / curve
 
 ```rust
 fn curve(max: i32, subframe: i32, kind: i32) -> Result<ProgressCurve>
@@ -1394,7 +1394,7 @@ fn curve(max: i32, subframe: i32, kind: i32) -> Result<ProgressCurve>
 | `code / 15` | `5` | Local state/value operations | Handled | [18](../../crates/crysirror-system-nnn/src/native_curve.rs#L18) |
 | `code / 15` | `_` | Local state/value operations | Handled | [19](../../crates/crysirror-system-nnn/src/native_curve.rs#L19) |
 
-### native_curve.rs / progress
+### Native_curve.rs / progress
 
 ```rust
 fn progress(count: i32, max: i32, subframe: i32, kind: i32, noise: f64) -> Result<f64>
@@ -1415,7 +1415,7 @@ fn progress(count: i32, max: i32, subframe: i32, kind: i32, noise: f64) -> Resul
 | `code / 15` | `5` | Local state/value operations | Handled | [113](../../crates/crysirror-system-nnn/src/native_curve.rs#L113) |
 | `code / 15` | `_` | Local state/value operations | Handled | [114](../../crates/crysirror-system-nnn/src/native_curve.rs#L114) |
 
-### native_curve.rs / quantize
+### Native_curve.rs / quantize
 
 ```rust
 fn quantize(start: i32, end: i32, kind: i32, progress: f64) -> Result<i32>
@@ -1425,7 +1425,7 @@ fn quantize(start: i32, end: i32, kind: i32, progress: f64) -> Result<i32>
 | --- | --- | --- | --- | --- |
 | `condition` | `kind / 100 % 2 != 0` | Local state/value operations | Handled | [130](../../crates/crysirror-system-nnn/src/native_curve.rs#L130) |
 
-### native_curve.rs / value_with_random
+### Native_curve.rs / value_with_random
 
 ```rust
 fn value_with_random(
@@ -1443,7 +1443,7 @@ fn value_with_random(
 | --- | --- | --- | --- | --- |
 | `condition` | `kind / 200 != 0` | f64::from | Handled | [160](../../crates/crysirror-system-nnn/src/native_curve.rs#L160) |
 
-### native_curve/source32.rs / SourceCurveContext::shaped_progress
+### Native_curve/source32.rs / SourceCurveContext::shaped_progress
 
 ```rust
 fn shaped_progress(&self, count: i32, max: i32, subframe: i32, kind: i32) -> Result<f64>
@@ -1453,7 +1453,7 @@ fn shaped_progress(&self, count: i32, max: i32, subframe: i32, kind: i32) -> Res
 | --- | --- | --- | --- | --- |
 | `condition` | `kind % 100 / 15 == 3` | f64::from, self.custom_parameter.clamp | Handled | [26](../../crates/crysirror-system-nnn/src/native_curve/source32.rs#L26) |
 
-### native_curve/source32.rs / SourceCurveContext::value_with_random
+### Native_curve/source32.rs / SourceCurveContext::value_with_random
 
 ```rust
 fn value_with_random(
@@ -1472,7 +1472,7 @@ fn value_with_random(
 | --- | --- | --- | --- | --- |
 | `condition` | `kind / 200 != 0` | f64::from | Handled | [72](../../crates/crysirror-system-nnn/src/native_curve/source32.rs#L72) |
 
-### native_effects.rs / FadeInState::image_effect_with
+### Native_effects.rs / FadeInState::image_effect_with
 
 ```rust
 fn image_effect_with(
@@ -1485,7 +1485,7 @@ fn image_effect_with(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.command() == 54` | crysirror_image::rgb_lut::RgbLookup::weighted_color_fixed, self.color.map | Handled | [168](../../crates/crysirror-system-nnn/src/native_effects.rs#L168) |
 
-### native_film_button.rs / Presenter::poll
+### Native_film_button.rs / Presenter::poll
 
 ```rust
 fn poll(
@@ -1503,7 +1503,7 @@ fn poll(
 | `condition` | `state.mode == 1 && self.entered && state.count == spec.sound_waits[0] && spec.sound_waits[0] > 0` | Local state/value operations | Handled | [238](../../crates/crysirror-system-nnn/src/native_film_button.rs#L238) |
 | `condition` | `state.mode == 0 && self.exited && state.count == spec.sound_waits[1] && spec.sound_waits[1] > 0` | Local state/value operations | Handled | [245](../../crates/crysirror-system-nnn/src/native_film_button.rs#L245) |
 
-### native_flower.rs / FlowerClass::image_input
+### Native_flower.rs / FlowerClass::image_input
 
 ```rust
 fn image_input(&self, p: &[i32; 4], base: ImageInput) -> Result<Option<ImageInput>>
@@ -1513,7 +1513,7 @@ fn image_input(&self, p: &[i32; 4], base: ImageInput) -> Result<Option<ImageInpu
 | --- | --- | --- | --- | --- |
 | `condition` | `(f.kind as i32) < p[1] \|\| (f.kind as i32) > p[2]` | Local state/value operations | Handled | [170](../../crates/crysirror-system-nnn/src/native_flower.rs#L170) |
 
-### native_general.rs / ModeReturn::read
+### Native_general.rs / ModeReturn::read
 
 ```rust
 fn read(table: &Names, target: Option<NativeMode>) -> Result<Self>
@@ -1524,7 +1524,7 @@ fn read(table: &Names, target: Option<NativeMode>) -> Result<Self>
 | `condition` | `kind == 0` | Local state/value operations | Handled | [91](../../crates/crysirror-system-nnn/src/native_general.rs#L91) |
 | `condition; under receiver=else: kind == 0` | `kind>0` | Local state/value operations | Handled | [101](../../crates/crysirror-system-nnn/src/native_general.rs#L101) |
 
-### native_general_audio.rs / GeneralAudioOwner::admit_mode
+### Native_general_audio.rs / GeneralAudioOwner::admit_mode
 
 ```rust
 fn admit_mode(&mut self, update: u64, mode: i32, omake: bool) -> Result<()>
@@ -1534,7 +1534,7 @@ fn admit_mode(&mut self, update: u64, mode: i32, omake: bool) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(event) = self .modes .get_mut(&mode) .ok_or_else(\|\| anyhow::anyhow!("NNN General audio object absent for mode{mode}"))? .calcu()` | self.queue.push_back | Handled | [380](../../crates/crysirror-system-nnn/src/native_general_audio.rs#L380) |
 
-### native_general_audio.rs / GeneralAudioPolicy::for_mode
+### Native_general_audio.rs / GeneralAudioPolicy::for_mode
 
 ```rust
 fn for_mode(mode: i32, table: &Names) -> Result<Self>
@@ -1546,7 +1546,7 @@ fn for_mode(mode: i32, table: &Names) -> Result<Self>
 | `mode` | `1 \| 2 \| 3 \| 7 \| 9 \| 10 \| 13 \| 23 \| 24 \| 25 \| 27 \| 33 \| 34 \| 40 \| 45` | Local state/value operations | Handled | [34](../../crates/crysirror-system-nnn/src/native_general_audio.rs#L34) |
 | `mode` | `_` | Local state/value operations | Handled | [43](../../crates/crysirror-system-nnn/src/native_general_audio.rs#L43) |
 
-### native_general_entry.rs / ModeEntry::read
+### Native_general_entry.rs / ModeEntry::read
 
 ```rust
 fn read(table: &Names) -> Result<Option<Self>>
@@ -1560,7 +1560,7 @@ fn read(table: &Names) -> Result<Option<Self>>
 | `code` | `_` | Local state/value operations | Handled | [50](../../crates/crysirror-system-nnn/src/native_general_entry.rs#L50) |
 | `condition` | `code == -1` | Local state/value operations | Handled | [52](../../crates/crysirror-system-nnn/src/native_general_entry.rs#L52) |
 
-### native_hahen_grid.rs / spec
+### Native_hahen_grid.rs / spec
 
 ```rust
 fn spec(key: Key, canvas: [u32; 2]) -> Result<Option<FragmentGrid>>
@@ -1574,7 +1574,7 @@ fn spec(key: Key, canvas: [u32; 2]) -> Result<Option<FragmentGrid>>
 | `key.0[1]` | `2` | Local state/value operations | Handled | [24](../../crates/crysirror-system-nnn/src/native_hahen_grid.rs#L24) |
 | `key.0[1]` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [25](../../crates/crysirror-system-nnn/src/native_hahen_grid.rs#L25) |
 
-### native_hahen_set.rs / Preparation::begin
+### Native_hahen_set.rs / Preparation::begin
 
 ```rust
 fn begin(
@@ -1590,7 +1590,7 @@ fn begin(
 | --- | --- | --- | --- | --- |
 | `condition` | `key.0[0] == 2` | Work::External, ExternalPreparation::begin | Handled | [42](../../crates/crysirror-system-nnn/src/native_hahen_set.rs#L42) |
 
-### native_logo_audio.rs / Clock::calcu
+### Native_logo_audio.rs / Clock::calcu
 
 ```rust
 fn calcu(&mut self, logo: usize) -> ()
@@ -1600,7 +1600,7 @@ fn calcu(&mut self, logo: usize) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `spec.kind == 0` | Event::SystemWave | Handled | [76](../../crates/crysirror-system-nnn/src/native_logo_audio.rs#L76) |
 
-### native_message_control.rs / NativeMessageControl::start_koma_with_history
+### Native_message_control.rs / NativeMessageControl::start_koma_with_history
 
 ```rust
 fn start_koma_with_history(
@@ -1615,7 +1615,7 @@ fn start_koma_with_history(
 | --- | --- | --- | --- | --- |
 | `condition` | `values.first().is_some_and(\|id\| *id != -1) && skip.next_command && skip.f4 && skip.effect_command` | Local state/value operations | Handled | [84](../../crates/crysirror-system-nnn/src/native_message_control.rs#L84) |
 
-### native_message_control.rs / NativeMessageControl::start_message_with_history
+### Native_message_control.rs / NativeMessageControl::start_message_with_history
 
 ```rust
 fn start_message_with_history(
@@ -1631,7 +1631,7 @@ fn start_message_with_history(
 | `condition` | `values.first().is_some_and(\|id\| *id != -1) && skip.next_command && skip.f4` | Local state/value operations | Handled | [47](../../crates/crysirror-system-nnn/src/native_message_control.rs#L47) |
 | `condition` | `id >= 0` | Local state/value operations | Handled | [57](../../crates/crysirror-system-nnn/src/native_message_control.rs#L57) |
 
-### native_old_lamp.rs / OldLampState::calcu
+### Native_old_lamp.rs / OldLampState::calcu
 
 ```rust
 fn calcu(&mut self,rng:&mut PatternRng) -> Result<()>
@@ -1641,7 +1641,7 @@ fn calcu(&mut self,rng:&mut PatternRng) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `self.mode==0` | Local state/value operations | Handled | [33](../../crates/crysirror-system-nnn/src/native_old_lamp.rs#L33) |
 
-### native_old_lamp.rs / OldLampState::visible
+### Native_old_lamp.rs / OldLampState::visible
 
 ```rust
 fn visible(&self,has_picture:bool,rng:&mut PatternRng) -> Result<bool>
@@ -1652,7 +1652,7 @@ fn visible(&self,has_picture:bool,rng:&mut PatternRng) -> Result<bool>
 | `condition` | `!has_picture\|\|self.mode==2` | Local state/value operations | Handled | [45](../../crates/crysirror-system-nnn/src/native_old_lamp.rs#L45) |
 | `condition` | `self.mode==1` | Local state/value operations | Handled | [46](../../crates/crysirror-system-nnn/src/native_old_lamp.rs#L46) |
 
-### native_overlap.rs / NativeOverlap::poll_admitted_frame
+### Native_overlap.rs / NativeOverlap::poll_admitted_frame
 
 ```rust
 fn poll_admitted_frame(&mut self, host: &mut dyn HostServices) -> Result<bool>
@@ -1662,7 +1662,7 @@ fn poll_admitted_frame(&mut self, host: &mut dyn HostServices) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition; under job.poll()?=ImageProcessState::Ready(image)` | `let Err(error)=host.submit_engine(self.client,1,&serde_json::to_vec(&serde_json::json!({"layers":[{"op":"put","layer":{"id":self.display,"rect":[0,0,w,h],"order":[self.order,0],"paint":{"kind":"image","asset":published.path.relative()}}}]}))?)` | host.release_image_resource | Unsupported: Unconditional rejection | [133](../../crates/crysirror-system-nnn/src/native_overlap.rs#L133) |
 
-### native_particle_classes.rs / Classes::restore_setter
+### Native_particle_classes.rs / Classes::restore_setter
 
 ```rust
 fn restore_setter(
@@ -1679,7 +1679,7 @@ fn restore_setter(
 | --- | --- | --- | --- | --- |
 | `condition` | `command == 138` | crate::native_hotaru_new::restored, self.set | Handled | [167](../../crates/crysirror-system-nnn/src/native_particle_classes.rs#L167) |
 
-### native_particle_classes.rs / Classes::set
+### Native_particle_classes.rs / Classes::set
 
 ```rust
 fn set(
@@ -1702,7 +1702,7 @@ fn set(
 | `command` | `12 \| 82 \| 83 \| 97` | Local state/value operations | Handled | [154](../../crates/crysirror-system-nnn/src/native_particle_classes.rs#L154) |
 | `command` | `_` | Local state/value operations | Handled | [155](../../crates/crysirror-system-nnn/src/native_particle_classes.rs#L155) |
 
-### native_picture_effect.rs / PictureEffectFrame::image_input
+### Native_picture_effect.rs / PictureEffectFrame::image_input
 
 ```rust
 fn image_input(
@@ -1718,7 +1718,7 @@ fn image_input(
 | `command; under self.state.kind=PictureEffectKind::Circle{parameters,command,..}` | `54` | Local state/value operations | Handled | [1132](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L1132) |
 | `command; under self.state.kind=PictureEffectKind::Circle{parameters,command,..}` | `_` | crate::native_picture_circle::image_input | Handled | [1133](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L1133) |
 
-### native_picture_effect.rs / PictureEffectState::companion_slot
+### Native_picture_effect.rs / PictureEffectState::companion_slot
 
 ```rust
 fn companion_slot(&self,layers:u16) -> Option<(i32,bool)>
@@ -1731,7 +1731,7 @@ fn companion_slot(&self,layers:u16) -> Option<(i32,bool)>
 | `self.kind` | `PictureEffectKind::MaskAppear{parameters} if parameters[1]!=-1` | i32::from | Handled | [903](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L903) |
 | `self.kind` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [904](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L904) |
 
-### native_picture_effect.rs / PictureEffectState::parameters
+### Native_picture_effect.rs / PictureEffectState::parameters
 
 ```rust
 fn parameters(&self) -> Vec<i32>
@@ -1743,7 +1743,7 @@ fn parameters(&self) -> Vec<i32>
 | `command; under self.kind=PictureEffectKind::Buffered { command, parameters, }` | `66` | Local state/value operations | Handled | [829](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L829) |
 | `command; under self.kind=PictureEffectKind::Buffered { command, parameters, }` | `_` | Local state/value operations | Handled | [830](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L830) |
 
-### native_picture_effect.rs / PictureEffectState::parse
+### Native_picture_effect.rs / PictureEffectState::parse
 
 ```rust
 fn parse(command: i32, p: &[i32]) -> Result<Self>
@@ -1756,7 +1756,7 @@ fn parse(command: i32, p: &[i32]) -> Result<Self>
 | `condition; under command=99 \| 120` | `command == 120` | Local state/value operations | Handled | [487](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L487) |
 | `command` | `_` | Local state/value operations | Handled | [501](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L501) |
 
-### native_picture_effect.rs / PictureEffectState::parse_for_canvas
+### Native_picture_effect.rs / PictureEffectState::parse_for_canvas
 
 ```rust
 fn parse_for_canvas(command: i32, p: &[i32], canvas: [u32; 2]) -> Result<Self>
@@ -1799,7 +1799,7 @@ fn parse_for_canvas(command: i32, p: &[i32], canvas: [u32; 2]) -> Result<Self>
 | `condition` | `command == 50` | std::array::from_fn | Handled | [263](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L263) |
 | `condition` | `command != 36` | Self::parse | Handled | [293](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L293) |
 
-### native_picture_effect.rs / PictureEffectState::uses_mask
+### Native_picture_effect.rs / PictureEffectState::uses_mask
 
 ```rust
 fn uses_mask(&self, background: bool) -> bool
@@ -1844,7 +1844,7 @@ fn uses_mask(&self, background: bool) -> bool
 | `self.kind` | `PictureEffectKind::Flash { .. } \| PictureEffectKind::Grey { .. }` | Local state/value operations | Handled | [943](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L943) |
 | `self.kind` | `PictureEffectKind::ColorAdd { transparent, balance, .. }` | Local state/value operations | Handled | [944](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L944) |
 
-### native_picture_effect.rs / PictureEffectState::validate
+### Native_picture_effect.rs / PictureEffectState::validate
 
 ```rust
 fn validate(&self) -> Result<()>
@@ -1854,7 +1854,7 @@ fn validate(&self) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let PictureEffectKind::Buffered { command: 59, parameters: p, } = self.kind` | crate::native_curve::validate | Handled | [720](../../crates/crysirror-system-nnn/src/native_picture_effect.rs#L720) |
 
-### native_picture_geo.rs / GeoParameters::frames
+### Native_picture_geo.rs / GeoParameters::frames
 
 ```rust
 fn frames(&self) -> i32
@@ -1864,7 +1864,7 @@ fn frames(&self) -> i32
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(self.command, 88 \| 117)` | Local state/value operations | Handled | [48](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L48) |
 
-### native_picture_geo.rs / GeoParameters::from_saved
+### Native_picture_geo.rs / GeoParameters::from_saved
 
 ```rust
 fn from_saved(command: i32, values: &[i32]) -> Result<Self>
@@ -1878,7 +1878,7 @@ fn from_saved(command: i32, values: &[i32]) -> Result<Self>
 | `command` | `88 \| 117` | Local state/value operations | Handled | [20](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L20) |
 | `command` | `_` | Local state/value operations | Handled | [21](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L21) |
 
-### native_picture_geo.rs / GeoParameters::image_input
+### Native_picture_geo.rs / GeoParameters::image_input
 
 ```rust
 fn image_input(
@@ -1898,7 +1898,7 @@ fn image_input(
 | `self.command` | `88 \| 117` | self.words.as_slice, Box::new | Handled | [146](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L146) |
 | `self.command` | `_` | Local state/value operations | Partial: NNN unsupported geometric command | [163](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L163) |
 
-### native_picture_geo.rs / GeoParameters::parse
+### Native_picture_geo.rs / GeoParameters::parse
 
 ```rust
 fn parse(command: i32, values: &[i32], canvas: [u32; 2]) -> Result<Self>
@@ -1912,7 +1912,7 @@ fn parse(command: i32, values: &[i32], canvas: [u32; 2]) -> Result<Self>
 | `command` | `88 \| 117` | Local state/value operations | Handled | [36](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L36) |
 | `command` | `_` | Local state/value operations | Handled | [37](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L37) |
 
-### native_picture_geo.rs / GeoParameters::validate
+### Native_picture_geo.rs / GeoParameters::validate
 
 ```rust
 fn validate(&self, frames: i32) -> Result<()>
@@ -1926,7 +1926,7 @@ fn validate(&self, frames: i32) -> Result<()>
 | `self.command` | `88 \| 117` | Local state/value operations | Handled | [62](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L62) |
 | `self.command` | `_` | Local state/value operations | Handled | [63](../../crates/crysirror-system-nnn/src/native_picture_geo.rs#L63) |
 
-### native_picture_mask_wipe.rs / needs_capture
+### Native_picture_mask_wipe.rs / needs_capture
 
 ```rust
 fn needs_capture(command: i32, p: &[i32; 10]) -> bool
@@ -1936,7 +1936,7 @@ fn needs_capture(command: i32, p: &[i32; 10]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `command == 60` | Local state/value operations | Handled | [82](../../crates/crysirror-system-nnn/src/native_picture_mask_wipe.rs#L82) |
 
-### native_picture_mask_wipe.rs / parameters
+### Native_picture_mask_wipe.rs / parameters
 
 ```rust
 fn parameters(command: i32, values: &[i32]) -> Result<[i32; 10]>
@@ -1946,7 +1946,7 @@ fn parameters(command: i32, values: &[i32]) -> Result<[i32; 10]>
 | --- | --- | --- | --- | --- |
 | `condition` | `command == 60 && values.len() < 4` | Local state/value operations | Handled | [23](../../crates/crysirror-system-nnn/src/native_picture_mask_wipe.rs#L23) |
 
-### native_picture_mask_wipe.rs / validate
+### Native_picture_mask_wipe.rs / validate
 
 ```rust
 fn validate(command: i32, p: &[i32; 10], frames: i32) -> Result<()>
@@ -1956,7 +1956,7 @@ fn validate(command: i32, p: &[i32; 10], frames: i32) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `command == 60` | Local state/value operations | Handled | [32](../../crates/crysirror-system-nnn/src/native_picture_mask_wipe.rs#L32) |
 
-### native_picture_pers.rs / image_input
+### Native_picture_pers.rs / image_input
 
 ```rust
 fn image_input(
@@ -1970,7 +1970,7 @@ fn image_input(
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == 2 && !picture.has_mask` | Local state/value operations | Handled | [90](../../crates/crysirror-system-nnn/src/native_picture_pers.rs#L90) |
 
-### native_picture_stretch_blt.rs / draw_plan
+### Native_picture_stretch_blt.rs / draw_plan
 
 ```rust
 fn draw_plan(
@@ -1992,7 +1992,7 @@ fn draw_plan(
 | `mode` | `2` | Local state/value operations | Handled | [150](../../crates/crysirror-system-nnn/src/native_picture_stretch_blt.rs#L150) |
 | `mode` | `_` | Local state/value operations | Handled | [154](../../crates/crysirror-system-nnn/src/native_picture_stretch_blt.rs#L154) |
 
-### native_picture_turn.rs / image_input
+### Native_picture_turn.rs / image_input
 
 ```rust
 fn image_input(
@@ -2008,7 +2008,7 @@ fn image_input(
 | `condition` | `mode == 0 \|\| mode == 1` | Local state/value operations | Handled | [187](../../crates/crysirror-system-nnn/src/native_picture_turn.rs#L187) |
 | `condition` | `mode == 0 \|\| mode == 1` | Local state/value operations | Handled | [198](../../crates/crysirror-system-nnn/src/native_picture_turn.rs#L198) |
 
-### native_presentation.rs / MoveFrame::command
+### Native_presentation.rs / MoveFrame::command
 
 ```rust
 fn command(&self) -> i32
@@ -2018,7 +2018,7 @@ fn command(&self) -> i32
 | --- | --- | --- | --- | --- |
 | `condition` | `self.native_command == 0` | Local state/value operations | Handled | [59](../../crates/crysirror-system-nnn/src/native_presentation.rs#L59) |
 
-### native_presentation.rs / MoveFrame::count_up
+### Native_presentation.rs / MoveFrame::count_up
 
 ```rust
 fn count_up(&mut self, steps: u32) -> ()
@@ -2028,7 +2028,7 @@ fn count_up(&mut self, steps: u32) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `self.native_command == 0` | Local state/value operations | Handled | [66](../../crates/crysirror-system-nnn/src/native_presentation.rs#L66) |
 
-### native_presentation.rs / NativeFrameWork::next
+### Native_presentation.rs / NativeFrameWork::next
 
 ```rust
 fn next(&mut self, host: &mut dyn HostServices) -> Result<()>
@@ -2044,7 +2044,7 @@ fn next(&mut self, host: &mut dyn HostServices) -> Result<()>
 | `condition; under effect=NativeFrameEffect::Picture(mut frame)` | `command==59&&!frame.wipe_can_print()` | self.next | Handled | [1093](../../crates/crysirror-system-nnn/src/native_presentation.rs#L1093) |
 | `condition; under effect=NativeFrameEffect::Picture(mut frame)` | `command==2` | self.current.clone, ImageInput::Resource, self.buffers.capture.clone, Work::Effect, host.image_metadata | Handled | [1098](../../crates/crysirror-system-nnn/src/native_presentation.rs#L1098) |
 
-### native_radio_group.rs / ButtonState::calcu
+### Native_radio_group.rs / ButtonState::calcu
 
 ```rust
 fn calcu(&mut self, spec: &RadioButtonSpec, input: Option<ButtonInput>) -> i32
@@ -2055,7 +2055,7 @@ fn calcu(&mut self, spec: &RadioButtonSpec, input: Option<ButtonInput>) -> i32
 | `condition` | `self.state.mode == 0` | Local state/value operations | Handled | [242](../../crates/crysirror-system-nnn/src/native_radio_group.rs#L242) |
 | `condition` | `self.state.mode == 1 && self.enter && !self.suppress_enter && self.state.count == spec.button.sound_waits[0] && (spec.raw_sounds[2] > 0 \|\| spec.voices[2] > 0)` | Local state/value operations | Handled | [252](../../crates/crysirror-system-nnn/src/native_radio_group.rs#L252) |
 
-### native_result.rs / NativeResultData::apply
+### Native_result.rs / NativeResultData::apply
 
 ```rust
 fn apply(
@@ -2071,7 +2071,7 @@ fn apply(
 | `condition` | `name.eq_ignore_ascii_case(b"setresult")` | usize::try_from, self.notices.push_back | Handled | [80](../../crates/crysirror-system-nnn/src/native_result.rs#L80) |
 | `condition` | `name.eq_ignore_ascii_case(b"getresult") && self.get_registered` | usize::try_from, self.words.get, i32::from | Handled | [119](../../crates/crysirror-system-nnn/src/native_result.rs#L119) |
 
-### native_save.rs / LegacySaveProfile::for_configuration
+### Native_save.rs / LegacySaveProfile::for_configuration
 
 ```rust
 fn for_configuration(
@@ -2084,7 +2084,7 @@ fn for_configuration(
 | `condition` | `mode <= 0` | Local state/value operations | Handled | [102](../../crates/crysirror-system-nnn/src/native_save.rs#L102) |
 | `condition` | `mode == 34` | u32::try_from, crate::native_chart::ChartLayout::read | Handled | [105](../../crates/crysirror-system-nnn/src/native_save.rs#L105) |
 
-### native_simple_wipe.rs / needs_random
+### Native_simple_wipe.rs / needs_random
 
 ```rust
 fn needs_random(kind: i32) -> bool
@@ -2094,7 +2094,7 @@ fn needs_random(kind: i32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind, 24 \| 25 \| 38 \| 39 \| 48..=53)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [23](../../crates/crysirror-system-nnn/src/native_simple_wipe.rs#L23) |
 
-### native_simple_wipe.rs / plan
+### Native_simple_wipe.rs / plan
 
 ```rust
 fn plan(
@@ -2142,7 +2142,7 @@ fn plan(
 | `kind` | `18..=21` | Local state/value operations | Handled | [269](../../crates/crysirror-system-nnn/src/native_simple_wipe.rs#L269) |
 | `kind` | `_` | Local state/value operations | Handled | [273](../../crates/crysirror-system-nnn/src/native_simple_wipe.rs#L273) |
 
-### native_simple_wipe.rs / plan_with_random
+### Native_simple_wipe.rs / plan_with_random
 
 ```rust
 fn plan_with_random(
@@ -2164,7 +2164,7 @@ fn plan_with_random(
 | `kind` | `39` | Local state/value operations | Handled | [88](../../crates/crysirror-system-nnn/src/native_simple_wipe.rs#L88) |
 | `kind` | `_` | Local state/value operations | Handled | [94](../../crates/crysirror-system-nnn/src/native_simple_wipe.rs#L94) |
 
-### native_source_parameters.rs / data_offset
+### Native_source_parameters.rs / data_offset
 
 ```rust
 fn data_offset(id: i32) -> Option<usize>
@@ -2194,7 +2194,7 @@ fn data_offset(id: i32) -> Option<usize>
 | `id` | `400..=415` | Local state/value operations | Handled | [54](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L54) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [55](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L55) |
 
-### native_source_parameters.rs / flag2_index
+### Native_source_parameters.rs / flag2_index
 
 ```rust
 fn flag2_index(id: i32) -> Option<usize>
@@ -2211,7 +2211,7 @@ fn flag2_index(id: i32) -> Option<usize>
 | `id` | `214` | Local state/value operations | Handled | [66](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L66) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [67](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L67) |
 
-### native_source_parameters.rs / Policy::get
+### Native_source_parameters.rs / Policy::get
 
 ```rust
 fn get(&self, file: &NativeSystemFile, id: i32) -> Result<i32>
@@ -2226,7 +2226,7 @@ fn get(&self, file: &NativeSystemFile, id: i32) -> Result<i32>
 | `id` | `_` | Local state/value operations | Handled | [107](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L107) |
 | `condition` | `(500..572).contains(&id)` | crate::native_voice_policy::character_slider | Handled | [112](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L112) |
 
-### native_source_parameters.rs / Policy::prepare
+### Native_source_parameters.rs / Policy::prepare
 
 ```rust
 fn prepare(&self, file: &NativeSystemFile, id: i32, value: i32) -> Result<Write>
@@ -2244,7 +2244,7 @@ fn prepare(&self, file: &NativeSystemFile, id: i32, value: i32) -> Result<Write>
 | `id` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [158](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L158) |
 | `condition` | `(500..572).contains(&id)` | crate::native_voice_policy::set_character_slider | Handled | [160](../../crates/crysirror-system-nnn/src/native_source_parameters.rs#L160) |
 
-### native_system_file/source_records.rs / NativeSystemFile::clear_source_record
+### Native_system_file/source_records.rs / NativeSystemFile::clear_source_record
 
 ```rust
 fn clear_source_record(&mut self, code: u32) -> Result<bool>
@@ -2269,7 +2269,7 @@ fn clear_source_record(&mut self, code: u32) -> Result<bool>
 | `code` | `_` | Local state/value operations | Partial: NNN unsupported SystemFile clear record {code} | [211](../../crates/crysirror-system-nnn/src/native_system_file/source_records.rs#L211) |
 | `condition` | `code == 17` | Local state/value operations | Handled | [214](../../crates/crysirror-system-nnn/src/native_system_file/source_records.rs#L214) |
 
-### native_text.rs / styled_cells
+### Native_text.rs / styled_cells
 
 ```rust
 fn styled_cells(
@@ -2289,7 +2289,7 @@ fn styled_cells(
 | `command` | `0x824f..=0x8258` | Local state/value operations | Handled | [535](../../crates/crysirror-system-nnn/src/native_text.rs#L535) |
 | `command` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [536](../../crates/crysirror-system-nnn/src/native_text.rs#L536) |
 
-### native_text.rs / InlineProfile::mugen2
+### Native_text.rs / InlineProfile::mugen2
 
 ```rust
 fn mugen2(module: &[u8]) -> Result<Self>
@@ -2299,7 +2299,7 @@ fn mugen2(module: &[u8]) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `code == 0x8f49` | Local state/value operations | Handled | [134](../../crates/crysirror-system-nnn/src/native_text.rs#L134) |
 
-### native_text.rs / NativeMessageState::layout_rows
+### Native_text.rs / NativeMessageState::layout_rows
 
 ```rust
 fn layout_rows(
@@ -2315,7 +2315,7 @@ fn layout_rows(
 | `condition` | `next.mode == 0x22220001` | Local state/value operations | Handled | [951](../../crates/crysirror-system-nnn/src/native_text.rs#L951) |
 | `condition` | `selector>0` | Local state/value operations | Handled | [976](../../crates/crysirror-system-nnn/src/native_text.rs#L976) |
 
-### native_text.rs / NativeMessageState::prepare
+### Native_text.rs / NativeMessageState::prepare
 
 ```rust
 fn prepare(
@@ -2332,7 +2332,7 @@ fn prepare(
 | `condition` | `next.mode == 0x22220001` | Local state/value operations | Handled | [830](../../crates/crysirror-system-nnn/src/native_text.rs#L830) |
 | `condition` | `next.mode == 0x22220001` | Local state/value operations | Handled | [842](../../crates/crysirror-system-nnn/src/native_text.rs#L842) |
 
-### native_text/window_visibility.rs / NativeTextBridge::project_window_visibility
+### Native_text/window_visibility.rs / NativeTextBridge::project_window_visibility
 
 ```rust
 fn project_window_visibility(
@@ -2345,7 +2345,7 @@ fn project_window_visibility(
 | --- | --- | --- | --- | --- |
 | `condition` | `node.get("op").and_then(Value::as_str) != Some("put")` | Local state/value operations | Handled | [29](../../crates/crysirror-system-nnn/src/native_text/window_visibility.rs#L29) |
 
-### native_title.rs / extension_request
+### Native_title.rs / extension_request
 
 ```rust
 fn extension_request(
@@ -2360,7 +2360,7 @@ fn extension_request(
 | --- | --- | --- | --- | --- |
 | `condition` | `mode > 0` | MenuRequest::Mode | Handled | [91](../../crates/crysirror-system-nnn/src/native_title.rs#L91) |
 
-### native_title.rs / read_menu_button
+### Native_title.rs / read_menu_button
 
 ```rust
 fn read_menu_button(
@@ -2378,7 +2378,7 @@ fn read_menu_button(
 | `condition` | `matches!(kind, 3 \| 4 \| 7 \| 8)` | Local state/value operations | Handled | [336](../../crates/crysirror-system-nnn/src/native_title.rs#L336) |
 | `condition` | `matches!(kind, 3 \| 4 \| 7 \| 8)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [336](../../crates/crysirror-system-nnn/src/native_title.rs#L336) |
 
-### native_title.rs / NativeButtonSpec::animation_sequence
+### Native_title.rs / NativeButtonSpec::animation_sequence
 
 ```rust
 fn animation_sequence(&self, mode: usize) -> Result<crysirror_scene::sprite_samples::SpriteSamples>
@@ -2389,7 +2389,7 @@ fn animation_sequence(&self, mode: usize) -> Result<crysirror_scene::sprite_samp
 | `condition` | `matches!(kind,3\|4\|7\|8)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [565](../../crates/crysirror-system-nnn/src/native_title.rs#L565) |
 | `condition` | `matches!(kind,2\|4\|6\|8)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [565](../../crates/crysirror-system-nnn/src/native_title.rs#L565) |
 
-### native_title.rs / NativeButtonSpec::from_named_setup
+### Native_title.rs / NativeButtonSpec::from_named_setup
 
 ```rust
 fn from_named_setup(
@@ -2403,7 +2403,7 @@ fn from_named_setup(
 | --- | --- | --- | --- | --- |
 | `condition` | `pair[0] .get(..prefix.len()) .is_some_and(\|key\| key.eq_ignore_ascii_case(prefix.as_bytes()))` | Local state/value operations | Handled | [579](../../crates/crysirror-system-nnn/src/native_title.rs#L579) |
 
-### native_title.rs / NativeButtonState::calcu
+### Native_title.rs / NativeButtonState::calcu
 
 ```rust
 fn calcu(
@@ -2423,7 +2423,7 @@ fn calcu(
 | `(self.mode, hovered)` | `(0, false) if self.exited && self.count == spec.sound_waits[1] && (spec.sounds[3] > 0 \|\| spec.voices[3]>0)` | NativeButtonSignal::Sound | Handled | [524](../../crates/crysirror-system-nnn/src/native_title.rs#L524) |
 | `(self.mode, hovered)` | `_` | Local state/value operations | Handled | [525](../../crates/crysirror-system-nnn/src/native_title.rs#L525) |
 
-### native_title.rs / NativeButtonState::frame
+### Native_title.rs / NativeButtonState::frame
 
 ```rust
 fn frame(&self, spec: &NativeButtonSpec) -> ([u32; 2], u16)
@@ -2433,7 +2433,7 @@ fn frame(&self, spec: &NativeButtonSpec) -> ([u32; 2], u16)
 | --- | --- | --- | --- | --- |
 | `condition` | `spec.types[self.mode] >= 5` | u64::from | Handled | [543](../../crates/crysirror-system-nnn/src/native_title.rs#L543) |
 
-### native_title.rs / NativeTitlePlayer::complete_frame
+### Native_title.rs / NativeTitlePlayer::complete_frame
 
 ```rust
 fn complete_frame(&mut self, host: &mut dyn HostServices) -> Result<bool>
@@ -2443,7 +2443,7 @@ fn complete_frame(&mut self, host: &mut dyn HostServices) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition; under frame.final_job.as_mut().unwrap().poll()?=ImageProcessState::Ready(image)` | `let Err(error)=host.submit_engine(self.client,1,&serde_json::to_vec(&serde_json::json!({"layers":[{"op":"put","layer":{"id":self.layer,"rect":[0,0,w,h],"order":[4000,0],"paint":{"kind":"image","asset":path}}}]}))?)` | host.release_image_resource | Unsupported: Unconditional rejection | [1294](../../crates/crysirror-system-nnn/src/native_title.rs#L1294) |
 
-### native_title.rs / NativeTitlePlayer::poll
+### Native_title.rs / NativeTitlePlayer::poll
 
 ```rust
 fn poll(
@@ -2461,7 +2461,7 @@ fn poll(
 | `state.mode; under signal=NativeButtonSignal::Sound(_)` | `1` | Local state/value operations | Handled | [1432](../../crates/crysirror-system-nnn/src/native_title.rs#L1432) |
 | `state.mode; under signal=NativeButtonSignal::Sound(_)` | `_` | Local state/value operations | Handled | [1432](../../crates/crysirror-system-nnn/src/native_title.rs#L1432) |
 
-### native_title.rs / NativeTitlePlayer::poll_input
+### Native_title.rs / NativeTitlePlayer::poll_input
 
 ```rust
 fn poll_input(&mut self,host:&mut dyn HostServices,input:InputFrame) -> Result<()>
@@ -2473,7 +2473,7 @@ fn poll_input(&mut self,host:&mut dyn HostServices,input:InputFrame) -> Result<(
 | `condition` | `event["kind"] == "activate"` | u64::from, self.spec.buttons.len, self.activated.insert | Handled | [1111](../../crates/crysirror-system-nnn/src/native_title.rs#L1111) |
 | `condition` | `let Some(id) = event["widget"]["id"].as_u64()` | u64::from, self.spec.buttons.len, self.activated.insert | Handled | [1112](../../crates/crysirror-system-nnn/src/native_title.rs#L1112) |
 
-### native_title.rs / NativeTitlePlayer::present_return_frame
+### Native_title.rs / NativeTitlePlayer::present_return_frame
 
 ```rust
 fn present_return_frame(
@@ -2487,7 +2487,7 @@ fn present_return_frame(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Err(error) = host.submit_engine(self.client, 1, &serde_json::to_vec(&serde_json::json!({"layers":[{"op":"put","layer":{"id":self.layer,"rect":[0,0,w,h],"order":[4000,0],"paint":{"kind":"image","asset":path}}}]}))?)` | host.release_image_resource | Unsupported: Unconditional rejection | [1569](../../crates/crysirror-system-nnn/src/native_title.rs#L1569) |
 
-### native_title/minigame.rs / NativeTitlePlayer::calcu_mini_game
+### Native_title/minigame.rs / NativeTitlePlayer::calcu_mini_game
 
 ```rust
 fn calcu_mini_game(
@@ -2505,7 +2505,7 @@ fn calcu_mini_game(
 | `states[index].mode; under signal=NativeButtonSignal::Sound(_)` | `1` | Local state/value operations | Handled | [460](../../crates/crysirror-system-nnn/src/native_title/minigame.rs#L460) |
 | `states[index].mode; under signal=NativeButtonSignal::Sound(_)` | `_` | Local state/value operations | Handled | [461](../../crates/crysirror-system-nnn/src/native_title/minigame.rs#L461) |
 
-### native_title/minigame.rs / Overlay::area_commands
+### Native_title/minigame.rs / Overlay::area_commands
 
 ```rust
 fn area_commands(
@@ -2522,7 +2522,7 @@ fn area_commands(
 | --- | --- | --- | --- | --- |
 | `condition` | `area.mode != mode \|\| area.rect[2] <= 0 \|\| area.rect[3] <= 0` | Local state/value operations | Handled | [161](../../crates/crysirror-system-nnn/src/native_title/minigame.rs#L161) |
 
-### native_title/minigame.rs / Setup::read
+### Native_title/minigame.rs / Setup::read
 
 ```rust
 fn read(
@@ -2537,7 +2537,7 @@ fn read(
 | `condition` | `let Some(kind) = table .integer(format!("miniGame{row}").as_bytes())? .filter(\|kind\| *kind > 0)` | Local state/value operations | Handled | [58](../../crates/crysirror-system-nnn/src/native_title/minigame.rs#L58) |
 | `condition` | `let Some(name) = table.parameter(format!("miniGameCheckMode{i}").as_bytes())` | crate::native_mode::number | Handled | [69](../../crates/crysirror-system-nnn/src/native_title/minigame.rs#L69) |
 
-### native_title/system_intro.rs / SystemIntro::new
+### Native_title/system_intro.rs / SystemIntro::new
 
 ```rust
 fn new(
@@ -2551,7 +2551,7 @@ fn new(
 | --- | --- | --- | --- | --- |
 | `condition` | `time > 0 && kind > 0` | Local state/value operations | Handled | [29](../../crates/crysirror-system-nnn/src/native_title/system_intro.rs#L29) |
 
-### native_title/system_intro.rs / SystemIntro::view
+### Native_title/system_intro.rs / SystemIntro::view
 
 ```rust
 fn view(&self, index: usize, size: [i32; 2]) -> Option<([i32; 2], [i32; 2], [i32; 2])>
@@ -2565,7 +2565,7 @@ fn view(&self, index: usize, size: [i32; 2]) -> Option<([i32; 2], [i32; 2], [i32
 | `condition` | `centered \|\| matches!(self.kind, 1 \| 3)` | Local state/value operations | Handled | [85](../../crates/crysirror-system-nnn/src/native_title/system_intro.rs#L85) |
 | `condition` | `centered \|\| matches!(self.kind, 2 \| 4)` | Local state/value operations | Handled | [88](../../crates/crysirror-system-nnn/src/native_title/system_intro.rs#L88) |
 
-### native_ui.rs / NativeSelectionBridge::poll_choice
+### Native_ui.rs / NativeSelectionBridge::poll_choice
 
 ```rust
 fn poll_choice(&mut self, host: &mut dyn HostServices) -> Result<Option<usize>>

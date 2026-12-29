@@ -9,7 +9,7 @@ use crysirror_dotnet::clr::{Runtime, Value};
 use std::collections::HashMap;
 
 type Pose = Vec<(Binding, usize, f32)>;
-type Channel = (Binding, usize);
+pub(super) type Channel = (Binding, usize);
 pub(super) struct Mask {
     additive: bool,
     paths: HashMap<u32, f32>,
@@ -58,6 +58,8 @@ impl Mask {
 pub(super) struct Mixer {
     pub weights: Vec<f32>,
     rest: HashMap<Channel, Option<f32>>,
+    defaults: HashMap<Channel, Option<f32>>,
+    captured: bool,
 }
 
 impl Mixer {
@@ -65,8 +67,14 @@ impl Mixer {
         if old == new {
             return;
         }
-        let mut rest = std::mem::take(&mut self.rest);
-        for ((mut b, channel), v) in rest.drain() {
+        self.captured = false;
+        self.rest = Self::renumber(std::mem::take(&mut self.rest), old, new);
+        self.defaults = Self::renumber(std::mem::take(&mut self.defaults), old, new);
+    }
+
+    fn renumber(from: HashMap<Channel, Option<f32>>, old: &[String], new: &[String]) -> HashMap<Channel, Option<f32>> {
+        let mut out = HashMap::new();
+        for ((mut b, channel), v) in from {
             if !b.script.is_null() {
                 let i = b.script.path_id.saturating_sub(1) as usize;
                 let Some(slot) = old
@@ -77,7 +85,32 @@ impl Mixer {
                 };
                 b.script.path_id = (slot + 1) as i64;
             }
-            self.rest.insert((b, channel), v);
+            out.insert((b, channel), v);
+        }
+        out
+    }
+
+    /// Remember the values states return to, before anything is written.
+    pub(super) fn capture(&mut self, e: &Engine, vm: &mut Runtime, go: i32, m: &super::Motion) -> R<()> {
+        if self.captured {
+            return Ok(());
+        }
+        let missing: Vec<Channel> = m.defaulted.iter().flatten()
+            .collect::<std::collections::HashSet<_>>().into_iter()
+            .filter(|c| !self.defaults.contains_key(*c)).cloned().collect();
+        if !missing.is_empty() {
+            let values = super::pose::rest(e, vm, go, &m.script_types, &missing)?;
+            self.defaults.extend(missing.into_iter().zip(values));
+        }
+        self.captured = true;
+        Ok(())
+    }
+
+    pub(super) fn write_defaults(&self, m: &super::Motion, state: usize, pose: &mut Pose) {
+        for c in m.defaulted.get(state).into_iter().flatten() {
+            if let Some(Some(v)) = self.defaults.get(c) {
+                pose.push((c.0.clone(), c.1, *v));
+            }
         }
     }
 
@@ -217,6 +250,7 @@ mod tests {
             class_id: 4,
             script: PPtr::default(),
             pptr: false,
+            custom: 0,
             curves: 3,
         };
         let source = vec![(bind(123), 0, 8.), (bind(456), 0, 16.), (bind(789), 0, 32.)];

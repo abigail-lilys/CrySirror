@@ -34,7 +34,7 @@ fn field(vm: &Runtime, method: &PreparedMethod, token: u32) -> Option<FieldHandl
         return None;
     };
     let d = vm.assembly(f.assembly).ok()?.field(f.token).ok()?;
-    (f.owner == method.owner && d.flags & 0x10 == 0).then(|| f.clone())
+    (f.owner == method.owner && d.flags & 0x10 == 0).then(|| f.as_ref().clone())
 }
 
 // A value-type newobj may use a strictly verified scalar store sequence.
@@ -165,10 +165,10 @@ impl Plan {
             }
         }
         if std::env::var_os("CRYSIRROR_CLR_INIT_REPORT").is_some() {
-            plan.report = Some((p.handle.token, Default::default()));
+            plan.report = Some((p.code.method.token, Default::default()));
             eprintln!(
                 "CLR initializer {:?} {} stores={} steps={}",
-                p.handle,
+                p.code.method,
                 p.definition.name,
                 plan.stores.len(),
                 plan.steps
@@ -228,7 +228,7 @@ impl Plan {
                     pc = next as usize;
                 }
                 FastOp::Br { to } if to as usize > pc => pc = to as usize,
-                FastOp::StFld { token, next } if depth == 1 => {
+                FastOp::StFld { token, next, .. } if depth == 1 => {
                     let v = stack.pop()??;
                     if stack.pop()?.is_some() {
                         return None;
@@ -236,7 +236,7 @@ impl Plan {
                     self.stores.push((field(vm, p, token)?, v));
                     pc = next as usize;
                 }
-                FastOp::Slow if op == 0x73 => {
+                FastOp::New { .. } if op == 0x73 => {
                     let ctor = target(vm, p, token()?)?;
                     let start = stack
                         .len()
@@ -248,7 +248,7 @@ impl Plan {
                     stack.push(Some(v));
                     pc += 5;
                 }
-                FastOp::Slow if op == 0x28 => {
+                FastOp::Call { .. } if op == 0x28 => {
                     let callee = target(vm, p, token()?)?;
                     let sig = &callee.definition.signature;
                     if depth == 1 && sig.has_this && callee.owner == p.owner {
@@ -273,7 +273,7 @@ impl Plan {
                     }
                     pc += 5;
                 }
-                FastOp::Slow if op == 0x2a => {
+                FastOp::Ret => {
                     if depth == 1 && stack.is_empty() {
                         return Some(None);
                     }

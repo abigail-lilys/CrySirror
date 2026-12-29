@@ -31,11 +31,16 @@ fn inspection_reports_only_actually_registered_native_vms() {
     assert_eq!(v["bgi_native_vm"], true);
     assert_eq!(v["reallive_native_vm"], true);
     assert_eq!(v["avg32_native_vm"], true);
-    let mut expected = vec![
-        "avg32", "bgi", "catsystem2", "circus", "crysirror-script-v1", "krkr", "majiro",
-        "nscripter", "reallive", "rfvp", "siglus", "system-nnn", "system4",
+    let expected: &[&str] = &[
+        "ai5win", "amanatsu", "aoi", "artemis", "avg32", "bgi", "bishop", "catsystem2",
+        "circus", "cm3d2", "cmvs", "cocos2d", "com3d2", "crysirror-script-v1", "entisgds", "entisgls",
+        "exhibit", "flash", "illusion", "kid", "krkr", "leaf", "livemaker", "luca", "mages",
+        "majiro", "malie", "minori", "n2system", "naughty-dog", "nscripter", "nsystem",
+        "pasture", "qlie", "reallive", "renpy", "rfvp", "rgss", "rmmv", "rpg2k", "rscript",
+        "siglus", "silky", "softpal", "srpgstudio", "sugarpot", "system-nnn", "system3",
+        "system35", "system4", "tyrano", "unity", "vnm", "willplus", "wolf", "yuris",
+        "yuris-ys119", "yuris-yst",
     ];
-    expected.sort_unstable();
     assert_eq!(v["registered_adapters"], serde_json::json!(expected));
 }
 #[test]

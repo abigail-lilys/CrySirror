@@ -1,0 +1,17 @@
+{
+  "research": [
+    {
+      "repository": "https://github.com/kichikuou/xsystem35-sdl2",
+      "commit": "0656592803a474417142222df895ee4c093d9685",
+      "license": "GPL-2.0-or-later",
+      "credit": "kichikuou; xsystem35 by Masaki Chikama and contributors",
+      "paths": ["src/", "modules/", "game_compatibility.md"],
+      "scope": "System 3.5 to 3.9 scenario pages, commands, extension modules, drawing, sound, save files; behaviour only, no code was copied"
+    }
+  ],
+  "local": {
+    "implementation": "original Rust over CrySirror services",
+    "license": "GPL-2.0-or-later",
+    "tests": "constructed files only; no game data is included or was used"
+  }
+}

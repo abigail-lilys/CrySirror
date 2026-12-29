@@ -135,3 +135,15 @@ fn malformed_pmd_and_zero_time_cycles_return_errors_instead_of_hanging() {
     file[1 + 18..1 + 20].copy_from_slice(&26u16.to_le_bytes());
     assert!(SynthSource::pmd(file.into()).is_err());
 }
+
+#[test]
+fn a_packed_score_is_known_by_its_first_bytes() {
+    let plain = score();
+    let bytes = plain.pack();
+    assert_eq!(RegisterScore::unpack(&bytes).unwrap().writes.len(), 5);
+    let mut packed = decoder::open_memory(Arc::from(bytes.clone()), None).unwrap();
+    assert_eq!((packed.sample_rate(), packed.frame_count()), (48000, Some(4800)));
+    let mut direct = SynthSource::registers(plain).unwrap();
+    assert_eq!(render(packed.as_mut(), 6000), render(&mut direct, 6000));
+    assert!(RegisterScore::unpack(&bytes[..bytes.len() - 1]).is_err());
+}

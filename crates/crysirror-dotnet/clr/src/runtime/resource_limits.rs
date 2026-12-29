@@ -71,6 +71,13 @@ impl Runtime {
         Ok(())
     }
 
+    /// Owned runtime bytes outside the managed heap for profiler queries.
+    /// Domain allocations include stack buffers. The collector's no-GC
+    /// reservation is already counted in managed reserved bytes.
+    pub fn runtime_allocation_bytes(&self) -> u64 {
+        self.resources.metadata_bytes as u64 + self.native_memory.usage().0 as u64
+    }
+
     pub fn resource_usage(&self) -> Result<ResourceUsage> {
         Ok(ResourceUsage {
             heap: self.heap.resource_usage()?,

@@ -607,21 +607,24 @@ pub fn register_decoders(registry: &mut DecoderRegistry) -> Result<()> {
 // Game-scene background objects (`0x1e` `bg*` names, `Graphics.bsa`)
 // ---------------------------------------------------------------------------
 
-/// `bsxx.cfg` `bg signature = bg0[0-3][0-9]{3}a[a-z]`: the object names of
-/// the Game-scene backgrounds. The retail sample measures 65 `bg*` names
-/// staged by `0x1e` (`bg01001ab`, `bg04001ab`, `bg01001bb`, …), every one of
-/// shape `bg<5 digits><a|b><letter>` and every one naming a `Graphics.bsa`
-/// `bg/<name>.bsg` entry; the config's own `sfx bg` rule
-/// `(bg[0-9]{5})a([a-z]),$1b$2` names the `a`/`b` pair. `bg04001ab` (the
-/// `L07_001` background) is outside the `bg0[0-3]` prefix but is the same
-/// measured shape and entry layout.
+/// `bsxx.cfg` `bg signature`: the object names of the Game-scene backgrounds.
+/// The 3.3 sample uses 9-byte `bg<5 digits><a|b><letter>` (`bg01001ab`,
+/// `bg04001ab`, `bg01001bb`, …; `bg signature = bg0[0-3][0-9]{3}a[a-z]`),
+/// while older 3.1 installs use 7-byte `bg<4 digits><letter>` (`bg0100b`,
+/// `bg0302b`, …; `bg signature = bg0[0-9][0-9]{2}[a-z]`). Both map to
+/// `Graphics.bsa` `bg/<name>.bsg`.
 pub fn is_background_object(name: &str) -> bool {
     let bytes = name.as_bytes();
-    bytes.len() == 9
+    let five_digit = bytes.len() == 9
         && &bytes[..2] == b"bg"
         && bytes[2..7].iter().all(u8::is_ascii_digit)
         && matches!(bytes[7], b'a' | b'b')
-        && bytes[8].is_ascii_lowercase()
+        && bytes[8].is_ascii_lowercase();
+    let four_digit = bytes.len() == 7
+        && &bytes[..2] == b"bg"
+        && bytes[2..6].iter().all(u8::is_ascii_digit)
+        && bytes[6].is_ascii_lowercase();
+    five_digit || four_digit
 }
 
 /// The `Graphics.bsa` entry path of one background object: `bg/<name>.bsg`.

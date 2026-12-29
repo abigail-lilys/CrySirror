@@ -432,7 +432,7 @@ fn map_record_digest(records: &[crysirror_srpgstudio::map_list::MapRecord]) -> u
 /// loader reads it: from the map list's end (`0xB91FEE`) through the two
 /// class-`0x384` name lists and the class-`0x385` list to the `+0xB0` count
 /// word. The count and each element's type-9 block are pinned; a stop would
-/// have to name the construct it stopped at and carry its debt id.
+/// have to name the construct it stopped at and carry its gap.
 #[test]
 fn srpg_map_common_events_real_copy_measure_the_project_list() -> anyhow::Result<()> {
     let Some(dir) = std::env::var_os("SRPG_CENSUS_GAME") else {
@@ -526,7 +526,7 @@ fn srpg_map_common_events_real_copy_measure_the_project_list() -> anyhow::Result
 /// all 169 records: every record's index, size, `+0x28` count, name and end
 /// offset is the one the independent Python walk measures, the first record
 /// ends at `0x136C`, and the last ends at `0xB91FEE`. A stop would have to name
-/// the construct it stopped at and carry its debt id.
+/// the construct it stopped at and carry its gap.
 #[test]
 fn srpg_map_list_real_copy_walks_all_records() -> anyhow::Result<()> {
     let Some(dir) = std::env::var_os("SRPG_CENSUS_GAME") else {

@@ -151,6 +151,8 @@ pub struct State {
     pub miter_limit: f32,
     pub dash: Vec<f32>,
     pub dash_offset: f32,
+    /// Antialias path edges independently of image resampling.
+    pub anti_alias: bool,
     pub smoothing: bool,
     pub shadow_color: [u8; 4],
     pub shadow_blur: f32,
@@ -171,6 +173,7 @@ impl Default for State {
             miter_limit: 10.,
             dash: Vec::new(),
             dash_offset: 0.,
+            anti_alias: true,
             smoothing: true,
             shadow_color: [0; 4],
             shadow_blur: 0.,
@@ -466,7 +469,7 @@ impl Canvas2d {
         if device {
             shader.transform(self.state.ctm());
         }
-        Some(Paint { shader, blend_mode: BlendMode::SourceOver, anti_alias: true, ..Default::default() })
+        Some(Paint { shader, blend_mode: BlendMode::SourceOver, anti_alias: self.state.anti_alias, ..Default::default() })
     }
 
     /// Runs `draw` against the surface with the current composite, clip and
@@ -509,7 +512,7 @@ impl Canvas2d {
 
     fn style_paint(&self, style: &Style, device: bool) -> Option<(Paint<'static>, Option<Source>)> {
         match style {
-            Style::Pattern { source, .. } => Some((Paint::default(), Some(source.0.clone()))),
+            Style::Pattern { source, .. } => Some((Paint { anti_alias: self.state.anti_alias, ..Default::default() }, Some(source.0.clone()))),
             s => Some((self.paint(s, device)?, None)),
         }
     }
@@ -657,7 +660,7 @@ impl Canvas2d {
         let Some(path) = self.rect_path(x, y, w, h) else { return };
         let clip = self.state.clip.clone();
         let Some(px) = self.pixmap.as_mut() else { return };
-        let p = Paint { shader: Shader::SolidColor(tiny_skia::Color::TRANSPARENT), blend_mode: BlendMode::Clear, anti_alias: true, ..Default::default() };
+        let p = Paint { shader: Shader::SolidColor(tiny_skia::Color::TRANSPARENT), blend_mode: BlendMode::Clear, anti_alias: self.state.anti_alias, ..Default::default() };
         px.fill_path(&path, &p, FillRule::Winding, Transform::identity(), clip.as_deref());
         self.version += 1;
     }

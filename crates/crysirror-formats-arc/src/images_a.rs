@@ -1,6 +1,8 @@
 mod alice;
+pub mod alice_planes;
 pub(crate) mod common;
 mod eri;
+pub use eri::{Metadata as EriMetadata, hot_spot as eri_hot_spot, metadata as eri_metadata};
 pub(crate) mod eri_entropy;
 mod extra;
 mod jbp1;

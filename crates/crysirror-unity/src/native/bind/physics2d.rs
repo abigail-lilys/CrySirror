@@ -8,7 +8,7 @@
 //! through their source colliders.
 //! Contact and trigger messages are not dispatched (the same as 3D physics).
 use super::physics::member;
-use super::{auto, on};
+use super::{auto, on, tilemap};
 use crate::managed;
 use crate::native::math::{bool_arg, boolean, f32_arg};
 use crate::native::world::{Kind, World};
@@ -23,7 +23,7 @@ const P2: &str = "UnityEngine.Physics2D";
 const RB: &str = "UnityEngine.Rigidbody2D";
 const HIT: &str = "UnityEngine.RaycastHit2D";
 pub(crate) const CLASS_RIGIDBODY_2D: i32 = 50;
-const COLLIDERS: [i32; 6] = [58, 60, 61, 66, 68, 70];
+const COLLIDERS: [i32; 8] = [58, 60, 61, 66, 68, 70, tilemap::CLASS_COLLIDER, shape_groups::CLASS_CUSTOM];
 const DEPTH: f32 = 0.5;
 
 pub(crate) fn tracked_class(class: i32) -> bool {
@@ -70,7 +70,7 @@ fn ccw(mut p: Vec<Vec2>) -> Vec<Vec2> {
 }
 
 /// Ear-clipping triangulation of a simple polygon.
-fn triangulate(path: &[Vec2]) -> Vec<Vec<Vec2>> {
+pub(super) fn triangulate(path: &[Vec2]) -> Vec<Vec<Vec2>> {
     let p = ccw(path.to_vec());
     if p.len() < 3 {
         return Vec::new();
@@ -123,6 +123,7 @@ fn owning_body(w: &World, mut tr: i32) -> R<Option<i32>> {
 }
 
 fn colliders(e: &Engine) -> R<Vec<Collider2>> {
+    let tiles = tilemap::present::collision(e)?;
     let w = e.world()?;
     let mut out = Vec::new();
     for &id in &w.physics_2d {
@@ -188,6 +189,12 @@ fn colliders(e: &Engine) -> R<Vec<Collider2>> {
                     prims.push(Prim::Capsule(s[0], s[1], edge));
                 }
             }
+            tilemap::CLASS_COLLIDER => {
+                for outline in go.components.iter().filter_map(|c| tiles.get(c)).flat_map(|o| o.iter()) {
+                    prims.push(Prim::Poly(ccw(outline.iter().map(|&p| to(offset + p)).collect())));
+                }
+            }
+            shape_groups::CLASS_CUSTOM => prims = shape_groups::custom_prims(f, scale.max_element(), |p| to(offset + p)),
             _ => {}
         }
         out.push(Collider2 {
@@ -438,7 +445,7 @@ fn cast(cols: &[Collider2], f: &Filter, o: Vec2, dir: Vec2, max: f32, radius: f3
 
 fn reference(e: &Engine, ty: &TypeSig, id: Option<i32>) -> R<Value> {
     Ok(match ty {
-        TypeSig::I4 => Value::I32(id.unwrap_or(0)),
+        TypeSig::I4 | TypeSig::ValueType(_) => Value::I32(id.unwrap_or(0)),
         _ => e.world()?.wrapper_opt(id),
     })
 }
@@ -458,6 +465,7 @@ fn fill(e: &Engine, vm: &mut Runtime, ty: &str, values: Vec<(&str, Field)>) -> R
         };
         s.fields.insert(f.clone(), value);
     }
+    super::entity_ids::fit(vm, &mut s)?;
     Ok(Value::Struct(s))
 }
 
@@ -495,7 +503,7 @@ fn array(e: &Engine, vm: &mut Runtime, ty: &str, items: Vec<Value>) -> R<Option<
     Ok(Some(Value::Object(vm.new_array(ty, items)?)))
 }
 
-fn fill_buffer(vm: &mut Runtime, out: &Value, items: Vec<Value>) -> R<Option<Value>> {
+pub(super) fn fill_buffer(vm: &mut Runtime, out: &Value, items: Vec<Value>) -> R<Option<Value>> {
     if out.is_null() {
         return Ok(Some(Value::I32(0)));
     }
@@ -536,6 +544,7 @@ pub(crate) struct Sim {
     world: PhysicsWorld,
     bodies: BTreeMap<i32, Body2>,
     pending: BTreeMap<i32, Pending>,
+    contacts: crysirror_physics::ContactTracker,
 }
 
 fn sim(e: &Engine) -> R<MutexGuard<'_, Option<Sim>>> {
@@ -586,10 +595,11 @@ fn layer_filter(settings: &managed::Fields, layer: u32) -> u32 {
     }
 }
 
-fn sync(e: &Engine, s: &mut Sim, settings: &managed::Fields) -> R<()> {
+fn sync(e: &Engine, s: &mut Sim, settings: &managed::Fields) -> R<Vec<Collider2>> {
     let cols = colliders(e)?;
     let w = e.world()?;
     let mut actors: BTreeMap<i32, (Option<i32>, BodyDesc, Vec<ColliderDesc>, f32)> = BTreeMap::new();
+    let mut full_contacts = std::collections::BTreeSet::new();
     for &id in &w.physics_2d {
         let o = w.obj(id)?;
         if o.class != CLASS_RIGIDBODY_2D {
@@ -610,14 +620,17 @@ fn sync(e: &Engine, s: &mut Sim, settings: &managed::Fields) -> R<()> {
             pose: Pose { translation: pos.extend(0.0), rotation: Quat::from_rotation_z(angle) },
             mass: (!f.bool("m_UseAutoMass").unwrap_or(false)).then(|| f.float("m_Mass").unwrap_or(1.0) as f32),
             gravity_scale: f.float("m_GravityScale").unwrap_or(1.0) as f32,
-            linear_damping: f.float("m_LinearDrag").unwrap_or(0.0) as f32,
-            angular_damping: f.float("m_AngularDrag").unwrap_or(0.05) as f32,
+            linear_damping: f.float("m_LinearDamping").or_else(|| f.float("m_LinearDrag")).unwrap_or(0.0) as f32,
+            angular_damping: f.float("m_AngularDamping").or_else(|| f.float("m_AngularDrag")).unwrap_or(0.05) as f32,
             enabled: w.active_in_hierarchy(c.go) && f.bool("m_Simulated").unwrap_or(true),
             ccd: f.int("m_CollisionDetection").unwrap_or(0) != 0,
             locked_translation: [bits & 1 != 0, bits & 2 != 0, true],
             locked_rotation: [true, true, bits & 4 != 0],
             ..Default::default()
         };
+        if body_type == 1 && f.bool("m_UseFullKinematicContacts").unwrap_or(false) {
+            full_contacts.insert(id);
+        }
         actors.insert(id, (Some(tr), desc, Vec::new(), angle));
     }
     for c in &cols {
@@ -628,7 +641,11 @@ fn sync(e: &Engine, s: &mut Sim, settings: &managed::Fields) -> R<()> {
         }
         let (_, desc, shapes, angle) = actors.get_mut(&owner).expect("actor");
         let origin = desc.pose.translation.truncate();
+        let first = shapes.len();
         shapes.extend(local_shapes(&c.prims, origin, *angle, c, groups));
+        if full_contacts.contains(&owner) {
+            shapes[first..].iter_mut().for_each(|s| s.all_contacts = true);
+        }
     }
     drop(w);
     let removed: Vec<i32> = s.bodies.keys().copied().filter(|id| !actors.contains_key(id)).collect();
@@ -666,39 +683,44 @@ fn sync(e: &Engine, s: &mut Sim, settings: &managed::Fields) -> R<()> {
             }
         }
     }
-    Ok(())
+    Ok(cols)
 }
 
-fn prepare<'a>(slot: &'a mut Option<Sim>, e: &Engine, dt: f32) -> R<&'a mut Sim> {
+fn prepare<'a>(slot: &'a mut Option<Sim>, e: &Engine, dt: f32, stepping: bool) -> R<&'a mut Sim> {
     let (settings, _) = auto::static_fields(e, P2)?;
     let g = super::props::floats(settings.get("m_Gravity"), 2).map_or(Vec2::new(0.0, -9.81), |v| Vec2::new(v[0], v[1]));
     if slot.is_none() {
         let world = PhysicsWorld::new(2, WorldConfig { gravity: g.extend(0.0), fixed_dt: dt, ..Default::default() }).map_err(anyhow_err)?;
-        *slot = Some(Sim { world, bodies: BTreeMap::new(), pending: BTreeMap::new() });
+        *slot = Some(Sim { world, bodies: BTreeMap::new(), pending: BTreeMap::new(), contacts: Default::default() });
     }
     let s = slot.as_mut().expect("Physics2D world");
     s.world.configure(g.extend(0.0), dt).map_err(anyhow_err)?;
-    sync(e, s, &settings)?;
+    let cols = sync(e, s, &settings)?;
+    if stepping {
+        let w = e.world()?;
+        forces::accumulate(e, &w, s, &settings, &cols, dt)?;
+    }
     Ok(s)
 }
 
-pub(crate) fn fixed(e: &Engine) -> R<()> {
+pub(crate) fn fixed(e: &Engine, vm: &mut Runtime) -> R<()> {
     if e.world()?.physics_2d.is_empty() {
         return Ok(());
     }
     if !flag2d(e, "m_AutoSimulation", true)? {
         return Ok(());
     }
-    simulate(e, e.clock()?.fixed_delta)
+    let dt = e.clock()?.fixed_delta;
+    simulate(e, vm, dt)
 }
 
-fn simulate(e: &Engine, dt: f32) -> R<()> {
+fn simulate(e: &Engine, vm: &mut Runtime, dt: f32) -> R<()> {
     let mut slot = sim(e)?;
     let has_bodies = { let w = e.world()?; w.physics_2d.iter().any(|id| w.obj(*id).is_ok_and(|o| o.class == CLASS_RIGIDBODY_2D)) };
     if !has_bodies && slot.is_none() {
         return Ok(());
     }
-    let s = prepare(&mut slot, e, dt)?;
+    let s = prepare(&mut slot, e, dt, true)?;
     for (id, p) in std::mem::take(&mut s.pending) {
         let Some(b) = s.bodies.get(&id) else { continue };
         let h = b.handle;
@@ -742,6 +764,7 @@ fn simulate(e: &Engine, dt: f32) -> R<()> {
             None => {}
         }
     }
+    let motion = events::motion(s)?;
     s.world.step_fixed(dt).map_err(anyhow_err)?;
     s.world.drain_events();
     let mut w = e.world()?;
@@ -759,13 +782,16 @@ fn simulate(e: &Engine, dt: f32) -> R<()> {
         b.published = now;
         b.angle = now.1;
     }
-    Ok(())
+    drop(w);
+    let events = events::collect(e, vm, s, &motion)?;
+    drop(slot);
+    events::dispatch(e, vm, events)
 }
 
 fn with_body<T>(e: &Engine, id: i32, f: impl FnOnce(&mut Sim, Option<BodyHandle>) -> R<T>) -> R<T> {
     let mut slot = sim(e)?;
     let dt = e.clock()?.fixed_delta;
-    let s = prepare(&mut slot, e, dt)?;
+    let s = prepare(&mut slot, e, dt, false)?;
     let h = s.bodies.get(&id).map(|b| b.handle);
     f(s, h)
 }
@@ -773,7 +799,7 @@ fn with_body<T>(e: &Engine, id: i32, f: impl FnOnce(&mut Sim, Option<BodyHandle>
 fn pend(e: &Engine, id: i32, f: impl FnOnce(&mut Pending)) -> R<()> {
     let mut slot = sim(e)?;
     if slot.is_none() {
-        prepare(&mut slot, e, e.clock()?.fixed_delta)?;
+        prepare(&mut slot, e, e.clock()?.fixed_delta, false)?;
     }
     f(slot.as_mut().expect("Physics2D world").pending.entry(id).or_default());
     Ok(())
@@ -789,11 +815,22 @@ mod legacy_collider_ray55;
 mod legacy_shape_casts;
 #[path = "physics2d/joints.rs"]
 mod joints;
+mod events;
+mod shape_groups;
+mod forces;
 #[path = "physics2d/contact_normal.rs"]
 mod contact_normal;
 mod mesh;
+mod geometry;
+pub(crate) mod low_level;
 
-pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
+pub(super) fn install(
+    vm: &mut Runtime,
+    e: &Shared,
+    strings: Option<&crate::native::bind::binding_spans::Allocator>,
+) {
+    geometry::install(vm, e);
+    low_level::install(vm, e, strings);
     contact_normal::install(vm, e);
     fn me(e: &Engine, a: &[Value]) -> R<i32> { e.world()?.id(&a[0]) }
     // Static queries; the first argument of *_Injected scene variants is the scene.
@@ -980,11 +1017,11 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     };
     on(vm, e, POLYGON, &["CreatePrimitive_Internal_Injected"], 4, false, create);
-    if e.unity_version == "2017.4.24f1" {
+    if e.unity_version == "2017.4.24f1" || e.unity_version.starts_with("4.") || e.unity_version.starts_with("5.") {
         on(vm, e, POLYGON, &["INTERNAL_CALL_CreatePrimitive"], 4, true, create);
     }
-    if e.unity_version == "2019.4.9f1" {
-        on(vm, e, "UnityEngine.Collider2D", &["CreateMesh"], 2, false, |e, vm, a| {
+    for arity in [2, 3] {
+        on(vm, e, "UnityEngine.Collider2D", &["CreateMesh"], arity, false, |e, vm, a| {
             let id = e.world()?.id(&a[0])?;
             let (use_position, use_rotation) = (bool_arg(&a[1])?, bool_arg(&a[2])?);
             let Some(c) = colliders(e)?.into_iter().find(|c| c.id == id) else { return Ok(None) };
@@ -1112,6 +1149,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(Some(Value::F32(r)))
     });
     queries::install(vm, e);
+    shape_groups::install(vm, e);
     legacy_rays::install(vm, e);
     legacy_collider_ray55::install(vm, e);
     legacy_overlaps::install(vm, e);

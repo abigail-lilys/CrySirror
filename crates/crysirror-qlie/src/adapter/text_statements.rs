@@ -104,7 +104,9 @@ impl QlieVm {
                 let name = text(m, 0)?;
                 let value = m.key(&name).ok().and_then(|key| m.value(&key).ok());
                 if let Some(value) = value.filter(|v| m.object_types.contains_key(&v.text())) {
-                    m.thread_globals_mut().insert("resultobj[0]".into(), value);
+                    m.result_obj(0, value);
+                } else {
+                    m.result_obj(0, Value::Int(0));
                 }
             }
             _ => return Ok(false),
@@ -147,6 +149,7 @@ mod tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();

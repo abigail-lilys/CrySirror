@@ -9,7 +9,7 @@ impl Runtime {
         let mut values = Vec::new();
         for ty in parameters {
             values.push(Value::Object(
-                self.reflection_object(RuntimeToken::Type(ty.clone()))?,
+                self.reflection_object(RuntimeToken::Type(ty.clone().into()))?,
             ));
         }
         let type_type = self.builtin_type("System.Type");
@@ -22,7 +22,7 @@ impl Runtime {
                 (META_TOKEN, Value::I32(0)),
                 (
                     DECLARING_TYPE,
-                    Value::Token(RuntimeToken::Type(owner.clone())),
+                    Value::Token(RuntimeToken::Type(owner.clone().into())),
                 ),
                 (ARG_VALUE, name),
                 (SYNTHETIC_PARAMETERS, types),
@@ -62,7 +62,7 @@ impl Runtime {
                     CAD,
                     &[
                         (CAD_CTOR, constructor),
-                        (CAD_TYPE, Value::Token(RuntimeToken::Type(owner))),
+                        (CAD_TYPE, Value::Token(RuntimeToken::Type(owner.into()))),
                         (CAD_FIXED, fixed),
                         (CAD_NAMED, named),
                     ],

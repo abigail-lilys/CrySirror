@@ -273,7 +273,7 @@ impl Runtime {
         if let Some((_, Value::I64(assembly))) = fields.iter().find(|(token, _)| *token == ASSEMBLY) {
             let assembly = usize::try_from(*assembly).map_err(|_| invalid("resource assembly index"))?;
             stored_fields.insert(FieldHandle::new(usize::MAX, METADATA_OWNER, ty.clone()),
-                Value::Token(RuntimeToken::Type(TypeHandle::new(assembly, 0))));
+                Value::Token(RuntimeToken::Type(TypeHandle::new(assembly, 0).into())));
         }
         Ok(Value::Object(
             self.heap.allocate(ObjectData::Instance { ty, fields: stored_fields.into() })?,

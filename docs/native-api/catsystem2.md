@@ -900,7 +900,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / xml_node
+### Adapter.rs / xml_node
 
 ```rust
 fn xml_node(
@@ -914,7 +914,7 @@ fn xml_node(
 | `condition` | `document.root().name == "document"` | Local state/value operations | Handled | [2995](../../crates/crysirror-catsystem2/src/adapter.rs#L2995) |
 | `condition` | `parts[0] != document.root().name` | Local state/value operations | Handled | [2998](../../crates/crysirror-catsystem2/src/adapter.rs#L2998) |
 
-### adapter.rs / CatSystem2Vm::run_script
+### Adapter.rs / CatSystem2Vm::run_script
 
 ```rust
 fn run_script(&mut self,host:&mut dyn HostServices,mut remaining:u32) -> Result<VmYield>
@@ -1007,7 +1007,7 @@ fn run_script(&mut self,host:&mut dyn HostServices,mut remaining:u32) -> Result<
 | `call.id; under event=Event::Native(call)` | `id if crate::native_scalar::apply(id,&call.arguments).is_some()` | crate::native_scalar::apply | Handled | [2967](../../crates/crysirror-catsystem2/src/adapter.rs#L2967) |
 | `call.id; under event=Event::Native(call)` | `_` | Local state/value operations | Partial: CatSystem2 unsupported native gcall {} at {} PC {:#x} ({} argument bytes); original call remains unacknowledged | [2972](../../crates/crysirror-catsystem2/src/adapter.rs#L2972) |
 
-### fes_alias_values.rs / parameter
+### Fes_alias_values.rs / parameter
 
 ```rust
 fn parameter(
@@ -1029,7 +1029,7 @@ fn parameter(
 | `kind` | `31..=38` | Local state/value operations | Handled | [155](../../crates/crysirror-catsystem2/src/fes_alias_values.rs#L155) |
 | `kind` | `_` | Local state/value operations | Handled | [160](../../crates/crysirror-catsystem2/src/fes_alias_values.rs#L160) |
 
-### fes_alias_values.rs / project
+### Fes_alias_values.rs / project
 
 ```rust
 fn project(
@@ -1048,7 +1048,7 @@ fn project(
 | `name` | `b"cxa" \| b"CA"` | Local state/value operations | Handled | [209](../../crates/crysirror-catsystem2/src/fes_alias_values.rs#L209) |
 | `name` | `_` | Local state/value operations | Handled | [210](../../crates/crysirror-catsystem2/src/fes_alias_values.rs#L210) |
 
-### fes_bg_table.rs / applies
+### Fes_bg_table.rs / applies
 
 ```rust
 fn applies(bank: &crate::fes_object_bank::Bank, target: &[u8], method: &[u8], vm: &mut crate::native_interpreter::Interpreter, strings: &crate::native_values::StringVariables) -> Result<bool>
@@ -1059,7 +1059,7 @@ fn applies(bank: &crate::fes_object_bank::Bank, target: &[u8], method: &[u8], vm
 | `condition` | `!matches!(method, b"exist" \| b"load")` | Local state/value operations | Handled | [25](../../crates/crysirror-catsystem2/src/fes_bg_table.rs#L25) |
 | `condition` | `matches!(method, b"exist" \| b"load")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [25](../../crates/crysirror-catsystem2/src/fes_bg_table.rs#L25) |
 
-### fes_bg_table.rs / apply
+### Fes_bg_table.rs / apply
 
 ```rust
 fn apply(bank: &mut crate::fes_object_bank::Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut crate::native_interpreter::Interpreter, strings: &crate::native_values::StringVariables) -> Result<()>
@@ -1071,7 +1071,7 @@ fn apply(bank: &mut crate::fes_object_bank::Bank, target: &[u8], arguments: &[Ve
 | `condition` | `method == b"exist"` | Local state/value operations | Handled | [42](../../crates/crysirror-catsystem2/src/fes_bg_table.rs#L42) |
 | `condition` | `method == b"exist"` | u32::from | Handled | [47](../../crates/crysirror-catsystem2/src/fes_bg_table.rs#L47) |
 
-### fes_bg_table.rs / parse
+### Fes_bg_table.rs / parse
 
 ```rust
 fn parse(kind: u8, bytes: Vec<u8>) -> Result<Table>
@@ -1081,7 +1081,7 @@ fn parse(kind: u8, bytes: Vec<u8>) -> Result<Table>
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 16` | u32::from_le_bytes, Vec::with_capacity, core::array::from_fn, Table::Fixed | Handled | [63](../../crates/crysirror-catsystem2/src/fes_bg_table.rs#L63) |
 
-### fes_button.rs / applies
+### Fes_button.rs / applies
 
 ```rust
 fn applies(bank: &Bank, target: &[u8], method: &[u8], vm: &Interpreter, strings: &StringVariables) -> Result<bool>
@@ -1091,7 +1091,7 @@ fn applies(bank: &Bank, target: &[u8], method: &[u8], vm: &Interpreter, strings:
 | --- | --- | --- | --- | --- |
 | `condition; under &bank.objects[&id].state=State::Image(image)` | `matches!(method, b"setid" \| b"getid")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [125](../../crates/crysirror-catsystem2/src/fes_button.rs#L125) |
 
-### fes_button.rs / apply
+### Fes_button.rs / apply
 
 ```rust
 fn apply(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut Interpreter, strings: &StringVariables) -> Result<()>
@@ -1109,7 +1109,7 @@ fn apply(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut Interpr
 | `method.as_slice()` | `b"lock"` | Local state/value operations | Handled | [173](../../crates/crysirror-catsystem2/src/fes_button.rs#L173) |
 | `method.as_slice()` | `_` | Local state/value operations | Handled | [174](../../crates/crysirror-catsystem2/src/fes_button.rs#L174) |
 
-### fes_button.rs / supports
+### Fes_button.rs / supports
 
 ```rust
 fn supports(method: &[u8]) -> bool
@@ -1119,7 +1119,7 @@ fn supports(method: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method, b"setid" \| b"getid" \| b"enable" \| b"noact" \| b"lock" \| b"attach" \| b"drag")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [114](../../crates/crysirror-catsystem2/src/fes_button.rs#L114) |
 
-### fes_declarations.rs / header
+### Fes_declarations.rs / header
 
 ```rust
 fn header(
@@ -1133,7 +1133,7 @@ fn header(
 | `condition` | `name.is_empty() \|\| name.len() >= 32` | Local state/value operations | Unsupported: native OBJECT field name extent | [276](../../crates/crysirror-catsystem2/src/fes_declarations.rs#L276) |
 | `condition` | `code >= 66` | Local state/value operations | Unsupported: native OBJECT field outside reviewed projection | [298](../../crates/crysirror-catsystem2/src/fes_declarations.rs#L298) |
 
-### fes_declarations.rs / reference
+### Fes_declarations.rs / reference
 
 ```rust
 fn reference(token: &[u8]) -> Result<Reference, String>
@@ -1143,7 +1143,7 @@ fn reference(token: &[u8]) -> Result<Reference, String>
 | --- | --- | --- | --- | --- |
 | `condition` | `name.is_empty() \|\| name.len() >= 32 \|\| name.contains(&b']')` | Local state/value operations | Unsupported: native object name extent/layout | [229](../../crates/crysirror-catsystem2/src/fes_declarations.rs#L229) |
 
-### fes_file_list.rs / Lists::apply
+### Fes_file_list.rs / Lists::apply
 
 ```rust
 fn apply(&mut self, storage: Arc<dyn ClientStorage>, pool: &TaskPool, owner: u32, pc: u32, bank: &Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut Interpreter, strings: &mut StringVariables) -> Result<bool>
@@ -1156,7 +1156,7 @@ fn apply(&mut self, storage: Arc<dyn ClientStorage>, pool: &TaskPool, owner: u32
 | `condition` | `kind == b"count"` | Local state/value operations | Handled | [110](../../crates/crysirror-catsystem2/src/fes_file_list.rs#L110) |
 | `condition; under receiver=else: kind == b"count"` | `kind == b"fullpath"` | Local state/value operations | Handled | [121](../../crates/crysirror-catsystem2/src/fes_file_list.rs#L121) |
 
-### fes_file_probe.rs / Pending::begin
+### Fes_file_probe.rs / Pending::begin
 
 ```rust
 fn begin(
@@ -1174,7 +1174,7 @@ fn begin(
 | `condition` | `fields .iter() .find(\|n\| n.name == "int") .is_some_and(\|n\| n.text.eq_ignore_ascii_case(archive))` | VfsPath::new | Handled | [54](../../crates/crysirror-catsystem2/src/fes_file_probe.rs#L54) |
 | `condition` | `let Some(dir) = fields .iter() .find(\|n\| n.name == "dir" && !n.text.is_empty())` | VfsPath::new | Handled | [59](../../crates/crysirror-catsystem2/src/fes_file_probe.rs#L59) |
 
-### fes_image_methods.rs / apply
+### Fes_image_methods.rs / apply
 
 ```rust
 fn apply(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut Interpreter, strings: &StringVariables) -> Result<()>
@@ -1205,7 +1205,7 @@ fn apply(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut Interpr
 | `method.as_slice()` | `b"getbase" \| b"getoffset"` | Local state/value operations | Handled | [192](../../crates/crysirror-catsystem2/src/fes_image_methods.rs#L192) |
 | `method.as_slice()` | `other` | Local state/value operations | Partial: CatSystem2 image method {} is not implemented | [206](../../crates/crysirror-catsystem2/src/fes_image_methods.rs#L206) |
 
-### fes_image_methods.rs / supports
+### Fes_image_methods.rs / supports
 
 ```rust
 fn supports(method: &[u8]) -> bool
@@ -1215,7 +1215,7 @@ fn supports(method: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method, b"settbl" \| b"pl" \| b"getbase" \| b"getoffset" \| b"anm" \| b"clip" \| b"tone" \| b"filter" \| b"coordmode" \| b"blur" \| b"keypos")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [15](../../crates/crysirror-catsystem2/src/fes_image_methods.rs#L15) |
 
-### fes_live_motions.rs / Motions::apply_common
+### Fes_live_motions.rs / Motions::apply_common
 
 ```rust
 fn apply_common(
@@ -1239,7 +1239,7 @@ fn apply_common(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.cache.len() < 256 && self .cache .values() .map(\|p\| p.code.len()) .sum::<usize>() .saturating_add(program.code.len()) <= 64 * 1024 * 1024` | Local state/value operations | Handled | [457](../../crates/crysirror-catsystem2/src/fes_live_motions.rs#L457) |
 
-### fes_live_motions.rs / Motions::builtin_path
+### Fes_live_motions.rs / Motions::builtin_path
 
 ```rust
 fn builtin_path(&mut self,host:&mut dyn HostServices,client:ClientId,pool:&TaskPool,owner:u32,root:u32,pc:u32,operation:&PendingOperation,bank:&mut Bank,vm:&mut Interpreter,strings:&StringVariables) -> Result<bool>
@@ -1253,7 +1253,7 @@ fn builtin_path(&mut self,host:&mut dyn HostServices,client:ClientId,pool:&TaskP
 | `method.as_slice()` | `b"mcpend"` | Local state/value operations | Handled | [218](../../crates/crysirror-catsystem2/src/fes_live_motions.rs#L218) |
 | `method.as_slice()` | `_` | Local state/value operations | Handled | [218](../../crates/crysirror-catsystem2/src/fes_live_motions.rs#L218) |
 
-### fes_loading.rs / load
+### Fes_loading.rs / load
 
 ```rust
 fn load(
@@ -1268,7 +1268,7 @@ fn load(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(n) = xml.children(node)?.find(\|n\| n.name == "name")` | Local state/value operations | Handled | [39](../../crates/crysirror-catsystem2/src/fes_loading.rs#L39) |
 
-### fes_object_bank.rs / Bank::active
+### Fes_object_bank.rs / Bank::active
 
 ```rust
 fn active(bank:&Bank,id:u32,depth:usize) -> Result<bool>
@@ -1278,7 +1278,7 @@ fn active(bank:&Bank,id:u32,depth:usize) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `active(bank,child.id,depth+1)?` | Local state/value operations | Handled | [61](../../crates/crysirror-catsystem2/src/fes_object_bank.rs#L61) |
 
-### fes_object_bank.rs / Bank::direct
+### Fes_object_bank.rs / Bank::direct
 
 ```rust
 fn direct(&mut self,target:&[u8],arguments:&[Vec<u8>],vm:&mut Interpreter,strings:&StringVariables) -> Result<()>
@@ -1293,7 +1293,7 @@ fn direct(&mut self,target:&[u8],arguments:&[Vec<u8>],vm:&mut Interpreter,string
 | `condition` | `command==b"size"` | Vec::new | Handled | [115](../../crates/crysirror-catsystem2/src/fes_object_bank.rs#L115) |
 | `condition` | `command==b"disp"` | u32::from | Handled | [123](../../crates/crysirror-catsystem2/src/fes_object_bank.rs#L123) |
 
-### fes_object_resources.rs / Pending::poll_inner
+### Fes_object_resources.rs / Pending::poll_inner
 
 ```rust
 fn poll_inner(&mut self, host: &mut dyn HostServices) -> Result<bool>
@@ -1303,7 +1303,7 @@ fn poll_inner(&mut self, host: &mut dyn HostServices) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition; under &object.state=State::Image(image) if !image.filename.is_empty()` | `name.len()>4&&name[name.len()-4..].eq_ignore_ascii_case(b".hg3")` | Local state/value operations | Handled | [411](../../crates/crysirror-catsystem2/src/fes_object_resources.rs#L411) |
 
-### fes_object_resources.rs / Pending::publish_frame
+### Fes_object_resources.rs / Pending::publish_frame
 
 ```rust
 fn publish_frame(&mut self,host:&mut dyn HostServices,client:ClientId,root:u32,list:&ImageList,final_layers:Vec<L>) -> Result<Receipt>
@@ -1313,7 +1313,7 @@ fn publish_frame(&mut self,host:&mut dyn HostServices,client:ClientId,root:u32,l
 | --- | --- | --- | --- | --- |
 | `condition` | `depth > 64 \|\| parent == id` | Local state/value operations | Handled | [495](../../crates/crysirror-catsystem2/src/fes_object_resources.rs#L495) |
 
-### fes_object_values.rs / project
+### Fes_object_values.rs / project
 
 ```rust
 fn project(
@@ -1329,7 +1329,7 @@ fn project(
 | --- | --- | --- | --- | --- |
 | `condition; under *field=49..=52` | `value.name == b"0"` | Local state/value operations | Handled | [134](../../crates/crysirror-catsystem2/src/fes_object_values.rs#L134) |
 
-### fes_panel_parts.rs / source
+### Fes_panel_parts.rs / source
 
 ```rust
 fn source(raw: &[u8], vm: &mut Interpreter) -> Result<(Source, u32, u32)>
@@ -1346,7 +1346,7 @@ fn source(raw: &[u8], vm: &mut Interpreter) -> Result<(Source, u32, u32)>
 | `name` | `b"DATE_S"` | Source::Date | Handled | [92](../../crates/crysirror-catsystem2/src/fes_panel_parts.rs#L92) |
 | `name` | `_` | Local state/value operations | Handled | [93](../../crates/crysirror-catsystem2/src/fes_panel_parts.rs#L93) |
 
-### fes_program.rs / initialize_player_bank
+### Fes_program.rs / initialize_player_bank
 
 ```rust
 fn initialize_player_bank(owner:u32, interpreter:&mut Interpreter) -> Result<()>
@@ -1356,7 +1356,7 @@ fn initialize_player_bank(owner:u32, interpreter:&mut Interpreter) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `name == b"_EXITCODE_"` | Local state/value operations | Handled | [259](../../crates/crysirror-catsystem2/src/fes_program.rs#L259) |
 
-### fes_program.rs / Machine::step_at_clock_with_strings
+### Fes_program.rs / Machine::step_at_clock_with_strings
 
 ```rust
 fn step_at_clock_with_strings(&mut self,interpreter:&mut Interpreter,budget:u32,clock:u32,
@@ -1367,7 +1367,7 @@ fn step_at_clock_with_strings(&mut self,interpreter:&mut Interpreter,budget:u32,
 | --- | --- | --- | --- | --- |
 | `condition` | `object_name==b"_TOPOBJ_" \|\| self.program.declarations.definitions.iter() .any(\|(_,definition)\|definition.reference.name==object_name)` | self.section.clone | Handled | [537](../../crates/crysirror-catsystem2/src/fes_program.rs#L537) |
 
-### fes_references.rs / evaluate
+### Fes_references.rs / evaluate
 
 ```rust
 fn evaluate(
@@ -1382,7 +1382,7 @@ fn evaluate(
 | --- | --- | --- | --- | --- |
 | `condition` | `index == -1 && count(&name).unwrap_or(0) <= 1` | Local state/value operations | Handled | [53](../../crates/crysirror-catsystem2/src/fes_references.rs#L53) |
 
-### fes_runtime.rs / Services<'_>::run_frame
+### Fes_runtime.rs / Services<'_>::run_frame
 
 ```rust
 fn run_frame(
@@ -1464,7 +1464,7 @@ fn run_frame(
 | `(op.kind.clone(),op.name.as_slice())` | `(PendingKind::BlankWait\|PendingKind::SectionRestart,_)` | self.tasks.begin_fes_wait | Handled | [346](../../crates/crysirror-catsystem2/src/fes_runtime.rs#L346) |
 | `(op.kind.clone(),op.name.as_slice())` | `_` | Local state/value operations | Partial: CatSystem2 unsupported FES operation {} ({:?}) at {} section {} row {} physical line {} byte {:#x}; owner native PC {:#x} remains unacknowledged | [1016](../../crates/crysirror-catsystem2/src/fes_runtime.rs#L1016) |
 
-### fes_save_panel.rs / apply
+### Fes_save_panel.rs / apply
 
 ```rust
 fn apply(
@@ -1498,7 +1498,7 @@ fn apply(
 | `method.as_slice()` | `b"getsavedate"` | Local state/value operations | Handled | [230](../../crates/crysirror-catsystem2/src/fes_save_panel.rs#L230) |
 | `method.as_slice()` | `other` | Local state/value operations | Partial: CatSystem2 SAVEPANEL method {} is not implemented | [238](../../crates/crysirror-catsystem2/src/fes_save_panel.rs#L238) |
 
-### fes_save_panel.rs / supports
+### Fes_save_panel.rs / supports
 
 ```rust
 fn supports(method: &[u8]) -> bool
@@ -1508,7 +1508,7 @@ fn supports(method: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method, b"make" \| b"get" \| b"setnum" \| b"setsave" \| b"getflag" \| b"getsavestr" \| b"getsavedate" \| b"ptype" \| b"dispid")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [22](../../crates/crysirror-catsystem2/src/fes_save_panel.rs#L22) |
 
-### fes_sound_commands.rs / apply
+### Fes_sound_commands.rs / apply
 
 ```rust
 fn apply(bank:&mut Bank,target:&[u8],arguments:&[Vec<u8>],vm:&mut Interpreter,strings:&StringVariables) -> Result<()>
@@ -1525,7 +1525,7 @@ fn apply(bank:&mut Bank,target:&[u8],arguments:&[Vec<u8>],vm:&mut Interpreter,st
 | `method.as_slice()` | `b"stype"` | Local state/value operations | Handled | [62](../../crates/crysirror-catsystem2/src/fes_sound_commands.rs#L62) |
 | `method.as_slice()` | `_` | Local state/value operations | Handled | [62](../../crates/crysirror-catsystem2/src/fes_sound_commands.rs#L62) |
 
-### fes_sound_commands.rs / mutate
+### Fes_sound_commands.rs / mutate
 
 ```rust
 fn mutate(sound:&mut SoundState,method:&[u8],args:&[Vec<u8>],vm:&mut Interpreter,strings:&StringVariables) -> Result<()>
@@ -1542,7 +1542,7 @@ fn mutate(sound:&mut SoundState,method:&[u8],args:&[Vec<u8>],vm:&mut Interpreter
 | `method` | `b"crossfade"` | Local state/value operations | Handled | [36](../../crates/crysirror-catsystem2/src/fes_sound_commands.rs#L36) |
 | `method` | `_` | Local state/value operations | Handled | [37](../../crates/crysirror-catsystem2/src/fes_sound_commands.rs#L37) |
 
-### fes_sound_commands.rs / supports
+### Fes_sound_commands.rs / supports
 
 ```rust
 fn supports(method:&[u8]) -> bool
@@ -1552,7 +1552,7 @@ fn supports(method:&[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method,b"load"\|b"play"\|b"channel"\|b"stype"\|b"loop"\|b"pause"\|b"crossfade")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [7](../../crates/crysirror-catsystem2/src/fes_sound_commands.rs#L7) |
 
-### fes_sound_table.rs / apply
+### Fes_sound_table.rs / apply
 
 ```rust
 fn apply(
@@ -1583,7 +1583,7 @@ fn apply(
 | `method.as_slice()` | `b"shuffle"` | Local state/value operations | Handled | [230](../../crates/crysirror-catsystem2/src/fes_sound_table.rs#L230) |
 | `method.as_slice()` | `_` | Local state/value operations | Handled | [238](../../crates/crysirror-catsystem2/src/fes_sound_table.rs#L238) |
 
-### fes_sound_table.rs / supports
+### Fes_sound_table.rs / supports
 
 ```rust
 fn supports(method: &[u8]) -> bool
@@ -1593,7 +1593,7 @@ fn supports(method: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method, b"sndtbl" \| b"setid" \| b"getid" \| b"next" \| b"rev" \| b"repeat" \| b"shuffle")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [152](../../crates/crysirror-catsystem2/src/fes_sound_table.rs#L152) |
 
-### fes_strings.rs / StringVariables::expand
+### Fes_strings.rs / StringVariables::expand
 
 ```rust
 fn expand(&self, source: &[u8], limit: usize) -> Result<Vec<u8>>
@@ -1603,7 +1603,7 @@ fn expand(&self, source: &[u8], limit: usize) -> Result<Vec<u8>>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some((n, id)) = crate::native_values::integer_prefix(&source[at + 4..])` | self.get | Handled | [19](../../crates/crysirror-catsystem2/src/fes_strings.rs#L19) |
 
-### fes_text.rs / apply
+### Fes_text.rs / apply
 
 ```rust
 fn apply(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], raw: &[u8], vm: &mut Interpreter, strings: &StringVariables) -> Result<()>
@@ -1638,7 +1638,7 @@ fn apply(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], raw: &[u8], vm: 
 | `method.as_slice()` | `b"pos" \| b"getpos" \| b"getpos2" \| b"getsize"` | Local state/value operations | Handled | [263](../../crates/crysirror-catsystem2/src/fes_text.rs#L263) |
 | `method.as_slice()` | `_` | core::mem::take, Vec::new, Default::default, u32::from | Handled | [286](../../crates/crysirror-catsystem2/src/fes_text.rs#L286) |
 
-### fes_text.rs / is_common_method
+### Fes_text.rs / is_common_method
 
 ```rust
 fn is_common_method(method: &[u8]) -> bool
@@ -1648,7 +1648,7 @@ fn is_common_method(method: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method, b"pos" \| b"pos2" \| b"getpos" \| b"getpos2" \| b"getsize" \| b"page")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [72](../../crates/crysirror-catsystem2/src/fes_text.rs#L72) |
 
-### fes_text.rs / is_log_method
+### Fes_text.rs / is_log_method
 
 ```rust
 fn is_log_method(method: &[u8]) -> bool
@@ -1658,7 +1658,7 @@ fn is_log_method(method: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method, b"setlog" \| b"remake" \| b"max" \| b"lineinfo" \| b"pathinfo" \| b"blockinfo" \| b"blockcolor" \| b"getpos" \| b"pos" \| b"strid")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [85](../../crates/crysirror-catsystem2/src/fes_text.rs#L85) |
 
-### fes_text.rs / is_text_method
+### Fes_text.rs / is_text_method
 
 ```rust
 fn is_text_method(method: &[u8]) -> bool
@@ -1668,7 +1668,7 @@ fn is_text_method(method: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(method, b"layout" \| b"str" \| b"apend" \| b"apendmark" \| b"clear" \| b"reset" \| b"draw" \| b"skip" \| b"insert" \| b"isdraw" \| b"endpos" \| b"linecnt" \| b"userfont" \| b"userfontobj" \| b"delay" \| b"mag" \| b"strid")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [68](../../crates/crysirror-catsystem2/src/fes_text.rs#L68) |
 
-### fes_text.rs / layout
+### Fes_text.rs / layout
 
 ```rust
 fn layout(text: &mut TextObject, args: &[Vec<u8>], vm: &mut Interpreter) -> Result<()>
@@ -1684,7 +1684,7 @@ fn layout(text: &mut TextObject, args: &[Vec<u8>], vm: &mut Interpreter) -> Resu
 | `key.as_slice()` | `b"indent"` | Local state/value operations | Handled | [413](../../crates/crysirror-catsystem2/src/fes_text.rs#L413) |
 | `key.as_slice()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [416](../../crates/crysirror-catsystem2/src/fes_text.rs#L416) |
 
-### fes_text.rs / log_command
+### Fes_text.rs / log_command
 
 ```rust
 fn log_command(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut Interpreter, strings: &StringVariables, logs: &crate::native_log::Logs) -> Result<bool>
@@ -1702,7 +1702,7 @@ fn log_command(bank: &mut Bank, target: &[u8], arguments: &[Vec<u8>], vm: &mut I
 | `method.as_slice()` | `b"lineinfo" \| b"pathinfo" \| b"blockinfo"` | Local state/value operations | Handled | [167](../../crates/crysirror-catsystem2/src/fes_text.rs#L167) |
 | `method.as_slice()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [174](../../crates/crysirror-catsystem2/src/fes_text.rs#L174) |
 
-### kcs.rs / Machine::instruction
+### Kcs.rs / Machine::instruction
 
 ```rust
 fn instruction(&mut self, program: &Program) -> Result<Option<Event>>
@@ -1738,7 +1738,7 @@ fn instruction(&mut self, program: &Program) -> Result<Option<Event>>
 | `op; under op=0x36..=0x39` | `_` | f32::from_bits | Handled | [879](../../crates/crysirror-catsystem2/src/kcs.rs#L879) |
 | `op` | `_` | Local state/value operations | Unsupported: unsupported KCS opcode {op:#04x} at native PC {original:#x} | [908](../../crates/crysirror-catsystem2/src/kcs.rs#L908) |
 
-### kcs.rs / Machine::operand
+### Kcs.rs / Machine::operand
 
 ```rust
 fn operand(&mut self, code: &[u8]) -> Result<Operand>
@@ -1753,7 +1753,7 @@ fn operand(&mut self, code: &[u8]) -> Result<Operand>
 | `(op.flags as i8 >= 0, op.flags & 15, op.flags & 0x20 != 0)` | `(true, 2, true)` | i16::from_le_bytes, self.region | Handled | [354](../../crates/crysirror-catsystem2/src/kcs.rs#L354) |
 | `(op.flags as i8 >= 0, op.flags & 15, op.flags & 0x20 != 0)` | `_` | self.read_word | Handled | [357](../../crates/crysirror-catsystem2/src/kcs.rs#L357) |
 
-### kcs.rs / Machine::store
+### Kcs.rs / Machine::store
 
 ```rust
 fn store(&mut self, op: Operand, value: u32) -> Result<()>
@@ -1766,7 +1766,7 @@ fn store(&mut self, op: Operand, value: u32) -> Result<()>
 | `op.flags & 15` | `2` | Local state/value operations | Handled | [366](../../crates/crysirror-catsystem2/src/kcs.rs#L366) |
 | `op.flags & 15` | `_` | Local state/value operations | Handled | [367](../../crates/crysirror-catsystem2/src/kcs.rs#L367) |
 
-### loop_policy.rs / walk_rules
+### Loop_policy.rs / walk_rules
 
 ```rust
 fn walk_rules(
@@ -1781,7 +1781,7 @@ fn walk_rules(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(part) = doc.children(node)?.find(\|n\| n.name == "part")` | Local state/value operations | Handled | [50](../../crates/crysirror-catsystem2/src/loop_policy.rs#L50) |
 
-### loop_policy.rs / SoundPaths::legacy
+### Loop_policy.rs / SoundPaths::legacy
 
 ```rust
 fn legacy(startup: &[u8]) -> Result<Self>
@@ -1792,7 +1792,7 @@ fn legacy(startup: &[u8]) -> Result<Self>
 | `condition` | `let Some(letter) = name.strip_prefix("pcm_")` | Local state/value operations | Handled | [84](../../crates/crysirror-catsystem2/src/loop_policy.rs#L84) |
 | `condition` | `matches!(name.as_str(), "bgm" \| "se")` | Local state/value operations | Handled | [86](../../crates/crysirror-catsystem2/src/loop_policy.rs#L86) |
 
-### loop_policy.rs / SoundPaths::parse_archives
+### Loop_policy.rs / SoundPaths::parse_archives
 
 ```rust
 fn parse_archives(startup: &[u8]) -> Result<Self>
@@ -1802,7 +1802,7 @@ fn parse_archives(startup: &[u8]) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `!row.name.starts_with("int")` | Local state/value operations | Handled | [116](../../crates/crysirror-catsystem2/src/loop_policy.rs#L116) |
 
-### motion.rs / scalar
+### Motion.rs / scalar
 
 ```rust
 fn scalar(id: u32, words: &[u32]) -> Result<u32>
@@ -1835,7 +1835,7 @@ fn scalar(id: u32, words: &[u32]) -> Result<u32>
 | `id` | `42` | f64::from | Handled | [539](../../crates/crysirror-catsystem2/src/motion.rs#L539) |
 | `id` | `_` | Local state/value operations | Handled | [569](../../crates/crysirror-catsystem2/src/motion.rs#L569) |
 
-### motion.rs / Controller::service_native
+### Motion.rs / Controller::service_native
 
 ```rust
 fn service_native(
@@ -1850,7 +1850,7 @@ fn service_native(
 | `condition; under call.id=39 \| 40` | `call.id == 39` | Local state/value operations | Handled | [425](../../crates/crysirror-catsystem2/src/motion.rs#L425) |
 | `call.id` | `_` | Local state/value operations | Handled | [470](../../crates/crysirror-catsystem2/src/motion.rs#L470) |
 
-### motion.rs / Controller::tick_inner
+### Motion.rs / Controller::tick_inner
 
 ```rust
 fn tick_inner(
@@ -1868,7 +1868,7 @@ fn tick_inner(
 | `condition; under event=Event::Native(call)` | `matches!(call.id, 0 \| 39 \| 40)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [372](../../crates/crysirror-catsystem2/src/motion.rs#L372) |
 | `condition; under event=Event::Native(call)` | `call.id == 38` | self.machine.preflight_native, self.machine.acknowledge, self.ready | Handled | [383](../../crates/crysirror-catsystem2/src/motion.rs#L383) |
 
-### motion_math.rs / prepare
+### Motion_math.rs / prepare
 
 ```rust
 fn prepare(machine: &Machine, call: &NativeCall) -> Result<(Option<u32>, Writes)>
@@ -1885,7 +1885,7 @@ fn prepare(machine: &Machine, call: &NativeCall) -> Result<(Option<u32>, Writes)
 | `condition; under call.id=34..=35` | `call.id == 34` | f64::from | Handled | [181](../../crates/crysirror-catsystem2/src/motion_math.rs#L181) |
 | `call.id` | `_` | Local state/value operations | Handled | [217](../../crates/crysirror-catsystem2/src/motion_math.rs#L217) |
 
-### motion_set.rs / MotionSet::set_start
+### Motion_set.rs / MotionSet::set_start
 
 ```rust
 fn set_start(&mut self, id: u32, clock: u32) -> Result<bool>
@@ -1895,7 +1895,7 @@ fn set_start(&mut self, id: u32, clock: u32) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `condition` | `id == 0` | self.entries.values_mut | Handled | [200](../../crates/crysirror-catsystem2/src/motion_set.rs#L200) |
 
-### motion_set.rs / MotionSet::skip
+### Motion_set.rs / MotionSet::skip
 
 ```rust
 fn skip(&mut self, id: u32) -> Result<()>
@@ -1905,7 +1905,7 @@ fn skip(&mut self, id: u32) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(e) = self.entries.get_mut(&id).filter(\|_\| id != 0)` | Local state/value operations | Handled | [247](../../crates/crysirror-catsystem2/src/motion_set.rs#L247) |
 
-### native_class_state.rs / State::new
+### Native_class_state.rs / State::new
 
 ```rust
 fn new(kind: u8) -> Result<Self>
@@ -1928,7 +1928,7 @@ fn new(kind: u8) -> Result<Self>
 | `kind` | `10` | Self::Sound, Default::default | Handled | [404](../../crates/crysirror-catsystem2/src/native_class_state.rs#L404) |
 | `kind` | `_` | Local state/value operations | Handled | [405](../../crates/crysirror-catsystem2/src/native_class_state.rs#L405) |
 
-### native_classes/cg_register.rs / handle
+### Native_classes/cg_register.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -1945,7 +1945,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=459` | `let Some(register) = cx.state.cg_register.registers.get_mut(&a[0])` | Local state/value operations | Handled | [290](../../crates/crysirror-catsystem2/src/native_classes/cg_register.rs#L290) |
 | `cx.call.id` | `id` | Local state/value operations | Partial: CatSystem2 gallery native {id} is not implemented | [299](../../crates/crysirror-catsystem2/src/native_classes/cg_register.rs#L299) |
 
-### native_classes/cg_register.rs / Register::group
+### Native_classes/cg_register.rs / Register::group
 
 ```rust
 fn group(&self, list: u32, name: &[u8]) -> Option<Vec<Vec<u8>>>
@@ -1955,7 +1955,7 @@ fn group(&self, list: u32, name: &[u8]) -> Option<Vec<Vec<u8>>>
 | --- | --- | --- | --- | --- |
 | `condition` | `terminated(self.list.get(at + 4..at + 68)?).eq_ignore_ascii_case(name)` | Vec::new, self.list.get | Handled | [149](../../crates/crysirror-catsystem2/src/native_classes/cg_register.rs#L149) |
 
-### native_classes/containers.rs / handle
+### Native_classes/containers.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -1975,7 +1975,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=993` | `let (Some(copy), Some(target)) = (copy, cx.handles.scenes.get_mut(&a[0]))` | Local state/value operations | Handled | [164](../../crates/crysirror-catsystem2/src/native_classes/containers.rs#L164) |
 | `cx.call.id` | `id` | Local state/value operations | Handled | [169](../../crates/crysirror-catsystem2/src/native_classes/containers.rs#L169) |
 
-### native_classes/database.rs / fold
+### Native_classes/database.rs / fold
 
 ```rust
 fn fold(name: &mut [u8]) -> ()
@@ -1986,7 +1986,7 @@ fn fold(name: &mut [u8]) -> ()
 | `condition` | `lead_byte(name[at]) && at + 1 < name.len()` | Local state/value operations | Handled | [40](../../crates/crysirror-catsystem2/src/native_classes/database.rs#L40) |
 | `condition` | `let Some((_, to)) = FOLDED.iter().find(\|(from, _)\| name[at..at + 2] == *from)` | Local state/value operations | Handled | [41](../../crates/crysirror-catsystem2/src/native_classes/database.rs#L41) |
 
-### native_classes/database.rs / handle
+### Native_classes/database.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -1998,7 +1998,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=873` | `a[1] != 0 && cx.settings.as_mut().context("CatSystem2 database settings")?.databases.contains_key(&a[0])` | u32::from_le_bytes | Handled | [321](../../crates/crysirror-catsystem2/src/native_classes/database.rs#L321) |
 | `cx.call.id` | `id` | Local state/value operations | Handled | [335](../../crates/crysirror-catsystem2/src/native_classes/database.rs#L335) |
 
-### native_classes/effect_tasks.rs / handle
+### Native_classes/effect_tasks.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2008,7 +2008,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `cx.call.id` | `other` | Local state/value operations | Unsupported: CatSystem2 native {other} has no handler in the effect family | [231](../../crates/crysirror-catsystem2/src/native_classes/effect_tasks.rs#L231) |
 
-### native_classes/emote_messages.rs / handle
+### Native_classes/emote_messages.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2018,7 +2018,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `cx.call.id` | `id` | Local state/value operations | Partial: CatSystem2 E-mote native {id} is not implemented | [133](../../crates/crysirror-catsystem2/src/native_classes/emote_messages.rs#L133) |
 
-### native_classes/export_task.rs / handle
+### Native_classes/export_task.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2030,7 +2030,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=690 \| 692` | `!cx.state.export_task.workers.contains_key(&a[0])` | cx.host.storage, crate::native_resource_paths::Catalog::load, crate::native_resource_paths::resolve, crysirror_resource::read_all, Vec::new | Handled | [58](../../crates/crysirror-catsystem2/src/native_classes/export_task.rs#L58) |
 | `cx.call.id` | `id` | Local state/value operations | Partial: CatSystem2 export native {id} is not implemented | [97](../../crates/crysirror-catsystem2/src/native_classes/export_task.rs#L97) |
 
-### native_classes/export_task.rs / walk
+### Native_classes/export_task.rs / walk
 
 ```rust
 fn walk(bytes: &[u8], mut at: usize, path: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<()>
@@ -2040,7 +2040,7 @@ fn walk(bytes: &[u8], mut at: usize, path: &str, out: &mut Vec<(String, Vec<u8>)
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 0` | Vec::new, flate2::read::ZlibDecoder::new | Handled | [33](../../crates/crysirror-catsystem2/src/native_classes/export_task.rs#L33) |
 
-### native_classes/host_misc.rs / handle
+### Native_classes/host_misc.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2057,7 +2057,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=1049` | `a[0] == 0` | Local state/value operations | Handled | [251](../../crates/crysirror-catsystem2/src/native_classes/host_misc.rs#L251) |
 | `cx.call.id` | `id` | Local state/value operations | Unsupported: CatSystem2 native {id} is not implemented | [262](../../crates/crysirror-catsystem2/src/native_classes/host_misc.rs#L262) |
 
-### native_classes/image_ops.rs / handle
+### Native_classes/image_ops.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2069,7 +2069,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=464` | `cx.tasks.image_list(a[0])?.manager.is_some()` | Local state/value operations | Handled | [37](../../crates/crysirror-catsystem2/src/native_classes/image_ops.rs#L37) |
 | `cx.call.id` | `id` | Local state/value operations | Handled | [53](../../crates/crysirror-catsystem2/src/native_classes/image_ops.rs#L53) |
 
-### native_classes/input_task.rs / handle
+### Native_classes/input_task.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2082,7 +2082,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=394` | `a[1] == 0` | Local state/value operations | Handled | [113](../../crates/crysirror-catsystem2/src/native_classes/input_task.rs#L113) |
 | `cx.call.id` | `id` | Local state/value operations | Handled | [167](../../crates/crysirror-catsystem2/src/native_classes/input_task.rs#L167) |
 
-### native_classes/name_table.rs / handle
+### Native_classes/name_table.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2092,7 +2092,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `cx.call.id` | `id` | Local state/value operations | Unsupported: CatSystem2 native {id} has no handler in the name table family | [241](../../crates/crysirror-catsystem2/src/native_classes/name_table.rs#L241) |
 
-### native_classes/name_table.rs / parse
+### Native_classes/name_table.rs / parse
 
 ```rust
 fn parse(bytes: &[u8]) -> Vec<Row>
@@ -2102,7 +2102,7 @@ fn parse(bytes: &[u8]) -> Vec<Row>
 | --- | --- | --- | --- | --- |
 | `condition` | `name.len() >= 256` | Local state/value operations | Handled | [91](../../crates/crysirror-catsystem2/src/native_classes/name_table.rs#L91) |
 
-### native_classes/os_window.rs / handle
+### Native_classes/os_window.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2112,7 +2112,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | --- | --- | --- | --- | --- |
 | `cx.call.id` | `id` | Local state/value operations | Handled | [61](../../crates/crysirror-catsystem2/src/native_classes/os_window.rs#L61) |
 
-### native_classes/particle_plugins.rs / Plugin::kind_of
+### Native_classes/particle_plugins.rs / Plugin::kind_of
 
 ```rust
 fn kind_of(name: &[u8]) -> Option<Kind>
@@ -2134,7 +2134,7 @@ fn kind_of(name: &[u8]) -> Option<Kind>
 | `name` | `b"cmnptcl"` | Local state/value operations | Handled | [239](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L239) |
 | `name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [240](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L240) |
 
-### native_classes/particle_plugins.rs / Plugin::update_angry
+### Native_classes/particle_plugins.rs / Plugin::update_angry
 
 ```rust
 fn update_angry(&mut self, index: usize) -> ()
@@ -2149,7 +2149,7 @@ fn update_angry(&mut self, index: usize) -> ()
 | `sub.phase` | `4` | Local state/value operations | Handled | [655](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L655) |
 | `sub.phase` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [663](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L663) |
 
-### native_classes/particle_plugins.rs / Plugin::update_note
+### Native_classes/particle_plugins.rs / Plugin::update_note
 
 ```rust
 fn update_note(&mut self, index: usize, random: &mut RandomStreams, client: ClientId) -> Result<()>
@@ -2161,7 +2161,7 @@ fn update_note(&mut self, index: usize, random: &mut RandomStreams, client: Clie
 | `condition; under phase=1` | `e > sub.times[1]` | Local state/value operations | Handled | [481](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L481) |
 | `condition; under phase=_` | `e > sub.times[2]` | Local state/value operations | Handled | [487](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L487) |
 
-### native_classes/particle_plugins.rs / Plugin::update_question
+### Native_classes/particle_plugins.rs / Plugin::update_question
 
 ```rust
 fn update_question(&mut self, index: usize, _random: &mut RandomStreams, _client: ClientId) -> Result<()>
@@ -2176,7 +2176,7 @@ fn update_question(&mut self, index: usize, _random: &mut RandomStreams, _client
 | `sub.phase` | `4` | Local state/value operations | Handled | [574](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L574) |
 | `sub.phase` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [582](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L582) |
 
-### native_classes/particle_plugins.rs / Plugin::update_sweat
+### Native_classes/particle_plugins.rs / Plugin::update_sweat
 
 ```rust
 fn update_sweat(&mut self, index: usize) -> ()
@@ -2188,7 +2188,7 @@ fn update_sweat(&mut self, index: usize) -> ()
 | `sub.phase` | `1` | Local state/value operations | Handled | [603](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L603) |
 | `sub.phase` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [608](../../crates/crysirror-catsystem2/src/native_classes/particle_plugins.rs#L608) |
 
-### native_classes/particles.rs / handle
+### Native_classes/particles.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2206,7 +2206,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=427` | `a[1] == 0` | Local state/value operations | Handled | [511](../../crates/crysirror-catsystem2/src/native_classes/particles.rs#L511) |
 | `cx.call.id` | `id` | Local state/value operations | Unsupported: CatSystem2 native {id} has no handler in the particle family | [515](../../crates/crysirror-catsystem2/src/native_classes/particles.rs#L515) |
 
-### native_classes/particles.rs / tick
+### Native_classes/particles.rs / tick
 
 ```rust
 fn tick(host: &mut dyn HostServices, client: ClientId, tasks: &crate::task_policy::NativeTaskPolicy, canvas: [u32; 2], state: &mut State, random: Option<&mut crate::motion::RandomStreams>, now_ms: u64) -> Result<()>
@@ -2216,7 +2216,7 @@ fn tick(host: &mut dyn HostServices, client: ClientId, tasks: &crate::task_polic
 | --- | --- | --- | --- | --- |
 | `condition; under event=Event::Native(call)` | `particles.native(host, client, tasks, canvas, random, machine, &call).with_context(\|\| format!("CatSystem2 particle native {} at PC {:#x}", call.id, call.pc))?` | Local state/value operations | Handled | [568](../../crates/crysirror-catsystem2/src/native_classes/particles.rs#L568) |
 
-### native_classes/particles.rs / Particles::native
+### Native_classes/particles.rs / Particles::native
 
 ```rust
 fn native(&mut self, host: &mut dyn HostServices, client: ClientId, tasks: &crate::task_policy::NativeTaskPolicy, canvas: [u32; 2], random: &mut crate::motion::RandomStreams, machine: &mut Machine, call: &NativeCall) -> Result<bool>
@@ -2230,7 +2230,7 @@ fn native(&mut self, host: &mut dyn HostServices, client: ClientId, tasks: &crat
 | `condition; under call.id=50` | `a[0] <= 5` | Local state/value operations | Handled | [305](../../crates/crysirror-catsystem2/src/native_classes/particles.rs#L305) |
 | `call.id` | `id` | Local state/value operations | Unsupported: CatSystem2 particle script native {id} at PC {:#x} is outside A40778 | [310](../../crates/crysirror-catsystem2/src/native_classes/particles.rs#L310) |
 
-### native_classes/plane_effects.rs / handle
+### Native_classes/plane_effects.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2253,7 +2253,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=701 \| 988` | `cx.call.id == 701` | Local state/value operations | Handled | [310](../../crates/crysirror-catsystem2/src/native_classes/plane_effects.rs#L310) |
 | `cx.call.id` | `id` | Local state/value operations | Unsupported: CatSystem2 Plane object native {id} is not implemented | [328](../../crates/crysirror-catsystem2/src/native_classes/plane_effects.rs#L328) |
 
-### native_classes/plane_effects.rs / indices
+### Native_classes/plane_effects.rs / indices
 
 ```rust
 fn indices(trail: &Trail) -> Vec<u32>
@@ -2265,7 +2265,7 @@ fn indices(trail: &Trail) -> Vec<u32>
 | `trail.mode` | `2 \| 3` | Local state/value operations | Handled | [104](../../crates/crysirror-catsystem2/src/native_classes/plane_effects.rs#L104) |
 | `trail.mode` | `_` | Local state/value operations | Handled | [105](../../crates/crysirror-catsystem2/src/native_classes/plane_effects.rs#L105) |
 
-### native_classes/plane_effects.rs / tick
+### Native_classes/plane_effects.rs / tick
 
 ```rust
 fn tick(host: &mut dyn HostServices, client: ClientId, tasks: &mut crate::task_policy::NativeTaskPolicy, state: &mut State) -> Result<()>
@@ -2280,7 +2280,7 @@ fn tick(host: &mut dyn HostServices, client: ClientId, tasks: &mut crate::task_p
 | `condition` | `trail.mode >= 4` | Local state/value operations | Handled | [448](../../crates/crysirror-catsystem2/src/native_classes/plane_effects.rs#L448) |
 | `condition` | `trail.mode == 4` | Local state/value operations | Handled | [458](../../crates/crysirror-catsystem2/src/native_classes/plane_effects.rs#L458) |
 
-### native_classes/plane_messages.rs / handle
+### Native_classes/plane_messages.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2299,7 +2299,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=95` | `proposed.bind_plane_button(id, target, native_rect, a[1], full_canvas)?` | cx.host.submit_engine, serde_json::to_vec | Handled | [94](../../crates/crysirror-catsystem2/src/native_classes/plane_messages.rs#L94) |
 | `cx.call.id` | `id` | Local state/value operations | Handled | [101](../../crates/crysirror-catsystem2/src/native_classes/plane_messages.rs#L101) |
 
-### native_classes/render_settings.rs / handle
+### Native_classes/render_settings.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2310,7 +2310,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=879` | `a[2] == u32::MAX` | Local state/value operations | Handled | [37](../../crates/crysirror-catsystem2/src/native_classes/render_settings.rs#L37) |
 | `cx.call.id` | `id` | Local state/value operations | Partial: CatSystem2 render setting native {id} is not implemented | [51](../../crates/crysirror-catsystem2/src/native_classes/render_settings.rs#L51) |
 
-### native_classes/scene_log.rs / read_inputs
+### Native_classes/scene_log.rs / read_inputs
 
 ```rust
 fn read_inputs(storage: &dyn crysirror_core::service::ClientStorage, catalog: &crate::native_resource_paths::Catalog, scene: &crate::scene::Scene, count: u32, voice: &[u8], novel_command: &[u8], novel_mode: &mut bool) -> Result<Vec<(Vec<u8>, Vec<u8>, String, bool)>>
@@ -2325,7 +2325,7 @@ fn read_inputs(storage: &dyn crysirror_core::service::ClientStorage, catalog: &c
 | `line.kind` | `48` | std::str::from_utf8 | Handled | [60](../../crates/crysirror-catsystem2/src/native_classes/scene_log.rs#L60) |
 | `line.kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [67](../../crates/crysirror-catsystem2/src/native_classes/scene_log.rs#L67) |
 
-### native_classes/scene_records.rs / handle
+### Native_classes/scene_records.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2339,7 +2339,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=994` | `let Some(entry) = scene.history.get_mut(a[1] as usize)` | Local state/value operations | Handled | [201](../../crates/crysirror-catsystem2/src/native_classes/scene_records.rs#L201) |
 | `cx.call.id` | `id` | Local state/value operations | Partial: CatSystem2 scene record native {id} is not implemented | [208](../../crates/crysirror-catsystem2/src/native_classes/scene_records.rs#L208) |
 
-### native_classes/shader_tasks.rs / handle
+### Native_classes/shader_tasks.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2377,7 +2377,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `id` | `522 \| 524` | cx.host.submit_engine, serde_json::to_vec | Handled | [533](../../crates/crysirror-catsystem2/src/native_classes/shader_tasks.rs#L533) |
 | `id` | `_` | Local state/value operations | Unsupported: CatSystem2 screen effect native {id} is not implemented | [545](../../crates/crysirror-catsystem2/src/native_classes/shader_tasks.rs#L545) |
 
-### native_classes/shader_tasks.rs / raster_native
+### Native_classes/shader_tasks.rs / raster_native
 
 ```rust
 fn raster_native(cx: &mut Ctx) -> Result<()>
@@ -2388,7 +2388,7 @@ fn raster_native(cx: &mut Ctx) -> Result<()>
 | `condition; under cx.call.id=201` | `a[1] == 0` | Local state/value operations | Handled | [290](../../crates/crysirror-catsystem2/src/native_classes/shader_tasks.rs#L290) |
 | `cx.call.id` | `_` | cx.host.submit_engine, serde_json::to_vec | Handled | [308](../../crates/crysirror-catsystem2/src/native_classes/shader_tasks.rs#L308) |
 
-### native_classes/subsystems.rs / handle
+### Native_classes/subsystems.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2402,7 +2402,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `condition; under cx.call.id=168 \| 347 \| 348` | `cx.call.id != 347 && cx.host.audio_info(cx.client, channel)?.is_some()` | cx.host.submit_audio | Handled | [71](../../crates/crysirror-catsystem2/src/native_classes/subsystems.rs#L71) |
 | `cx.call.id` | `id` | Local state/value operations | Handled | [169](../../crates/crysirror-catsystem2/src/native_classes/subsystems.rs#L169) |
 
-### native_classes/tables_3d.rs / handle
+### Native_classes/tables_3d.rs / handle
 
 ```rust
 fn handle(cx: &mut Ctx) -> Result<bool>
@@ -2415,7 +2415,7 @@ fn handle(cx: &mut Ctx) -> Result<bool>
 | `(value, a[4]); under cx.call.id=685` | `_` | Local state/value operations | Handled | [239](../../crates/crysirror-catsystem2/src/native_classes/tables_3d.rs#L239) |
 | `cx.call.id` | `id` | Local state/value operations | Partial: CatSystem2 section table native {id} is not implemented | [245](../../crates/crysirror-catsystem2/src/native_classes/tables_3d.rs#L245) |
 
-### native_classes/text_window.rs / decode
+### Native_classes/text_window.rs / decode
 
 ```rust
 fn decode(code: u16) -> Option<char>
@@ -2425,7 +2425,7 @@ fn decode(code: u16) -> Option<char>
 | --- | --- | --- | --- | --- |
 | `condition` | `code & 0xff00 != 0` | Local state/value operations | Handled | [372](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L372) |
 
-### native_classes/text_window.rs / message
+### Native_classes/text_window.rs / message
 
 ```rust
 fn message(cx: &mut Ctx, id: u32, a: &[u32], window: &mut Window) -> Result<()>
@@ -2437,7 +2437,7 @@ fn message(cx: &mut Ctx, id: u32, a: &[u32], window: &mut Window) -> Result<()>
 | `condition; under cx.call.id=124` | `added && window.config.as_ref().is_some_and(\|c\| c.mode() != 1)` | Local state/value operations | Handled | [515](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L515) |
 | `cx.call.id` | `other` | Local state/value operations | Unsupported: CatSystem2 native {other} has no handler in the text window family | [543](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L543) |
 
-### native_classes/text_window.rs / present
+### Native_classes/text_window.rs / present
 
 ```rust
 fn present(host: &mut dyn HostServices, client: ClientId, font: &str, tasks: &crate::task_policy::NativeTaskPolicy, id: u32, window: &mut Window) -> Result<()>
@@ -2450,7 +2450,7 @@ fn present(host: &mut dyn HostServices, client: ClientId, font: &str, tasks: &cr
 | `config.kind()` | `1` | Local state/value operations | Unsupported: CatSystem2 text window shadow type 1 (6A40D0) is not implemented | [414](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L414) |
 | `config.kind()` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [415](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L415) |
 
-### native_classes/text_window.rs / Window::align
+### Native_classes/text_window.rs / Window::align
 
 ```rust
 fn align(&mut self, config: &Config) -> ()
@@ -2460,7 +2460,7 @@ fn align(&mut self, config: &Config) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `end < count && self.glyphs[end].code != 0` | Local state/value operations | Handled | [190](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L190) |
 
-### native_classes/text_window.rs / Window::place
+### Native_classes/text_window.rs / Window::place
 
 ```rust
 fn place(&mut self, config: &Config, code: u16) -> Result<bool>
@@ -2472,7 +2472,7 @@ fn place(&mut self, config: &Config, code: u16) -> Result<bool>
 | `condition` | `code == 0` | self.break_line | Handled | [163](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L163) |
 | `condition` | `code & 0xff00 != 0` | Local state/value operations | Handled | [167](../../crates/crysirror-catsystem2/src/native_classes/text_window.rs#L167) |
 
-### native_classes/view3d.rs / save
+### Native_classes/view3d.rs / save
 
 ```rust
 fn save(cx: &mut Ctx<'_>) -> Result<()>
@@ -2484,7 +2484,7 @@ fn save(cx: &mut Ctx<'_>) -> Result<()>
 | `condition` | `cx.call.id == 688` | Local state/value operations | Handled | [70](../../crates/crysirror-catsystem2/src/native_classes/view3d.rs#L70) |
 | `condition` | `cx.call.id == 689` | Local state/value operations | Handled | [76](../../crates/crysirror-catsystem2/src/native_classes/view3d.rs#L76) |
 
-### native_interpreter.rs / Interpreter::eval
+### Native_interpreter.rs / Interpreter::eval
 
 ```rust
 fn eval(&mut self, tree: &Tree, depth: usize) -> Result<Value>
@@ -2536,7 +2536,7 @@ fn eval(&mut self, tree: &Tree, depth: usize) -> Result<Value>
 | `token.kind` | `177` | Local state/value operations | Handled | [394](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L394) |
 | `token.kind` | `_` | Local state/value operations | Unsupported: CatSystem2 unsupported expression token {} | [395](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L395) |
 
-### native_interpreter.rs / Interpreter::evaluate
+### Native_interpreter.rs / Interpreter::evaluate
 
 ```rust
 fn evaluate(&mut self, source: &[u8]) -> Result<u32>
@@ -2548,7 +2548,7 @@ fn evaluate(&mut self, source: &[u8]) -> Result<u32>
 | `condition` | `token.kind == 39` | Token::number | Handled | [195](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L195) |
 | `condition` | `tree.token.kind == 176` | Local state/value operations | Handled | [213](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L213) |
 
-### native_interpreter.rs / Tree::compile
+### Native_interpreter.rs / Tree::compile
 
 ```rust
 fn compile(tokens: &[Token]) -> Result<Option<Self>>
@@ -2569,7 +2569,7 @@ fn compile(tokens: &[Token]) -> Result<Option<Self>>
 | `condition` | `token.kind == 169 && opening.value==1` | Box::new | Handled | [503](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L503) |
 | `condition` | `!matches!(token.kind, 134 \| 169)` | Local state/value operations | Handled | [516](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L516) |
 
-### native_interpreter.rs / Tree::reduce
+### Native_interpreter.rs / Tree::reduce
 
 ```rust
 fn reduce(values: &mut Vec<Tree>, token: Token) -> Result<()>
@@ -2582,7 +2582,7 @@ fn reduce(values: &mut Vec<Tree>, token: Token) -> Result<()>
 | `token.kind` | `133 \| 168` | Local state/value operations | Unsupported: CatSystem2 unmatched expression bracket | [543](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L543) |
 | `token.kind` | `_` | Box::new | Handled | [544](../../crates/crysirror-catsystem2/src/native_interpreter.rs#L544) |
 
-### native_m2.rs / parse_actions
+### Native_m2.rs / parse_actions
 
 ```rust
 fn parse_actions(text: &str) -> BTreeMap<String, Vec<ActionStep>>
@@ -2592,7 +2592,7 @@ fn parse_actions(text: &str) -> BTreeMap<String, Vec<ActionStep>>
 | --- | --- | --- | --- | --- |
 | `condition; under *first="var"` | `let (Some(ActionStep::Frame { vars, .. }), Some(name), Some(value)) = (steps.last_mut(), words.get(1), words.get(2).and_then(\|w\| w.parse::<f32>().ok()))` | Local state/value operations | Handled | [240](../../crates/crysirror-catsystem2/src/native_m2.rs#L240) |
 
-### native_m2.rs / parse_waiting
+### Native_m2.rs / parse_waiting
 
 ```rust
 fn parse_waiting(text: &str) -> Result<BTreeMap<String, BTreeMap<String, WaveSpec>>>
@@ -2603,7 +2603,7 @@ fn parse_waiting(text: &str) -> Result<BTreeMap<String, BTreeMap<String, WaveSpe
 | `condition` | `mode == "time"` | Local state/value operations | Handled | [508](../../crates/crysirror-catsystem2/src/native_m2.rs#L508) |
 | `condition` | `mode == "set" && row.len() >= 3` | Local state/value operations | Partial: CatSystem2 unsupported waiting waveform {waveform} | [509](../../crates/crysirror-catsystem2/src/native_m2.rs#L509) |
 
-### native_m2.rs / Dif::parse
+### Native_m2.rs / Dif::parse
 
 ```rust
 fn parse(&mut self, text: &str) -> ()
@@ -2638,7 +2638,7 @@ fn parse(&mut self, text: &str) -> ()
 | `name.as_str()` | `"blink"` | self.blinks.push | Handled | [377](../../crates/crysirror-catsystem2/src/native_m2.rs#L377) |
 | `name.as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [386](../../crates/crysirror-catsystem2/src/native_m2.rs#L386) |
 
-### native_m2.rs / M2Config::get
+### Native_m2.rs / M2Config::get
 
 ```rust
 fn get(&self, key: &[u8], label: &str) -> Option<u32>
@@ -2657,7 +2657,7 @@ fn get(&self, key: &[u8], label: &str) -> Option<u32>
 | `key` | `b"iner_enable"` | self.enables.get | Handled | [117](../../crates/crysirror-catsystem2/src/native_m2.rs#L117) |
 | `key` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [118](../../crates/crysirror-catsystem2/src/native_m2.rs#L118) |
 
-### native_m2.rs / M2Config::set
+### Native_m2.rs / M2Config::set
 
 ```rust
 fn set(&mut self, key: &[u8], value: Option<u32>, label: &str) -> ()
@@ -2677,7 +2677,7 @@ fn set(&mut self, key: &[u8], value: Option<u32>, label: &str) -> ()
 | `key` | `b"reset"` | Self::default | Handled | [138](../../crates/crysirror-catsystem2/src/native_m2.rs#L138) |
 | `key` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [139](../../crates/crysirror-catsystem2/src/native_m2.rs#L139) |
 
-### native_m2.rs / Profile::apply_dif
+### Native_m2.rs / Profile::apply_dif
 
 ```rust
 fn apply_dif(&mut self, text: &str) -> ()
@@ -2690,7 +2690,7 @@ fn apply_dif(&mut self, text: &str) -> ()
 | `name.as_str()` | `"scaleoffset"` | self.scale_offset.unwrap_or | Handled | [68](../../crates/crysirror-catsystem2/src/native_m2.rs#L68) |
 | `name.as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [77](../../crates/crysirror-catsystem2/src/native_m2.rs#L77) |
 
-### native_m2.rs / Profile::parse_pfl
+### Native_m2.rs / Profile::parse_pfl
 
 ```rust
 fn parse_pfl(text: &str) -> Self
@@ -2702,7 +2702,7 @@ fn parse_pfl(text: &str) -> Self
 | `(name.as_str(), row.as_slice())` | `("motname", [body, wait, motion, dif, rest @ ..])` | Local state/value operations | Handled | [48](../../crates/crysirror-catsystem2/src/native_m2.rs#L48) |
 | `(name.as_str(), row.as_slice())` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [56](../../crates/crysirror-catsystem2/src/native_m2.rs#L56) |
 
-### native_menu.rs / collect
+### Native_menu.rs / collect
 
 ```rust
 fn collect(items: &[MenuTemplateItem], used: &mut BTreeSet<u32>) -> Result<()>
@@ -2712,7 +2712,7 @@ fn collect(items: &[MenuTemplateItem], used: &mut BTreeSet<u32>) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = i.id.filter(\|id\| *id != 0)` | Local state/value operations | Partial: unsupported duplicate/out-of-range native menu command | [98](../../crates/crysirror-catsystem2/src/native_menu.rs#L98) |
 
-### native_menu.rs / convert
+### Native_menu.rs / convert
 
 ```rust
 fn convert(
@@ -2726,7 +2726,7 @@ fn convert(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = item.id.filter(\|id\| *id != 0)` | Local state/value operations | Handled | [127](../../crates/crysirror-catsystem2/src/native_menu.rs#L127) |
 
-### native_misc.rs / apply
+### Native_misc.rs / apply
 
 ```rust
 fn apply(id: u32, args: &[u32], machine: &Machine) -> Result<Outcome>
@@ -2743,7 +2743,7 @@ fn apply(id: u32, args: &[u32], machine: &Machine) -> Result<Outcome>
 | `id` | `852 \| 566` | Local state/value operations | Handled | [85](../../crates/crysirror-catsystem2/src/native_misc.rs#L85) |
 | `id` | `_` | Local state/value operations | Handled | [86](../../crates/crysirror-catsystem2/src/native_misc.rs#L86) |
 
-### native_misc.rs / null_handle
+### Native_misc.rs / null_handle
 
 ```rust
 fn null_handle(id: u32, args: &[u32]) -> Option<Option<u32>>
@@ -2755,7 +2755,7 @@ fn null_handle(id: u32, args: &[u32]) -> Option<Option<u32>>
 | `id` | `267 \| 270 \| 417 \| 788 \| 684 \| 697 \| 700 \| 785 \| 876 \| 977 \| 870 \| 878 \| 634 \| 723 \| 726 \| 727 \| 730 \| 737 \| 713 \| 711` | Local state/value operations | Handled | [47](../../crates/crysirror-catsystem2/src/native_misc.rs#L47) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [48](../../crates/crysirror-catsystem2/src/native_misc.rs#L48) |
 
-### native_motion.rs / pose_writes
+### Native_motion.rs / pose_writes
 
 ```rust
 fn pose_writes(a: &[u32], pose: PoseWords) -> Vec<(u32, Vec<u8>)>
@@ -2765,7 +2765,7 @@ fn pose_writes(a: &[u32], pose: PoseWords) -> Vec<(u32, Vec<u8>)>
 | --- | --- | --- | --- | --- |
 | `condition` | `a[9] != 0` | Local state/value operations | Handled | [24](../../crates/crysirror-catsystem2/src/native_motion.rs#L24) |
 
-### native_scalar.rs / apply
+### Native_scalar.rs / apply
 
 ```rust
 fn apply(id: u32, arguments: &[u32]) -> Option<Option<u32>>
@@ -2788,7 +2788,7 @@ fn apply(id: u32, arguments: &[u32]) -> Option<Option<u32>>
 | `id` | `61` | Local state/value operations | Handled | [31](../../crates/crysirror-catsystem2/src/native_scalar.rs#L31) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [35](../../crates/crysirror-catsystem2/src/native_scalar.rs#L35) |
 
-### native_settings.rs / configuration_offset
+### Native_settings.rs / configuration_offset
 
 ```rust
 fn configuration_offset(name: &[u8]) -> Option<usize>
@@ -2835,7 +2835,7 @@ fn configuration_offset(name: &[u8]) -> Option<usize>
 | `name` | `b"contvoice"` | Local state/value operations | Handled | [471](../../crates/crysirror-catsystem2/src/native_settings.rs#L471) |
 | `name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [472](../../crates/crysirror-catsystem2/src/native_settings.rs#L472) |
 
-### native_settings.rs / optional_native_asset
+### Native_settings.rs / optional_native_asset
 
 ```rust
 fn optional_native_asset(
@@ -2849,7 +2849,7 @@ fn optional_native_asset(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(dir) = fields .iter() .find(\|n\| n.name == "dir") .filter(\|n\| !n.text.is_empty())` | Local state/value operations | Handled | [512](../../crates/crysirror-catsystem2/src/native_settings.rs#L512) |
 
-### native_settings.rs / NativeSettings::configuration
+### Native_settings.rs / NativeSettings::configuration
 
 ```rust
 fn configuration(&self, name: &[u8], first: u32, second: u32) -> Result<u32>
@@ -2864,7 +2864,7 @@ fn configuration(&self, name: &[u8], first: u32, second: u32) -> Result<u32>
 | `condition` | `name == b"play"` | self.get | Handled | [310](../../crates/crysirror-catsystem2/src/native_settings.rs#L310) |
 | `condition` | `name == b"sysplay"` | Local state/value operations | Handled | [318](../../crates/crysirror-catsystem2/src/native_settings.rs#L318) |
 
-### native_settings.rs / NativeSettings::set_configuration
+### Native_settings.rs / NativeSettings::set_configuration
 
 ```rust
 fn set_configuration(
@@ -2885,7 +2885,7 @@ fn set_configuration(
 | `condition` | `matches!(name, b"autospd_b" \| b"autospd_c" \| b"autoind")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [363](../../crates/crysirror-catsystem2/src/native_settings.rs#L363) |
 | `condition` | `name == b"autospd"` | Local state/value operations | Handled | [367](../../crates/crysirror-catsystem2/src/native_settings.rs#L367) |
 
-### native_settings.rs / NativeSettings::startup
+### Native_settings.rs / NativeSettings::startup
 
 ```rust
 fn startup(&mut self, d: &XmlDocument) -> Result<()>
@@ -2896,7 +2896,7 @@ fn startup(&mut self, d: &XmlDocument) -> Result<()>
 | `condition` | `let Some(v) = value(d, &format!("{path}/{name}"))?` | self.string | Handled | [156](../../crates/crysirror-catsystem2/src/native_settings.rs#L156) |
 | `condition` | `name == "int"` | Local state/value operations | Handled | [157](../../crates/crysirror-catsystem2/src/native_settings.rs#L157) |
 
-### native_sound_policy.rs / SoundPolicy::get
+### Native_sound_policy.rs / SoundPolicy::get
 
 ```rust
 fn get(
@@ -2915,7 +2915,7 @@ fn get(
 | `condition` | `mode == 0 && target == "master" && matches!(field, 0 \| 1 \| 5)` | Local state/value operations | Handled | [302](../../crates/crysirror-catsystem2/src/native_sound_policy.rs#L302) |
 | `condition` | `mode == 2` | Local state/value operations | Handled | [308](../../crates/crysirror-catsystem2/src/native_sound_policy.rs#L308) |
 
-### native_sound_policy.rs / SoundPolicy::set
+### Native_sound_policy.rs / SoundPolicy::set
 
 ```rust
 fn set(
@@ -2934,7 +2934,7 @@ fn set(
 | `condition` | `mode == 1` | Local state/value operations | Handled | [415](../../crates/crysirror-catsystem2/src/native_sound_policy.rs#L415) |
 | `condition` | `mode == 2` | Local state/value operations | Handled | [441](../../crates/crysirror-catsystem2/src/native_sound_policy.rs#L441) |
 
-### native_store.rs / apply
+### Native_store.rs / apply
 
 ```rust
 fn apply(
@@ -2966,7 +2966,7 @@ fn apply(
 | `id` | `836` | Local state/value operations | Handled | [106](../../crates/crysirror-catsystem2/src/native_store.rs#L106) |
 | `id` | `_` | Local state/value operations | Handled | [114](../../crates/crysirror-catsystem2/src/native_store.rs#L114) |
 
-### native_strings.rs / apply
+### Native_strings.rs / apply
 
 ```rust
 fn apply(id: u32, a: &[u32], machine: &Machine) -> Result<Option<Outcome>>
@@ -2988,7 +2988,7 @@ fn apply(id: u32, a: &[u32], machine: &Machine) -> Result<Option<Outcome>>
 | `id` | `540` | Vec::new | Handled | [174](../../crates/crysirror-catsystem2/src/native_strings.rs#L174) |
 | `id` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [196](../../crates/crysirror-catsystem2/src/native_strings.rs#L196) |
 
-### native_surface_ops.rs / colour_mode
+### Native_surface_ops.rs / colour_mode
 
 ```rust
 fn colour_mode(frame: &Prepared, mode: u32) -> Option<Edit>
@@ -3001,7 +3001,7 @@ fn colour_mode(frame: &Prepared, mode: u32) -> Option<Edit>
 | `mode` | `3` | Local state/value operations | Handled | [36](../../crates/crysirror-catsystem2/src/native_surface_ops.rs#L36) |
 | `mode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [37](../../crates/crysirror-catsystem2/src/native_surface_ops.rs#L37) |
 
-### native_task_result.rs / Results::construct
+### Native_task_result.rs / Results::construct
 
 ```rust
 fn construct(&mut self, id: u32) -> Result<(), &'static str>
@@ -3011,7 +3011,7 @@ fn construct(&mut self, id: u32) -> Result<(), &'static str>
 | --- | --- | --- | --- | --- |
 | `condition` | `id >= 65536 \|\| self.slots.contains_key(&id)` | Local state/value operations | Unsupported: native task result slot ownership | [11](../../crates/crysirror-catsystem2/src/native_task_result.rs#L11) |
 
-### sound_definition.rs / load
+### Sound_definition.rs / load
 
 ```rust
 fn load(

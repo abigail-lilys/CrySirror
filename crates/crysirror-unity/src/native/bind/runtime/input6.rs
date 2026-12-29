@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Unity 6 legacy Input C# wrappers use a managed UTF-16 span. Keep the
-//! Burst byte*/length siblings unbound and share the ordinary frame state.
+//! Burst byte*/length controller query on the same frame state as managed input.
 use super::key_code;
 use crate::native::{
     Shared,
@@ -13,6 +13,9 @@ use crysirror_dotnet::clr::{Error, Runtime, Value, metadata::TypeSig, runtime::M
 const MODULE: &str = "UnityEngine.InputLegacyModule";
 const NAME: &str = "UnityEngine.Internal.InputUnsafeUtility";
 const LIMIT: usize = 4096;
+
+#[path = "input6_touch.rs"]
+mod touch;
 
 #[derive(Clone, Copy)]
 enum Query {
@@ -37,9 +40,6 @@ fn invalid_key(key: &str) -> Error {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if !e.unity_version.starts_with("6000.") {
-        return;
-    }
     let Some(a) = vm
         .assemblies()
         .find(|(_, a)| a.name == MODULE)
@@ -47,6 +47,13 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     else {
         return;
     };
+    touch::install(vm, e, a);
+    if e.build_target == Some(24) && e.since(2020, 3) && !e.since(7000, 0) {
+        install_controllers(vm, e, a);
+    }
+    if !e.unity_version.starts_with("6000.") {
+        return;
+    }
     for (method, query) in [
         ("GetKeyString_Injected", Query::Key(Edge::Held)),
         ("GetKeyDownString_Injected", Query::Key(Edge::Down)),
@@ -210,5 +217,99 @@ fn unity6_input_rejects_untyped_and_foreign_spans() -> anyhow::Result<()> {
     let (wrong, _root_wrong) = slot(&mut vm, wrong_type)?;
     assert!(vm.invoke(m.clone(), &[wrong]).is_err());
     assert!(vm.invoke(m, &[Value::NativeInt(owned as isize)]).is_err());
+    Ok(())
+}
+
+// Linux player GetJoystickIsPreconfigured, 2020.3.49f1 1059400,
+// 2021.3.45f2 e7ee20, 2022.3.62f3 e7ffb0 and 2023.2.22f1 ddcd50.
+fn install_controllers(vm: &mut Runtime, e: &Shared, module: usize) {
+    use crate::native::bind::native_entry;
+    const QUERY: &str = "IsJoystickPreconfigured";
+    for ty in ["UnityEngine.Input", NAME] {
+        if native_entry(vm, module, ty, QUERY, 1).is_some_and(|s| s.params == [TypeSig::String]) {
+            let engine = e.clone();
+            vm.bind(MethodKey::new(ty, QUERY, &["System.String"], true), move |vm, a| {
+                let name = crate::native::text(vm, &a[0])?;
+                Ok(boolean(engine.input()?.tracking.named_controller(name.as_bytes())))
+            });
+        }
+    }
+    const INJECT: &str = "IsJoystickPreconfigured_Injected";
+    if let Some(s) = native_entry(vm, module, NAME, INJECT, 1)
+        && s.return_type == TypeSig::Bool
+        && let Some((_, span)) = managed_utf16::parameter(vm, module, &s.params[0])
+    {
+        let engine = e.clone();
+        vm.bind(MethodKey::new(NAME, INJECT, &["UnityEngine.Bindings.ManagedSpanWrapper&"], true),
+            move |vm, a| {
+                let name = managed_utf16::read(vm, &a[0], &span, LIMIT)?.unwrap_or_default();
+                Ok(boolean(engine.input()?.tracking.named_controller(name.as_bytes())))
+            });
+    }
+    // The unmanaged overload copies exactly joystickNameLen bytes before
+    // adding a terminator (2022.3.62f3 850580). Never dereference host pointers.
+    const BYTES: &str = "IsJoystickPreconfigured__Unmanaged";
+    if native_entry(vm, module, NAME, BYTES, 2).is_some_and(|s|
+        s.return_type == TypeSig::Bool && s.params == [TypeSig::Ptr(Box::new(TypeSig::U1)), TypeSig::I4]) {
+        let engine = e.clone();
+        vm.bind(MethodKey::new(NAME, BYTES, &["System.Byte*", "System.Int32"], true), move |vm, a| {
+            let n = usize::try_from(a[1].as_i32()?).map_err(|_| host("negative joystick name length"))?;
+            if n > LIMIT {
+                return Err(host("joystick name exceeds player input limit"));
+            }
+            let bytes = if n == 0 {
+                Vec::new()
+            } else {
+                let ptr = a[0].as_native_int()? as usize;
+                vm.check_owned_guest_range(ptr, n)?;
+                vm.read_native(ptr, n)?
+            };
+            Ok(boolean(engine.input()?.tracking.named_controller(&bytes)))
+        });
+    }
+}
+
+#[test]
+#[ignore = "UNITY_FRAMEWORK_DIR and UNITY_FRAMEWORK_VERSION, Linux 2020.3–6000.7"]
+fn original_preconfigured_controller_names() -> anyhow::Result<()> {
+    use crate::native::{bind, session::empty_engine_for_target};
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let mut vm = Runtime::with_game_config(Default::default());
+    for name in ["mscorlib", "netstandard", "UnityEngine.SharedInternalsModule",
+                 "UnityEngine.ScriptingModule", "UnityEngine.ManagedKernelModule", "UnityEngine.CoreModule"] {
+        let path = dir.join(format!("{name}.dll"));
+        if path.is_file() {
+            vm.load_assembly(&std::fs::read(path)?)?;
+        }
+    }
+    let asm = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.InputLegacyModule.dll"))?)?;
+    let e = empty_engine_for_target(&version, [320, 180], Some(24));
+    bind::install(&mut vm, &e);
+    const PAD: &str = "パッド A";
+    let check = |vm: &mut Runtime, s: &str| -> anyhow::Result<bool> {
+        let name = Value::Object(vm.string(s)?);
+        Ok(vm.invoke_static(asm, "UnityEngine.Input", "IsJoystickPreconfigured", &[name])?.unwrap().as_i32()? != 0)
+    };
+    assert!(!check(&mut vm, PAD)?);
+    e.input()?.tracking.set_test_controller(Some(PAD));
+    assert!(check(&mut vm, PAD)?);
+    assert!(!check(&mut vm, "パッド a")?);
+    assert!(!check(&mut vm, "パッド")?);
+    if e.since(2022, 1) {
+        let ptr = vm.allocate_domain_storage(PAD.len()+2, 8)?;
+        vm.write_native(ptr, format!("{PAD}\0X").as_bytes())?;
+        let raw = |vm: &mut Runtime, n| vm.invoke_static(asm, NAME, "IsJoystickPreconfigured__Unmanaged",
+            &[Value::NativeInt(ptr as isize), Value::I32(n)]);
+        for (n, yes) in [(PAD.len(), 1), (PAD.len()-1, 0), (PAD.len()+2, 1)] {
+            assert_eq!(raw(&mut vm, n as i32)?, Some(Value::I32(yes)));
+        }
+        assert!(raw(&mut vm, -1).is_err());
+        assert!(raw(&mut vm, i32::MAX).is_err());
+        vm.release_domain_storage(ptr)?;
+        assert!(raw(&mut vm, PAD.len() as i32).is_err());
+    }
+    e.input()?.tracking.set_test_controller(None);
+    assert!(!check(&mut vm, PAD)?);
     Ok(())
 }

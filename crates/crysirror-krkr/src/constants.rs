@@ -3,6 +3,8 @@ use crysirror_tjs2::runtime::{Runtime, Variant};
 
 use crate::host::KrkrHost;
 
+pub(crate) const SS_REPEAT: i64 = 128;
+
 /// Installs the global constants the reference engine defines before any game
 /// script runs. In KRKR they are one `const` statement, `TVPInitTJSScript`
 /// (`base/ScriptMgnIntf.cpp:58` in krkrz), which the engine evaluates from
@@ -59,7 +61,7 @@ pub fn install_tvp_constants(runtime: &mut Runtime<KrkrHost>) {
         ("ssRight", 16),
         ("ssMiddle", 32),
         ("ssDouble", 64),
-        ("ssRepeat", 128),
+        ("ssRepeat", SS_REPEAT),
         // TVP_FSF_????
         ("fsfFixedPitch", 1),
         ("fsfSameCharSet", 2),

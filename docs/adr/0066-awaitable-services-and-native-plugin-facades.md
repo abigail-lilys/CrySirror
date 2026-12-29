@@ -1,7 +1,6 @@
 # 0066: Awaitable services and native plugin facades
 
-Date: 2026-10-27. Status: implemented bounded service/menu profile; full KAG3 and
-engine-wide asynchronous execution remain incomplete.
+Status: accepted.
 
 ## Decision
 
@@ -62,18 +61,6 @@ implementation of ADR 0050, not completion of its full subsystem table. Native
 VM interpretation and storage callbacks still need resumable worker/continuation
 boundaries. GPU pipelines/uploads/readback, remaining audio/media preparation,
 editor/MCP live operations and other subsystem gaps retain their prior status.
-
-## Source and validation
-
-Native registration and menu behavior is mapped through the TJS2/KAG adapter
-and shared engine UI. Loading menu.dll alone does not establish complete
-KAGParser/KAG3/game compatibility.
-
-Independent engine menu tests, native TJS tests and blocked-worker service tests
-separate shared capability acceptance from native registration. System-font and
-external-source tests require explicit runtime paths and are ignored by default.
-Implementation, compilation and actual behavior results are recorded separately
-in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md); a diagnostic failure or ignored test is never counted as a pass.
 
 ## Local build footprint
 

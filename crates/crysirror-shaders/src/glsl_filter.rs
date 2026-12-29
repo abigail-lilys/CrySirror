@@ -51,7 +51,7 @@ pub struct Program {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Tok {
+pub(crate) enum Tok {
     Ident(String),
     Num(String),
     Punct(String),
@@ -61,7 +61,7 @@ enum Tok {
     Directive(String),
 }
 
-fn lex(src: &str) -> Result<Vec<Tok>> {
+pub(crate) fn lex(src: &str) -> Result<Vec<Tok>> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -121,7 +121,7 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
     Ok(out)
 }
 
-fn render(toks: &[Tok]) -> String {
+pub(crate) fn render(toks: &[Tok]) -> String {
     let mut s = String::new();
     for t in toks {
         match t {
@@ -144,7 +144,7 @@ fn render(toks: &[Tok]) -> String {
 }
 
 /// (scalar, components, columns, base alignment, size) of a GLSL type.
-fn type_info(ty: &str) -> Option<(Scalar, u32, u32)> {
+pub(crate) fn type_info(ty: &str) -> Option<(Scalar, u32, u32)> {
     Some(match ty {
         "float" => (Scalar::Float, 1, 0),
         "vec2" => (Scalar::Float, 2, 0),
@@ -161,7 +161,7 @@ fn type_info(ty: &str) -> Option<(Scalar, u32, u32)> {
     })
 }
 /// std140 placement: (alignment, element size, array stride).
-fn std140(components: u32, columns: u32, array: bool) -> (u32, u32, u32) {
+pub(crate) fn std140(components: u32, columns: u32, array: bool) -> (u32, u32, u32) {
     if columns > 0 {
         // Matrices are arrays of vec4-aligned columns.
         let size = 16 * columns;
@@ -176,14 +176,14 @@ fn std140(components: u32, columns: u32, array: bool) -> (u32, u32, u32) {
     if array { (16, size, 16) } else { (align, size, size) }
 }
 
-const PRECISION: [&str; 3] = ["lowp", "mediump", "highp"];
+pub(crate) const PRECISION: [&str; 3] = ["lowp", "mediump", "highp"];
 /// Identifiers that GLSL ES 1.00 allows but GLSL 4.50 reserves.
-const RESERVED_450: [&str; 20] = [
+pub(crate) const RESERVED_450: [&str; 20] = [
     "sample", "patch", "subroutine", "buffer", "shared", "coherent", "volatile", "restrict", "readonly", "writeonly", "common", "partition", "active",
     "resource", "noperspective", "centroid", "invariant", "precise", "filter", "atomic_uint",
 ];
 
-fn next_non_space(t: &[Tok], mut i: usize) -> usize {
+pub(crate) fn next_non_space(t: &[Tok], mut i: usize) -> usize {
     while i < t.len() && t[i] == Tok::Space {
         i += 1;
     }
@@ -491,9 +491,7 @@ fn translate_impl(src: &str, premultiplied: bool, mesh: Option<&[String]>) -> Re
     });
     g.push_str("crs_out = vec4(crs_to_linear(straight), a) * crs_color;\n");
     g.push_str(if premultiplied { "crs_out = vec4(crs_out.rgb * crs_out.a, crs_out.a);\n}\n" } else { "}\n" });
-    let module = naga::front::glsl::Frontend::default()
-        .parse(&naga::front::glsl::Options::from(naga::ShaderStage::Fragment), &g)
-        .map_err(|e| anyhow::anyhow!("filter program: {}", e.emit_to_string(&g)))?;
+    let module = crate::glsl_program::module(&g, false).context("filter program")?;
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
         .validate(&module)
         .map_err(|e| anyhow::anyhow!("filter program: {}", e.emit_to_string(&g)))?;

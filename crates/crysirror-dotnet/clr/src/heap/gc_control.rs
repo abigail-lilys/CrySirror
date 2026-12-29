@@ -2,7 +2,8 @@
 //!
 //! Bytes are the logical owned payload measured by `budgets`, not CoreCLR
 //! object sizes or the Rust allocator's retained capacity. Publication charges
-//! are cumulative; current occupancy is always recomputed from live objects.
+//! are cumulative. The profiler exposes retained allocation charges, while
+//! resource limits use a fresh census of the current live objects.
 use super::*;
 use std::time::Duration;
 
@@ -75,6 +76,42 @@ pub struct GcControlStats {
 }
 
 impl Heap {
+    /// Occupied and reserved managed bytes for frequent profiler queries.
+    /// Counts the charge at object allocation, not the changing sizes of
+    /// host-side field maps. For a fresh payload census use resource_usage.
+    /// Both sweeps promote all survivors, so everything charged since the
+    /// last sweep belongs to the nursery. Freed payloads are released but
+    /// the slot vector and an active no-GC reservation remain allocated.
+    pub fn managed_allocation_bytes(&self) -> (u64, u64) {
+        let nursery = self.gc_control.allocated_bytes - self.gc_control.allocated_at_collection;
+        let payload = self.generations.old_bytes + nursery;
+        let slot = std::mem::size_of::<super::Slot>() as u64;
+        // Slot ids retired at generation exhaustion cannot be reused.
+        let occupied = self.slots.len() - self.free.len();
+        let (headroom, overhead) = self.gc_control.no_gc.as_ref().map_or((0, 0), |r| {
+            (r.reserved_bytes, r.reservation.capacity() * std::mem::size_of::<Vec<u8>>())
+        });
+        let core = payload + overhead as u64;
+        (core + occupied as u64 * slot, core + self.slots.capacity() as u64 * slot + headroom as u64)
+    }
+
+    /// Enumerate the collector's available storage as (block bytes, count).
+    /// The uninitialized tail is contiguous. Recycled handles can only be
+    /// taken one at a time, even when their indices happen to be adjacent.
+    /// Object payloads handed back to the system allocator are not free
+    /// blocks owned by this heap.
+    pub fn visit_free_blocks(&self, mut visit: impl FnMut(usize, usize)) {
+        let slot = std::mem::size_of::<super::Slot>();
+        let tail = self.slots.capacity() - self.slots.len();
+        if tail != 0 { visit(slot * tail, 1); }
+        if !self.free.is_empty() { visit(slot, self.free.len()); }
+        if let Some(region) = &self.gc_control.no_gc {
+            for block in &region.reservation {
+                if !block.is_empty() { visit(block.len(), 1); }
+            }
+        }
+    }
+
     pub fn gc_control_stats(&self) -> GcControlStats {
         let region = self.gc_control.no_gc.as_ref();
         GcControlStats {

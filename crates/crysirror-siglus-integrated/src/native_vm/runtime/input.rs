@@ -22,6 +22,11 @@ pub enum VmKey {
     Alt,
     Home,
     End,
+    PageUp,
+    PageDown,
+    Insert,
+    Plus,
+    Minus,
     ArrowUp,
     ArrowDown,
     ArrowLeft,
@@ -44,9 +49,22 @@ pub enum VmMouseButton {
     Other(u8),
 }
 
+impl VmMouseButton {
+    fn vk(self) -> Option<u8> {
+        match self {
+            Self::Left => Some(0x01),
+            Self::Right => Some(0x02),
+            Self::Middle => Some(0x04),
+            Self::Other(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct KeyState {
     down: bool,
+    // Keep the physical release with a key-down masked by SET_KEY_DISABLE.
+    script_only: bool,
     down_stock: bool,
     up_stock: bool,
     // Mirrors tona3 C_input_state::BUTTON::down_up_stock:
@@ -64,6 +82,7 @@ impl KeyState {
     const fn new() -> Self {
         Self {
             down: false,
+            script_only: false,
             down_stock: false,
             up_stock: false,
             down_up_stock: 0,
@@ -77,6 +96,7 @@ impl KeyState {
 
     fn clear_all(&mut self) {
         self.down = false;
+        self.script_only = false;
         self.down_stock = false;
         self.up_stock = false;
         self.down_up_stock = 0;
@@ -124,6 +144,9 @@ pub struct InputState {
     pub mouse_x: i32,
     pub mouse_y: i32,
     mouse_position_valid: bool,
+    // The three mouse VK codes are distinct bits. This ownership survives
+    // frame boundaries and a dialog closing before the physical release.
+    overlay_buttons: u8,
 
     wheel_delta: i32,
     wheel_remainder: i32,
@@ -147,6 +170,7 @@ impl Default for InputState {
             mouse_x: -1,
             mouse_y: -1,
             mouse_position_valid: false,
+            overlay_buttons: 0,
             wheel_delta: 0,
             wheel_remainder: 0,
             last_key_down: None,
@@ -304,6 +328,10 @@ impl InputState {
         self.keys[vk as usize].flick_stock
     }
 
+    pub(super) fn take_flick(&mut self, vk: u8) -> bool {
+        std::mem::take(&mut self.keys[vk as usize].flick_stock)
+    }
+
     /// Returns flick angle (radians) for the last flick on this key.
     pub fn vk_flick_angle(&self, vk: u8) -> f32 {
         self.keys[vk as usize].flick_angle
@@ -322,6 +350,7 @@ impl InputState {
     fn vk_set_down(&mut self, vk: u8) {
         let st = &mut self.keys[vk as usize];
         if !st.down {
+            st.script_only = false;
             st.down = true;
             st.down_stock = true;
         }
@@ -385,6 +414,7 @@ impl InputState {
         }
         self.wheel_delta = 0;
         self.wheel_remainder = 0;
+        self.overlay_buttons = 0;
         self.last_key_down = None;
         self.last_mouse_down = None;
         self.joypad_mode_active = false;
@@ -412,6 +442,7 @@ impl InputState {
         }
         self.wheel_delta = 0;
         self.wheel_remainder = 0;
+        self.overlay_buttons = 0;
         self.last_mouse_down = None;
     }
 
@@ -467,12 +498,26 @@ impl InputState {
     // ---------------------------------------------------------------------
 
     pub fn on_mouse_wheel(&mut self, delta_y: i32) {
+        self.route_wheel(delta_y, false);
+    }
+
+    pub(super) fn reset_wheel_fraction(&mut self) {
+        self.wheel_remainder = 0;
+    }
+
+    /// Return signed host notches for navigation. A modal owner consumes
+    /// them before the script-visible frame snapshot is taken.
+    pub(super) fn route_wheel(&mut self, delta_y: i32, captured: bool) -> i32 {
         self.note_keyboard_mouse_activity();
         // Hosts report positive-up WHEEL_DELTA units. The script reads
         // down_count - up_count without consuming the snapshot.
         let total = i64::from(self.wheel_remainder) + i64::from(delta_y);
         self.wheel_remainder = (total % 120) as i32;
-        self.wheel_delta = self.wheel_delta.saturating_sub((total / 120) as i32);
+        let notches = (total / 120) as i32;
+        if !captured {
+            self.wheel_delta = self.wheel_delta.saturating_sub(notches);
+        }
+        notches
     }
 
     pub fn wheel_notches(&self) -> i32 {
@@ -490,12 +535,7 @@ impl InputState {
     }
 
     pub fn is_mouse_down(&self, b: VmMouseButton) -> bool {
-        match b {
-            VmMouseButton::Left => self.vk_is_down(0x01),
-            VmMouseButton::Right => self.vk_is_down(0x02),
-            VmMouseButton::Middle => self.vk_is_down(0x04),
-            VmMouseButton::Other(_) => false,
-        }
+        b.vk().is_some_and(|vk| self.vk_is_down(vk))
     }
 
     pub fn on_key_down(&mut self, k: VmKey) {
@@ -506,6 +546,17 @@ impl InputState {
         self.last_key_down = Some(k);
     }
 
+    pub(super) fn on_script_key_down(&mut self, k: VmKey) {
+        self.on_key_down(k);
+        if let Some(vk) = vmkey_to_vk(k) {
+            self.keys[vk as usize].script_only = true;
+        }
+    }
+
+    pub(super) fn script_only(&self, vk: u8) -> bool {
+        self.keys[vk as usize].script_only
+    }
+
     pub fn on_key_up(&mut self, k: VmKey) {
         if let Some(vk) = vmkey_to_vk(k) {
             self.vk_set_up(vk);
@@ -514,40 +565,37 @@ impl InputState {
 
     pub fn on_mouse_down(&mut self, b: VmMouseButton) {
         self.note_keyboard_mouse_activity();
-        match b {
-            VmMouseButton::Left => {
-                self.vk_set_down(0x01);
-                self.vk_set_flick_start(0x01);
-            }
-            VmMouseButton::Right => {
-                self.vk_set_down(0x02);
-                self.vk_set_flick_start(0x02);
-            }
-            VmMouseButton::Middle => {
-                self.vk_set_down(0x04);
-                self.vk_set_flick_start(0x04);
-            }
-            VmMouseButton::Other(_) => {}
+        if let Some(vk) = b.vk() {
+            self.overlay_buttons &= !vk;
+            self.vk_set_down(vk);
+            self.vk_set_flick_start(vk);
         }
         self.last_mouse_down = Some(b);
     }
 
-    pub fn on_mouse_up(&mut self, b: VmMouseButton) {
-        match b {
-            VmMouseButton::Left => {
-                self.vk_set_flick_end(0x01);
-                self.vk_set_up(0x01);
-            }
-            VmMouseButton::Right => {
-                self.vk_set_flick_end(0x02);
-                self.vk_set_up(0x02);
-            }
-            VmMouseButton::Middle => {
-                self.vk_set_flick_end(0x04);
-                self.vk_set_up(0x04);
-            }
-            VmMouseButton::Other(_) => {}
+    /// Retain the physical state for dragging, without offering a new
+    /// DOWN, UP, DOWN_UP or flick to the suspended script.
+    pub(super) fn on_overlay_mouse_down(&mut self, b: VmMouseButton) {
+        self.note_keyboard_mouse_activity();
+        if let Some(vk) = b.vk() {
+            let key = &mut self.keys[vk as usize];
+            key.clear_all();
+            key.down = true;
+            self.overlay_buttons |= vk;
         }
+    }
+
+    /// Returns whether the press belonged to the overlay.
+    pub fn on_mouse_up(&mut self, b: VmMouseButton) -> bool {
+        let Some(vk) = b.vk() else { return false };
+        if self.overlay_buttons & vk != 0 {
+            self.overlay_buttons &= !vk;
+            self.keys[vk as usize].clear_all();
+            return true;
+        }
+        self.vk_set_flick_end(vk);
+        self.vk_set_up(vk);
+        false
     }
 
     pub fn on_mouse_move(&mut self, x: i32, y: i32) {
@@ -595,6 +643,11 @@ fn vmkey_to_vk(k: VmKey) -> Option<u8> {
         VmKey::Control => Some(0x11),
         VmKey::Meta => Some(0x5B),
         VmKey::Alt => Some(0x12),
+        VmKey::PageUp => Some(0x21),
+        VmKey::PageDown => Some(0x22),
+        VmKey::Insert => Some(0x2D),
+        VmKey::Plus => Some(0xBB),
+        VmKey::Minus => Some(0xBD),
         VmKey::Home => Some(0x24),
         VmKey::End => Some(0x23),
 

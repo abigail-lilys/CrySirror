@@ -89,6 +89,8 @@ fn paired_worker_pcm_and_published_transport_match_offline_samples() {
     assert!(a.is_rendering());
     assert_eq!(a.playback_info(1, h).unwrap().age_frames, 0);
     assert_eq!(a.playback_info(1, h).unwrap().transport_frames, 0);
+    assert_eq!(a.fade_in_frames(1, h).unwrap(), 160);
+    assert!(a.fade_in_frames(2, h).is_err());
     assert!(a.set_gain(1, h, 1.).is_err());
     assert!(a.render(&mut [[0.; 2]; 1]).is_err());
     assert_eq!(a.stats().active, 1);
@@ -100,6 +102,7 @@ fn paired_worker_pcm_and_published_transport_match_offline_samples() {
     assert!(!a.is_rendering());
     assert_eq!(a.playback_info(1, h).unwrap().age_frames, 1024);
     assert_eq!(a.playback_info(1, h).unwrap().transport_frames, 1024);
+    assert_eq!(a.fade_in_frames(1, h).unwrap(), 0);
     assert!(job.poll(&mut [&mut a, &mut b]).is_err());
 }
 #[test]

@@ -150,7 +150,7 @@ pub fn start(game: &mut Game, opener: &mut Opener, scene: &str) -> Result<Active
             game.save_slot(opener, -1, "タイトルへ戻る")?;
             Active::Title(Title { started_ms: game.now, active: 0, hovered: None, pointer: None, closing: None, panel: TitlePanel::Shown })
         }
-        // SATD-cm3d2-game-logic: remaining scene controllers.
+        // TODO: remaining scene controllers.
         "SceneUserEdit" => {
             // UserEditAPI.Init.
             game.fade_to(1., 0.);
@@ -201,7 +201,7 @@ pub fn start(game: &mut Game, opener: &mut Opener, scene: &str) -> Result<Active
         "SceneTrophy" => Active::Trophy(Box::new(crate::trophy::start(game, opener)?)),
         "SceneShop" => Active::Shop(Box::new(crate::shop::start(game, opener)?)),
         "SceneMaidManagement" => Active::MaidManagement(Box::new(crate::maid_management::start(game, opener)?)),
-        // SATD-cm3d2-game-logic: remaining scene controllers.
+        // TODO: remaining scene controllers.
         other => bail!("CM3D2 scene {other} has no ported controller"),
     })
 }
@@ -241,7 +241,7 @@ pub fn update(game: &mut Game, opener: &mut Opener) -> Result<()> {
         Active::Warning(mode) => match mode {
             Mode::FadeIn if fade_done => Some(Active::Warning(Mode::ClickWait)),
             // CharacterMgr.LoadDefault: the default maid presets load here;
-            // see the crate's SATD record for the character manager.
+            // see the crate's gap for the character manager.
             Mode::ClickWait if click => {
                 game.play_system(crate::sound::SeType::IClick);
                 Some(Active::Warning(Mode::Loading))
@@ -357,7 +357,7 @@ pub fn update(game: &mut Game, opener: &mut Opener) -> Result<()> {
                             level.states.entry(n).or_default().text = Some(((rounded * 100.) as i32).to_string());
                         }
                         if let Some(man) = game.man(0) {
-                            // MaidProp Hara min 0..max 100 (SATD-cm3d2-game-logic: bone morph).
+                            // MaidProp Hara min 0..max 100 (game logic: bone morph).
                             man.set_value("Hara", (rounded * 100. + 0.5) as i32)?;
                         }
                     }

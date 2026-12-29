@@ -392,6 +392,70 @@ impl Drop for OmvStreamState {
     }
 }
 
+// An OBJECT sprite is stable for one movie lifetime. Two sprites can seek
+// the same OMV independently, including while GLOBAL.MOV plays another file.
+type MovieSprite = (
+    crate::native_vm::layer::LayerId,
+    crate::native_vm::layer::SpriteId,
+);
+
+struct ObjectStream {
+    name: String,
+    append_dir: String,
+    path: PathBuf,
+    visited: bool,
+    state: OmvStreamState,
+}
+
+#[derive(Default)]
+struct MovieWorkers(Vec<thread::JoinHandle<()>>);
+
+impl MovieWorkers {
+    // No script state, save handle or output device crosses this boundary.
+    // Sources are checked again on the worker before opening a stream.
+    fn spawn(
+        &mut self,
+        name: &'static str,
+        path: PathBuf,
+        work: impl FnOnce(&Path) + Send + 'static,
+    ) -> Result<()> {
+        let scope = crate::host_scope::asset_scope();
+        let worker = thread::Builder::new().name(name.into()).spawn(move || {
+            lower_worker_thread_priority();
+            crate::host_scope::with_scope(scope, || {
+                if let Err(err) = crate::host_scope::admit_read(&path) {
+                    log::error!("{name}: {err:#}");
+                    return;
+                }
+                work(&path);
+            });
+        })?;
+        self.0.push(worker);
+        Ok(())
+    }
+
+    fn reap(&mut self) {
+        let mut i = 0;
+        while i < self.0.len() {
+            if self.0[i].is_finished() {
+                let _ = self.0.swap_remove(i).join();
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+impl Drop for MovieWorkers {
+    fn drop(&mut self) {
+        // The stream and task maps drop first, cancelling workers and disconnecting
+        // bounded queues before the session worker waits for their exit.
+        for worker in self.0.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
 /// Minimal movie state holder.
 ///
 /// The original Siglus engine plays MOV via a native playback pipeline.
@@ -403,6 +467,7 @@ pub struct MovieManager {
     project_dir: PathBuf,
     current_append_dir: String,
     current: Option<MovieInfo>,
+    global_play_requested: bool,
     cache: HashMap<PathBuf, MovieAsset>,
     preview_cache: HashMap<PathBuf, Arc<RgbaImage>>,
     decode_tasks: HashMap<PathBuf, Receiver<Result<MovieAsset, String>>>,
@@ -413,6 +478,8 @@ pub struct MovieManager {
     wmv_audio_tasks: HashMap<PathBuf, WmvAudioTask>,
     wmv_streams: HashMap<PathBuf, WmvStreamState>,
     omv_streams: HashMap<PathBuf, OmvStreamState>,
+    object_streams: HashMap<MovieSprite, ObjectStream>,
+    workers: MovieWorkers,
     playbacks: HashMap<u64, MoviePlayback>,
     next_playback_id: u64,
     /// Resolved movie paths keyed by (append_dir, file_name). The per-frame
@@ -499,7 +566,7 @@ impl MovieManager {
             preview_cache_entries: self.preview_cache.len(),
             active_streams: self.mpeg2_streams.len()
                 + self.wmv_streams.len()
-                + self.omv_streams.len(),
+                + self.omv_streams.len() + self.object_streams.len(),
             ..MovieMemoryStats::default()
         };
         fn add_frame(
@@ -554,7 +621,7 @@ impl MovieManager {
                 add_audio(&mut seen_audio, &mut stats, audio);
             }
         }
-        for state in self.omv_streams.values() {
+        for state in self.omv_streams.values().chain(self.object_streams.values().map(|s| &s.state)) {
             for (_, frame) in &state.frames {
                 add_frame(&mut seen_frames, &mut stats, frame);
             }
@@ -579,6 +646,7 @@ impl MovieManager {
             project_dir,
             current_append_dir: String::new(),
             current: None,
+            global_play_requested: false,
             cache: HashMap::new(),
             preview_cache: HashMap::new(),
             decode_tasks: HashMap::new(),
@@ -589,6 +657,8 @@ impl MovieManager {
             wmv_audio_tasks: HashMap::new(),
             wmv_streams: HashMap::new(),
             omv_streams: HashMap::new(),
+            object_streams: HashMap::new(),
+            workers: MovieWorkers::default(),
             playbacks: HashMap::new(),
             next_playback_id: 1,
             path_cache: HashMap::new(),
@@ -597,6 +667,13 @@ impl MovieManager {
 
     pub fn current(&self) -> Option<&MovieInfo> {
         self.current.as_ref()
+    }
+
+    /// Test hook: simulate a movie that a previous OBJECT/global play left as
+    /// `current` without any active playback.
+    #[cfg(test)]
+    pub(crate) fn set_current_for_test(&mut self, info: MovieInfo) {
+        self.current = Some(info);
     }
 
     pub fn set_current_append_dir(&mut self, append_dir: impl Into<String>) {
@@ -614,6 +691,20 @@ impl MovieManager {
     }
 
     pub fn stop(&mut self) {
+        self.stop_global();
+        self.object_streams.clear();
+        self.preview_cache.clear();
+        for (_, mut playback) in self.playbacks.drain() {
+            playback.stop();
+        }
+    }
+
+    pub(crate) fn global_play_requested(&self) -> bool {
+        self.global_play_requested
+    }
+
+    pub(crate) fn stop_global(&mut self) {
+        self.global_play_requested = false;
         self.current = None;
         self.mpeg2_streams.clear();
         self.mpeg2_audio_tasks.clear();
@@ -637,7 +728,7 @@ impl MovieManager {
         self.play(file_name, false, false)
     }
 
-    pub fn prepare_omv(&mut self, file_name: &str) -> Result<MovieInfo> {
+    pub fn prepare_omv(&self, file_name: &str) -> Result<MovieInfo> {
         let path = crate::native_vm::resource::find_omv_path_with_append_dir(
             &self.project_dir,
             &self.current_append_dir,
@@ -661,7 +752,6 @@ impl MovieManager {
                 .then_some(header.packet_count_hint as usize),
             audio_duration_ms: None,
         };
-        self.current = Some(info.clone());
         Ok(info)
     }
 
@@ -720,6 +810,7 @@ impl MovieManager {
             }
         };
 
+        self.global_play_requested = true;
         self.current = Some(info.clone());
         Ok(info)
     }
@@ -794,13 +885,9 @@ impl MovieManager {
             #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             {
                 let (tx, rx) = mpsc::channel();
-                let worker_path = path.clone();
-                thread::spawn(move || {
-                    lower_worker_thread_priority();
-                    let result =
-                        decode_asset_for_path(&worker_path).map_err(|e| format!("{:#}", e));
-                    let _ = tx.send(result);
-                });
+                self.workers.spawn("siglus-movie", path.clone(), move |path| {
+                    let _ = tx.send(decode_asset_for_path(path).map_err(|e| format!("{e:#}")));
+                })?;
                 self.decode_tasks.insert(path.clone(), rx);
             }
         }
@@ -928,7 +1015,7 @@ impl MovieManager {
     ) -> Result<Option<MovieStreamFrame>> {
         let (audio, audio_ready) = self.poll_mpeg2_audio_for_path(path.as_path());
         if !self.mpeg2_streams.contains_key(&path) {
-            let state = spawn_mpeg2_stream_state(path.clone(), audio.clone(), timer_ms)?;
+            let state = spawn_mpeg2_stream_state(&mut self.workers, path.clone(), audio.clone(), timer_ms)?;
             self.mpeg2_streams.insert(path.clone(), state);
         } else if audio_ready && let Some(state) = self.mpeg2_streams.get_mut(&path) {
             state.audio = audio.clone();
@@ -947,7 +1034,7 @@ impl MovieManager {
             .is_some_and(|state| mpeg_stream_needs_restart(state, timer_ms));
         if restart_stream {
             self.mpeg2_streams.remove(&path);
-            let state = spawn_mpeg2_stream_state(path.clone(), audio.clone(), timer_ms)?;
+            let state = spawn_mpeg2_stream_state(&mut self.workers, path.clone(), audio.clone(), timer_ms)?;
             self.mpeg2_streams.insert(path.clone(), state);
         }
 
@@ -1039,13 +1126,16 @@ impl MovieManager {
             let (tx, rx) = mpsc::channel();
             let cancel = Arc::new(AtomicBool::new(false));
             let worker_cancel = cancel.clone();
-            let worker_path = path.to_path_buf();
-            thread::spawn(move || {
-                lower_worker_thread_priority();
-                let result = decode_mpeg2_audio_for_path(&worker_path, worker_cancel.as_ref())
-                    .map_err(|err| format!("{:#}", err));
+            let worker = self.workers.spawn("siglus-mpeg2-audio", path.to_owned(), move |path| {
+                let result = decode_mpeg2_audio_for_path(path, worker_cancel.as_ref())
+                    .map_err(|err| format!("{err:#}"));
                 let _ = tx.send(result);
             });
+            if let Err(err) = worker {
+                log::error!("Siglus mpeg2 audio worker failed: {err:#}");
+                self.mpeg2_audio_cache.insert(path.to_owned(), None);
+                return (None, true);
+            }
             self.mpeg2_audio_tasks
                 .insert(path.to_path_buf(), Mpeg2AudioTask { rx, cancel });
             return (None, false);
@@ -1075,7 +1165,7 @@ impl MovieManager {
     ) -> Result<Option<MovieStreamFrame>> {
         let (audio, audio_ready) = self.poll_wmv_audio_for_path(path.as_path());
         if !self.wmv_streams.contains_key(&path) {
-            let state = spawn_wmv_stream_state(path.clone(), audio.clone(), timer_ms)?;
+            let state = spawn_wmv_stream_state(&mut self.workers, path.clone(), audio.clone(), timer_ms)?;
             self.wmv_streams.insert(path.clone(), state);
         } else if audio_ready && let Some(state) = self.wmv_streams.get_mut(&path) {
             state.audio = audio.clone();
@@ -1111,7 +1201,7 @@ impl MovieManager {
             .unwrap_or(false);
         if restart_stream {
             self.wmv_streams.remove(&path);
-            let state = spawn_wmv_stream_state(path.clone(), audio.clone(), effective_timer_ms)?;
+            let state = spawn_wmv_stream_state(&mut self.workers, path.clone(), audio.clone(), effective_timer_ms)?;
             self.wmv_streams.insert(path.clone(), state);
         }
 
@@ -1208,13 +1298,16 @@ impl MovieManager {
             let (tx, rx) = mpsc::channel();
             let cancel = Arc::new(AtomicBool::new(false));
             let worker_cancel = cancel.clone();
-            let worker_path = path.to_path_buf();
-            thread::spawn(move || {
-                lower_worker_thread_priority();
-                let result = decode_wmv_audio_for_path(&worker_path, worker_cancel.as_ref())
-                    .map_err(|err| format!("{:#}", err));
+            let worker = self.workers.spawn("siglus-wmv-audio", path.to_owned(), move |path| {
+                let result = decode_wmv_audio_for_path(path, worker_cancel.as_ref())
+                    .map_err(|err| format!("{err:#}"));
                 let _ = tx.send(result);
             });
+            if let Err(err) = worker {
+                log::error!("Siglus wmv audio worker failed: {err:#}");
+                self.wmv_audio_cache.insert(path.to_owned(), None);
+                return (None, true);
+            }
             self.wmv_audio_tasks
                 .insert(path.to_path_buf(), WmvAudioTask { rx, cancel });
             return (None, false);
@@ -1236,6 +1329,64 @@ impl MovieManager {
         (audio, true)
     }
 
+    pub(crate) fn finish_object_frame(&mut self) {
+        self.object_streams
+            .retain(|_, slot| std::mem::take(&mut slot.visited));
+        // The installed ImageHandle owns its pixels, including a paused
+        // preview. Drop the cache reference once a real frame replaces it.
+        self.preview_cache
+            .retain(|_, frame| Arc::strong_count(frame) > 1);
+        self.workers.reap();
+    }
+
+    pub(crate) fn poll_object_movie_frame(
+        &mut self,
+        sprite: MovieSprite,
+        file_name: &str,
+        timer_ms: u64,
+        loop_flag: bool,
+        seek: bool,
+        looped: bool,
+    ) -> Result<Option<MovieStreamFrame>> {
+        if self
+            .object_streams
+            .get(&sprite)
+            .is_none_or(|s| s.name != file_name || s.append_dir != self.current_append_dir)
+        {
+            let path = crate::native_vm::resource::find_omv_path_with_append_dir(
+                &self.project_dir,
+                &self.current_append_dir,
+                file_name,
+            )?;
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            return self.poll_cached_movie_frame_for_path_with_loop(path, timer_ms, loop_flag);
+            let state = spawn_omv_stream_state(path.clone(), &mut self.workers)?;
+            self.object_streams.insert(
+                sprite,
+                ObjectStream {
+                    name: file_name.to_owned(),
+                    append_dir: self.current_append_dir.clone(),
+                    path,
+                    visited: false,
+                    state,
+                },
+            );
+        }
+        let slot = self
+            .object_streams
+            .get_mut(&sprite)
+            .expect("object stream installed");
+        slot.visited = true;
+        Self::poll_omv_stream(
+            &slot.path,
+            &mut slot.state,
+            timer_ms,
+            loop_flag,
+            seek,
+            looped,
+        )
+    }
+
     fn poll_omv_stream_frame_for_path(
         &mut self,
         path: PathBuf,
@@ -1243,59 +1394,61 @@ impl MovieManager {
         loop_flag: bool,
     ) -> Result<Option<MovieStreamFrame>> {
         if !self.omv_streams.contains_key(&path) {
-            let state = spawn_omv_stream_state(path.clone())?;
+            let state = spawn_omv_stream_state(path.clone(), &mut self.workers)?;
             self.omv_streams.insert(path.clone(), state);
         }
-        #[cfg(feature = "virtual-clock")]
-        if let Some(state) = self.omv_streams.get_mut(&path) {
-            settle_omv_stream(&path, state, None, |state| {
-                state.fps.is_some() || state.frame_times.is_some()
-            })?;
-        }
-
-        let effective_timer_ms = self
-            .omv_streams
-            .get(&path)
-            .and_then(|state| {
-                if !loop_flag {
-                    return None;
-                }
-                state
-                    .total_ms_hint
-                    .or_else(|| {
-                        state.total_frames_hint.and_then(|frames| {
-                            state
-                                .frame_time_ms
-                                .filter(|ms| *ms > 0.0)
-                                .map(|ms| ((frames as f64) * ms).round() as u64)
-                        })
-                    })
-                    .filter(|duration| *duration > 0)
-            })
-            .map(|duration| timer_ms % duration)
-            .unwrap_or(timer_ms);
-        let desired_before_drain = self.omv_streams.get(&path).and_then(|state| {
-            if let Some(frame_times) = state.frame_times.as_deref() {
-                return omv_frame_for_time(frame_times, effective_timer_ms);
-            }
-            if let Some(ms) = state.frame_time_ms.filter(|v| *v > 0.0) {
-                Some(((effective_timer_ms as f64) / ms).floor() as usize)
-            } else {
-                state.fps.filter(|f| *f > 0.0).map(|fps| {
-                    ((effective_timer_ms as f64) * (fps as f64) / 1000.0).floor() as usize
-                })
-            }
-        });
-
         let state = self
             .omv_streams
             .get_mut(&path)
-            .expect("omv stream state exists");
+            .expect("global OMV stream installed");
+        Self::poll_omv_stream(&path, state, timer_ms, loop_flag, false, false)
+    }
+
+    fn poll_omv_stream(
+        path: &Path,
+        state: &mut OmvStreamState,
+        timer_ms: u64,
+        loop_flag: bool,
+        seek: bool,
+        looped: bool,
+    ) -> Result<Option<MovieStreamFrame>> {
+        #[cfg(feature = "virtual-clock")]
+        settle_omv_stream(path, state, None, |state| {
+            state.fps.is_some() || state.frame_times.is_some()
+        })?;
+
+        let duration = state.total_ms_hint.or_else(|| {
+            let frames = state.total_frames_hint?;
+            let ms = state.frame_time_ms.filter(|ms| *ms > 0.0)?;
+            Some(((frames as f64) * ms).round() as u64)
+        });
+        let effective_timer_ms = match duration {
+            Some(ms) if loop_flag && ms > 0 => timer_ms % ms,
+            _ => timer_ms,
+        };
+        let desired_before_drain = state
+            .frame_times
+            .as_deref()
+            .and_then(|times| omv_frame_for_time(times, effective_timer_ms))
+            .or_else(|| {
+                state
+                    .frame_time_ms
+                    .filter(|v| *v > 0.0)
+                    .map(|ms| ((effective_timer_ms as f64) / ms).floor() as usize)
+            })
+            .or_else(|| {
+                state.fps.filter(|f| *f > 0.0).map(|fps| {
+                    ((effective_timer_ms as f64) * (fps as f64) / 1000.0).floor() as usize
+                })
+            });
+
         #[cfg(target_os = "vita")]
         {
             state.idle_frames = 0;
         }
-        let timer_rewound = effective_timer_ms < state.last_effective_timer_ms.saturating_sub(200);
+        let timer_rewound = seek
+            || looped
+            || effective_timer_ms < state.last_effective_timer_ms.saturating_sub(200);
         state.last_effective_timer_ms = effective_timer_ms;
         let desired_before_drain = if timer_rewound {
             // Genuine loop wrap / explicit rewind: let the stream seek back and
@@ -1312,7 +1465,7 @@ impl MovieManager {
             .request_frame
             .store(requested_frame, Ordering::Release);
         drain_omv_stream_state(
-            path.as_path(),
+            path,
             state,
             desired_before_drain,
             false,
@@ -1320,7 +1473,7 @@ impl MovieManager {
         )?;
         #[cfg(feature = "virtual-clock")]
         if let Some(desired) = desired_before_drain {
-            settle_omv_stream(&path, state, desired_before_drain, |state| {
+            settle_omv_stream(path, state, desired_before_drain, |state| {
                 state.frames.back().is_some_and(|(idx, _)| *idx >= desired)
             })?;
         }
@@ -1336,8 +1489,31 @@ impl MovieManager {
         }
 
         let latest_idx = state.decoded_frames.saturating_sub(1);
-        let desired_idx = desired_before_drain.unwrap_or(latest_idx);
-        let selected = if loop_flag || timer_rewound {
+        // The first drain may have just delivered the packet index. Do not
+        // display the decode lead as frame zero, or a stale tail on SEEK.
+        let desired_idx = desired_before_drain
+            .or_else(|| {
+                state
+                    .frame_times
+                    .as_deref()
+                    .and_then(|times| omv_frame_for_time(times, effective_timer_ms))
+            })
+            .unwrap_or(if timer_ms == 0 { 0 } else { latest_idx });
+        let selected = if seek {
+            let frame = state
+                .frames
+                .iter()
+                .chain(&state.loop_head_frames)
+                .find(|(idx, _)| *idx == desired_idx)
+                .cloned();
+            if frame.is_none() && state.done && desired_idx >= state.decoded_frames {
+                bail!(
+                    "OMV ended before requested frame {desired_idx}: {}",
+                    path.display()
+                );
+            }
+            frame
+        } else if loop_flag || timer_rewound {
             // Loop wraps (and object-driven restarts) rewind the worker to a
             // key frame. Serve the cached loop head during that window so the
             // picture restarts seamlessly instead of freezing or fast-forwarding.
@@ -1648,6 +1824,7 @@ fn mpeg_stream_needs_restart(state: &Mpeg2StreamState, timer_ms: u64) -> bool {
 }
 
 fn spawn_mpeg2_stream_state(
+    workers: &mut MovieWorkers,
     path: PathBuf,
     audio: Option<MovieAudio>,
     target_ms: u64,
@@ -1680,11 +1857,9 @@ fn spawn_mpeg2_stream_state(
         requested_frame_idx.saturating_add(MPEG2_STREAM_DECODE_LEAD_FRAMES),
     ));
     let worker_request_frames = request_frames.clone();
-    let video_path = path.clone();
-    thread::spawn(move || {
-        lower_worker_thread_priority();
+    workers.spawn("siglus-mpeg2-video", path, move |path| {
         let result = stream_mpeg2_video_worker(
-            video_path.as_path(),
+            path,
             tx.clone(),
             worker_request_frames,
             start_offset,
@@ -1694,7 +1869,7 @@ fn spawn_mpeg2_stream_state(
         if let Err(err) = result {
             let _ = tx.send(Err(format!("{:#}", err)));
         }
-    });
+    })?;
 
     Ok(Mpeg2StreamState {
         rx,
@@ -2303,6 +2478,7 @@ fn probe_wmv_movie_info(path: &Path) -> Result<MovieInfo> {
 }
 
 fn spawn_wmv_stream_state(
+    workers: &mut MovieWorkers,
     path: PathBuf,
     audio: Option<MovieAudio>,
     target_ms: u64,
@@ -2315,14 +2491,12 @@ fn spawn_wmv_stream_state(
             .min(usize::MAX as u64) as usize,
     ));
     let worker_request_ms = request_ms.clone();
-    let worker_path = path.clone();
-    thread::spawn(move || {
-        lower_worker_thread_priority();
-        let result = stream_wmv_video_worker(worker_path.as_path(), tx.clone(), worker_request_ms);
+    workers.spawn("siglus-wmv-video", path, move |path| {
+        let result = stream_wmv_video_worker(path, tx.clone(), worker_request_ms);
         if let Err(err) = result {
             let _ = tx.send(Err(format!("{:#}", err)));
         }
-    });
+    })?;
 
     Ok(WmvStreamState {
         rx,
@@ -2589,17 +2763,16 @@ fn wmv_yuv_frame_to_rgba(frame: &wmv_decoder::YuvFrame) -> RgbaImage {
     }
 }
 
-fn spawn_omv_stream_state(path: PathBuf) -> Result<OmvStreamState> {
+fn spawn_omv_stream_state(path: PathBuf, workers: &mut MovieWorkers) -> Result<OmvStreamState> {
     let (tx, rx) = mpsc::sync_channel(OMV_STREAM_CHANNEL_CAPACITY);
     let request_frame = Arc::new(AtomicUsize::new(0));
     let worker_request_frame = request_frame.clone();
-    thread::spawn(move || {
-        lower_worker_thread_priority();
-        let result = stream_omv_video_worker(path.as_path(), tx.clone(), worker_request_frame);
+    workers.spawn("siglus-omv", path, move |path| {
+        let result = stream_omv_video_worker(path, tx.clone(), worker_request_frame);
         if let Err(err) = result {
-            let _ = tx.send(Err(format!("{:#}", err)));
+            let _ = tx.send(Err(format!("{err:#}")));
         }
-    });
+    })?;
     Ok(OmvStreamState {
         rx,
         frames: VecDeque::new(),
@@ -2689,6 +2862,7 @@ fn stream_omv_video_worker(
 
     let total_frames = total_frames_hint.unwrap_or(0);
     let mut next_frame_idx = 0usize;
+    let mut last_picture: Option<Arc<RgbaImage>> = None;
     let mut last_requested_frame = 0usize;
     let mut eof_reported = false;
 
@@ -2732,7 +2906,10 @@ fn stream_omv_video_worker(
                         })?;
                     let mut frame = None;
                     for _ in 0..=target_frame {
-                        frame = restarted.read_video_frame()?;
+                        if request_frame.load(Ordering::Acquire) == usize::MAX {
+                            return Ok(());
+                        }
+                        frame = restarted.read_video_tick()?;
                         if frame.is_none() {
                             break;
                         }
@@ -2750,24 +2927,16 @@ fn stream_omv_video_worker(
             {
                 return Ok(());
             }
-            if let Some(buf) = packed
-                && !send_omv_video_frame(
-                    &tx,
-                    &mut pool,
-                    target_frame,
-                    &buf,
-                    vinfo,
-                    display_h,
-                    theora_type,
-                    width,
-                    height,
-                )?
-            {
-                return Ok(());
+            last_picture = None;
+            if let Some(buf) = packed {
+                let frame = packed_omv_frame(
+                    &mut pool, &buf, vinfo, display_h, theora_type, width, height,
+                );
+                last_picture = Some(Arc::clone(&frame));
+                if tx.send(Ok(OmvStreamEvent::Video { frame_idx: target_frame, frame })).is_err() {
+                    return Ok(());
+                }
             }
-            // The indexed seek consumed the target packet even when Theora
-            // reports a duplicate frame and produces no new pixels. Continue
-            // with the following packet instead of relabelling it as target.
             next_frame_idx = target_frame.saturating_add(1);
             eof_reported = false;
         }
@@ -2785,7 +2954,12 @@ fn stream_omv_video_worker(
             if request_frame.load(Ordering::Acquire) == usize::MAX {
                 return Ok(());
             }
-            let Some(frame) = video_tf.read_video_frame_with(|ycbcr| {
+            // The native index counts empty Theora packets as presentation
+            // ticks. Share their preceding RGBA surface across the queue.
+            let Some(frame) = video_tf.read_video_tick_with(|ycbcr, held| {
+                if held && let Some(frame) = &last_picture {
+                    return Arc::clone(frame);
+                }
                 omv_rgba_frame(
                     &DecoderOmvPlanes(ycbcr),
                     vinfo,
@@ -2805,6 +2979,7 @@ fn stream_omv_video_worker(
                 }
                 break;
             };
+            last_picture = Some(Arc::clone(&frame));
             if tx
                 .send(Ok(OmvStreamEvent::Video {
                     frame_idx: next_frame_idx,
@@ -2850,17 +3025,15 @@ fn omv_should_index_seek(
     current_packet.own_page_no < key_page.seek_page_no
 }
 
-fn send_omv_video_frame(
-    tx: &mpsc::SyncSender<Result<OmvStreamEvent, String>>,
+fn packed_omv_frame(
     pool: &mut OmvFramePool,
-    frame_idx: usize,
     buf: &[u8],
     vinfo: siglus_omv_decoder::VideoInfo,
     display_h: i32,
     theora_type: u32,
     width: u32,
     height: u32,
-) -> Result<bool> {
+) -> Arc<RgbaImage> {
     let (uv_w, _uv_h, y_plane_len, u_plane_len, _v_plane_len) =
         omv_plane_layout(vinfo.frame_width, vinfo.frame_height, vinfo.fmt);
     let planes = PackedOmvPlanes {
@@ -2868,10 +3041,7 @@ fn send_omv_video_frame(
         offsets: [0, y_plane_len, y_plane_len.saturating_add(u_plane_len)],
         widths: [vinfo.frame_width.max(1) as usize, uv_w, uv_w],
     };
-    let frame = omv_rgba_frame(&planes, vinfo, display_h, theora_type, width, height, pool);
-    Ok(tx
-        .send(Ok(OmvStreamEvent::Video { frame_idx, frame }))
-        .is_ok())
+    omv_rgba_frame(&planes, vinfo, display_h, theora_type, width, height, pool)
 }
 
 /// One OMV frame converted for display (downscaled on consoles, see
@@ -3093,6 +3263,11 @@ fn drain_omv_stream_state(
                     cache_omv_loop_head_frame(state, frame_idx, &frame);
                 }
                 state.frames.push_back((frame_idx, frame));
+                // A one-frame queue must preserve the requested picture,
+                // even if a decode-ahead frame is already waiting.
+                if OMV_STREAM_FRAME_KEEP == 1 && target_frame_idx == Some(frame_idx) {
+                    break;
+                }
             }
             Ok(Ok(OmvStreamEvent::Done)) => {
                 // The worker remains alive after EOF so a loop rewind can seek
@@ -6099,6 +6274,50 @@ mod omv_loop_rewind_tests {
             #[cfg(target_os = "vita")]
             idle_frames: 0,
         }
+    }
+
+    #[test]
+    fn explicit_one_frame_seek_and_short_loop_wrap_override_jitter_filter() {
+        let path = std::path::Path::new("short.omv");
+        let mut stream = state();
+        stream.frames = VecDeque::from([(0, image(0)), (1, image(1)), (2, image(2))]);
+        stream.decoded_frames = 3;
+        stream.total_ms_hint = Some(100);
+        stream.last_served_frame_idx = 2;
+        stream.last_effective_timer_ms = 80;
+        stream.held_frame = Some((2, image(2)));
+        let mut poll = |timer, seek, looped| {
+            super::MovieManager::poll_omv_stream(path, &mut stream, timer, true, seek, looped)
+                .unwrap()
+                .unwrap()
+                .frame_idx
+        };
+        assert_eq!(poll(40, false, false), 2);
+        assert_eq!(poll(40, true, false), 1);
+        assert_eq!(poll(80, false, false), 2);
+        assert_eq!(poll(0, false, true), 0);
+    }
+
+    #[test]
+    fn retiring_a_stream_disconnects_blocked_workers_before_joining() {
+        use std::sync::atomic::Ordering;
+        let mut player = super::MovieManager::new(std::env::temp_dir());
+        let (tx, rx) = mpsc::sync_channel(0);
+        let mut stream = state();
+        stream.rx = rx;
+        let request = stream.request_frame.clone();
+        let path = std::path::PathBuf::from("retirement.omv");
+        player.omv_streams.insert(path.clone(), stream);
+        let (done_tx, done_rx) = mpsc::channel();
+        player
+            .workers
+            .spawn("siglus-test-omv", path, move |_| {
+                assert!(tx.send(Ok(OmvStreamEvent::Done)).is_err());
+                done_tx.send(request.load(Ordering::Acquire)).unwrap();
+            })
+            .unwrap();
+        drop(player);
+        assert_eq!(done_rx.try_recv().unwrap(), usize::MAX);
     }
 
     #[test]

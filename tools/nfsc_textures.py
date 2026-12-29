@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """NFS Carbon (PC) texture packs (TPK) -> DDS, for the engine's own codecs.
 
-CrySirror's own decoder (ADR 0042). The texture::info field order follows
+CrySirror's own decoder. The texture::info field order follows
 the BSD-3 hyperlinked header (src/hyperlib/assets/textures.hpp); the
 serialized record is the 88-byte fixed part followed by a length-prefixed
 name padded to 4 bytes, established from the data:

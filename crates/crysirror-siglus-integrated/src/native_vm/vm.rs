@@ -3,8 +3,10 @@
 mod close;
 mod early_save;
 mod short_save;
-use crate::native_vm::original_save::NativeLocalLayout;
+use crate::native_vm::original_save::{NativeLocalLayout, OriginalLocalSaveEnvelope};
 mod indexed_save;
+mod local_load;
+use local_load::LocalSource;
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::BTreeMap;
@@ -222,7 +224,16 @@ impl VmRuntimeOptions {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
+struct CallerPosition {
+    pc: usize,
+    scene_no: Option<usize>,
+    scene_name: Option<String>,
+    line_no: i32,
+    ret_form: i32,
+}
+
+#[derive(Debug, Clone)]
 struct InlineExecCheckpoint {
     scene_no: Option<usize>,
     pc: usize,
@@ -233,9 +244,8 @@ struct InlineExecCheckpoint {
     str_len: usize,
     element_point_len: usize,
     call_depth: usize,
-    gosub_depth: usize,
     scene_depth: usize,
-    caller_return: Option<(usize, i32)>,
+    caller_return: Option<CallerPosition>,
 }
 
 #[derive(Debug, Clone)]
@@ -272,8 +282,10 @@ struct CallFrame {
     /// Rust-only per-callee continuation for inline user-command/frame-action
     /// execution. Original C++ saves do not serialize this field; loaded frames
     /// keep it as None and use the caller-frame continuation.
-    return_override: Option<(usize, i32)>,
+    return_override: Option<(usize, i32, i32)>,
     excall_proc: bool,
+    // Only direct button EXCALLs interrupt an existing wait outside the system menu.
+    button_wait: Option<Box<runtime::wait::VmWait>>,
     frame_action_proc: bool,
     arg_cnt: usize,
     delayed_ret_form: Option<i32>,
@@ -307,7 +319,7 @@ impl UserPropCell {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct SceneExecFrame<'a> {
     // The original engine keeps a single VM stack/call-list across scene calls.
     // Only lexer state and scene-local property selection change.  Keep the
@@ -361,7 +373,6 @@ fn resolve_named_user_command_number(
 #[derive(Debug, Clone)]
 struct RuntimeDiskSnapshot {
     scene_name: String,
-    scene_no: i32,
     line_no: i32,
     pc: i32,
     int_stack: Vec<i32>,
@@ -380,24 +391,6 @@ fn resize_string_vec(mut v: Vec<String>, n: usize) -> Vec<String> {
     v
 }
 
-#[derive(Clone)]
-struct VmResumePoint<'a> {
-    stream: SceneStream<'a>,
-    user_cmd_names: Arc<std::collections::HashMap<u32, String>>,
-    call_cmd_names: Arc<std::collections::HashMap<u32, String>>,
-    int_stack: Vec<i32>,
-    str_stack: Vec<String>,
-    element_points: Vec<usize>,
-    call_stack: Vec<CallFrame>,
-    gosub_return_stack: Vec<(usize, i32)>,
-    user_props: BTreeMap<u16, UserPropCell>,
-    scene_user_props: BTreeMap<usize, BTreeMap<u16, UserPropCell>>,
-    current_scene_no: Option<usize>,
-    current_scene_name: Option<String>,
-    current_line_no: i32,
-    globals: runtime::globals::GlobalState,
-}
-
 pub struct SceneVm<'a> {
     pub cfg: VmConfig,
     vm_trace_config: VmTraceConfig,
@@ -414,15 +407,18 @@ pub struct SceneVm<'a> {
 
     call_stack: Vec<CallFrame>,
     call_frame_pool: Vec<CallFrame>,
-    gosub_return_stack: Vec<(usize, i32)>,
     user_props: BTreeMap<u16, UserPropCell>,
     // Original C++ keeps one scene-property list per scene in
     // Gp_user_scn_prop_list[scene_no]. Only the active scene is projected into
     // user_props; inactive scene-local values remain resident here.
     scene_user_props: BTreeMap<usize, BTreeMap<u16, UserPropCell>>,
     scene_stack: Vec<SceneExecFrame<'a>>,
-    save_point: Option<VmResumePoint<'a>>,
-    sel_point_stack: Vec<VmResumePoint<'a>>,
+    sel_point_stack: Vec<Arc<OriginalLocalSaveEnvelope>>,
+    // Flat children referenced by older decisions. Only sel_point_stack
+    // is active in the current stream and can enable RETURN_TO_SEL.
+    selection_dependencies: Vec<Arc<OriginalLocalSaveEnvelope>>,
+    // STACK_SELPOINT holds one candidate while a scripted choice is open.
+    stacked_sel_point: Option<Arc<OriginalLocalSaveEnvelope>>,
     current_scene_no: Option<usize>,
     current_scene_name: Option<String>,
     current_line_no: i32,
@@ -677,6 +673,22 @@ mod frame_action_locator_tests {
     }
 }
 
+/// Typed context for a rejected read or validation *before* the live VM
+/// was replaced. Only these errors can resume a confirmed menu operation.
+#[derive(Debug)]
+pub(super) struct LoadRejected;
+
+impl std::fmt::Display for LoadRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Siglus save could not be loaded")
+    }
+}
+
+struct LocalResources {
+    sound: SavedSound,
+    back_buttons: runtime::globals::BtnSelectRuntimeState,
+}
+
 struct SavedSound {
     bgm_regist_name: String,
     bgm_volume: u8,
@@ -754,6 +766,7 @@ impl<'a> SceneVm<'a> {
             return_line_no: -1,
             ret_form,
             return_override: None,
+            button_wait: None,
             excall_proc,
             frame_action_proc,
             arg_cnt,
@@ -789,6 +802,7 @@ impl<'a> SceneVm<'a> {
         frame.return_line_no = -1;
         frame.ret_form = ret_form;
         frame.return_override = None;
+        frame.button_wait = None;
         frame.excall_proc = excall_proc;
         frame.frame_action_proc = frame_action_proc;
         frame.arg_cnt = arg_cnt;
@@ -814,6 +828,7 @@ impl<'a> SceneVm<'a> {
     fn recycle_call_frame(&mut self, mut frame: CallFrame) {
         frame.user_props.clear();
         frame.return_override = None;
+        frame.button_wait = None;
         frame.delayed_ret_form = None;
         // C_elm_call_list::sub_call() keeps the slot allocated and add_call()
         // reinitializes it on the next call. Keep the Rust frame allocated too
@@ -883,12 +898,16 @@ impl<'a> SceneVm<'a> {
             str_len: self.str_stack.len(),
             element_point_len: self.element_points.len(),
             call_depth: self.call_stack.len(),
-            gosub_depth: self.gosub_return_stack.len(),
             scene_depth: self.scene_stack.len(),
-            caller_return: self
-                .call_stack
-                .last()
-                .map(|frame| (frame.return_pc, frame.ret_form)),
+            // These fields are serialized together by write_cpp_call_frame.
+            // An inline command borrows the caller's lexer record temporarily.
+            caller_return: self.call_stack.last().map(|frame| CallerPosition {
+                pc: frame.return_pc,
+                scene_no: frame.return_scene_no,
+                scene_name: frame.return_scene_name.clone(),
+                line_no: frame.return_line_no,
+                ret_form: frame.ret_form,
+            }),
         }
     }
 
@@ -900,11 +919,10 @@ impl<'a> SceneVm<'a> {
             || self.str_stack.len() < checkpoint.str_len
             || self.element_points.len() < checkpoint.element_point_len
             || self.call_stack.len() < checkpoint.call_depth
-            || self.gosub_return_stack.len() < checkpoint.gosub_depth
             || self.scene_stack.len() < checkpoint.scene_depth
         {
             bail!(
-                "inline user command corrupted caller execution state: scene={:?} int={}/{} str={}/{} elm={}/{} call={}/{} gosub={}/{} scene_stack={}/{}",
+                "inline user command corrupted caller execution state: scene={:?} int={}/{} str={}/{} elm={}/{} call={}/{} scene_stack={}/{}",
                 checkpoint.scene_no,
                 self.int_stack.len(),
                 checkpoint.int_len,
@@ -914,8 +932,6 @@ impl<'a> SceneVm<'a> {
                 checkpoint.element_point_len,
                 self.call_stack.len(),
                 checkpoint.call_depth,
-                self.gosub_return_stack.len(),
-                checkpoint.gosub_depth,
                 self.scene_stack.len(),
                 checkpoint.scene_depth,
             );
@@ -929,13 +945,13 @@ impl<'a> SceneVm<'a> {
                 self.recycle_call_frame(frame);
             }
         }
-        self.gosub_return_stack.truncate(checkpoint.gosub_depth);
         self.scene_stack.truncate(checkpoint.scene_depth);
-        if let (Some((return_pc, ret_form)), Some(caller)) =
-            (checkpoint.caller_return, self.call_stack.last_mut())
-        {
-            caller.return_pc = return_pc;
-            caller.ret_form = ret_form;
+        if let (Some(saved), Some(caller)) = (checkpoint.caller_return, self.call_stack.last_mut()) {
+            caller.return_pc = saved.pc;
+            caller.return_scene_no = saved.scene_no;
+            caller.return_scene_name = saved.scene_name;
+            caller.return_line_no = saved.line_no;
+            caller.ret_form = saved.ret_form;
         }
         self.current_line_no = checkpoint.line_no;
         self.ctx.current_line_no = checkpoint.ctx_line_no;
@@ -958,6 +974,7 @@ impl<'a> SceneVm<'a> {
             return_line_no: -1,
             ret_form: cfg.fm_void,
             return_override: None,
+            button_wait: None,
             excall_proc: false,
             frame_action_proc: false,
             arg_cnt: 0,
@@ -978,12 +995,12 @@ impl<'a> SceneVm<'a> {
             element_points: Vec::new(),
             call_stack: vec![base_call],
             call_frame_pool: Vec::new(),
-            gosub_return_stack: Vec::new(),
             user_props: BTreeMap::new(),
             scene_user_props: BTreeMap::new(),
             scene_stack: Vec::new(),
-            save_point: None,
+            stacked_sel_point: None,
             sel_point_stack: Vec::new(),
+            selection_dependencies: Vec::new(),
             current_scene_no: None,
             current_scene_name: None,
             current_line_no: -1,
@@ -1018,6 +1035,7 @@ impl<'a> SceneVm<'a> {
             return_line_no: -1,
             ret_form: cfg.fm_void,
             return_override: None,
+            button_wait: None,
             excall_proc: false,
             frame_action_proc: false,
             arg_cnt: 0,
@@ -1038,12 +1056,12 @@ impl<'a> SceneVm<'a> {
             element_points: Vec::new(),
             call_stack: vec![base_call],
             call_frame_pool: Vec::new(),
-            gosub_return_stack: Vec::new(),
             user_props: BTreeMap::new(),
             scene_user_props: BTreeMap::new(),
             scene_stack: Vec::new(),
-            save_point: None,
+            stacked_sel_point: None,
             sel_point_stack: Vec::new(),
+            selection_dependencies: Vec::new(),
             current_scene_no: None,
             current_scene_name: None,
             current_line_no: -1,
@@ -1093,11 +1111,11 @@ impl<'a> SceneVm<'a> {
         self.current_scene_no
     }
 
-    pub fn take_runtime_load_completed(&mut self) -> bool {
+    pub fn take_runtime_load_completed(&mut self) -> Option<RuntimeSaveKind> {
         self.ctx.take_runtime_load_completed()
     }
 
-    pub fn call_syscom_configured_scene(&mut self, key: &str) -> Result<bool> {
+    fn syscom_scene_target(&self, key: &str) -> Option<(String, i32)> {
         // Match the original C++ Gp_ini fields: SAVE_SCENE, LOAD_SCENE and
         // CONFIG_SCENE store both scene name and z label number.  GameexeConfig
         // get_unquoted() returns only the first item, so using it here loses the
@@ -1120,7 +1138,7 @@ impl<'a> SceneVm<'a> {
                     self.ctx.globals.syscom.pending_proc
                 );
             }
-            return Ok(false);
+            return None;
         };
 
         let scene_name = entry
@@ -1143,14 +1161,20 @@ impl<'a> SceneVm<'a> {
                     self.current_line_no
                 );
             }
-            return Ok(false);
+            return None;
         }
 
+        Some((scene_name, z_no))
+    }
+
+    pub fn call_syscom_configured_scene(&mut self, key: &str) -> Result<bool> {
+        let Some((scene_name, z_no)) = self.syscom_scene_target(key) else {
+            return Ok(false);
+        };
         if self.runtime_options.proc_flow_trace {
             eprintln!(
-                "[SG_PROC_FLOW] syscom_config_scene key={} raw={:?} target={} z={} before_scene={:?} line={} scene_stack={} call_depth={}",
+                "[SG_PROC_FLOW] syscom_config_scene key={} target={} z={} before_scene={:?} line={} scene_stack={} call_depth={}",
                 key,
-                raw,
                 scene_name,
                 z_no,
                 self.current_scene_name.as_deref(),
@@ -1856,6 +1880,7 @@ impl<'a> SceneVm<'a> {
         frame_action_proc: bool,
     ) -> Result<bool> {
         let checkpoint = self.inline_exec_checkpoint();
+        self.stream.set_prg_cntr(offset)?;
         let base_depth = checkpoint.call_depth;
 
         if let Some(caller) = self.call_stack.last_mut() {
@@ -1882,9 +1907,8 @@ impl<'a> SceneVm<'a> {
             None,
         );
         call_frame.call_type = 3;
-        call_frame.return_override = Some((return_pc, ret_form));
+        call_frame.return_override = Some((return_pc, ret_form, self.current_line_no));
         self.call_stack.push(call_frame);
-        self.stream.set_prg_cntr(offset)?;
 
         if self.runtime_options.trace_frame_action_call {
             eprintln!(
@@ -2435,11 +2459,58 @@ impl<'a> SceneVm<'a> {
         )
     }
 
+    fn missing_frame_action(&mut self, reason: &str, scene: Option<&str>, name: &str) {
+        // An unresolved action can be scheduled on every tick. Count each
+        // occurrence but report it to the host only once per session.
+        let tag = format!("frame_action.missing_{reason}:{scene:?}:{name:?}");
+        if !self.ctx.unknown.notes.contains_key(&tag) {
+            log::warn!("Siglus {tag}");
+        }
+        self.ctx.unknown.record_note(&tag);
+    }
+
     fn run_scene_user_cmd_frame_action_proc(
         &mut self,
         scn_name: Option<&str>,
         cmd_name: &str,
         call_args: &[Value],
+    ) -> Result<bool> {
+        let Some(requested_scene_no) = self.requested_user_command_scene_no(scn_name)? else {
+            self.missing_frame_action("scene", scn_name, cmd_name);
+            return Ok(false);
+        };
+        let Some(command) = self.resolve_user_command_by_name(requested_scene_no, cmd_name)? else {
+            self.missing_frame_action("command", scn_name, cmd_name);
+            if self.runtime_options.trace_frame_action_call {
+                eprintln!(
+                    "[SG_FRAME_ACTION_CALL] user command not found: requested_scene={} scn_name={:?} cmd={}",
+                    requested_scene_no, scn_name, cmd_name
+                );
+            }
+            return Ok(false);
+        };
+        self.run_frame_callback(cmd_name, scn_name, |vm| {
+            vm.enter_resolved_user_command(&command, vm.cfg.fm_void, call_args, false, true)?;
+            if vm.runtime_options.trace_frame_action_call {
+                eprintln!(
+                    "[SG_FRAME_ACTION_CALL] proc enter cmd={} scene={:?} depth={} args={:?}",
+                    cmd_name,
+                    vm.current_scene_no,
+                    vm.call_stack.len(),
+                    call_args
+                );
+            }
+            Ok(())
+        })
+    }
+
+    // Both frame actions and LOAD_AFTER_CALL use a nested script proc.
+    // Stop on the callback's return, before consuming the restored dialogue.
+    fn run_frame_callback(
+        &mut self,
+        cmd_name: &str,
+        scn_name: Option<&str>,
+        enter: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<bool> {
         let checkpoint = self.inline_exec_checkpoint();
         let saved_scene_no = checkpoint.scene_no;
@@ -2454,34 +2525,12 @@ impl<'a> SceneVm<'a> {
         let saved_scene_stack_len = checkpoint.scene_depth;
         let saved_call_depth = checkpoint.call_depth;
 
-        let Some(requested_scene_no) = self.requested_user_command_scene_no(scn_name)? else {
-            return Ok(false);
-        };
-        let Some(command) = self.resolve_user_command_by_name(requested_scene_no, cmd_name)? else {
-            if self.runtime_options.trace_frame_action_call {
-                eprintln!(
-                    "[SG_FRAME_ACTION_CALL] user command not found: requested_scene={} scn_name={:?} cmd={}",
-                    requested_scene_no, scn_name, cmd_name
-                );
-            }
-            return Ok(false);
-        };
         // Frame actions are an independent nested SCRIPT proc in the original
         // engine and continue after the main scenario proc has returned.
         // Preserve the caller's halted bit in saved_exec, but do not let it
         // abort this callback after its first opcode.
         self.halted = false;
-        self.enter_resolved_user_command(&command, self.cfg.fm_void, call_args, false, true)?;
-
-        if self.runtime_options.trace_frame_action_call {
-            eprintln!(
-                "[SG_FRAME_ACTION_CALL] proc enter cmd={} scene={:?} depth={} args={:?}",
-                cmd_name,
-                self.current_scene_no,
-                self.call_stack.len(),
-                call_args
-            );
-        }
+        enter(self)?;
 
         let mut completed_by_return = false;
         let mut stopped_at_proc_boundary = false;
@@ -2578,6 +2627,8 @@ impl<'a> SceneVm<'a> {
         let Some(caller) = self.call_stack.last_mut() else {
             return Ok(false);
         };
+        // Validate the destination before publishing any arguments or a callee.
+        self.stream.set_prg_cntr(offset)?;
         if self.runtime_options.trace_call_return_pc {
             eprintln!(
                 "[SG_CALL_PC] proc-call set depth={} offset=0x{:x} return_pc=0x{:x} old=0x{:x} frame_action={}",
@@ -2600,9 +2651,8 @@ impl<'a> SceneVm<'a> {
             None,
         );
         call_frame.call_type = 3;
-        call_frame.return_override = Some((return_pc, ret_form));
+        call_frame.return_override = Some((return_pc, ret_form, self.current_line_no));
         self.call_stack.push(call_frame);
-        self.stream.set_prg_cntr(offset)?;
         if excall_proc {
             self.mark_excall_script_proc_requested();
         }
@@ -3378,6 +3428,7 @@ impl<'a> SceneVm<'a> {
                         scn_name, cmd_name, z_no
                     );
                 }
+                let depth = self.call_stack.len();
                 if !cmd_name.is_empty() {
                     let _ = self.enter_scene_user_cmd_call(Some(&scn_name), &cmd_name, &[])?;
                 } else if z_no >= 0 {
@@ -3389,6 +3440,9 @@ impl<'a> SceneVm<'a> {
                         &[],
                     )?;
                 }
+                // Only a newly pushed EXCALL owns the interruption. Ordinary
+                // calls and the host's explicit SAVE/LOAD scenes keep their path.
+                self.capture_button_wait_for_new_excall(depth);
             }
             PendingButtonActionKind::Syscom {
                 sys_type,
@@ -3399,6 +3453,18 @@ impl<'a> SceneVm<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Only a newly pushed EXCALL owns the interruption. Ordinary calls and the
+    /// host's explicit SAVE/LOAD scenes keep their path.
+    fn capture_button_wait_for_new_excall(&mut self, depth: usize) {
+        if self.call_stack.len() > depth
+            && let Some(frame) = self.call_stack.last_mut()
+            && frame.excall_proc
+        {
+            frame.button_wait = Some(Box::new(std::mem::take(&mut self.ctx.wait)));
+            self.ctx.script_input.use_current();
+        }
     }
 
     #[inline(always)]
@@ -3567,11 +3633,57 @@ impl<'a> SceneVm<'a> {
                 Value::Int(1),
                 Value::Int(1),
             ],
-            12 | 14 => vec![
+            12 => vec![
                 Value::Int(sys_type_opt),
                 Value::Int(if mode == 0 { 1 } else { 0 }),
             ],
-            13 | 15 => vec![Value::Int(sys_type_opt), Value::Int(mode + 1)],
+            14 => {
+                let Some(&on) = self
+                    .ctx
+                    .globals
+                    .syscom
+                    .original_config
+                    .global_extra_switch_flag
+                    .get(sys_type_opt as usize)
+                else {
+                    return Ok(());
+                };
+                vec![Value::Int(sys_type_opt), Value::Int(i64::from(!on))]
+            }
+            13 | 15 => {
+                let index = sys_type_opt as usize;
+                let st = &self.ctx.globals.syscom;
+                // C_elm_object::check_button_action increments the current slot,
+                // wrapping at its own Gameexe item count.
+                let (current, prefix, default_count) = if sys_type == 13 {
+                    let Some(slot) = st.local_extra_modes.get(index) else {
+                        return Ok(());
+                    };
+                    (slot.value, "SYSCOMMENU.LOCAL_EXTRA_MODE", 3)
+                } else {
+                    let Some(&value) = st.original_config.global_extra_mode_flag.get(index) else {
+                        return Ok(());
+                    };
+                    (
+                        value,
+                        "CONFIG.GLOBAL_EXTRA_MODE",
+                        if index < 2 { 3 } else { 1 },
+                    )
+                };
+                let count = self
+                    .ctx
+                    .tables
+                    .gameexe
+                    .as_ref()
+                    .and_then(|cfg| cfg.get_indexed_field_unquoted(prefix, index, "ITEM_CNT"))
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .filter(|&n| n > 0)
+                    .unwrap_or(default_count);
+                vec![
+                    Value::Int(sys_type_opt),
+                    Value::Int(current.wrapping_add(1) % count),
+                ]
+            }
             _ => Vec::new(),
         };
         if trace {
@@ -3643,7 +3755,7 @@ impl<'a> SceneVm<'a> {
         Ok(())
     }
 
-    pub fn tick_frame(&mut self) -> Result<()> {
+    pub fn tick_frame(&mut self, dt_ms: u32) -> Result<()> {
         let trace = self.runtime_options.tick_trace || self.runtime_options.frame_action_trace;
         if trace {
             eprintln!(
@@ -3653,6 +3765,7 @@ impl<'a> SceneVm<'a> {
                 self.current_scene_name()
             );
         }
+        self.ctx.queue_input_scene();
         self.drain_pending_button_actions()?;
         if self.ctx.globals.syscom.pending_proc.is_some() {
             if trace || self.runtime_options.sg_debug {
@@ -3674,17 +3787,11 @@ impl<'a> SceneVm<'a> {
         // C_elm_frame_action::frame() performs the end check later in the same
         // frame.  Keep the same order here; otherwise callbacks such as the MWND
         // rotating circle animation repeatedly observe the previous count.
-        self.ctx.tick_frame();
-
-        if let Some(result) = self.ctx.take_pending_sel_point_result() {
-            // Original decide(): push result, then tnm_set_sel_point().  Keep
-            // the live command return path untouched while storing a resume
-            // point whose int stack has the same observable shape.
-            self.int_stack.push(result);
-            let point = self.make_resume_point();
-            let _ = self.int_stack.pop();
-            self.sel_point_stack.clear();
-            self.sel_point_stack.push(point);
+        self.ctx.tick_frame(std::time::Duration::from_millis(u64::from(dt_ms)));
+        // A fallback dialog can select a slot while the script is blocked.
+        // Run it before any frame action belonging to the previous scene.
+        if self.service_host_slot_request()? {
+            return Ok(());
         }
 
         let mut work: Vec<FrameActionWork> = Vec::new();
@@ -3954,13 +4061,12 @@ impl<'a> SceneVm<'a> {
         self.element_points.clear();
         self.call_stack.clear();
         self.call_stack.push(self.scene_base_call());
-        self.gosub_return_stack.clear();
         self.user_props.clear();
         self.scene_user_props.clear();
         self.scene_stack.clear();
-        self.save_point = None;
+        self.stacked_sel_point = None;
         self.ctx.local_save_snapshot = None;
-        self.sel_point_stack.clear();
+        self.clear_selection_points();
         self.current_scene_no = Some(scene_no);
         self.current_scene_name = Some(scene_name.to_string());
         self.current_line_no = -1;
@@ -3972,66 +4078,168 @@ impl<'a> SceneVm<'a> {
         Ok(())
     }
 
-    fn make_resume_point(&self) -> VmResumePoint<'a> {
-        VmResumePoint {
-            stream: self.stream.clone(),
-            user_cmd_names: self.user_cmd_names.clone(),
-            call_cmd_names: self.call_cmd_names.clone(),
-            int_stack: self.int_stack.clone(),
-            str_stack: self.str_stack.clone(),
-            element_points: self.element_points.clone(),
-            call_stack: self.call_stack.clone(),
-            gosub_return_stack: self.gosub_return_stack.clone(),
-            user_props: self.user_props.clone(),
-            scene_user_props: self.scene_user_props.clone(),
-            current_scene_no: self.current_scene_no,
-            current_scene_name: self.current_scene_name.clone(),
-            current_line_no: self.current_line_no,
-            globals: self.ctx.globals.clone(),
+    // The Siglus manual (セーブポイント, 選択肢ポイント) places the
+    // automatic save at selection entry. CD_COMMAND consumes both the
+    // element and the variadic arguments, so save before popping either.
+    fn at_selection_command(&self) -> bool {
+        use runtime::forms::codes::*;
+        let Some(args) = self.element_points.last().and_then(|&i| self.int_stack.get(i..)) else {
+            return false;
+        };
+        match args {
+            [ELM_GLOBAL_SEL | ELM_GLOBAL_SEL_CANCEL | ELM_GLOBAL_SELMSG
+                | ELM_GLOBAL_SELMSG_CANCEL | ELM_GLOBAL_SELBTN
+                | ELM_GLOBAL_SELBTN_CANCEL | ELM_GLOBAL_SELBTN_START, ..] => true,
+            [ELM_GLOBAL_FRONT | ELM_GLOBAL_BACK | ELM_GLOBAL_NEXT, ELM_STAGE_MWND,
+                ELM_ARRAY, _, op, ..]
+            | [ELM_GLOBAL_STAGE, ELM_ARRAY, _, ELM_STAGE_MWND, ELM_ARRAY, _, op, ..] =>
+                matches!(*op, ELM_MWND_SEL | ELM_MWND_SEL_CANCEL
+                    | ELM_MWND_SELMSG | ELM_MWND_SELMSG_CANCEL),
+            _ => false,
         }
-    }
-
-    fn restore_resume_point(&mut self, point: VmResumePoint<'a>) {
-        self.stream = point.stream;
-        self.user_cmd_names = point.user_cmd_names;
-        self.call_cmd_names = point.call_cmd_names;
-        self.int_stack = point.int_stack;
-        self.str_stack = point.str_stack;
-        self.element_points = point.element_points;
-        self.call_stack = point.call_stack;
-        self.gosub_return_stack = point.gosub_return_stack;
-        self.user_props = point.user_props;
-        self.scene_user_props = point.scene_user_props;
-        self.current_scene_no = point.current_scene_no;
-        self.current_scene_name = point.current_scene_name;
-        self.current_line_no = point.current_line_no;
-        let mut restored_globals = point.globals;
-        restored_globals.syscom.pending_proc = None;
-        restored_globals.syscom.menu_open = false;
-        restored_globals.syscom.menu_kind = None;
-        restored_globals.syscom.fallback_dialog = None;
-        restored_globals.syscom.fallback_origin = None;
-        restored_globals.syscom.msg_back_open = false;
-        self.ctx.globals = restored_globals;
-        self.ctx.current_scene_no = self.current_scene_no.map(|v| v as i64);
-        self.ctx.current_scene_name = self.current_scene_name.clone();
-        self.ctx.current_line_no = self.current_line_no as i64;
-        self.ctx.wait = runtime::wait::VmWait::default();
-        self.ctx.stack.clear();
-        self.halted = false;
-        self.delayed_ret_form = None;
     }
 
     pub fn has_sel_point(&self) -> bool {
         !self.sel_point_stack.is_empty()
     }
 
-    pub fn restore_last_sel_point(&mut self) -> bool {
-        let Some(point) = self.sel_point_stack.last().cloned() else {
-            return false;
+    fn clear_selection_points(&mut self) {
+        self.sel_point_stack.clear();
+        self.selection_dependencies.clear();
+        self.ctx.globals.syscom.sel_save_ids.clear();
+    }
+
+    fn set_selection_point(&mut self, mut saved: Arc<OriginalLocalSaveEnvelope>) {
+        self.clear_selection_points();
+        if !saved.sel_saves.is_empty() {
+            self.selection_dependencies = std::mem::take(&mut Arc::make_mut(&mut saved).sel_saves);
+        }
+        self.ctx.globals.syscom.sel_save_ids.push(saved.save_id);
+        self.sel_point_stack.push(saved);
+    }
+
+    fn record_selection_point(&mut self, stack: bool) {
+        let Some(snapshot) = self.ctx.local_save_snapshot.as_ref() else {
+            return;
         };
-        self.restore_resume_point(point);
-        true
+        // While deciding again, the previous decision is still reachable.
+        // Keep its siblings in newest-first order, never a recursive VM tree.
+        let mut saved = OriginalLocalSaveEnvelope {
+            session_inner: Some(snapshot.inner.clone()),
+            save_id: snapshot.save_id,
+            append_dir: snapshot.append_dir.clone(),
+            append_name: snapshot.append_name.clone(),
+            title: snapshot.save_scene_title.clone(),
+            message: snapshot.save_msg.clone(),
+            full_message: snapshot.save_full_msg.clone(),
+            local_stream: snapshot.local_stream.clone(),
+            local_ex_stream: snapshot.local_ex_stream.clone(),
+            sel_saves: Vec::new(),
+        };
+        if !snapshot.attach_selection_history(&mut saved) {
+            log::warn!("Siglus selection point exceeds the local save limit");
+            return;
+        }
+        let saved = Arc::new(saved);
+        if stack {
+            self.stacked_sel_point = Some(saved);
+        } else {
+            self.set_selection_point(saved);
+        }
+    }
+
+    fn load_selection_points(
+        &mut self,
+        children: &[Arc<OriginalLocalSaveEnvelope>],
+        captured: Option<Arc<runtime::InnerSelections>>,
+    ) {
+        // A file carries only its shared child list. Live streams retain
+        // their exact slot bindings, even across equal time IDs.
+        if let Some(saved) = captured {
+            self.ctx.globals.syscom.inner_selections = saved;
+        } else {
+            self.ctx.globals.syscom.bind_inner_selections(children);
+        }
+        // The stream orders references by time ID. Consume each matching
+        // envelope once, including distinct decisions within one millisecond.
+        let mut by_id = BTreeMap::new();
+        for (index, child) in children.iter().enumerate().rev() {
+            by_id.entry(child.save_id).or_insert_with(Vec::new).push(index);
+        }
+        let mut selected = vec![false; children.len()];
+        self.sel_point_stack.clear();
+        self.selection_dependencies.clear();
+        self.ctx.globals.syscom.sel_save_ids.retain(|id| {
+            let Some(child) = by_id.get_mut(id).and_then(Vec::pop) else {
+                log::warn!("Siglus save references missing selection {id:?}");
+                return false;
+            };
+            selected[child] = true;
+            self.sel_point_stack.push(Arc::clone(&children[child]));
+            true
+        });
+        if !self.sel_point_stack.is_empty() {
+            self.selection_dependencies.extend(children.iter().zip(selected)
+                .filter_map(|(child, active)| (!active).then(|| child.clone())));
+        }
+    }
+
+    pub(super) fn begin_backlog_callback(&mut self) -> Result<bool> {
+        let Some(entry) = self.ctx.tables.gameexe.as_ref()
+            .and_then(|cfg| cfg.get_entry("MSGBK.LOAD_CALL")) else { return Ok(false) };
+        let scene = entry.item_unquoted(0).unwrap_or_default().trim().to_owned();
+        let command = entry.item_unquoted(1).unwrap_or_default().trim().to_owned();
+        if scene.is_empty() && command.is_empty() {
+            return Ok(false);
+        }
+        anyhow::ensure!(
+            !command.is_empty() && self.enter_scene_user_cmd_call(Some(&scene), &command, &[])?,
+            "missing MSGBK.LOAD_CALL target {scene}/{command}"
+        );
+        Ok(true)
+    }
+
+    pub(super) fn restore_backlog_point(&mut self, serial: i64) -> Result<()> {
+        let mut cache = std::mem::take(&mut self.ctx.backlog);
+        let restored = cache.rewind(serial, |saved| {
+            self.apply_runtime_load(LocalSource::History(saved))
+        });
+        self.ctx.backlog = cache;
+        let saved = restored?;
+        self.load_selection_points(&saved.sel_saves, Some(saved.inner.clone()));
+        self.stacked_sel_point = saved.stacked.clone();
+        self.ctx.local_save_snapshot = Some(saved);
+        Ok(())
+    }
+
+    pub fn restore_last_sel_point(&mut self) -> Result<bool> {
+        let Some(saved) = self.sel_point_stack.last().cloned() else {
+            return Ok(false);
+        };
+        // Both a live return and a cold return restore the native local
+        // stream. The player's read flags and system settings stay global.
+        // Current inner slots may have been overwritten since this
+        // decision. Only the decision's original dependencies can be older.
+        let mut older = self.sel_point_stack[..self.sel_point_stack.len() - 1].to_vec();
+        older.extend_from_slice(&self.selection_dependencies);
+        self.apply_runtime_load(LocalSource::Selection(&saved))?;
+        self.load_selection_points(&older, saved.session_inner.clone());
+        self.ctx.local_save_snapshot = Some(runtime::LocalSaveSnapshot {
+            inner: self.ctx.globals.syscom.inner_selections.clone(),
+            stacked: None,
+            save_id: saved.save_id,
+            append_dir: saved.append_dir.clone(),
+            append_name: saved.append_name.clone(),
+            save_scene_title: saved.title.clone(),
+            save_msg: saved.message.clone(),
+            save_full_msg: saved.full_message.clone(),
+            local_stream: saved.local_stream.clone(),
+            local_ex_stream: saved.local_ex_stream.clone(),
+            sel_saves: self.ctx.globals.syscom.selection_envelopes(
+                &self.sel_point_stack, &self.selection_dependencies,
+            ),
+        });
+        Ok(true)
     }
 
     pub fn step(&mut self) -> Result<bool> {
@@ -4071,6 +4279,11 @@ impl<'a> SceneVm<'a> {
     /// and return only when a command changes the proc, enters a wait, returns,
     /// or stops the VM. There is no per-frame instruction quota here.
     pub fn run_script_proc_continue(&mut self) -> Result<bool> {
+        // YES in a host confirmation queues the request outside CD_COMMAND.
+        // Do not execute the old script (even EOF) before applying it.
+        if self.service_host_slot_request()? {
+            return Ok(true);
+        }
         if self.halted {
             return Ok(false);
         }
@@ -4108,7 +4321,12 @@ impl<'a> SceneVm<'a> {
                 return Ok(running);
             }
 
-            if self.is_blocked() {
+            // The host must apply a load or pending system operation before
+            // the new scene can issue another command (including END_GAME).
+            if self.ctx.runtime_load_completed.is_some()
+                || self.ctx.globals.syscom.pending_proc.is_some()
+                || self.is_blocked()
+            {
                 return Ok(true);
             }
             if self.ctx.proc_generation() != proc_generation_before {
@@ -4140,16 +4358,21 @@ impl<'a> SceneVm<'a> {
         // resume the blocked statement before the C++ wait proc has produced
         // its return value.
         if respect_wait {
-            let delayed = self
-                .call_stack
-                .last_mut()
-                .and_then(|frame| frame.delayed_ret_form.take());
+            let delayed = match self.call_stack.last_mut() {
+                Some(frame) => frame.delayed_ret_form.take(),
+                None => self.delayed_ret_form.take(),
+            };
             if let Some(rf) = delayed {
                 if self.ctx.stack.is_empty() {
                     self.push_default_for_ret(rf);
                 } else {
                     self.take_ctx_return(rf)?;
                 }
+            }
+            // Publish the entry snapshot only once the decision completes.
+            // CHECK_SELPOINT in the next opcode must already see it.
+            if self.ctx.take_pending_sel_point() {
+                self.record_selection_point(false);
             }
         }
 
@@ -4319,32 +4542,13 @@ impl<'a> SceneVm<'a> {
                         .last_mut()
                         .ok_or_else(|| anyhow!("call stack underflow"))?;
                     for (prop, v) in frame.user_props.iter_mut().zip(values) {
-                        match (&v, prop.form) {
-                            (CallPropValue::Int(_), f) if f == self.cfg.fm_int => {
-                                prop.value = v;
-                            }
-                            (CallPropValue::Str(_), f) if f == self.cfg.fm_str => {
-                                prop.value = v;
-                            }
-                            (CallPropValue::Element(e), _) => {
-                                // C++ tnm_expand_arg_into_call_flag() writes all non-int/str
-                                // arguments into user_prop_list[i].element directly.
-                                prop.element = e.clone();
-                                if matches!(
-                                    prop.form,
-                                    crate::native_vm::runtime::forms::codes::FM_INTREF
-                                        | crate::native_vm::runtime::forms::codes::FM_STRREF
-                                        | crate::native_vm::runtime::forms::codes::FM_INTLISTREF
-                                        | crate::native_vm::runtime::forms::codes::FM_STRLISTREF
-                                        | crate::native_vm::runtime::forms::codes::FM_LIST
-                                ) {
-                                    prop.value = CallPropValue::Element(e.clone());
-                                }
-                            }
-                            _ => {
-                                prop.value = v;
-                            }
+                        // Plain reads use element. Member dispatch and the
+                        // save writer also use value, including for OBJECT
+                        // and FRAMEACTION arguments supplied by the host.
+                        if let CallPropValue::Element(target) = &v {
+                            prop.element.clone_from(target);
                         }
+                        prop.value = v;
                     }
                 }
                 vm_trace!(
@@ -4435,77 +4639,41 @@ impl<'a> SceneVm<'a> {
                     self.stream.jump_to_label(label_no.max(0) as usize)?;
                 }
             }
-            CD_GOSUB => {
+            CD_GOSUB | CD_GOSUBSTR => {
                 let label_no = self.stream.pop_i32()?;
-                let _args = self.pop_arg_list()?;
+                let args = self.pop_arg_list()?;
                 let return_pc = self.stream.get_prg_cntr();
+                let ret_form = if opcode == CD_GOSUB { self.cfg.fm_int } else { self.cfg.fm_str };
                 vm_trace!(
                     self,
                     Some(pc_before),
-                    format!("GOSUB label={} return_pc=0x{return_pc:x}", label_no),
+                    format!("GOSUB label={label_no} ret_form={ret_form} return_pc=0x{return_pc:x}"),
                 );
 
-                // Save return info on the caller frame .
+                // The native call list owns the continuation. Install it only
+                // after resolving the target, so a bad label cannot add a frame.
                 let caller = self
                     .call_stack
                     .last_mut()
                     .ok_or_else(|| anyhow!("call stack underflow"))?;
+                self.stream.jump_to_label(label_no.max(0) as usize)?;
                 caller.return_pc = return_pc;
                 caller.return_scene_no = self.current_scene_no;
                 caller.return_scene_name = self.current_scene_name.clone();
                 caller.return_line_no = self.current_line_no;
-                caller.ret_form = self.cfg.fm_int;
-                self.gosub_return_stack.push((return_pc, self.cfg.fm_int));
+                caller.ret_form = ret_form;
 
-                // Enter callee context.
-                let scratch_args = self.call_scratch_from_args(&_args);
+                let scratch_args = self.call_scratch_from_args(&args);
                 let mut callee = self.take_call_frame(
                     self.cfg.fm_void,
                     false,
                     false,
-                    _args.len(),
+                    args.len(),
                     Some(scratch_args),
                 );
                 callee.call_type = 1;
-                callee.return_override = Some((return_pc, self.cfg.fm_int));
+                callee.return_override = Some((return_pc, ret_form, self.current_line_no));
                 self.call_stack.push(callee);
-
-                self.stream.jump_to_label(label_no.max(0) as usize)?;
-            }
-            CD_GOSUBSTR => {
-                let label_no = self.stream.pop_i32()?;
-                let _args = self.pop_arg_list()?;
-                let return_pc = self.stream.get_prg_cntr();
-                vm_trace!(
-                    self,
-                    Some(pc_before),
-                    format!("GOSUBSTR label={} return_pc=0x{return_pc:x}", label_no),
-                );
-
-                let caller = self
-                    .call_stack
-                    .last_mut()
-                    .ok_or_else(|| anyhow!("call stack underflow"))?;
-                caller.return_pc = return_pc;
-                caller.return_scene_no = self.current_scene_no;
-                caller.return_scene_name = self.current_scene_name.clone();
-                caller.return_line_no = self.current_line_no;
-                caller.ret_form = self.cfg.fm_str;
-                self.gosub_return_stack.push((return_pc, self.cfg.fm_str));
-
-                let scratch_args = self.call_scratch_from_args(&_args);
-                let mut callee = self.take_call_frame(
-                    self.cfg.fm_void,
-                    false,
-                    false,
-                    _args.len(),
-                    Some(scratch_args),
-                );
-                callee.call_type = 1;
-                callee.return_override = Some((return_pc, self.cfg.fm_str));
-                self.call_stack.push(callee);
-
-                self.stream.jump_to_label(label_no.max(0) as usize)?;
             }
             CD_RETURN => {
                 let args = self.pop_arg_list()?;
@@ -4609,6 +4777,11 @@ impl<'a> SceneVm<'a> {
                 self.exec_operate_2(form_l, form_r, opr)?;
             }
             CD_COMMAND => {
+                if respect_wait && !self.ctx.globals.script.dont_set_save_point
+                    && self.at_selection_command()
+                {
+                    self.build_local_save_snapshot_at(pc_before);
+                }
                 // CD_COMMAND reads: arg_list_id, arg_list, element, named_arg_cnt, named_arg_ids..., ret_form
                 let arg_list_id = self.stream.pop_i32()?;
                 let mut args = self.pop_arg_list()?;
@@ -4724,15 +4897,8 @@ impl<'a> SceneVm<'a> {
                 }
                 self.drain_runtime_save_load_requests()?;
             }
-            CD_SEL_BLOCK_START => {
-                // Selection blocks are handled by higher-level UI commands.
-                // Keep a marker to avoid breaking control flow.
-            }
-            CD_SEL_BLOCK_END => {
-                // The original VM leaves a result on the int stack for certain selection constructs.
-                // Default to 0 (first choice) if scripts expect a value.
-                self.push_int(0);
-            }
+            // The selection command owns the result. Block markers do not push values.
+            CD_SEL_BLOCK_START | CD_SEL_BLOCK_END => {}
 
             CD_EOF => {
                 if self.at_cross_scene_return_boundary() && self.return_from_scene(Vec::new())? {
@@ -5399,7 +5565,7 @@ impl<'a> SceneVm<'a> {
     /// these props thousands of times a frame.
     fn push_call_prop_fast(&mut self, frame: usize, prop_idx: usize, sub: &[i32]) -> Result<bool> {
         let prop = &self.call_stack[frame].user_props[prop_idx];
-        if let Some(composed) = self.compose_call_prop_tail(prop, sub) {
+        if let Some(composed) = self.compose_call_prop_tail(prop, sub)? {
             self.exec_property(composed)?;
             return Ok(true);
         }
@@ -5434,7 +5600,7 @@ impl<'a> SceneVm<'a> {
         Ok(true)
     }
 
-    fn compose_call_prop_tail(&self, prop: &CallProp, sub: &[i32]) -> Option<Vec<i32>> {
+    fn compose_call_prop_tail(&self, prop: &CallProp, sub: &[i32]) -> Result<Option<Vec<i32>>> {
         // A lone ELM_ARRAY after a reference is the compiler/runtime marker used
         // while dereferencing the property itself, not an indexed access.  The
         // real array form always carries the evaluated index as the next word.
@@ -5444,14 +5610,20 @@ impl<'a> SceneVm<'a> {
             || (sub.len() == 1 && self.call_array_marker(sub[0]))
             || self.is_direct_value_form(prop.form)
         {
-            return None;
+            return Ok(None);
         }
         let mut element = self.call_prop_effective_element(prop);
         if element.is_empty() {
-            return None;
+            return Ok(None);
+        }
+        // Until CD_ARG binds an element, CD_DEC_PROP points back to its
+        // own slot. Forwarding members to that placeholder recurses forever.
+        let placeholder = constants::elm::create(constants::elm::OWNER_CALL_PROP, 0, prop.prop_id);
+        if element.first() == Some(&placeholder) {
+            bail!("unbound CALL_PROP member id={} form={}", prop.prop_id, prop.form);
         }
         element.extend_from_slice(sub);
-        Some(element)
+        Ok(Some(element))
     }
 
     fn compose_user_prop_tail(
@@ -6077,7 +6249,7 @@ impl<'a> SceneVm<'a> {
         // indexless array chain.  The old duplicated composition below bypassed
         // compose_call_prop_tail() and produced targets such as [D, ELM_ARRAY].
         if let Some(composed) =
-            self.compose_call_prop_tail(&self.call_stack[frame_idx].user_props[prop_idx], sub)
+            self.compose_call_prop_tail(&self.call_stack[frame_idx].user_props[prop_idx], sub)?
         {
             let mut owned_args = args.to_vec();
             self.exec_command(composed, al_id, ret_form, &mut owned_args)?;
@@ -6308,34 +6480,38 @@ impl<'a> SceneVm<'a> {
         Ok(())
     }
 
+    /// CALLLIST indices are depths from the active call. Resolve the frame
+    /// once for reads, assignments and commands, including native global roots.
+    fn call_target<'b>(&self, elm: &'b [i32]) -> Result<Option<(usize, &'b [i32])>> {
+        use crate::native_vm::runtime::forms::codes::{
+            ELM_GLOBAL_CALL, ELM_GLOBAL_CUR_CALL, FM_CALL, FM_CALLLIST,
+        };
+
+        let Some((&root, tail)) = elm.split_first() else {
+            return Ok(None);
+        };
+        let (depth, member) = match root {
+            FM_CALL | ELM_GLOBAL_CUR_CALL => (0, tail),
+            FM_CALLLIST | ELM_GLOBAL_CALL => match tail {
+                [] => (0, tail),
+                [marker, depth, member @ ..] if self.call_array_marker(*marker) => (*depth, member),
+                _ => bail!("malformed CALLLIST access: {:?}", elm),
+            },
+            _ => return Ok(None),
+        };
+        let frame = self.resolve_call_frame_index(depth)
+            .ok_or_else(|| anyhow!("CALLLIST index out of range: {}", depth))?;
+        Ok(Some((frame, member)))
+    }
+
     fn exec_call_property(&mut self, elm: &[i32]) -> Result<bool> {
         vm_trace!(self, None, format!("exec_call_property elm={:?}", elm));
         use crate::native_vm::runtime::forms::codes::{
-            ELM_CALL_K, ELM_CALL_L, ELM_GLOBAL_CUR_CALL, ELM_INTLIST_GET_SIZE,
-            ELM_STRLIST_GET_SIZE, FM_CALL, FM_CALLLIST,
+            ELM_CALL_K, ELM_CALL_L, ELM_INTLIST_GET_SIZE, ELM_STRLIST_GET_SIZE,
         };
 
-        if elm.is_empty() {
+        let Some((frame_idx, tail)) = self.call_target(elm)? else {
             return Ok(false);
-        }
-        let head = elm[0];
-        if head != FM_CALL && head != FM_CALLLIST && head != ELM_GLOBAL_CUR_CALL {
-            return Ok(false);
-        }
-
-        let current_idx = self
-            .current_call_frame_index()
-            .ok_or_else(|| anyhow!("call stack underflow"))?;
-
-        let tail: &[i32] = if head == FM_CALLLIST {
-            if elm.len() < 3 || !self.call_array_marker(elm[1]) {
-                bail!("malformed CALLLIST access: {:?}", elm);
-            }
-            self.resolve_call_frame_index(elm[2])
-                .ok_or_else(|| anyhow!("CALLLIST index out of range: {}", elm[2]))?;
-            &elm[3..]
-        } else {
-            &elm[1..]
         };
 
         if tail.is_empty() {
@@ -6351,12 +6527,12 @@ impl<'a> SceneVm<'a> {
                 } else if sub.len() >= 2 && self.call_array_marker(sub[0]) {
                     let idx = usize::try_from(sub[1]).ok();
                     let v = idx
-                        .and_then(|idx| self.call_stack[current_idx].int_args.get(idx))
+                        .and_then(|idx| self.call_stack[frame_idx].int_args.get(idx))
                         .copied()
                         .unwrap_or(0);
                     self.push_int(v);
                 } else if sub[0] == ELM_INTLIST_GET_SIZE {
-                    self.push_int(self.call_stack[current_idx].int_args.len() as i32);
+                    self.push_int(self.call_stack[frame_idx].int_args.len() as i32);
                 } else {
                     self.push_element(elm[..elm.len() - sub.len()].to_vec());
                 }
@@ -6369,7 +6545,7 @@ impl<'a> SceneVm<'a> {
                 } else if sub.len() >= 2 && self.call_array_marker(sub[0]) {
                     let idx = usize::try_from(sub[1]).ok();
                     let v = idx
-                        .and_then(|idx| self.call_stack[current_idx].str_args.get(idx))
+                        .and_then(|idx| self.call_stack[frame_idx].str_args.get(idx))
                         .cloned()
                         .unwrap_or_default();
                     if sub.len() == 2 {
@@ -6378,7 +6554,7 @@ impl<'a> SceneVm<'a> {
                         self.call_prop_eval_str_op(&v, sub[2], &[], 0)?;
                     }
                 } else if sub[0] == ELM_STRLIST_GET_SIZE {
-                    self.push_int(self.call_stack[current_idx].str_args.len() as i32);
+                    self.push_int(self.call_stack[frame_idx].str_args.len() as i32);
                 } else {
                     self.push_element(elm[..elm.len() - sub.len()].to_vec());
                 }
@@ -6393,44 +6569,22 @@ impl<'a> SceneVm<'a> {
 
         let call_prop_id = elm_code::code(tail[0]) as i32;
         let prop_idx = self
-            .find_call_prop_index_in_frame(current_idx, call_prop_id)
+            .find_call_prop_index_in_frame(frame_idx, call_prop_id)
             .ok_or_else(|| anyhow!("missing CALL_PROP id={} for {:?}", call_prop_id, elm))?;
         let sub = &tail[1..];
-        if self.push_call_prop_fast(current_idx, prop_idx, sub)? {
+        if self.push_call_prop_fast(frame_idx, prop_idx, sub)? {
             return Ok(true);
         }
-        let prop = self.call_stack[current_idx].user_props[prop_idx].clone();
+        let prop = self.call_stack[frame_idx].user_props[prop_idx].clone();
         self.push_call_prop_result(&prop, sub, elm)?;
         Ok(true)
     }
 
     fn exec_call_assign(&mut self, elm: &[i32], al_id: i32, rhs: Value) -> Result<bool> {
-        use crate::native_vm::runtime::forms::codes::{
-            ELM_CALL_K, ELM_CALL_L, ELM_GLOBAL_CUR_CALL, FM_CALL, FM_CALLLIST,
-        };
+        use crate::native_vm::runtime::forms::codes::{ELM_CALL_K, ELM_CALL_L};
 
-        if elm.is_empty() {
+        let Some((frame_idx, tail)) = self.call_target(elm)? else {
             return Ok(false);
-        }
-        let head = elm[0];
-        if head != FM_CALL && head != FM_CALLLIST && head != ELM_GLOBAL_CUR_CALL {
-            return Ok(false);
-        }
-
-        let current_idx = match self.current_call_frame_index() {
-            Some(v) => v,
-            None => return Ok(true),
-        };
-
-        let tail: &[i32] = if head == FM_CALLLIST {
-            if elm.len() < 3 || !self.call_array_marker(elm[1]) {
-                bail!("malformed CALLLIST assign: {:?}", elm);
-            }
-            self.resolve_call_frame_index(elm[2])
-                .ok_or_else(|| anyhow!("CALLLIST index out of range: {}", elm[2]))?;
-            &elm[3..]
-        } else {
-            &elm[1..]
         };
 
         if tail.is_empty() {
@@ -6444,17 +6598,17 @@ impl<'a> SceneVm<'a> {
                     && self.call_array_marker(sub[0])
                     && let (Ok(idx), Value::Int(n)) = (usize::try_from(sub[1]), rhs)
                 {
-                    let len = self.call_stack[current_idx].int_args.len();
-                    let old = self.call_stack[current_idx].int_args.get(idx).copied();
+                    let len = self.call_stack[frame_idx].int_args.len();
+                    let old = self.call_stack[frame_idx].int_args.get(idx).copied();
                     vm_trace!(
                         self,
                         None,
                         format!(
                             "CALL.L assign frame={} idx={} len={} old={:?} new={}",
-                            current_idx, idx, len, old, n
+                            frame_idx, idx, len, old, n
                         ),
                     );
-                    if let Some(slot) = self.call_stack[current_idx].int_args.get_mut(idx) {
+                    if let Some(slot) = self.call_stack[frame_idx].int_args.get_mut(idx) {
                         *slot = n as i32;
                     }
                 }
@@ -6466,17 +6620,17 @@ impl<'a> SceneVm<'a> {
                     && self.call_array_marker(sub[0])
                     && let (Ok(idx), Value::Str(s)) = (usize::try_from(sub[1]), rhs)
                 {
-                    let len = self.call_stack[current_idx].str_args.len();
-                    let old = self.call_stack[current_idx].str_args.get(idx).cloned();
+                    let len = self.call_stack[frame_idx].str_args.len();
+                    let old = self.call_stack[frame_idx].str_args.get(idx).cloned();
                     vm_trace!(
                         self,
                         None,
                         format!(
                             "CALL.K assign frame={} idx={} len={} old={:?} new={:?}",
-                            current_idx, idx, len, old, s
+                            frame_idx, idx, len, old, s
                         ),
                     );
-                    if let Some(slot) = self.call_stack[current_idx].str_args.get_mut(idx) {
+                    if let Some(slot) = self.call_stack[frame_idx].str_args.get_mut(idx) {
                         *slot = s;
                     }
                 }
@@ -6490,9 +6644,9 @@ impl<'a> SceneVm<'a> {
         }
         let call_prop_id = elm_code::code(tail[0]) as i32;
         let sub = &tail[1..];
-        let prop_idx = self.ensure_call_prop_index_for_assign(current_idx, call_prop_id, &rhs)?;
-        let prop_for_compose = self.call_stack[current_idx].user_props[prop_idx].clone();
-        if let Some(composed) = self.compose_call_prop_tail(&prop_for_compose, sub) {
+        let prop_idx = self.ensure_call_prop_index_for_assign(frame_idx, call_prop_id, &rhs)?;
+        let prop_for_compose = self.call_stack[frame_idx].user_props[prop_idx].clone();
+        if let Some(composed) = self.compose_call_prop_tail(&prop_for_compose, sub)? {
             self.exec_assign(composed, al_id, rhs)?;
             return Ok(true);
         }
@@ -6522,7 +6676,7 @@ impl<'a> SceneVm<'a> {
             return Ok(true);
         }
 
-        let frame = &mut self.call_stack[current_idx];
+        let frame = &mut self.call_stack[frame_idx];
         let prop = frame
             .user_props
             .get_mut(prop_idx)
@@ -6539,39 +6693,19 @@ impl<'a> SceneVm<'a> {
         args: &[Value],
     ) -> Result<bool> {
         use crate::native_vm::runtime::forms::codes::{
-            ELM_CALL_K, ELM_CALL_L, ELM_GLOBAL_CUR_CALL, ELM_INTLIST_CLEAR, ELM_INTLIST_GET_SIZE,
+            ELM_CALL_K, ELM_CALL_L, ELM_INTLIST_CLEAR, ELM_INTLIST_GET_SIZE,
             ELM_INTLIST_INIT, ELM_INTLIST_RESIZE, ELM_INTLIST_SETS, ELM_STRLIST_GET_SIZE,
-            ELM_STRLIST_INIT, ELM_STRLIST_RESIZE, FM_CALL, FM_CALLLIST,
+            ELM_STRLIST_INIT, ELM_STRLIST_RESIZE,
         };
 
-        if elm.is_empty() {
-            return Ok(false);
-        }
-        let head = elm[0];
-        if head != FM_CALL && head != FM_CALLLIST && head != ELM_GLOBAL_CUR_CALL {
-            return Ok(false);
-        }
-
-        let current_idx = match self.current_call_frame_index() {
-            Some(v) => v,
-            None => {
+        let (frame_idx, tail) = match self.call_target(elm) {
+            Ok(Some(target)) => target,
+            Ok(None) => return Ok(false),
+            Err(_) => {
+                // As for missing command arguments, return the typed default.
                 self.push_default_for_ret(ret_form);
                 return Ok(true);
             }
-        };
-
-        let tail: &[i32] = if head == FM_CALLLIST {
-            if elm.len() < 3 || !self.call_array_marker(elm[1]) {
-                self.push_default_for_ret(ret_form);
-                return Ok(true);
-            }
-            let Some(_selected_idx) = self.resolve_call_frame_index(elm[2]) else {
-                self.push_default_for_ret(ret_form);
-                return Ok(true);
-            };
-            &elm[3..]
-        } else {
-            &elm[1..]
         };
 
         if tail.is_empty() {
@@ -6591,14 +6725,14 @@ impl<'a> SceneVm<'a> {
                     if al_id == 1 {
                         let rhs = args.first().and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                         if let Some(slot) =
-                            idx.and_then(|idx| self.call_stack[current_idx].int_args.get_mut(idx))
+                            idx.and_then(|idx| self.call_stack[frame_idx].int_args.get_mut(idx))
                         {
                             *slot = rhs;
                         }
                         self.push_default_for_ret(ret_form);
                     } else {
                         let value = idx
-                            .and_then(|idx| self.call_stack[current_idx].int_args.get(idx))
+                            .and_then(|idx| self.call_stack[frame_idx].int_args.get(idx))
                             .copied()
                             .unwrap_or(0);
                         self.push_int(value);
@@ -6608,15 +6742,15 @@ impl<'a> SceneVm<'a> {
                 match sub[0] {
                     ELM_INTLIST_INIT => {
                         let values = Self::blank_call_int_args(self.call_flag_count);
-                        self.call_stack[current_idx].int_args = values;
+                        self.call_stack[frame_idx].int_args = values;
                     }
                     ELM_INTLIST_RESIZE => {
                         let new_len =
                             args.first().and_then(|v| v.as_i64()).unwrap_or(0).max(0) as usize;
-                        self.call_stack[current_idx].int_args.resize(new_len, 0);
+                        self.call_stack[frame_idx].int_args.resize(new_len, 0);
                     }
                     ELM_INTLIST_GET_SIZE => {
-                        self.push_int(self.call_stack[current_idx].int_args.len() as i32);
+                        self.push_int(self.call_stack[frame_idx].int_args.len() as i32);
                     }
                     ELM_INTLIST_CLEAR => {
                         let start = args.first().and_then(|v| v.as_i64()).unwrap_or(0);
@@ -6627,7 +6761,7 @@ impl<'a> SceneVm<'a> {
                             args.get(2).and_then(|v| v.as_i64()).unwrap_or(0) as i32
                         };
                         if start <= end {
-                            let frame = &mut self.call_stack[current_idx];
+                            let frame = &mut self.call_stack[frame_idx];
                             for index in start..=end {
                                 if let Ok(index) = usize::try_from(index)
                                     && let Some(slot) = frame.int_args.get_mut(index)
@@ -6639,7 +6773,7 @@ impl<'a> SceneVm<'a> {
                     }
                     ELM_INTLIST_SETS => {
                         let start = args.first().and_then(|v| v.as_i64()).unwrap_or(0);
-                        let frame = &mut self.call_stack[current_idx];
+                        let frame = &mut self.call_stack[frame_idx];
                         for (offset, value) in args.iter().skip(1).enumerate() {
                             let Some(index) = start.checked_add(offset as i64) else {
                                 break;
@@ -6671,21 +6805,21 @@ impl<'a> SceneVm<'a> {
                                 .unwrap_or("")
                                 .to_string();
                             if let Some(slot) = idx
-                                .and_then(|idx| self.call_stack[current_idx].str_args.get_mut(idx))
+                                .and_then(|idx| self.call_stack[frame_idx].str_args.get_mut(idx))
                             {
                                 *slot = rhs;
                             }
                             self.push_default_for_ret(ret_form);
                         } else {
                             let value = idx
-                                .and_then(|idx| self.call_stack[current_idx].str_args.get(idx))
+                                .and_then(|idx| self.call_stack[frame_idx].str_args.get(idx))
                                 .cloned()
                                 .unwrap_or_default();
                             self.push_str(value);
                         }
                     } else {
                         let value = idx
-                            .and_then(|idx| self.call_stack[current_idx].str_args.get(idx))
+                            .and_then(|idx| self.call_stack[frame_idx].str_args.get(idx))
                             .cloned()
                             .unwrap_or_default();
                         self.call_prop_eval_str_op(&value, sub[2], args, al_id)?;
@@ -6695,17 +6829,17 @@ impl<'a> SceneVm<'a> {
                 match sub[0] {
                     ELM_STRLIST_INIT => {
                         let values = Self::blank_call_str_args(self.call_flag_count);
-                        self.call_stack[current_idx].str_args = values;
+                        self.call_stack[frame_idx].str_args = values;
                     }
                     ELM_STRLIST_RESIZE => {
                         let new_len =
                             args.first().and_then(|v| v.as_i64()).unwrap_or(0).max(0) as usize;
-                        self.call_stack[current_idx]
+                        self.call_stack[frame_idx]
                             .str_args
                             .resize_with(new_len, String::new);
                     }
                     ELM_STRLIST_GET_SIZE => {
-                        self.push_int(self.call_stack[current_idx].str_args.len() as i32);
+                        self.push_int(self.call_stack[frame_idx].str_args.len() as i32);
                     }
                     _ => self.push_default_for_ret(ret_form),
                 }
@@ -6715,7 +6849,7 @@ impl<'a> SceneVm<'a> {
                 if elm_code::owner(tail[0]) == elm_code::ELM_OWNER_CALL_PROP {
                     let call_prop_id = elm_code::code(tail[0]) as i32;
                     let prop_idx = self
-                        .find_call_prop_index_in_frame(current_idx, call_prop_id)
+                        .find_call_prop_index_in_frame(frame_idx, call_prop_id)
                         .ok_or_else(|| {
                             anyhow!(
                                 "missing CALL_PROP command id={} for {:?}",
@@ -6724,7 +6858,7 @@ impl<'a> SceneVm<'a> {
                             )
                         })?;
                     self.exec_call_prop_command(
-                        current_idx,
+                        frame_idx,
                         prop_idx,
                         &tail[1..],
                         al_id,
@@ -7900,7 +8034,7 @@ impl<'a> SceneVm<'a> {
                     )
                 })?;
             let prop_for_compose = self.call_stack[current_idx].user_props[prop_idx].clone();
-            if let Some(composed) = self.compose_call_prop_tail(&prop_for_compose, &elm[1..]) {
+            if let Some(composed) = self.compose_call_prop_tail(&prop_for_compose, &elm[1..])? {
                 self.exec_assign(composed, al_id, rhs)?;
                 return Ok(());
             }
@@ -8504,18 +8638,8 @@ impl<'a> SceneVm<'a> {
         slot.millisecond = now.millisecond as i64;
     }
 
-    /// Build the slot record that ends up in the save file header and in the in-memory
-    /// `save_slots` / `quick_save_slots` tables. Mirrors C++ `tnm_save_local_on_file`:
-    /// timestamps come from `GetLocalTime` (i.e. "now"), while the textual fields
-    /// (title / message / full_message / append_dir / append_name) come from the
-    /// engine's m_local_save snapshot.
-    ///
-    /// Inner-save still pulls textual fields from live runtime state because the
-    /// inner-save path here is the only consumer that doesn't go through SAVEPOINT.
-    fn ensure_runtime_slot_for_save(
-        &mut self,
-        req: RuntimeSaveRequest,
-    ) -> crate::native_vm::runtime::globals::SaveSlotState {
+    // Building a candidate header must leave the current menu cache intact.
+    fn runtime_slot_header(&self) -> crate::native_vm::runtime::globals::SaveSlotState {
         let mut slot = crate::native_vm::runtime::globals::SaveSlotState::default();
         Self::stamp_slot_with_local_time(&mut slot);
         if let Some(snapshot) = self.ctx.local_save_snapshot.as_ref() {
@@ -8542,29 +8666,6 @@ impl<'a> SceneVm<'a> {
             slot.append_name = self.ctx.globals.append_name.clone();
         }
 
-        match req.kind {
-            RuntimeSaveKind::Normal => {
-                if self.ctx.globals.syscom.save_slots.len() <= req.index {
-                    self.ctx
-                        .globals
-                        .syscom
-                        .save_slots
-                        .resize_with(req.index + 1, Default::default);
-                }
-                self.ctx.globals.syscom.save_slots[req.index] = slot.clone();
-            }
-            RuntimeSaveKind::Quick => {
-                if self.ctx.globals.syscom.quick_save_slots.len() <= req.index {
-                    self.ctx
-                        .globals
-                        .syscom
-                        .quick_save_slots
-                        .resize_with(req.index + 1, Default::default);
-                }
-                self.ctx.globals.syscom.quick_save_slots[req.index] = slot.clone();
-            }
-            RuntimeSaveKind::End | RuntimeSaveKind::Inner => {}
-        }
         slot
     }
 
@@ -8781,6 +8882,11 @@ impl<'a> SceneVm<'a> {
 
         script.quake_stop_flag = rd.bool()?;
         script.emote_mouth_stop_flag = rd.bool()?;
+        if rd.extended_native {
+            // The 360-byte native POD has a word at offset 344. Its -1
+            // sentinel otherwise sets four flags, including dont_set_save_point.
+            rd.skip(4)?;
+        }
         self.ctx.globals.cg_table_off = rd.bool()?;
         script.bgmfade_flag = rd.bool()?;
         script.dont_set_save_point = rd.bool()?;
@@ -8975,7 +9081,7 @@ impl<'a> SceneVm<'a> {
         w.push_i32(0);
         w.push_i32(0);
         w.push_i32(0);
-        w.push_bool(false);
+        w.push_i32(1);
     }
 
     fn write_cpp_prop(
@@ -9003,13 +9109,22 @@ impl<'a> SceneVm<'a> {
         &self,
         rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
     ) -> Result<(i32, UserPropCell)> {
+        self.read_cpp_prop_at_depth(rd, 0)
+    }
+
+    fn read_cpp_prop_at_depth(
+        &self,
+        rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
+        depth: usize,
+    ) -> Result<(i32, UserPropCell)> {
+        anyhow::ensure!(depth < 64, "saved property nesting limit");
         let prop_id = rd.i32()?;
         let form = rd.i32()?;
         let int_value = rd.i32()?;
         let str_value = rd.string()?;
         let element = rd.element()?;
         let list_items = rd.extend_items(|rd| {
-            let (_id, cell) = self.read_cpp_prop(rd)?;
+            let (_id, cell) = self.read_cpp_prop_at_depth(rd, depth + 1)?;
             Ok(cell)
         })?;
         let _exp_cnt = rd.i32()?;
@@ -9148,7 +9263,7 @@ impl<'a> SceneVm<'a> {
             }
             return Ok(());
         }
-        let scene_prop_cnt = rd.i32()?.max(0) as usize;
+        let scene_prop_cnt = rd.count(12)?;
         for _ in 0..scene_prop_cnt {
             let scene_name = rd.string()?;
             let props = rd.fixed_items(|rd| self.read_cpp_prop(rd))?;
@@ -9297,6 +9412,7 @@ impl<'a> SceneVm<'a> {
             return_line_no: line_no,
             ret_form,
             return_override: None,
+            button_wait: None,
             excall_proc: false,
             // C_elm_call::save() does not persist excall_flag or
             // frame_action_flag. Do not reinterpret USER_CMD as frame_action.
@@ -9391,14 +9507,16 @@ impl<'a> SceneVm<'a> {
 
     fn read_cpp_value_prop(
         rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
+        depth: usize,
     ) -> Result<Value> {
         use crate::native_vm::runtime::forms::codes;
+        anyhow::ensure!(depth < 64, "saved frame argument nesting limit");
         let _id = rd.i32()?;
         let form = rd.i32()?;
         let int_value = rd.i32()?;
         let str_value = rd.string()?;
         let _element = rd.element()?;
-        let _exp_list: Vec<Value> = rd.extend_items(|rd| Self::read_cpp_value_prop(rd))?;
+        rd.extend_items(|rd| Self::read_cpp_value_prop(rd, depth + 1))?;
         let _exp_cnt = rd.i32()?;
         if form == codes::FM_INTLIST {
             let _ = rd.extend_i32_list()?;
@@ -9430,14 +9548,14 @@ impl<'a> SceneVm<'a> {
         let end_time = rd.i32()? as i64;
         let scn_name = rd.string()?;
         let cmd_name = rd.string()?;
-        let args = rd.extend_items(|rd| Self::read_cpp_value_prop(rd))?;
+        let args = rd.extend_items(|rd| Self::read_cpp_value_prop(rd, 0))?;
         let counter = Self::read_cpp_counter_param(rd)?;
         Ok(runtime::globals::ObjectFrameActionState {
             scn_name,
             cmd_name,
+            real_time_flag: counter.save_parts().1,
             counter,
             end_time,
-            real_time_flag: false,
             end_flag: false,
             args,
         })
@@ -9592,7 +9710,7 @@ impl<'a> SceneVm<'a> {
         w.push_i32(Self::save_i32(obj.rect_param.top));
         w.push_i32(Self::save_i32(obj.rect_param.right));
         w.push_i32(Self::save_i32(obj.rect_param.bottom));
-        w.push_i32(Self::save_i32(obj.rect_param.color_argb));
+        w.push_u32(obj.rect_param.color_argb);
         // C_elm_object_param_string.
         w.push_i32(Self::save_i32(obj.string_param.moji_size));
         w.push_i32(Self::save_i32(obj.string_param.moji_space_x));
@@ -9788,14 +9906,48 @@ impl<'a> SceneVm<'a> {
             self.write_cpp_frame_action(w, fa)
         });
         w.push_str(obj.gan_file.as_deref().unwrap_or(""));
+        obj.gan.write_original_work(w);
         w.push_extend_items(&obj.runtime.child_objects, |w, child| {
             self.write_cpp_object_in_stage(w, child, stage_idx)
         });
     }
 
+    fn read_object_list(
+        rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
+        saved: impl Fn(usize) -> bool,
+    ) -> Result<Vec<runtime::globals::ObjectState>> {
+        // Native current streams also contain GAN work. Older adapter saves
+        // omit it and include every slot, independent of the Gameexe filters.
+        let limit = runtime::forms::stage::INIMAX_OBJECT_CNT;
+        let native = rd.exact_fixed_items(limit, |rd, slot| {
+            if saved(slot) {
+                Self::read_object_record(rd, true, 0)
+            } else {
+                Ok(Default::default())
+            }
+        });
+        match native {
+            Ok(objects) => Ok(objects),
+            Err(native) if rd.layout == NativeLocalLayout::Current => {
+                rd.exact_fixed_items(limit, |rd, _| Self::read_object_record(rd, false, 0))
+                    .with_context(|| format!("native objects: {native:#}; compact objects"))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn read_cpp_object(
         rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
     ) -> Result<runtime::globals::ObjectState> {
+        Self::read_object_record(rd, true, 0)
+    }
+
+    fn read_object_record(
+        rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
+        gan_work: bool,
+        depth: usize,
+    ) -> Result<runtime::globals::ObjectState> {
+        anyhow::ensure!(depth < 32, "Siglus nested object depth exceeded");
         match rd.layout {
             NativeLocalLayout::ShortElements => return Self::read_short_object(rd),
             NativeLocalLayout::Early | NativeLocalLayout::Indexed => {
@@ -9815,7 +9967,7 @@ impl<'a> SceneVm<'a> {
         obj.rect_param.top = rd.i32()? as i64;
         obj.rect_param.right = rd.i32()? as i64;
         obj.rect_param.bottom = rd.i32()? as i64;
-        obj.rect_param.color_argb = rd.i32()? as i64;
+        obj.rect_param.color_argb = rd.i32()? as u32;
         obj.string_param.moji_size = rd.i32()? as i64;
         obj.string_param.moji_space_x = rd.i32()? as i64;
         obj.string_param.moji_space_y = rd.i32()? as i64;
@@ -9983,12 +10135,13 @@ impl<'a> SceneVm<'a> {
         } else {
             Some(gan_file)
         };
-        if rd.layout != NativeLocalLayout::Current {
+        if gan_work {
             // C_tnm_gan::save follows the name with three ints and seven
             // bools, even for an object with no animation.
             obj.gan.read_original_work(rd)?;
         }
-        obj.runtime.child_objects = rd.extend_items(|rd| Self::read_cpp_object(rd))?;
+        obj.runtime.child_objects =
+            rd.extend_items(|rd| Self::read_object_record(rd, gan_work, depth + 1))?;
         obj.used = obj.object_type != 0 || obj.file_name.is_some() || obj.string_value.is_some();
         Ok(obj)
     }
@@ -10353,8 +10506,8 @@ impl<'a> SceneVm<'a> {
         let key_mode = rd.i32()? as i64;
         let key_x = rd.i32()? as i64;
         let key_y = rd.i32()? as i64;
-        let faces = rd.fixed_items(Self::read_cpp_object)?;
-        let objects = rd.fixed_items(Self::read_cpp_object)?;
+        let faces = Self::read_object_list(rd, |_| true).context("window faces")?;
+        let objects = Self::read_object_list(rd, |_| true).context("window objects")?;
         if name_waku {
             // The name record is stored even when NAME_WAKU_NO is -1; keep the
             // engine's "no frame" sentinel instead of turning it into frame 0.
@@ -10516,7 +10669,7 @@ impl<'a> SceneVm<'a> {
         }
         let disp_item_count = rd.i32()?.max(0) as usize;
         let cancel_enable = rd.bool()?;
-        let count = rd.i32()?.max(0) as usize;
+        let count = rd.count(28)?;
         let mut choices = Vec::with_capacity(count);
         for _ in 0..count {
             let kind = rd.i32()? as i64;
@@ -10540,13 +10693,15 @@ impl<'a> SceneVm<'a> {
             });
         }
         if !choices.is_empty() || cancel_enable {
+            let cursor = choices.iter().position(|item| item.enabled()).unwrap_or(0);
             m.selection = Some(runtime::globals::MwndSelectionState {
                 choices,
                 disp_item_count,
-                cursor: 0,
+                cursor,
+                pressed_index: None,
                 cancel_enable,
                 close_mwnd: false,
-                result: 0,
+                result: runtime::globals::TNM_GROUP_NOT_DECIDED,
             });
         }
         Ok(())
@@ -10709,7 +10864,7 @@ impl<'a> SceneVm<'a> {
         m.close_anime_time = rd.i32()? as i64;
         m.close_anime_start_time = rd.i32()? as i64;
 
-        let message_count = rd.i32()?.max(0) as usize;
+        let message_count = rd.count(40)?;
         let mut pages = Vec::with_capacity(message_count.max(1));
         for _ in 0..message_count {
             pages.push(Self::read_cpp_mwnd_message(rd, &mut m)?);
@@ -10769,6 +10924,7 @@ impl<'a> SceneVm<'a> {
         &self,
         w: &mut crate::native_vm::original_save::OriginalStreamWriter,
         world: &runtime::globals::WorldState,
+        with_orbit: bool,
     ) {
         w.push_i32(world.mode);
         for e in [
@@ -10784,21 +10940,56 @@ impl<'a> SceneVm<'a> {
         ] {
             Self::write_cpp_int_event_raw(w, e);
         }
-        for v in [
-            world.camera_view_angle,
-            world.mono,
-            world.order,
-            world.layer,
-            world.wipe_copy,
-            world.wipe_erase,
-        ] {
+        w.push_i32(world.camera_view_angle);
+        w.push_i32(world.mono);
+        if with_orbit {
+            let orbit = &world.camera_eye_xz_eve;
+            w.push_i32(orbit.cur_time);
+            w.push_i32(orbit.end_time);
+            w.push_i32(orbit.delay_time);
+            w.push_i32(orbit.loop_type);
+            w.push_i32(orbit.speed_type);
+        }
+        for v in [world.order, world.layer, world.wipe_copy, world.wipe_erase] {
             w.push_i32(v);
         }
+    }
+
+    fn read_world_orbit(
+        rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
+    ) -> Result<runtime::globals::WorldRotateEvent> {
+        // S_tnm_camera_event_2 stores timing only. The X and Z events hold the endpoints.
+        Ok(runtime::globals::WorldRotateEvent {
+            cur_time: rd.i32()?,
+            end_time: rd.i32()?,
+            delay_time: rd.i32()?,
+            loop_type: rd.i32()?,
+            speed_type: rd.i32()?,
+            ..Default::default()
+        })
+    }
+
+    fn read_world_list(
+        rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
+    ) -> Result<Vec<runtime::globals::WorldState>> {
+        // Stage records exist both with the 20-byte XZ event (444 bytes)
+        // and without it (424 bytes), independently of the object layout.
+        let with_orbit = match (rd.layout, rd.fixed_record_size()?) {
+            (_, None) | (NativeLocalLayout::ShortElements, Some(48)) => false,
+            (NativeLocalLayout::Early | NativeLocalLayout::Indexed, Some(428)) => true,
+            (NativeLocalLayout::Legacy | NativeLocalLayout::Current, Some(424)) => false,
+            (NativeLocalLayout::Legacy | NativeLocalLayout::Current, Some(444)) => true,
+            (_, width) => bail!("unsupported Siglus world record size {width:?}"),
+        };
+        rd.exact_fixed_items(crate::native_vm::original_save::MAX_SNAPSHOT_COUNT, |rd, index| {
+            Self::read_cpp_world(rd, index as i32, with_orbit)
+        })
     }
 
     fn read_cpp_world(
         rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
         world_no: i32,
+        with_orbit: bool,
     ) -> Result<runtime::globals::WorldState> {
         match rd.layout {
             NativeLocalLayout::ShortElements => return Self::read_short_world(rd, world_no),
@@ -10820,6 +11011,9 @@ impl<'a> SceneVm<'a> {
         world.camera_up_z = Self::read_cpp_int_event_raw(rd)?;
         world.camera_view_angle = rd.i32()?;
         world.mono = rd.i32()?;
+        if with_orbit {
+            world.camera_eye_xz_eve = Self::read_world_orbit(rd)?;
+        }
         world.order = rd.i32()?;
         world.layer = rd.i32()?;
         world.wipe_copy = rd.i32()?;
@@ -10992,76 +11186,6 @@ impl<'a> SceneVm<'a> {
         param
     }
 
-    fn synthesize_cpp_btn_select_glyphs(
-        &self,
-        text: &str,
-        param: &[i64; 28],
-        color: i64,
-        appeared: bool,
-    ) -> Vec<runtime::globals::MwndGlyphState> {
-        let size = param[11];
-        let space_x = param[12];
-        let mut x = 0i64;
-        let mut glyphs = Vec::with_capacity(text.chars().count());
-        for display in self.ctx.font_cache.layout_profile().chars(text) {
-            let ch = display.ch;
-            glyphs.push(runtime::globals::MwndGlyphState {
-                moji_type: 0,
-                code: ch as u32 as i32,
-                ch,
-                x: param[9].saturating_add(x),
-                y: param[10],
-                size,
-                moji_color_no: color,
-                shadow_color_no: param[18],
-                fuchi_color_no: param[19],
-                shadow: param[18] >= 0,
-                fuchi: param[19] >= 0,
-                bold: false,
-                reveal_index: glyphs.len().saturating_add(1),
-                ruby: false,
-                appeared,
-                message_button: None,
-            });
-            let full_advance = size.saturating_add(space_x);
-            let columns = self.ctx.font_cache.layout_profile().columns(ch);
-            x = x.saturating_add(
-                if self.ctx.font_cache.layout_profile().uses_font_metrics(ch) {
-                    self.ctx.font_cache.display_cell_width(ch, full_advance)
-                } else if columns == 0 {
-                    0
-                } else if columns == 1 {
-                    full_advance / 2
-                } else {
-                    full_advance
-                },
-            );
-        }
-
-        // C_elm_btn_select_item::set_msg removes one trailing spacing unit
-        // before applying horizontal/vertical alignment to every glyph.
-        let total_x = if glyphs.is_empty() {
-            0
-        } else {
-            x.saturating_sub(space_x)
-        };
-        let rep_x = match param[14] {
-            1 => -total_x / 2,
-            2 => -total_x,
-            _ => 0,
-        };
-        let rep_y = match param[15] {
-            1 => -size / 2,
-            2 => -size,
-            _ => 0,
-        };
-        for glyph in &mut glyphs {
-            glyph.x = glyph.x.saturating_add(rep_x);
-            glyph.y = glyph.y.saturating_add(rep_y);
-        }
-        glyphs
-    }
-
     fn write_cpp_btn_select(
         &self,
         w: &mut crate::native_vm::original_save::OriginalStreamWriter,
@@ -11115,22 +11239,6 @@ impl<'a> SceneVm<'a> {
             };
             let relative_x = choice.pos.0.saturating_sub(param[0]);
             let relative_y = choice.pos.1.saturating_sub(param[1]);
-            let generated;
-            let glyphs = if choice.glyphs.is_empty() {
-                generated = self.synthesize_cpp_btn_select_glyphs(
-                    &choice.text,
-                    &param,
-                    color,
-                    state.appear_flag
-                        || state.processing_flag_0
-                        || state.processing_flag_1
-                        || state.processing_flag_2,
-                );
-                generated.as_slice()
-            } else {
-                choice.glyphs.as_slice()
-            };
-
             w.push_i32(Self::save_i32(item_template_no));
             w.push_str(base_file);
             w.push_str(filter_file);
@@ -11139,7 +11247,7 @@ impl<'a> SceneVm<'a> {
             w.push_i32(Self::save_i32(color));
             w.push_i32(Self::save_i32(relative_x));
             w.push_i32(Self::save_i32(relative_y));
-            w.push_extend_items(glyphs, Self::write_cpp_mwnd_glyph);
+            w.push_extend_items(&choice.glyphs, Self::write_cpp_mwnd_glyph);
         });
     }
 
@@ -11153,6 +11261,10 @@ impl<'a> SceneVm<'a> {
         let mut param = [0i64; 28];
         for value in &mut param {
             *value = rd.i32()? as i64;
+        }
+        if rd.extended_native {
+            // Two additional words before the selection flags.
+            rd.skip(8)?;
         }
         let appear_flag = rd.bool()?;
         let processing_flag_0 = rd.bool()?;
@@ -11262,7 +11374,13 @@ impl<'a> SceneVm<'a> {
             .and_then(|s| s.quake_lists.get(&stage_idx))
             .unwrap_or(&empty_quakes);
         w.push_fixed_items(groups, |w, g| self.write_cpp_group(w, g));
-        w.push_fixed_items(objects, |w, obj| self.write_cpp_object_in_stage(w, obj, stage_idx));
+        let mut slot = 0;
+        w.push_fixed_items(objects, |w, obj| {
+            if self.native_object_slot_saved(slot) {
+                self.write_cpp_object_in_stage(w, obj, stage_idx);
+            }
+            slot += 1;
+        });
         w.push_fixed_items(mwnds, |w, m| self.write_cpp_mwnd(w, m, stage_idx));
         let btn_select = if stage_idx == 1 {
             Some(&self.ctx.globals.selbtn)
@@ -11270,7 +11388,14 @@ impl<'a> SceneVm<'a> {
             st.and_then(|stage| stage.btn_select_states.get(&stage_idx))
         };
         self.write_cpp_btn_select(w, btn_select);
-        w.push_fixed_items(worlds, |w, world| self.write_cpp_world(w, world));
+        // Keep existing saves byte-compatible when there is no orbit to resume.
+        // All records in one fixed array must have the same stride.
+        let with_orbit = worlds
+            .iter()
+            .any(|world| world.camera_eye_xz_eve.is_active());
+        w.push_fixed_items(worlds, |w, world| {
+            self.write_cpp_world(w, world, with_orbit)
+        });
         w.push_fixed_items(effects, |w, e| self.write_cpp_effect(w, e));
         w.push_fixed_items(quakes, |w, q| self.write_cpp_quake(w, q));
     }
@@ -11296,21 +11421,7 @@ impl<'a> SceneVm<'a> {
             rd.fixed_items(|rd| Self::read_cpp_group(rd))
                 .context("stage groups")?,
         );
-        let mut slot = 0;
-        let objects = rd
-            .fixed_items(|rd| {
-                // Native object lists retain their declared slot count while
-                // omitting USE=0/SAVE=0 records. Our current writer serializes all
-                // slots, so only apply the native filter to legacy streams.
-                let saved =
-                    rd.layout != NativeLocalLayout::Legacy || self.native_object_slot_saved(slot);
-                slot += 1;
-                if saved {
-                    Self::read_cpp_object(rd)
-                } else {
-                    Ok(Default::default())
-                }
-            })
+        let objects = Self::read_object_list(rd, |slot| self.native_object_slot_saved(slot))
             .context("stage objects")?;
         st.object_lists.insert(stage_idx, objects);
         st.mwnd_lists.insert(
@@ -11320,12 +11431,7 @@ impl<'a> SceneVm<'a> {
         );
         let btn_select = Self::read_cpp_btn_select(rd)?;
         st.btn_select_states.insert(stage_idx, btn_select.clone());
-        let mut world_no = 0i32;
-        let worlds = rd.fixed_items(|rd| {
-            let w = Self::read_cpp_world(rd, world_no);
-            world_no += 1;
-            w
-        })?;
+        let worlds = Self::read_world_list(rd)?;
         st.world_lists.insert(stage_idx, worlds);
         st.effect_lists
             .insert(stage_idx, rd.fixed_items(|rd| Self::read_cpp_effect(rd))?);
@@ -11342,7 +11448,7 @@ impl<'a> SceneVm<'a> {
             .screen_forms
             .get(&form_id)
             .cloned()
-            .unwrap_or_default();
+            .unwrap_or_else(|| runtime::forms::screen::initial_state(&self.ctx));
         w.push_fixed_items(&screen.effect_list, |w, e| self.write_cpp_effect(w, e));
         w.push_i32(screen.shake.shake_no);
         w.push_i32(screen.shake.cur_time);
@@ -11477,10 +11583,7 @@ impl<'a> SceneVm<'a> {
         })
     }
 
-    fn read_cpp_sound(
-        &mut self,
-        rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
-    ) -> Result<()> {
+    fn restore_saved_sound(&mut self, sound: SavedSound) -> Result<()> {
         // The original local-load path reinitializes C_elm_sound before these
         // records are applied.  Stop every live Rust backend first so a saved
         // silent/one-shot state cannot leave pre-load playback running.
@@ -11501,10 +11604,7 @@ impl<'a> SceneVm<'a> {
             pcmch,
             se_volume,
             mov_file_name,
-        } = match rd.layout {
-            NativeLocalLayout::ShortElements => Self::read_short_sound(rd)?,
-            _ => Self::read_current_sound(rd)?,
-        };
+        } = sound;
 
         {
             let (bgm, audio) = (&mut self.ctx.bgm, &mut self.ctx.audio);
@@ -11664,14 +11764,10 @@ impl<'a> SceneVm<'a> {
     }
 
     fn write_cpp_msg_back(&self, w: &mut crate::native_vm::original_save::OriginalStreamWriter) {
-        let msgbk = self
-            .ctx
-            .globals
-            .msgbk_forms
-            .values()
-            .next()
-            .cloned()
-            .unwrap_or_default();
+        let Some(msgbk) = self.ctx.globals.msgbk_forms.get(&self.ctx.ids.form_global_msgbk) else {
+            self.write_empty_msg_back(w);
+            return;
+        };
         w.push_i32(msgbk.history_cnt as i32);
         let count = msgbk.history_cnt.min(msgbk.history.len());
         for entry in msgbk.history.iter().take(count) {
@@ -11687,7 +11783,7 @@ impl<'a> SceneVm<'a> {
             w.push_str(&entry.debug_msg);
             w.push_i32(Self::save_i32(entry.scn_no));
             w.push_i32(Self::save_i32(entry.line_no));
-            w.push_tid_zero();
+            w.push_tid(&entry.save_id);
             w.push_bool(entry.save_id_check_flag);
         }
         w.push_i32(msgbk.history_start_pos as i32);
@@ -11736,6 +11832,10 @@ impl<'a> SceneVm<'a> {
         let stock_len = probe.count(1)?;
         probe.skip(stock_len)?;
         let inner_count = probe.count(4)?;
+        anyhow::ensure!(
+            inner_count <= crate::native_vm::original_save::MAX_SNAPSHOT_COUNT,
+            "too many Siglus inner saves"
+        );
         for _ in 0..inner_count {
             let len = probe.count(1)?;
             probe.skip(len)?;
@@ -11770,7 +11870,7 @@ impl<'a> SceneVm<'a> {
                 ..Default::default()
             };
 
-            rd.skip(14)?;
+            entry.save_id = rd.tid()?;
             if check_flag {
                 entry.save_id_check_flag = rd.bool()?;
             }
@@ -11808,21 +11908,21 @@ impl<'a> SceneVm<'a> {
         &mut self,
         rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
         current_scene_name: &str,
-    ) -> Result<Vec<CallFrame>> {
+    ) -> Result<(Vec<CallFrame>, LocalResources)> {
         self.read_cpp_inc_prop_list(rd)
             .context("shared properties")?;
         self.read_cpp_scene_prop_lists(rd, current_scene_name)
             .context("scene properties")?;
 
         let counter_list = rd
-            .fixed_items(|rd| Self::read_cpp_counter_param(rd))
+            .exact_fixed_items(crate::native_vm::original_save::MAX_SNAPSHOT_COUNT, |rd, _| {
+                Self::read_cpp_counter_param(rd)
+            })
             .context("counters")?;
-        if !counter_list.is_empty() {
-            self.ctx.globals.counter_lists.insert(
-                crate::native_vm::runtime::forms::codes::FORM_GLOBAL_COUNTER,
-                counter_list,
-            );
-        }
+        self.ctx.globals.counter_lists.insert(
+            crate::native_vm::runtime::forms::codes::FORM_GLOBAL_COUNTER,
+            counter_list,
+        );
 
         let frame_action = Self::read_cpp_frame_action(rd).context("frame action")?;
         self.ctx
@@ -11831,31 +11931,18 @@ impl<'a> SceneVm<'a> {
             .insert(self.ctx.ids.form_global_frame_action, frame_action);
 
         let frame_action_ch = rd
-            .fixed_items(|rd| Self::read_cpp_frame_action(rd))
+            .exact_fixed_items(crate::native_vm::original_save::MAX_SNAPSHOT_COUNT, |rd, _| {
+                Self::read_cpp_frame_action(rd)
+            })
             .context("frame action channels")?;
-        if !frame_action_ch.is_empty() {
-            self.ctx
-                .globals
-                .frame_action_lists
-                .insert(self.ctx.ids.form_global_frame_action_ch, frame_action_ch);
-        }
+        self.ctx.globals.frame_action_lists
+            .insert(self.ctx.ids.form_global_frame_action_ch, frame_action_ch);
 
         let g00buf_files = rd.fixed_items(|rd| rd.string()).context("image buffers")?;
-        self.ctx.globals.g00buf.clear();
-        self.ctx.globals.g00buf_names.clear();
-        self.ctx.globals.g00buf.resize(g00buf_files.len(), None);
-        self.ctx
-            .globals
-            .g00buf_names
-            .resize(g00buf_files.len(), None);
-        for (idx, name) in g00buf_files.into_iter().enumerate() {
-            if !name.is_empty() {
-                self.ctx.globals.g00buf_names[idx] = Some(name.clone());
-                if let Ok(img_id) = self.ctx.images.load_g00(&name, 0) {
-                    self.ctx.globals.g00buf[idx] = Some(img_id);
-                }
-            }
-        }
+        self.ctx.globals.g00buf_names = g00buf_files
+            .into_iter()
+            .map(|name| (!name.is_empty()).then_some(name))
+            .collect();
 
         let masks = if rd.layout == NativeLocalLayout::ShortElements {
             Vec::new()
@@ -11883,12 +11970,7 @@ impl<'a> SceneVm<'a> {
         let mut st = runtime::globals::StageFormState::default();
         // Early engines saved one global world list before both stages.
         if rd.layout.uses_early_records() {
-            let mut world_no = 0;
-            let worlds = rd.fixed_items(|rd| {
-                let world = Self::read_cpp_world(rd, world_no);
-                world_no += 1;
-                world
-            })?;
+            let worlds = Self::read_world_list(rd)?;
             st.world_lists.insert(0, worlds.clone());
             st.world_lists.insert(1, worlds);
         }
@@ -11918,17 +12000,7 @@ impl<'a> SceneVm<'a> {
             .globals
             .stage_forms
             .insert(normal_stage_form_id, Box::new(st));
-        if !back_btn_select.choices.is_empty() {
-            runtime::forms::global::prepare_saved_stage_btnselitems(
-                &mut self.ctx,
-                0,
-                back_btn_select,
-            );
-        }
         self.ctx.globals.selbtn = front_btn_select;
-        if !self.ctx.globals.selbtn.choices.is_empty() {
-            runtime::forms::global::prepare_stage_btnselitems(&mut self.ctx);
-        }
 
         let screen = Self::read_cpp_screen(rd)?;
         self.ctx
@@ -11936,7 +12008,13 @@ impl<'a> SceneVm<'a> {
             .screen_forms
             .insert(self.ctx.ids.form_global_screen, screen);
 
-        self.read_cpp_sound(rd)?;
+        let resources = LocalResources {
+            sound: match rd.layout {
+                NativeLocalLayout::ShortElements => Self::read_short_sound(rd)?,
+                _ => Self::read_current_sound(rd)?,
+            },
+            back_buttons: back_btn_select,
+        };
 
         let pcm_events = rd.fixed_items(|rd| Self::read_cpp_pcm_event(rd))?;
         if !pcm_events.is_empty() {
@@ -11967,7 +12045,7 @@ impl<'a> SceneVm<'a> {
                 .set_focused_editbox(focused_idx.map(|idx| (form_id, idx)));
         }
 
-        let call_cnt = rd.i32()?.max(0) as usize;
+        let call_cnt = rd.count(32)?;
         let mut call_stack = Vec::with_capacity(call_cnt.max(1));
         for _ in 0..call_cnt {
             call_stack.push(self.read_cpp_call_frame(rd)?);
@@ -11979,7 +12057,11 @@ impl<'a> SceneVm<'a> {
             call_stack.push(self.scene_base_call());
         }
 
-        let msg_back = Self::read_cpp_msg_back_with_snapshot_tail(rd).context("message backlog")?;
+        let mut msg_back = Self::read_cpp_msg_back_with_snapshot_tail(rd).context("message backlog")?;
+        // The file stores the used slots in physical order. Wrapped positions
+        // are relative to this array, not to the default capacity of 256.
+        msg_back.history_cnt_max = msg_back.history_cnt.max(1);
+        msg_back.set_history_cnt_max(self.ctx.msg_back_capacity());
         self.ctx
             .globals
             .msgbk_forms
@@ -11996,36 +12078,32 @@ impl<'a> SceneVm<'a> {
             self.ctx.globals.syscom.inner_save_streams.clear();
             self.ctx.globals.syscom.inner_save_exists = false;
             self.ctx.globals.syscom.sel_save_ids.clear();
-            return Ok(call_stack);
+            return Ok((call_stack, resources));
         }
 
-        self.ctx.globals.syscom.sel_save_stock_stream = rd.len_bytes()?;
-        let inner_cnt = rd.i32()?.max(0) as usize;
-        self.ctx.globals.syscom.inner_save_streams.clear();
-        for _ in 0..inner_cnt {
-            self.ctx
-                .globals
-                .syscom
-                .inner_save_streams
-                .push(rd.len_bytes()?);
-        }
-        self.ctx.globals.syscom.inner_save_exists = self
-            .ctx
-            .globals
-            .syscom
-            .inner_save_streams
-            .iter()
-            .any(|s| !s.is_empty());
+        let stock = rd.len_bytes()?;
+        let inner_cnt = rd.count(4)?;
+        anyhow::ensure!(
+            inner_cnt <= crate::native_vm::original_save::MAX_SNAPSHOT_COUNT,
+            "too many Siglus inner saves"
+        );
+        let inner = (0..inner_cnt).map(|_| rd.len_bytes()).collect::<Result<Vec<_>>>()?;
         let sel_save_cnt = if rd.layout.is_indexed() {
             0
         } else {
-            rd.i32()?.max(0) as usize
+            rd.count(14)?
         };
-        self.ctx.globals.syscom.sel_save_ids.clear();
-        for _ in 0..sel_save_cnt {
-            self.ctx.globals.syscom.sel_save_ids.push(rd.tid()?);
-        }
-        Ok(call_stack)
+        anyhow::ensure!(
+            sel_save_cnt <= crate::native_vm::original_save::MAX_SNAPSHOT_COUNT,
+            "too many Siglus selection references"
+        );
+        let ids = (0..sel_save_cnt).map(|_| rd.tid()).collect::<Result<Vec<_>>>()?;
+        let sys = &mut self.ctx.globals.syscom;
+        sys.sel_save_stock_stream = stock;
+        sys.inner_save_exists = inner.iter().any(|s| !s.is_empty());
+        sys.inner_save_streams = inner;
+        sys.sel_save_ids = ids;
+        Ok((call_stack, resources))
     }
 
     fn restore_saved_scene_stack(
@@ -12068,7 +12146,7 @@ impl<'a> SceneVm<'a> {
 
         for callee_idx in 1..frames.len() {
             let call_type = frames[callee_idx].call_type;
-            if call_type != 2 && call_type != 3 {
+            if !matches!(call_type, 1..=3) {
                 continue;
             }
 
@@ -12094,27 +12172,28 @@ impl<'a> SceneVm<'a> {
                 continue;
             };
 
-            // USER_CMD can target the current scene. Only a real scene change
-            // needs a SceneExecFrame; same-scene calls are restored solely by
-            // the shared C_elm_call list.
-            if caller_scene_name.eq_ignore_ascii_case(callee_scene_name) {
-                continue;
-            }
-
-            let Some(caller_scene_no) = self
+            let caller_scene_no = self
                 .scene_pck_cache
                 .as_ref()
                 .and_then(|cache| cache.find_scene_no(caller_scene_name))
-            else {
-                log::warn!(
-                    "[SG_SAVELOAD] saved caller scene not found in active Scene.pck: {}",
-                    caller_scene_name
-                );
-                continue;
-            };
+                .with_context(|| format!("saved caller scene not found: {caller_scene_name}"))?;
 
+            let return_pc = frames[callee_idx - 1].return_pc;
+            self.ensure_scene_stream_cached(caller_scene_no)?;
+            anyhow::ensure!(
+                return_pc <= self.scene_stream_cache[&caller_scene_no].scn.len(),
+                "saved return outside Siglus scene {caller_scene_name}: {return_pc:#x}"
+            );
+            // FARCALL always opens a new lexer, even for another z-label
+            // in this scene. EOF must restore its caller just as in live play.
+            // GOSUB and local USER_CMD use the existing lexer.
+            if call_type == 1
+                || (call_type == 3 && caller_scene_name.eq_ignore_ascii_case(callee_scene_name))
+            {
+                continue;
+            }
             let mut stream = self.cached_scene_stream(caller_scene_no)?;
-            stream.set_prg_cntr(frames[callee_idx - 1].return_pc)?;
+            stream.set_prg_cntr(return_pc)?;
             let user_cmd_names = stream.scn_cmd_name_map.clone();
             let call_cmd_names = self
                 .scene_pck_cache
@@ -12266,9 +12345,15 @@ impl<'a> SceneVm<'a> {
     /// write the savepoint-time state, not whatever transient menu state happens to be
     /// live when the user picks a slot.
     fn build_local_save_snapshot(&mut self) {
-        let local_stream = self.build_original_local_stream();
+        self.build_local_save_snapshot_at(self.stream.get_prg_cntr());
+    }
+
+    fn build_local_save_snapshot_at(&mut self, pc: usize) {
+        let local_stream = self.build_original_local_stream_at(pc);
         let local_ex_stream = self.build_original_local_ex_stream();
         let snapshot = crate::native_vm::runtime::LocalSaveSnapshot {
+            inner: self.ctx.globals.syscom.inner_selections.clone(),
+            stacked: self.stacked_sel_point.clone(),
             save_id: self.current_local_save_id(),
             append_dir: self.ctx.globals.append_dir.clone(),
             append_name: self.ctx.globals.append_name.clone(),
@@ -12277,17 +12362,18 @@ impl<'a> SceneVm<'a> {
             save_full_msg: self.ctx.globals.syscom.current_save_full_message.clone(),
             local_stream,
             local_ex_stream,
-            sel_saves: self
-                .ctx
-                .local_save_snapshot
-                .as_ref()
-                .map(|s| s.sel_saves.clone())
-                .unwrap_or_default(),
+            sel_saves: self.ctx.globals.syscom.selection_envelopes(
+                &self.sel_point_stack, &self.selection_dependencies,
+            ),
         };
         self.ctx.local_save_snapshot = Some(snapshot);
     }
 
     fn build_original_local_stream(&self) -> Vec<u8> {
+        self.build_original_local_stream_at(self.stream.get_prg_cntr())
+    }
+
+    fn build_original_local_stream_at(&self, pc: usize) -> Vec<u8> {
         let mut w = crate::native_vm::original_save::OriginalStreamWriter::new();
         let scene_name = self.current_scene_name.as_deref().unwrap_or("");
         let flag_cnt = self.local_flag_count();
@@ -12295,7 +12381,7 @@ impl<'a> SceneVm<'a> {
 
         w.push_str(scene_name);
         w.push_i32(self.current_line_no);
-        w.push_i32(self.stream.get_prg_cntr() as i32);
+        w.push_i32(pc as i32);
 
         self.write_cpp_runtime_proc_stack(&mut w);
         w.push_element(&self.ctx.globals.current_mwnd_element);
@@ -12386,31 +12472,37 @@ impl<'a> SceneVm<'a> {
             .ctx
             .globals
             .counter_lists
-            .values()
-            .next()
-            .cloned()
+            .get(&codes::FORM_GLOBAL_COUNTER)
+            .map(Vec::as_slice)
             .unwrap_or_default();
-        w.push_fixed_items(&counter_list, |w, c| self.write_cpp_counter_param(w, c));
+        w.push_fixed_items(counter_list, |w, c| self.write_cpp_counter_param(w, c));
 
         let frame_action = self
             .ctx
             .globals
             .frame_actions
-            .values()
-            .next()
+            .get(&self.ctx.ids.form_global_frame_action)
             .cloned()
             .unwrap_or_default();
         self.write_cpp_frame_action(&mut w, &frame_action);
 
-        let frame_action_ch = self
-            .ctx
-            .globals
-            .frame_action_lists
-            .values()
-            .next()
-            .cloned()
-            .unwrap_or_default();
-        w.push_fixed_items(&frame_action_ch, |w, fa| self.write_cpp_frame_action(w, fa));
+        // An untouched list has its Gameexe size. An explicit resize to
+        // zero must survive loading, so write the lazy slots on first save.
+        if let Some(channels) = self.ctx.globals.frame_action_lists
+            .get(&self.ctx.ids.form_global_frame_action_ch)
+        {
+            w.push_fixed_items(channels, |w, fa| self.write_cpp_frame_action(w, fa));
+        } else {
+            let count = runtime::forms::frame_action_ch::configured_count(&self.ctx.tables)
+                .unwrap_or_else(|e| {
+                    log::warn!("{e}");
+                    0
+                });
+            let empty = runtime::globals::ObjectFrameActionState::default();
+            w.push_fixed_iter(std::iter::repeat_n(&empty, count), |w, fa| {
+                self.write_cpp_frame_action(w, fa)
+            });
+        }
 
         // Original C_elm_g00_buf::save writes the file name for each slot.
         w.push_fixed_items(&self.ctx.globals.g00buf_names, |w, name| {
@@ -12526,11 +12618,11 @@ impl<'a> SceneVm<'a> {
         Ok(())
     }
 
-    fn parse_original_local_stream(&mut self, local_stream: &[u8]) -> Result<RuntimeDiskSnapshot> {
-        let mut rd = crate::native_vm::original_save::OriginalStreamReader::new(local_stream);
-        let flag_cnt = self.local_flag_count();
-        use crate::native_vm::runtime::forms::codes;
-
+    fn read_resume_position(
+        &self,
+        local_stream: &[u8],
+        rd: &mut crate::native_vm::original_save::OriginalStreamReader<'_>,
+    ) -> Result<(String, i32, i32)> {
         rd.layout = self
             .detect_indexed_local_layout(local_stream)
             .unwrap_or_default();
@@ -12541,9 +12633,20 @@ impl<'a> SceneVm<'a> {
         };
         let line_no = rd.i32()?;
         let pc = rd.i32()?;
+        anyhow::ensure!(!scene_name.is_empty() && pc >= 0, "invalid Siglus resume position");
+        Ok((scene_name, line_no, pc))
+    }
 
+    fn decode_local_stream(
+        &mut self,
+        local_stream: &[u8],
+        flag_cnt: usize,
+    ) -> Result<(RuntimeDiskSnapshot, LocalResources)> {
+        use crate::native_vm::runtime::forms::codes;
+        let mut rd = crate::native_vm::original_save::OriginalStreamReader::new(local_stream);
+        let (scene_name, line_no, pc) = self.read_resume_position(local_stream, &mut rd)?;
         self.read_cpp_proc_record(&mut rd)?;
-        let proc_stack_cnt = rd.i32()?.max(0) as usize;
+        let proc_stack_cnt = rd.count(12)?;
         for _ in 0..proc_stack_cnt {
             self.read_cpp_proc_record(&mut rd)?;
         }
@@ -12587,17 +12690,17 @@ impl<'a> SceneVm<'a> {
             self.read_cpp_local_data_pod(&mut rd, has_font)?;
         }
 
-        let int_cnt = rd.i32()?.max(0) as usize;
+        let int_cnt = rd.count(4)?;
         let mut int_stack = Vec::with_capacity(int_cnt);
         for _ in 0..int_cnt {
             int_stack.push(rd.i32()?);
         }
-        let str_cnt = rd.i32()?.max(0) as usize;
+        let str_cnt = rd.count(4)?;
         let mut str_stack = Vec::with_capacity(str_cnt);
         for _ in 0..str_cnt {
             str_stack.push(rd.string()?);
         }
-        let ep_cnt = rd.i32()?.max(0) as usize;
+        let ep_cnt = rd.count(4)?;
         let mut element_points = Vec::with_capacity(ep_cnt);
         for _ in 0..ep_cnt {
             element_points.push(rd.i32()?.max(0) as usize);
@@ -12616,19 +12719,6 @@ impl<'a> SceneVm<'a> {
             self.ctx.globals.fog_global.name = fog_name;
             self.ctx.globals.fog_global.enabled = !self.ctx.globals.fog_global.name.is_empty();
             self.ctx.globals.fog_global.texture_image_id = None;
-            if self.ctx.globals.fog_global.enabled {
-                match self
-                    .ctx
-                    .images
-                    .load_g00(&self.ctx.globals.fog_global.name, 0)
-                {
-                    Ok(id) => self.ctx.globals.fog_global.texture_image_id = Some(id),
-                    Err(e) => log::error!(
-                        "load_local fog texture '{}' failed: {e}",
-                        self.ctx.globals.fog_global.name
-                    ),
-                }
-            }
             self.ctx.globals.fog_global.x_event = fog_x;
             self.ctx.globals.fog_global.scroll_x =
                 self.ctx.globals.fog_global.x_event.get_total_value() as f32;
@@ -12694,18 +12784,17 @@ impl<'a> SceneVm<'a> {
             resize_string_vec(namae_local, 26 + 26 * 26),
         );
 
-        let call_stack = self.parse_cpp_tail_state(&mut rd, &scene_name)?;
+        let (call_stack, resources) = self.parse_cpp_tail_state(&mut rd, &scene_name)?;
 
-        Ok(RuntimeDiskSnapshot {
+        Ok((RuntimeDiskSnapshot {
             scene_name,
-            scene_no: -1,
             line_no,
             pc,
             int_stack,
             str_stack,
             element_points,
             call_stack,
-        })
+        }, resources))
     }
 
     #[inline(always)]
@@ -12713,7 +12802,7 @@ impl<'a> SceneVm<'a> {
         self.runtime_options.save_load_trace
     }
 
-    fn perform_runtime_save_request(&mut self, req: RuntimeSaveRequest) -> Result<()> {
+    fn perform_runtime_save_request(&mut self, req: RuntimeSaveRequest) -> Result<bool> {
         if req.kind == RuntimeSaveKind::Inner {
             // C++ `tnm_saveload_proc_create_inner_save` copies the current
             // `m_local_save` into the inner-save slot. It must not reserialize the
@@ -12723,21 +12812,16 @@ impl<'a> SceneVm<'a> {
                     "[SG_SAVELOAD] inner save dropped idx={}: no local_save snapshot",
                     req.index
                 );
-                return Ok(());
+                return Ok(false);
             };
             if self.save_load_trace_enabled() {
                 eprintln!("[SG_SAVELOAD_TRACE][VM] save inner idx={}", req.index);
             }
-            if self.ctx.globals.syscom.inner_save_streams.len() <= req.index {
-                self.ctx
-                    .globals
-                    .syscom
-                    .inner_save_streams
-                    .resize_with(req.index + 1, Vec::new);
-            }
-            self.ctx.globals.syscom.inner_save_streams[req.index] = snapshot.local_stream.clone();
-            self.ctx.globals.syscom.inner_save_exists = true;
-            return Ok(());
+            anyhow::ensure!(
+                self.ctx.globals.syscom.put_inner_snapshot(req.index, snapshot),
+                "invalid or oversized Siglus inner save at slot {}", req.index
+            );
+            return Ok(true);
         }
 
         // Normal / quick / end save mirror C++ `tnm_save_local_on_file`: bail out when
@@ -12758,7 +12842,7 @@ impl<'a> SceneVm<'a> {
                     crate::native_vm::runtime::forms::syscom::CAPTURE_PRIOR_SAVE,
                 );
             }
-            return Ok(());
+            return Ok(false);
         }
 
         // Refresh local_ex_stream from the live runtime; mirrors C++ `save_local_ex()`
@@ -12768,7 +12852,7 @@ impl<'a> SceneVm<'a> {
             snapshot.local_ex_stream = refreshed_ex;
         }
 
-        let slot = self.ensure_runtime_slot_for_save(req);
+        let slot = self.runtime_slot_header();
         let Some(path) = self.runtime_save_file_path(req.kind, req.index) else {
             if req.kind == RuntimeSaveKind::Normal {
                 crate::native_vm::runtime::forms::syscom::free_runtime_save_thumb_capture(
@@ -12776,7 +12860,7 @@ impl<'a> SceneVm<'a> {
                     crate::native_vm::runtime::forms::syscom::CAPTURE_PRIOR_SAVE,
                 );
             }
-            return Ok(());
+            return Ok(false);
         };
         if self.save_load_trace_enabled() {
             eprintln!(
@@ -12802,8 +12886,9 @@ impl<'a> SceneVm<'a> {
             local_stream: snapshot.local_stream.clone(),
             local_ex_stream: snapshot.local_ex_stream.clone(),
             sel_saves: snapshot.sel_saves.clone(),
+            session_inner: None,
         };
-        if let Err(err) = crate::native_vm::original_save::write_local_save_file(&path, &slot, &env)
+        if let Err(err) = runtime::forms::syscom::write_runtime_slot(&self.ctx, &path, &slot, &env)
         {
             if req.kind == RuntimeSaveKind::Normal {
                 crate::native_vm::runtime::forms::syscom::free_runtime_save_thumb_capture(
@@ -12855,31 +12940,13 @@ impl<'a> SceneVm<'a> {
             }
             RuntimeSaveKind::Inner => {}
         }
-        if let Some(save_kind) = Self::save_kind_to_original(req.kind) {
-            let save_no = crate::native_vm::original_save::original_save_no(
-                self.configured_runtime_save_count(false),
-                self.configured_runtime_save_count(true),
-                save_kind,
-                req.index,
-            );
-            if self.save_load_trace_enabled() {
-                eprintln!(
-                    "[SG_SAVELOAD_TRACE][VM] save thumb write kind={:?} idx={} original_save_no={}",
-                    req.kind, req.index, save_no
-                );
-            }
-            crate::native_vm::runtime::forms::syscom::write_runtime_slot_thumb(
-                &mut self.ctx,
-                save_no,
-            );
-        }
         if req.kind == RuntimeSaveKind::Normal {
             crate::native_vm::runtime::forms::syscom::free_runtime_save_thumb_capture(
                 &mut self.ctx,
                 crate::native_vm::runtime::forms::syscom::CAPTURE_PRIOR_SAVE,
             );
         }
-        Ok(())
+        Ok(true)
     }
 
     fn perform_runtime_load_request(&mut self, req: RuntimeLoadRequest) -> Result<()> {
@@ -12889,27 +12956,20 @@ impl<'a> SceneVm<'a> {
                 req.kind, req.index
             );
         }
-        struct LoadedEnvelopeMeta {
-            save_id: [u16; 7],
-            append_dir: String,
-            append_name: String,
-            title: String,
-            message: String,
-            full_message: String,
-            sel_saves: Vec<crate::native_vm::original_save::OriginalLocalSaveEnvelope>,
-        }
-        let (local_stream, local_ex_stream, loaded_meta) = if req.kind == RuntimeSaveKind::Inner {
+        if req.kind == RuntimeSaveKind::Inner {
             let Some(stream) = self
                 .ctx
                 .globals
                 .syscom
-                .inner_save_streams
-                .get(req.index)
-                .cloned()
+                .inner_stream(req.index)
+                .map(<[u8]>::to_vec)
             else {
                 return Ok(());
             };
-            (stream, Vec::new(), None)
+            let choices = self.ctx.globals.syscom.inner_choices(req.index);
+            self.apply_runtime_load(LocalSource::Inner(&stream))?;
+            self.load_selection_points(&choices.pool, choices.nested);
+            self.stacked_sel_point = choices.stacked;
         } else {
             let Some(path) = self.runtime_save_file_path(req.kind, req.index) else {
                 return Ok(());
@@ -12923,98 +12983,28 @@ impl<'a> SceneVm<'a> {
                     crate::native_vm::resource::game_file_exists(&path)
                 );
             }
-            let (_header, env) = crate::native_vm::original_save::read_local_save_file(&path)?;
-            let meta = LoadedEnvelopeMeta {
+            let (_header, env) = crate::native_vm::original_save::read_local_save_file(&path)
+                .context(LoadRejected)?;
+            self.apply_runtime_load(LocalSource::File(&env))?;
+            self.load_selection_points(&env.sel_saves, None);
+            // A subsequent SAVE can reuse the loaded snapshot until the next
+            // SAVEPOINT. Preserve the envelope even for unreferenced children.
+            self.ctx.globals.syscom.current_save_scene_title = env.title.clone();
+            self.ctx.local_save_snapshot = Some(runtime::LocalSaveSnapshot {
+                inner: self.ctx.globals.syscom.inner_selections.clone(),
+                stacked: None,
                 save_id: env.save_id,
-                append_dir: env.append_dir.clone(),
-                append_name: env.append_name.clone(),
-                title: env.title.clone(),
-                message: env.message.clone(),
-                full_message: env.full_message.clone(),
-                sel_saves: env.sel_saves.clone(),
-            };
-            (env.local_stream, env.local_ex_stream, Some(meta))
-        };
-        if let Some(meta) = loaded_meta.as_ref() {
-            self.ctx
-                .set_active_append(meta.append_dir.clone(), meta.append_name.clone());
-        }
-        // VM-side equivalent of C++ `tnm_finish_local`: drop excall frames, sel
-        // points, and the stale save point. The loaded scene re-establishes its
-        // own context; without this, when the loaded scene eventually issues a
-        // RETURN we'd pop back into the orphaned save/load menu excall frame.
-        self.scene_stack.clear();
-        self.scene_user_props.clear();
-        self.sel_point_stack.clear();
-        self.save_point = None;
-        self.ctx.local_save_snapshot = None;
-        self.ctx.begin_runtime_load_apply();
-        let snapshot = self.parse_original_local_stream(&local_stream)?;
-        self.parse_original_local_ex_stream(&local_ex_stream)?;
-        // Mirror C++ `tnm_load_local_on_file` + tail of `load_local`: re-populate
-        // `m_local_save` so the loaded scene can SAVE without first taking another
-        // SAVEPOINT. C++ clears save_msg and copies save_full_msg = cur_full_message
-        // after load_local; do the same here.
-        if let Some(meta) = loaded_meta {
-            self.ctx.local_save_snapshot = Some(crate::native_vm::runtime::LocalSaveSnapshot {
-                save_id: meta.save_id,
-                append_dir: meta.append_dir,
-                append_name: meta.append_name,
-                save_scene_title: meta.title,
+                append_dir: env.append_dir,
+                append_name: env.append_name,
+                save_scene_title: env.title,
                 save_msg: String::new(),
                 save_full_msg: self.ctx.globals.syscom.current_save_full_message.clone(),
-                local_stream: local_stream.clone(),
-                local_ex_stream: local_ex_stream.clone(),
-                sel_saves: meta.sel_saves,
+                local_stream: env.local_stream,
+                local_ex_stream: env.local_ex_stream,
+                sel_saves: env.sel_saves,
             });
-            // The header text from the loaded file (which represents the last
-            // append'd-message state) takes precedence over what's left in
-            // current_save_message after parse, so subsequent saves echo what the
-            // user actually saw last.
-            let snap = self.ctx.local_save_snapshot.as_ref().unwrap();
-            self.ctx.globals.syscom.current_save_scene_title = snap.save_scene_title.clone();
         }
-        if snapshot.scene_name.is_empty() {
-            log::error!(
-                "[SG_SAVELOAD] aborting load (kind={:?} idx={}): saved snapshot has empty scene_name. \
-                 This save file is unusable; please delete it.",
-                req.kind,
-                req.index
-            );
-            return Ok(());
-        }
-        let (mut stream, scene_no) = self.load_scene_stream(&snapshot.scene_name, 0)?;
-        stream.set_prg_cntr(snapshot.pc.max(0) as usize)?;
-        let active_call_stack =
-            self.restore_saved_scene_stack(snapshot.call_stack, &snapshot.scene_name)?;
-        self.stream = stream;
-        self.int_stack = snapshot.int_stack;
-        self.str_stack = snapshot.str_stack;
-        self.element_points = snapshot.element_points;
-        self.call_stack = active_call_stack;
-        if self.call_stack.is_empty() {
-            self.call_stack.push(self.scene_base_call());
-        }
-        self.gosub_return_stack.clear();
-        self.current_scene_no = if snapshot.scene_no >= 0 {
-            Some(snapshot.scene_no as usize)
-        } else {
-            Some(scene_no)
-        };
-        self.current_scene_name = Some(snapshot.scene_name);
-        self.current_line_no = snapshot.line_no;
-        self.ctx.current_scene_no = self.current_scene_no.map(|v| v as i64);
-        self.ctx.current_scene_name = self.current_scene_name.clone();
-        self.ctx.current_line_no = self.current_line_no as i64;
-        self.ctx.wait = runtime::wait::VmWait::default();
-        self.halted = false;
-        self.delayed_ret_form = None;
-        // C++ `C_elm_stage::load` / `C_elm_mwnd::load` end by calling each
-        // object's `restruct_type()` to rebuild type-specific runtime resources.
-        // Rust's sprite, image, movie, weather and mesh handles are not stored in
-        // the save stream, so rebuild them recursively before resuming the script.
-        self.restore_runtime_bindings_after_load();
-        self.ctx.mark_runtime_load_completed();
+        self.ctx.mark_runtime_load_completed(req.kind);
         Ok(())
     }
 
@@ -13050,11 +13040,20 @@ impl<'a> SceneVm<'a> {
         Ok(())
     }
 
-    fn drain_runtime_save_load_requests(&mut self) -> Result<()> {
+    fn service_host_slot_request(&mut self) -> Result<bool> {
+        if self.ctx.has_pending_slot_request() {
+            self.drain_runtime_save_load_requests()?;
+        }
+        Ok(self.ctx.runtime_load_completed.is_some())
+    }
+
+    /// The host plays the save sound only for a committed slot.
+    pub(super) fn drain_runtime_save_load_requests(&mut self) -> Result<bool> {
         // Auto SAVEPOINT must fire before any pending save in the same command
         // batch, so a SAVE issued from the script's first frame after a message
         // block start still has a snapshot to write.
         if self.ctx.take_pending_auto_savepoint() {
+            let point = self.ctx.advance_backlog_interval();
             self.build_local_save_snapshot();
             // The form handler has already appended the first text by this
             // deferred boundary. C++ takes its snapshot before that append;
@@ -13062,19 +13061,52 @@ impl<'a> SceneVm<'a> {
             if let Some(snapshot) = self.ctx.local_save_snapshot.as_mut() {
                 snapshot.save_msg = self.ctx.globals.syscom.current_save_message.clone();
             }
+            if let Some(point) = point {
+                self.ctx.capture_backlog_point(point);
+            }
         }
+        let mut written = false;
         if let Some(req) = self.ctx.take_runtime_save_request() {
-            self.perform_runtime_save_request(req)?;
+            written = self.perform_runtime_save_request(req)?;
+            self.ctx.wait.finish_slot_save(req, written);
         }
         if let Some(req) = self.ctx.take_runtime_load_request() {
             self.perform_runtime_load_request(req)?;
         }
-        Ok(())
+        Ok(written)
+    }
+
+    fn push_script_return(&mut self, ret_form: i32, args: &[Value]) {
+        match ret_form {
+            f if f == self.cfg.fm_int || f == self.cfg.fm_label => {
+                let v = args.first().and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                self.push_int(v);
+            }
+            f if f == self.cfg.fm_str => {
+                let s = args
+                    .first()
+                    .and_then(|v| v.as_str().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                self.push_str(s);
+            }
+            _ => {}
+        }
+    }
+
+    fn restore_button_wait(&mut self, callee: &mut CallFrame) {
+        if let Some(wait) = callee.button_wait.take() {
+            self.ctx.wait = *wait;
+            if let Some(target) = self.ctx.wait.mwnd_selection {
+                self.ctx.globals.focused_stage_mwnd = Some(target);
+            }
+            self.ctx.input.clear_all();
+            self.ctx.script_input.clear_all();
+        }
     }
 
     fn exec_return(&mut self, args: Vec<Value>) -> Result<bool> {
         // Pop callee frame.
-        let Some(callee) = self.call_stack.pop() else {
+        let Some(mut callee) = self.call_stack.pop() else {
             return Ok(false);
         };
 
@@ -13093,9 +13125,9 @@ impl<'a> SceneVm<'a> {
         // Calls created by those Rust paths therefore keep a per-callee copy;
         // frames loaded from original saves have no override and continue to use
         // the original caller-frame representation.
-        let (return_pc, ret_form) = callee
+        let (return_pc, ret_form, return_line) = callee
             .return_override
-            .unwrap_or((caller.return_pc, caller.ret_form));
+            .unwrap_or((caller.return_pc, caller.ret_form, caller.return_line_no));
         if self.runtime_options.trace_call_return_pc {
             eprintln!(
                 "[SG_CALL_PC] return depth={} pc=0x{:x} ret_form={} override={:?} args={:?}",
@@ -13108,28 +13140,18 @@ impl<'a> SceneVm<'a> {
         }
         self.stream.set_prg_cntr(return_pc)?;
 
-        match ret_form {
-            f if f == self.cfg.fm_int => {
-                let v = args.first().and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                self.push_int(v);
-            }
-            f if f == self.cfg.fm_str => {
-                let s = args
-                    .first()
-                    .and_then(|v| v.as_str().map(|s| s.to_string()))
-                    .unwrap_or_default();
-                self.push_str(s);
-            }
-            _ => {
-                // Ignore.
-            }
-        }
+        // A callback can return to a suspended wait before the next CD_NL.
+        self.current_line_no = return_line;
+        self.ctx.current_line_no = i64::from(return_line);
+
+        self.push_script_return(ret_form, &args);
 
         let frame_action_proc = callee.frame_action_proc;
         let excall_proc = callee.excall_proc;
         if excall_proc {
             self.mark_excall_script_proc_pop_requested();
         }
+        self.restore_button_wait(&mut callee);
         self.recycle_call_frame(callee);
 
         Ok(frame_action_proc)
@@ -13219,6 +13241,20 @@ impl<'a> SceneVm<'a> {
         Ok(())
     }
 
+    fn farcall_target(&mut self, scene_name: &str, z_no: i32) -> Result<(SceneStream<'a>, usize)> {
+        self.ensure_scene_pck_cache()?;
+        let scene_no = self
+            .scene_pck_cache
+            .as_ref()
+            .expect("scene pck cache initialized")
+            .find_scene_no(scene_name)
+            .ok_or_else(|| anyhow!("scene not found: {}", scene_name))?;
+        let mut target_stream = self.cached_scene_stream(scene_no)?;
+        target_stream.jump_to_z_label(z_no.max(0) as usize)?;
+
+        Ok((target_stream, scene_no))
+    }
+
     fn farcall_scene_name_ex(
         &mut self,
         scene_name: &str,
@@ -13264,15 +13300,7 @@ impl<'a> SceneVm<'a> {
             ));
         }
 
-        self.ensure_scene_pck_cache()?;
-        let scene_no = self
-            .scene_pck_cache
-            .as_ref()
-            .expect("scene pck cache initialized")
-            .find_scene_no(scene_name)
-            .ok_or_else(|| anyhow!("scene not found: {}", scene_name))?;
-        let mut target_stream = self.cached_scene_stream(scene_no)?;
-        target_stream.jump_to_z_label(z_no.max(0) as usize)?;
+        let (target_stream, scene_no) = self.farcall_target(scene_name, z_no)?;
 
         let return_pc = self.stream.get_prg_cntr();
         let depth = self.call_stack.len();
@@ -13373,7 +13401,7 @@ impl<'a> SceneVm<'a> {
             );
         }
 
-        let callee = self
+        let mut callee = self
             .call_stack
             .pop()
             .ok_or_else(|| anyhow!("call stack underflow returning from scene"))?;
@@ -13406,23 +13434,11 @@ impl<'a> SceneVm<'a> {
         self.ctx.current_line_no = self.current_line_no as i64;
         self.stream.set_prg_cntr(return_pc)?;
 
-        match ret_form {
-            f if f == self.cfg.fm_int || f == self.cfg.fm_label => {
-                let v = args.first().and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                self.push_int(v);
-            }
-            f if f == self.cfg.fm_str => {
-                let s = args
-                    .first()
-                    .and_then(|v| v.as_str().map(|s| s.to_string()))
-                    .unwrap_or_default();
-                self.push_str(s);
-            }
-            _ => {}
-        }
+        self.push_script_return(ret_form, &args);
 
         let was_excall_proc = callee.excall_proc;
         let was_frame_action_proc = callee.frame_action_proc;
+        self.restore_button_wait(&mut callee);
         self.recycle_call_frame(callee);
         if was_excall_proc {
             self.mark_excall_script_proc_pop_requested();
@@ -13525,7 +13541,6 @@ impl<'a> SceneVm<'a> {
                 // on the int stack, allowing scripts to distinguish "loaded from
                 // this SAVEPOINT" from normal forward execution.
                 self.int_stack.push(1);
-                self.save_point = Some(self.make_resume_point());
                 self.build_local_save_snapshot();
                 let _ = self.int_stack.pop();
                 if ret_form != self.cfg.fm_void {
@@ -13534,7 +13549,6 @@ impl<'a> SceneVm<'a> {
                 Ok(true)
             }
             constants::elm_value::GLOBAL_CLEAR_SAVEPOINT => {
-                self.save_point = None;
                 self.ctx.local_save_snapshot = None;
                 Ok(true)
             }
@@ -13549,13 +13563,11 @@ impl<'a> SceneVm<'a> {
                 Ok(true)
             }
             constants::elm_value::GLOBAL_SELPOINT => {
-                let point = self.make_resume_point();
-                self.sel_point_stack.clear();
-                self.sel_point_stack.push(point);
+                self.record_selection_point(false);
                 Ok(true)
             }
             constants::elm_value::GLOBAL_CLEAR_SELPOINT => {
-                self.sel_point_stack.clear();
+                self.clear_selection_points();
                 Ok(true)
             }
             constants::elm_value::GLOBAL_CHECK_SELPOINT => {
@@ -13565,12 +13577,17 @@ impl<'a> SceneVm<'a> {
                 Ok(true)
             }
             constants::elm_value::GLOBAL_STACK_SELPOINT => {
-                let point = self.make_resume_point();
-                self.sel_point_stack.push(point);
+                self.record_selection_point(true);
                 Ok(true)
             }
             constants::elm_value::GLOBAL_DROP_SELPOINT => {
-                let _ = self.sel_point_stack.pop();
+                if let Some(saved) = self.stacked_sel_point.take() {
+                    self.set_selection_point(saved);
+                } else if self.sel_point_stack.len() > 1 {
+                    // Earlier CrySirror slots stored stacked points as siblings.
+                    self.sel_point_stack.pop();
+                    self.ctx.globals.syscom.sel_save_ids.pop();
+                }
                 Ok(true)
             }
             _ => Ok(false),
@@ -14208,10 +14225,11 @@ impl<'a> SceneVm<'a> {
         match opr {
             OP_PLUS => Value::Str(format!("{l}{r}")),
             OP_EQUAL | OP_NOT_EQUAL | OP_GREATER | OP_GREATER_EQUAL | OP_LESS | OP_LESS_EQUAL => {
-                // The original engine lowercases for comparisons.
-                let ll = l.to_lowercase();
-                let rr = r.to_lowercase();
-                let cmp = ll.cmp(&rr);
+                // Tona3 folds only ASCII capitals, then compares Windows UTF-16 code units.
+                let (mut l, mut r) = (l, r);
+                l.make_ascii_lowercase();
+                r.make_ascii_lowercase();
+                let cmp = l.encode_utf16().cmp(r.encode_utf16());
                 let b = match opr {
                     OP_EQUAL => cmp == std::cmp::Ordering::Equal,
                     OP_NOT_EQUAL => cmp != std::cmp::Ordering::Equal,
@@ -14430,9 +14448,9 @@ mod call_property_reference_tests {
             value: CallPropValue::Element(target),
         };
 
-        assert_eq!(vm.compose_call_prop_tail(&prop, &[ELM_ARRAY]), None);
+        assert_eq!(vm.compose_call_prop_tail(&prop, &[ELM_ARRAY]).unwrap(), None);
         assert_eq!(
-            vm.compose_call_prop_tail(&prop, &[ELM_ARRAY, 7]),
+            vm.compose_call_prop_tail(&prop, &[ELM_ARRAY, 7]).unwrap(),
             Some(vec![ELM_GLOBAL_D, ELM_ARRAY, 7])
         );
     }
@@ -14576,10 +14594,58 @@ mod command_dispatch_tests {
         out
     }
 
-    fn test_vm() -> SceneVm<'static> {
+    pub(super) fn test_vm() -> SceneVm<'static> {
         let chunk = Box::leak(empty_scene_chunk().into_boxed_slice());
         let stream = SceneStream::new(chunk).expect("empty scene stream");
         SceneVm::new(stream, CommandContext::new(PathBuf::from(".")))
+    }
+
+    #[test]
+    fn extra_buttons_use_the_current_slot_and_wrap_at_its_item_count() {
+        let mut vm = test_vm();
+        vm.ctx.tables.gameexe = Some(crate::native_assets::gameexe::GameexeConfig::from_text(
+            "#SYSCOMMENU.LOCAL_EXTRA_MODE.001.ITEM_CNT=2\n#CONFIG.GLOBAL_EXTRA_MODE.002.ITEM_CNT=4\n",
+        ));
+        vm.ctx.globals.syscom.local_extra_modes[1].value = 1;
+        vm.ctx.globals.syscom.original_config.global_extra_mode_flag[2] = 2;
+        vm.run_pending_button_syscom_action(13, 1, 1).unwrap();
+        vm.run_pending_button_syscom_action(15, 2, 2).unwrap();
+        assert_eq!(vm.ctx.globals.syscom.local_extra_modes[1].value, 0);
+        assert_eq!(
+            vm.ctx.globals.syscom.original_config.global_extra_mode_flag[2],
+            3
+        );
+        vm.run_pending_button_syscom_action(15, 2, 3).unwrap();
+        assert_eq!(
+            vm.ctx.globals.syscom.original_config.global_extra_mode_flag[2],
+            0
+        );
+        for index in [-1, 4] {
+            vm.dispatch_syscom_button_op(
+                crate::native_vm::runtime::forms::codes::syscom_op::SET_LOCAL_EXTRA_MODE_VALUE,
+                &[Value::Int(index), Value::Int(7)],
+            )
+            .unwrap();
+        }
+        assert_eq!(vm.ctx.globals.syscom.local_extra_modes[0].value, 0);
+        assert_eq!(vm.ctx.globals.syscom.local_extra_modes[3].value, 0);
+    }
+
+    #[test]
+    fn script_comparison_uses_ascii_folding_and_utf16_order() {
+        let mut vm = test_vm();
+        for (left, right, op, result) in [
+            ("AbC", "aBc", OP_EQUAL, 1),
+            ("\u{ff21}", "\u{ff41}", OP_EQUAL, 0),
+            ("\u{c9}", "\u{e9}", OP_NOT_EQUAL, 1),
+            ("\u{1f600}", "\u{e000}", OP_LESS, 1),
+            ("\u{e000}", "\u{1f600}", OP_GREATER, 1),
+        ] {
+            let value = vm.calc_str_str(left.into(), right.into(), op);
+            assert_eq!(value.as_i64(), Some(result));
+        }
+        let joined = vm.calc_str_str("A".into(), "B".into(), OP_PLUS);
+        assert_eq!(joined.as_str(), Some("AB"));
     }
 
     #[test]
@@ -14671,6 +14737,40 @@ mod command_dispatch_tests {
             vm.legacy_global_world_stage_chain(&[LEGACY_GLOBAL_WORLD_ELEMENT], 1)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn paused_history_keeps_the_previous_jump_and_normal_save_summary() {
+        use crate::native_vm::runtime::forms::stage;
+        let mut vm = test_vm();
+        vm.ctx.tables.gameexe = Some(
+            crate::native_vm::formats::gameexe::GameexeConfig::from_text(
+                "#MESSAGE_BACK_SAVE.CNT=3\n#MESSAGE_BACK_SAVE.INTERVAL=2\n",
+            ),
+        );
+        vm.ctx.globals.script.async_msg_mode = true;
+        let key = vm.ctx.ids.form_global_msgbk;
+        let history = vm.ctx.globals.msgbk_forms.entry(key).or_default();
+        history.add_msg("first", "", 0, 1);
+        history.history[0].save_id_check_flag = true;
+        history.history[0].save_id = [712; 7];
+        vm.ctx.globals.script.msg_back_off = true;
+        assert!(stage::cd_name_current_mwnd(&mut vm.ctx, "speaker"));
+        assert!(stage::cd_text_current_mwnd(&mut vm.ctx, "second", 1));
+        vm.drain_runtime_save_load_requests().unwrap();
+        let history = &vm.ctx.globals.msgbk_forms[&key];
+        assert_eq!(history.history_cnt, 1);
+        assert_eq!(history.history[0].msg_str, "first");
+        assert!(history.history[0].disp_name.is_empty());
+        assert_eq!(history.history[0].save_id, [712; 7]);
+        assert_eq!(vm.ctx.globals.script.msg_back_save_cntr, 0);
+        assert_eq!(
+            vm.ctx.local_save_snapshot.as_ref().unwrap().save_msg,
+            "second"
+        );
+        assert!(vm.ctx.advance_backlog_interval().is_none());
+        vm.ctx.globals.script.msg_back_off = false;
+        assert!(vm.ctx.advance_backlog_interval().is_some());
     }
 
     #[test]
@@ -14932,6 +15032,93 @@ mod command_dispatch_tests {
     }
 
     #[test]
+    fn native_rect_object_save_round_trip_preserves_high_alpha_argb() {
+        use crate::native_vm::original_save::{OriginalStreamReader, OriginalStreamWriter};
+        let vm = test_vm();
+        for color_argb in [
+            0xFF00_0000_u32,
+            0xFFFF_FFFF_u32,
+            0xCC12_3456_u32,
+            0x0011_2233_u32,
+        ] {
+            let mut obj = runtime::globals::ObjectState::default();
+            obj.init_param_like();
+            obj.used = true;
+            obj.object_type = 1;
+            obj.rect_param.left = 0;
+            obj.rect_param.top = 0;
+            obj.rect_param.right = 1920;
+            obj.rect_param.bottom = 190;
+            obj.rect_param.color_argb = color_argb;
+
+            let mut w = OriginalStreamWriter::new();
+            vm.write_cpp_object(&mut w, &obj);
+            let bytes = w.into_inner();
+            let mut rd = OriginalStreamReader::new(&bytes);
+            let restored = SceneVm::read_cpp_object(&mut rd).unwrap();
+            assert_eq!(restored.object_type, 1);
+            assert_eq!(restored.rect_param.color_argb, color_argb);
+            assert!(rd.remaining().is_empty());
+        }
+    }
+
+    #[test]
+    fn short_native_weather_and_selection_preserve_record_boundaries() {
+        use crate::native_vm::original_save::{OriginalStreamReader, OriginalStreamWriter};
+        let mut object = vec![0u8; 1768];
+        object[..4].copy_from_slice(&4i32.to_le_bytes());
+        let mut w = OriginalStreamWriter::new();
+        for (index, value) in [
+            2i32, 7, 0, 3, 4, 5, 600, 700, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let offset = 88 + index * 4;
+            object[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        object[160..164].copy_from_slice(&42i32.to_le_bytes());
+        w.push_raw(&object);
+        w.push_i32(3);
+        for i in 0..26 {
+            w.push_i32(100 + i);
+        }
+        w.push_raw(&[1, 1, 0]);
+        w.push_i32(2);
+        for (kind, text) in [(0, "disabled"), (1, "choose")] {
+            w.push_i32(3);
+            w.push_str("base");
+            w.push_str("filter");
+            w.push_str(text);
+            for value in [kind, 255, 17, 33, 0] {
+                w.push_i32(value);
+            }
+        }
+        w.push_i32(901);
+        let bytes = w.into_inner();
+        let mut rd = OriginalStreamReader::new(&bytes);
+        rd.layout = NativeLocalLayout::ShortElements;
+        let mut obj = SceneVm::read_short_object(&mut rd).unwrap();
+        assert_eq!(obj.thumb_save_no, 42);
+        assert_eq!(obj.weather_param.move_time, 600);
+        assert_eq!(obj.weather_param.zoom_max, 17);
+        obj.restruct_weather_work(1280, 720);
+        assert_eq!(obj.weather_work.sub.len(), 7);
+        let selection = SceneVm::read_short_btn_select(&mut rd).unwrap();
+        assert!(selection.started && selection.appear_flag);
+        assert_eq!(selection.cursor, 1);
+        assert_eq!(selection.choices[1].text, "choose");
+        assert_eq!(selection.choices[1].pos, (117, 134));
+        let param = selection.saved_cur_param.unwrap();
+        assert_eq!((param[19], param[20], param[27]), (-1, 119, 0));
+        assert_eq!(rd.i32().unwrap(), 901);
+        assert!(rd.remaining().is_empty());
+        let mut truncated = OriginalStreamReader::new(&bytes[1768..bytes.len() - 5]);
+        truncated.layout = NativeLocalLayout::ShortElements;
+        assert!(SceneVm::read_short_btn_select(&mut truncated).is_err());
+    }
+
+    #[test]
     fn short_native_nested_returns_keep_the_saved_result_types() {
         let mut vm = test_vm();
         let mut root = vm.scene_base_call();
@@ -15066,7 +15253,7 @@ mod command_dispatch_tests {
     }
 
     #[test]
-    fn legacy_object_slots_follow_ini_filters_while_current_saves_keep_all_slots() {
+    fn native_slots_follow_ini_filters_and_older_adapter_saves_keep_all_slots() {
         use crate::native_vm::original_save::{OriginalStreamReader, OriginalStreamWriter};
         let mut vm = test_vm();
         vm.ctx.tables.gameexe = Some(crate::native_assets::gameexe::GameexeConfig::from_text(
@@ -15087,9 +15274,9 @@ mod command_dispatch_tests {
                 let mut object_writer = OriginalStreamWriter::new();
                 vm.write_cpp_object(&mut object_writer, &obj);
                 let mut bytes = object_writer.into_inner();
-                if legacy {
-                    // GAN work precedes the final empty children count.
-                    bytes.splice(bytes.len() - 4..bytes.len() - 4, [0u8; 19]);
+                if !legacy {
+                    // Reproduce the old adapter format without GAN work.
+                    bytes.drain(bytes.len() - 23..bytes.len() - 4);
                 }
                 w.push_raw(&bytes);
             });
@@ -15240,6 +15427,209 @@ mod command_dispatch_tests {
         .unwrap();
         let stage = &vm.ctx.globals.stage_forms[&vm.ctx.ids.form_global_stage];
         assert_eq!(stage.object_lists[&1][0].object_type, 0);
+    }
+
+    #[test]
+    fn backlog_rewind_preserves_stacked_choice_and_commits_only_on_success() {
+        let mut vm = test_vm();
+        vm.ctx.tables.gameexe = Some(crate::native_assets::gameexe::GameexeConfig::from_text(
+            "#MESSAGE_BACK_SAVE.CNT=3\n",
+        ));
+        vm.ctx.local_save_snapshot = Some(runtime::LocalSaveSnapshot {
+            local_stream: vec![1],
+            ..Default::default()
+        });
+        vm.record_selection_point(true);
+        let first = vm.stacked_sel_point.clone().unwrap();
+        for row in 0..3 {
+            let history = vm.ctx.globals.msgbk_forms.entry(vm.ctx.ids.form_global_msgbk).or_default();
+            history.history_cnt = row + 1;
+            history.history_last_pos = row;
+            history.new_msg_flag = false;
+            vm.ctx.local_save_snapshot.as_mut().unwrap().local_stream = vec![row as u8];
+            vm.ctx.local_save_snapshot.as_mut().unwrap().stacked = vm.stacked_sel_point.clone();
+            let point = vm.ctx.advance_backlog_interval().unwrap();
+            vm.ctx.capture_backlog_point(point);
+            vm.stacked_sel_point = None;
+        }
+        assert!(vm.restore_backlog_point(4).is_err());
+        assert!(vm.restore_backlog_point(1).is_err()); // deliberately truncated stream
+        assert!((1..=3).all(|id| vm.ctx.backlog.contains(id)));
+        let saved = vm.ctx.backlog.rewind(1, |_| Ok(())).unwrap();
+        assert_eq!(saved.local_stream, [0]);
+        assert!(Arc::ptr_eq(&saved.stacked.unwrap(), &first));
+        assert!((1..=3).all(|id| !vm.ctx.backlog.contains(id)));
+    }
+
+    #[test]
+    fn invalid_save_numbers_never_alias_slot_zero() {
+        use crate::native_vm::runtime::forms::codes::syscom_op::*;
+        let mut vm = test_vm();
+        vm.current_scene_name = Some("entry".into());
+        vm.build_local_save_snapshot();
+        for (op, limit) in [(SAVE, 14), (QUICK_SAVE, 3)] {
+            for index in [-1, limit, i64::from(i32::MAX)] {
+                vm.exec_command(
+                    vec![vm.ctx.ids.form_global_syscom as i32, op], 0, vm.cfg.fm_int,
+                    &mut vec![Value::Int(index), Value::Int(1), Value::Int(0)],
+                ).unwrap();
+                assert_eq!(vm.pop_int().unwrap(), 0);
+                assert!(!vm.ctx.has_pending_slot_request());
+                assert!(vm.ctx.globals.syscom.pending_proc.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn syscom_script_queries_and_fallback_menu_use_the_same_live_conditions() {
+        use runtime::forms::{codes::syscom_op::*, syscom};
+        use runtime::globals::SyscomPendingProcKind;
+        let mut vm = test_vm();
+        let query = |vm: &mut SceneVm<'_>, op| {
+            vm.exec_command(
+                vec![vm.ctx.ids.form_global_syscom as i32, op], 0, vm.cfg.fm_int, &mut vec![],
+            ).unwrap();
+            vm.pop_int().unwrap()
+        };
+        let menu = |vm: &mut SceneVm<'_>| {
+            syscom::open_fallback_dialog(&mut vm.ctx, SyscomPendingProcKind::OpenSyscomMenu);
+            vm.ctx.globals.system.messagebox_modal.take().unwrap()
+                .buttons.iter().map(|b| b.value).collect::<Vec<_>>()
+        };
+        for op in [GET_SAVE_ENABLE_FLAG, GET_MSG_BACK_ENABLE_FLAG, GET_RETURN_TO_SEL_ENABLE_FLAG] {
+            assert_eq!(query(&mut vm, op), 1);
+        }
+        for op in [CHECK_SAVE_ENABLE, CHECK_MSG_BACK_ENABLE, CHECK_RETURN_TO_SEL_ENABLE] {
+            assert_eq!(query(&mut vm, op), 0);
+        }
+        assert!(menu(&mut vm).iter().all(|id| ![0, 3, 7].contains(id)));
+        vm.current_scene_name = Some("entry".into());
+        vm.build_local_save_snapshot();
+        vm.record_selection_point(false);
+        let history = vm.ctx.globals.msgbk_forms.entry(vm.ctx.ids.form_global_msgbk).or_default();
+        history.history_cnt = 1;
+        history.history[0].msg_str = "夏".into();
+        for op in [CHECK_SAVE_ENABLE, CHECK_MSG_BACK_ENABLE, CHECK_RETURN_TO_SEL_ENABLE] {
+            assert_eq!(query(&mut vm, op), 1);
+        }
+        let choices = menu(&mut vm);
+        assert!([0, 3, 7].iter().all(|id| choices.contains(id)));
+        vm.ctx.globals.system.messagebox_modal_result = Some(7);
+        syscom::poll_fallback_dialog(&mut vm.ctx);
+        let pending = vm.ctx.globals.syscom.pending_proc.take().unwrap();
+        assert_eq!(pending.kind, SyscomPendingProcKind::ReturnToSel);
+        assert!(pending.warning);
+        vm.clear_selection_points();
+        assert_eq!(query(&mut vm, CHECK_RETURN_TO_SEL_ENABLE), 0);
+        assert_eq!(query(&mut vm, GET_RETURN_TO_SEL_ENABLE_FLAG), 1);
+    }
+
+    #[test]
+    fn inner_save_commands_preserve_slot_zero_and_round_trip_sparse_streams() {
+        use crate::native_vm::runtime::forms::codes::syscom_op::*;
+        let mut vm = test_vm();
+        vm.current_scene_name = Some("entry".to_owned());
+        vm.build_local_save_snapshot();
+        let original = vm.ctx.local_save_snapshot.as_ref().unwrap().local_stream.clone();
+        let call = |vm: &mut SceneVm<'_>, op, args: &[i64]| {
+            vm.exec_command(
+                vec![vm.ctx.ids.form_global_syscom as i32, op],
+                0,
+                vm.cfg.fm_int,
+                &mut args.iter().copied().map(Value::Int).collect(),
+            ).unwrap();
+            vm.drain_runtime_save_load_requests().unwrap();
+            vm.pop_int().unwrap()
+        };
+        assert_eq!(call(&mut vm, INNER_SAVE, &[0]), 1);
+        for idx in [-1, i64::from(i32::MAX)] {
+            for op in [CHECK_INNER_SAVE, INNER_SAVE, INNER_LOAD, CLEAR_INNER_SAVE] {
+                assert_eq!(call(&mut vm, op, &[idx]), 0);
+            }
+            assert_eq!(call(&mut vm, COPY_INNER_SAVE, &[0, idx]), 0);
+            assert_eq!(call(&mut vm, COPY_INNER_SAVE, &[idx, 0]), 0);
+        }
+        assert_eq!(call(&mut vm, COPY_INNER_SAVE, &[0, 3]), 1);
+        assert_eq!(call(&mut vm, CLEAR_INNER_SAVE, &[0]), 1);
+        assert_eq!(call(&mut vm, COPY_INNER_SAVE, &[0, 3]), 0);
+        let bytes = vm.build_original_local_stream();
+        let mut restored = test_vm();
+        restored.parse_original_local_stream(&bytes).unwrap();
+        assert_eq!(restored.ctx.globals.syscom.inner_stream(3), Some(original.as_slice()));
+        assert_eq!(call(&mut restored, CHECK_INNER_SAVE, &[3]), 1);
+        assert_eq!(call(&mut restored, INNER_LOAD, &[2]), 0);
+        assert_eq!(call(&mut restored, CLEAR_INNER_SAVE, &[3]), 1);
+        assert!(!restored.ctx.globals.syscom.inner_save_exists);
+    }
+
+    #[test]
+    #[ignore = "local Summer Pockets Steam Chinese slot and background"]
+    fn steam_native_background_geometry() -> Result<()> {
+        let root = PathBuf::from(std::env::var_os("CRYSIRROR_TEST_SIGLUS_SAVES").unwrap());
+        let mut vm = test_vm();
+        vm.ctx.tables.gameexe = Some(crate::native_assets::gameexe::GameexeConfig::from_text(
+            "#WAKU.BTN.CNT=60\n#FLAG.CNT=3000\n#OBJECT.CNT=400\n#SCREEN_SIZE=1920,1080\n",
+        ));
+        let (_, env) = crate::native_vm::original_save::parse_local_save(&std::fs::read(root.join("0000.sav"))?)?;
+        let saved = vm.parse_original_local_stream(&env.local_stream)?;
+        assert_eq!((saved.line_no, saved.pc), (91, 4496));
+        let stage = &vm.ctx.globals.stage_forms[&runtime::forms::stage::normal_stage_form_id(&vm.ctx)];
+        for side in [0, 1] {
+            let obj = &stage.object_lists[&side][1];
+            assert_eq!(obj.file_name.as_deref(), Some("bg904a"));
+            assert_eq!(obj.runtime.prop_events.y.get_total_value(), 134);
+            assert_eq!(obj.runtime.prop_events.center_rep_y.get_total_value(), 540);
+            for (idx, name, args) in [
+                (0, "$bg_action_start01", [0, 500, 0, 0, 10000, 0, 2]),
+                (2, "$bg_action_start03", [1000, 1000, 1000, 1000, 10000, 0, 2]),
+            ] {
+                let action = &obj.frame_action_ch[idx];
+                assert_eq!(action.scn_name, "_stage_action");
+                assert_eq!(action.cmd_name, name);
+                assert!(action.counter.is_running());
+                assert_eq!((action.counter.get_count(), action.end_time), (4846, 10000));
+                assert_eq!(action.args.iter().map(Value::as_i64).collect::<Vec<_>>(), args.map(Some));
+            }
+        }
+        let bg = crate::native_assets::g00::G00::parse(&std::fs::read(root.join("g00/bg904a.g00"))?)?;
+        let cut = &bg.cuts[0];
+        assert_eq!((cut.width, cut.height, cut.center_x, cut.center_y), (2048, 2048, 64, 484));
+        Ok(())
+    }
+
+    #[test]
+    fn extended_settings_skip_native_word_before_savepoint_flags() {
+        let mut vm = test_vm();
+        for disabled in [false, true] {
+            let mut bytes = [0u8; 360];
+            bytes[344..348].fill(0xff);
+            bytes[350] = u8::from(disabled);
+            let mut rd = crate::native_vm::original_save::OriginalStreamReader::new(&bytes);
+            rd.extended_native = true;
+            vm.read_cpp_local_data_pod(&mut rd, true).unwrap();
+            assert_eq!(vm.ctx.globals.script.dont_set_save_point, disabled);
+            assert!(!vm.ctx.globals.cg_table_off);
+            vm.ctx.request_auto_savepoint();
+            assert_eq!(vm.ctx.take_pending_auto_savepoint(), !disabled);
+        }
+    }
+
+    #[test]
+    fn detects_extended_native_settings_by_flag_boundaries() {
+        for size in [356usize, 360] {
+            // Empty font, settings, three stacks, clocks/menu and empty fog.
+            let mut bytes = vec![0u8; 4 + size + 12 + 88 + 4 + 52];
+            for _ in 0..7 {
+                bytes.extend_from_slice(&((bytes.len() + 8) as i32).to_le_bytes());
+                bytes.extend_from_slice(&0i32.to_le_bytes());
+            }
+            let mut rd = crate::native_vm::original_save::OriginalStreamReader::new(&bytes);
+            rd.detect_local_layout().unwrap();
+            assert_eq!(rd.extended_native, size == 360);
+            bytes.pop();
+            let mut truncated = crate::native_vm::original_save::OriginalStreamReader::new(&bytes);
+            assert!(truncated.detect_local_layout().is_err());
+        }
     }
 
     #[test]
@@ -15404,6 +15794,7 @@ mod command_dispatch_tests {
             let mut record = w.into_inner();
             // Native GAN work sits before the final child-list count.
             let child_count = record.split_off(record.len() - 4);
+            record.truncate(record.len() - 19);
             for value in [123i32, 2, 3] {
                 record.extend_from_slice(&value.to_le_bytes());
             }
@@ -15772,10 +16163,12 @@ mod command_dispatch_tests {
         mwnd.selection = Some(MwndSelectionState {
             choices: vec![
                 MwndSelectionChoice {
+                    kind: 1,
                     text: "One".into(),
                     ..Default::default()
                 },
                 MwndSelectionChoice {
+                    kind: 1,
                     text: "Two".into(),
                     ..Default::default()
                 },
@@ -15871,7 +16264,7 @@ mod command_dispatch_tests {
                     vm.exec_command(group.clone(), 0, vm.cfg.fm_void, &mut vec![])
                         .unwrap();
                     vm.ctx.input.next_frame();
-                    vm.ctx.tick_frame();
+                    vm.ctx.tick_frame(std::time::Duration::ZERO);
                     let mut get_pushed = group.clone();
                     *get_pushed.last_mut().unwrap() = constants::GROUP_GET_PUSHED_NO;
                     vm.exec_command(get_pushed, 0, vm.cfg.fm_int, &mut vec![])
@@ -16695,12 +17088,105 @@ mod call_frame_save_metadata_tests {
         out
     }
 
+    #[test]
+    fn button_excall_runs_immediately_and_restores_the_message_wait() {
+        use crate::native_vm::runtime::input::VmMouseButton;
+
+        // The caller waits at EOF. Its button calls a command that returns
+        // immediately, so it must not need or consume another dialogue click.
+        let chunk = scene_chunk_with_code(&[CD_EOF, CD_RETURN, 0, 0, 0, 0]);
+        let stream = SceneStream::new(&chunk).unwrap();
+        let mut vm = SceneVm::new(stream, CommandContext::new(PathBuf::from(".")));
+        vm.current_scene_no = Some(0);
+        vm.scene_name_resolve_cache.insert("story".into(), Some(0));
+        vm.user_cmd_resolve_cache.entry(0).or_default().insert(
+            "dialog".into(),
+            ResolvedUserCommand {
+                encoded_no: 0,
+                name: "dialog".into(),
+                target_scene_no: 0,
+                target_offset: 1,
+                include_command: false,
+            },
+        );
+        vm.ctx.ui.begin_wait_message();
+        vm.ctx.wait.wait_message_reveal_then_key();
+        vm.ctx.wait.finish_message_reveal();
+        vm.ctx
+            .globals
+            .pending_button_actions
+            .push(PendingButtonAction {
+                kind: PendingButtonActionKind::UserCall {
+                    scn_name: "story".into(),
+                    cmd_name: "dialog".into(),
+                    z_no: -1,
+                },
+            });
+        vm.process_pending_button_actions().unwrap();
+        assert!(vm.take_script_proc_request());
+        assert!(!vm.is_blocked());
+        assert!(vm.run_script_proc().unwrap());
+        assert!(vm.take_script_proc_pop_request());
+        assert!(vm.ctx.wait.message_key_waiting());
+        assert!(vm.is_blocked());
+        vm.ctx.on_mouse_down(VmMouseButton::Left);
+        vm.ctx.on_mouse_up(VmMouseButton::Left);
+        assert!(!vm.ctx.wait.message_key_waiting());
+    }
+
+    #[test]
+    fn ordinary_selection_routes_and_returns_one_result() {
+        use crate::native_vm::runtime::forms::codes::elm_value::*;
+        use crate::native_vm::runtime::input::VmKey;
+        for (op, window, result) in [
+            (GLOBAL_SEL, 3, 0),
+            (GLOBAL_SELMSG, 2, 1),
+            (GLOBAL_SEL_CANCEL, 3, -1),
+            (GLOBAL_SELMSG_CANCEL, 2, -1),
+        ] {
+            let chunk = scene_chunk_with_code(&[CD_SEL_BLOCK_START, CD_SEL_BLOCK_END, CD_EOF]);
+            let mut vm = SceneVm::new(
+                SceneStream::new(&chunk).unwrap(),
+                CommandContext::new(PathBuf::from(".")),
+            );
+            vm.ctx.globals.current_mwnd_no = Some(2);
+            vm.ctx.globals.current_sel_mwnd_no = Some(3);
+            let mut args = vec![Value::Str("Alpha".into()), Value::Str("Beta".into())];
+            vm.exec_command(vec![op], 0, vm.cfg.fm_int, &mut args)
+                .unwrap();
+            assert_eq!(vm.ctx.globals.focused_stage_mwnd.unwrap().2, window);
+            vm.ctx.notify_wait_key();
+            assert!(vm.ctx.wait_poll());
+            if result == 1 {
+                vm.ctx.on_key_down(VmKey::ArrowDown);
+            }
+            vm.ctx.on_key_down(if result == -1 {
+                VmKey::Escape
+            } else {
+                VmKey::Enter
+            });
+            vm.ctx.on_key_up(if result == -1 { VmKey::Escape } else { VmKey::Enter });
+            assert!(!vm.ctx.wait_poll());
+            assert!(vm.ctx.take_pending_sel_point());
+            if result >= 0 {
+                assert_eq!(
+                    vm.ctx.globals.syscom.last_selection_message,
+                    ["Alpha", "Beta"][result as usize]
+                );
+            }
+            vm.step().unwrap();
+            vm.step().unwrap();
+            assert_eq!(vm.int_stack, vec![result]);
+        }
+    }
+
     fn test_call_frame(
         return_pc: usize,
         ret_form: i32,
-        return_override: Option<(usize, i32)>,
+        return_override: Option<(usize, i32, i32)>,
     ) -> CallFrame {
         CallFrame {
+            button_wait: None,
             call_type: 3,
             return_pc,
             return_scene_no: None,
@@ -16730,7 +17216,7 @@ mod call_frame_save_metadata_tests {
         vm.call_stack.push(test_call_frame(
             0,
             vm.cfg.fm_void,
-            Some((12, vm.cfg.fm_int)),
+            Some((12, vm.cfg.fm_int, 77)),
         ));
 
         assert!(
@@ -16738,6 +17224,7 @@ mod call_frame_save_metadata_tests {
                 .expect("return from inline call")
         );
         assert_eq!(vm.stream.get_prg_cntr(), 12);
+        assert_eq!(vm.current_line_no, 77);
         assert_eq!(vm.pop_int().expect("inline return value"), 77);
     }
 
@@ -16773,6 +17260,7 @@ mod call_frame_save_metadata_tests {
             return_line_no: 2605,
             ret_form: vm.cfg.fm_void,
             return_override: None,
+            button_wait: None,
             excall_proc: false,
             frame_action_proc: false,
             arg_cnt: 0,
@@ -16792,3 +17280,6 @@ mod call_frame_save_metadata_tests {
         assert_eq!(restored.return_line_no, 2605);
     }
 }
+
+#[cfg(test)]
+mod collection_tests;

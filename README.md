@@ -37,7 +37,7 @@ and engine-owned resources.
 
 | Entry point | Documentation |
 | --- | --- |
-| Engine classes and commands — World/Entity, Layers/Canvases, Text, Audio, Physics and Vfx | [API reference](docs/api/REFERENCE.md) |
+| Engine classes and commands — World/Entity, Layers/Canvases, Text, Audio, Physics and Vfx | [API reference](docs/api/api.json) |
 | JavaScript / TypeScript bindings | [TypeScript declarations](docs/api/crysirror.d.ts) |
 | Rust application lifecycle and public engine facade | [crysirror-engine](crates/crysirror-engine/src/lib.rs) |
 | Machine-readable API schema | [api.json](docs/api/api.json) |
@@ -49,19 +49,27 @@ and engine-owned resources.
 Open an installed game with `crysirror play "/path/to/game"`. Select an engine
 to find games, VNDB links and the furthest point verified in CrySirror.
 
-| A–Co | Cr–N-System | N2–RPG | RS–W |
+| A–Cr | Cu–N | N–Si | So–Y |
 | --- | --- | --- | --- |
-| [AliceSoft System 4](docs/wiki/engines/system4.md) | [CrySirror Script v1](docs/wiki/engines/crysirror-script-v1.md) | [N2System](docs/wiki/engines/n2system.md) | [RScript](docs/wiki/engines/rscript.md) |
-| [AmanatsuLocation](docs/wiki/engines/amanatsu.md) | [Custom Maid 3D 2](docs/wiki/engines/cm3d2.md) | [Naughty Dog / Uncharted 2](docs/wiki/engines/naughty-dog.md) | [Siglus](docs/wiki/engines/siglus.md) |
-| [Aoi / AGS](docs/wiki/engines/aoi.md) | [Custom Order Maid 3D 2](docs/wiki/engines/com3d2.md) | [NScripter](docs/wiki/engines/nscripter.md) | [SoftPAL](docs/wiki/engines/softpal.md) |
-| [Artemis](docs/wiki/engines/artemis.md) | [ExHibit](docs/wiki/engines/exhibit.md) | [Pasture / Prison](docs/wiki/engines/pasture.md) | [SRPG Studio](docs/wiki/engines/srpgstudio.md) |
-| [AVG32](docs/wiki/engines/avg32.md) | [Flash](docs/wiki/engines/flash.md) | [QLIE](docs/wiki/engines/qlie.md) | [SugarPot](docs/wiki/engines/sugarpot.md) |
-| [BGI / Ethornell](docs/wiki/engines/bgi.md) | [KiriKiri / TJS / KAG](docs/wiki/engines/krkr.md) | [RealLive](docs/wiki/engines/reallive.md) | [System-NNN](docs/wiki/engines/system-nnn.md) |
-| [Bishop / BSXX](docs/wiki/engines/bishop.md) | [LiveMaker](docs/wiki/engines/livemaker.md) | [Ren'Py](docs/wiki/engines/renpy.md) | [TyranoScript](docs/wiki/engines/tyrano.md) |
-| [CatSystem2](docs/wiki/engines/catsystem2.md) | [Majiro](docs/wiki/engines/majiro.md) | [RFVP / FAVORITE View Point](docs/wiki/engines/rfvp.md) | [Unity](docs/wiki/engines/unity.md) |
-| [Circus](docs/wiki/engines/circus.md) | [Malie](docs/wiki/engines/malie.md) | [RPG Maker 2000 / 2003](docs/wiki/engines/rpg2k.md) | [Visual Novel Maker](docs/wiki/engines/vnm.md) |
-| [CMVS / CVNS](docs/wiki/engines/cmvs.md) | [minori](docs/wiki/engines/minori.md) | [RPG Maker MV / MZ](docs/wiki/engines/rmmv.md) | [WillPlus / AdvHD](docs/wiki/engines/willplus.md) |
-| [Cocos2d](docs/wiki/engines/cocos2d.md) | [N-System](docs/wiki/engines/nsystem.md) | [RPG Maker XP / VX / VX Ace](docs/wiki/engines/rgss.md) | [WOLF RPG Editor](docs/wiki/engines/wolf.md) |
+| [AliceSoft System 1 to 3.0](docs/wiki/engines/system3.md), [3.5 to 3.9](docs/wiki/engines/system35.md), [System 4](docs/wiki/engines/system4.md) | [Custom Maid 3D 2](docs/wiki/engines/cm3d2.md) | [N-System](docs/wiki/engines/nsystem.md) | [SoftPAL](docs/wiki/engines/softpal.md) |
+| [AmanatsuLocation](docs/wiki/engines/amanatsu.md) | [Custom Order Maid 3D 2](docs/wiki/engines/com3d2.md) | [Pasture / Prison](docs/wiki/engines/pasture.md) | [SRPG Studio](docs/wiki/engines/srpgstudio.md) |
+| [Aoi / AGS](docs/wiki/engines/aoi.md) | [elf AI5 / AI5WIN / AIWIN / AI6WIN](docs/wiki/engines/ai5win.md) | [QLIE](docs/wiki/engines/qlie.md) | [SugarPot](docs/wiki/engines/sugarpot.md) |
+| [Artemis](docs/wiki/engines/artemis.md) | [EntisGLS](docs/wiki/engines/entisgls.md) / [Entis GDS 1](docs/wiki/engines/entisgls.md#entis-gds-1) | [RealLive](docs/wiki/engines/reallive.md) | [System-NNN](docs/wiki/engines/system-nnn.md) |
+| [AVG32](docs/wiki/engines/avg32.md) | [ExHibit](docs/wiki/engines/exhibit.md) | [Ren'Py](docs/wiki/engines/renpy.md) | [TyranoScript](docs/wiki/engines/tyrano.md) |
+| [BGI / Ethornell](docs/wiki/engines/bgi.md) | [Flash](docs/wiki/engines/flash.md) | [RFVP / FAVORITE View Point](docs/wiki/engines/rfvp.md) | [Unity](docs/wiki/engines/unity.md) |
+| [Bishop / BSXX](docs/wiki/engines/bishop.md) | [ILLUSION (AI2)](docs/wiki/engines/illusion.md) | [RPG Maker 2000 / 2003](docs/wiki/engines/rpg2k.md) | [Visual Novel Maker](docs/wiki/engines/vnm.md) |
+| [CatSystem2](docs/wiki/engines/catsystem2.md) | [KID](docs/wiki/engines/kid.md) | [RPG Maker MV / MZ](docs/wiki/engines/rmmv.md) | [WillPlus / AdvHD](docs/wiki/engines/willplus.md) |
+| [Circus](docs/wiki/engines/circus.md) | [KiriKiri / TJS / KAG](docs/wiki/engines/krkr.md) | [RPG Maker XP / VX / VX Ace](docs/wiki/engines/rgss.md) | [WOLF RPG Editor](docs/wiki/engines/wolf.md) |
+| [CMVS / CVNS](docs/wiki/engines/cmvs.md) | [Leaf](docs/wiki/engines/leaf.md) | [RScript](docs/wiki/engines/rscript.md) | [YU-RIS / ERIS](docs/wiki/engines/yuris.md) |
+| [Cocos2d](docs/wiki/engines/cocos2d.md) | [LiveMaker](docs/wiki/engines/livemaker.md) | [Siglus](docs/wiki/engines/siglus.md) |  |
+| [CrySirror Script v1](docs/wiki/engines/crysirror-script-v1.md) | [LUCA System](docs/wiki/engines/luca.md) | [Silky MES](docs/wiki/engines/silky.md) |  |
+|  | [MAGES.](docs/wiki/engines/mages.md) |  |  |
+|  | [Majiro](docs/wiki/engines/majiro.md) |  |  |
+|  | [Malie](docs/wiki/engines/malie.md) |  |  |
+|  | [minori](docs/wiki/engines/minori.md) |  |  |
+|  | [N2System](docs/wiki/engines/n2system.md) |  |  |
+|  | [Naughty Dog / Uncharted](docs/wiki/engines/naughty-dog.md) |  |  |
+|  | [NScripter](docs/wiki/engines/nscripter.md) |  |  |
 
 ## Try CrySirror
 
@@ -83,7 +91,7 @@ and [NFS launch options](docs/DESKTOP_API.md#games-on-an-nfs-export).
 
 [Native application packages](docs/NATIVE_PACKAGING.md) describe the macOS app, iOS and Android frontends and their local Release build commands.
 
-[Documentation](docs/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/adr/0041-engine-capability-roadmap.md)
+[Documentation](docs/README.md) · [Architecture](docs/ARCHITECTURE.md)
 
 ## License
 

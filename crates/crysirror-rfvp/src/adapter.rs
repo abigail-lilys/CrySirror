@@ -904,6 +904,7 @@ impl TickHost<'_> {
             blend,
             masks: Vec::new(),
             screen: Vec::new(),
+            alpha_transfer: None,
             invert_mask: false,
             visible: true,
         };

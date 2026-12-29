@@ -140,13 +140,13 @@
 //! records (`genndai32W`/`Mountains`/`a named terrain record`/... by name, `the outdoor class`/`the indoor class`/... by
 //! id). `tests/title.rs` pins the pair and the answer the installed map's
 //! `(10, 9)` cell resolves to. A copy without the pair installs the empty state
-//! and the lookup answers the decoder's own error arm ([`SATD_TERRAIN`]).
+//! and the lookup answers the decoder's own error arm ([`GAP_TERRAIN`]).
 
 use anyhow::{Result, bail};
 
-/// Debt id: the terrain members whose cells are candidates only, and the copies
+/// Gap: the terrain members whose cells are candidates only, and the copies
 /// whose base-data block carries the tables this scan cannot address.
-pub const SATD_TERRAIN: &str = "SATD-srpgstudio-map-scene";
+pub const GAP_TERRAIN: &str = "map scene";
 
 /// The sixteen chip lists the loader writes at `project+0x490`.
 pub const CHIP_LISTS: usize = 16;

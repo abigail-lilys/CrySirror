@@ -1,12 +1,61 @@
 use anyhow::Result;
 
 mod save_versions;
+mod slot_files;
+#[cfg(test)]
+mod capture_tests;
+
+/// Check one native save in detached state before an offline import. Local
+/// streams still require the matching game's scene and VM to resume playback.
+pub fn validate_native_save(name: &str, data: &[u8]) -> Result<()> {
+    match name {
+        "config.sav" => {
+            let (header, payload) = original_save::parse_config_save(data)?;
+            let parse = |game_id| save_versions::read_config(
+                header, &payload, &mut Default::default(), game_id,
+            );
+            // The offline importer has no Gameexe. Both native 1.2 layouts
+            // must consume their entire stream to be considered a match.
+            if let Err(error) = parse("") {
+                if header.minor_version != 2 || parse("planetarian [HD Edition]").is_err() {
+                    return Err(error);
+                }
+            }
+        }
+        "global.sav" => {
+            let (header, payload) = original_save::parse_global_save(data)?;
+            save_versions::read_global(header, &payload)?;
+        }
+        "read.sav" => {
+            original_save::parse_read_save(data)?;
+        }
+        _ => {
+            anyhow::ensure!(
+                name.strip_suffix(".sav").is_some_and(|slot|
+                    slot.len() == 4 && slot.bytes().all(|b| b.is_ascii_digit())),
+                "unsupported Siglus save name"
+            );
+            let (header, envelope) = original_save::parse_local_save(data)?;
+            anyhow::ensure!(
+                (header.major_version, header.minor_version) == (1, 0),
+                "unsupported Siglus slot version {}.{}",
+                header.major_version, header.minor_version
+            );
+            header.validate_resume_position(&envelope.local_stream)?;
+            for (index, child) in envelope.sel_saves.iter().enumerate() {
+                header.validate_resume_position(&child.local_stream)
+                    .map_err(|err| err.context(format!("Siglus selection snapshot {index}")))?;
+            }
+        }
+    }
+    Ok(())
+}
 
 use crate::native_vm::runtime::globals::{
     SaveSlotState, SyscomFallbackDialogKind, SyscomFallbackDialogState, SyscomPendingProc,
     SyscomPendingProcKind, SystemMessageBoxButton, ToggleFeatureState, ValueFeatureState,
 };
-use crate::native_vm::runtime::{CommandContext, RuntimeSaveKind, Value};
+use crate::native_vm::runtime::{CommandContext, RuntimeSaveKind, RuntimeSaveRequest, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -326,10 +375,6 @@ fn config_filter_color_default(ctx: &CommandContext) -> (i64, i64, i64, i64) {
     }
 }
 
-fn local_extra_index(params: &[Value]) -> usize {
-    p_i64(params, 0).clamp(0, 3) as usize
-}
-
 fn local_extra_value_param(params: &[Value]) -> bool {
     let value_idx = if params.len() >= 2 { 1 } else { 0 };
     p_bool(params, value_idx)
@@ -340,60 +385,93 @@ fn local_extra_i64_param(params: &[Value]) -> i64 {
     p_i64(params, value_idx)
 }
 
+pub(crate) fn init_menu_flags(ctx: &mut CommandContext) {
+    let config = ctx.tables.gameexe.as_ref();
+    let st = &mut ctx.globals.syscom;
+    for (key, flag) in [
+        ("READ_SKIP", &mut st.read_skip),
+        ("UNREAD_SKIP", &mut st.unread_skip),
+        ("AUTO_SKIP", &mut st.auto_skip),
+        ("AUTO_MODE", &mut st.auto_mode),
+        ("HIDE_MWND", &mut st.hide_mwnd),
+        ("MSG_BACK", &mut st.msg_back),
+        ("RETURN_TO_SEL", &mut st.return_to_sel),
+        ("CONFIG", &mut st.config_feature),
+        ("MANUAL", &mut st.manual_feature),
+        ("VERSION", &mut st.version_feature),
+        ("RETURN_TO_MENU", &mut st.return_to_menu),
+        ("GAME_END", &mut st.end_game),
+        ("CANCEL", &mut st.cancel_feature),
+        ("SAVE", &mut st.save_feature),
+        ("LOAD", &mut st.load_feature),
+    ] {
+        let entry = config.and_then(|cfg| cfg.get_entry(&format!("SYSCOMMENU.{key}")));
+        let enabled = |i| {
+            entry
+                .and_then(|e| e.item(i))
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(1)
+                != 0
+        };
+        *flag = ToggleFeatureState {
+            exist: enabled(0),
+            enable: enabled(1),
+            onoff: false,
+        };
+    }
+    let extra = |name: &str, index: usize| {
+        // Nested MODE.n labels share the prefix but do not define the slot.
+        let entry = config.and_then(|cfg| cfg.entries.iter().rev().find(|e| {
+            matches!(e.key_parts.as_slice(), [menu, kind, n] if menu == "SYSCOMMENU" && kind == name && n.parse::<usize>().ok() == Some(index))
+        }));
+        let field = |i, fallback| {
+            entry
+                .and_then(|e| e.item(i))
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(fallback)
+        };
+        (field(0, 1) != 0, field(1, 1) != 0, field(2, 0))
+    };
+    for (index, slot) in st.local_extra_switches.iter_mut().enumerate() {
+        let (exist, enable, value) = extra("LOCAL_EXTRA_SWITCH", index);
+        *slot = ToggleFeatureState {
+            exist,
+            enable,
+            onoff: value != 0,
+        };
+    }
+    for (index, slot) in st.local_extra_modes.iter_mut().enumerate() {
+        let (exist, enable, value) = extra("LOCAL_EXTRA_MODE", index);
+        *slot = ValueFeatureState {
+            exist,
+            enable,
+            value,
+        };
+    }
+    st.local_extra_switch = st.local_extra_switches[0];
+    st.local_extra_mode = st.local_extra_modes[0];
+}
+
 fn get_local_extra(
     op: i32,
     params: &[Value],
     st: &crate::native_vm::runtime::globals::SyscomRuntimeState,
 ) -> Option<i64> {
-    let idx = local_extra_index(params);
+    let idx = p_i64(params, 0) as usize;
     let sw = st
         .local_extra_switches
         .get(idx)
         .copied()
-        .unwrap_or(st.local_extra_switch);
-    let mode = st
-        .local_extra_modes
-        .get(idx)
-        .copied()
-        .unwrap_or(st.local_extra_mode);
+        .unwrap_or_default();
+    let mode = st.local_extra_modes.get(idx).copied().unwrap_or_default();
     Some(match op {
-        GET_LOCAL_EXTRA_SWITCH_ONOFF_FLAG => {
-            if sw.onoff {
-                1
-            } else {
-                0
-            }
-        }
-        GET_LOCAL_EXTRA_SWITCH_ENABLE_FLAG => {
-            if sw.enable {
-                1
-            } else {
-                0
-            }
-        }
-        GET_LOCAL_EXTRA_SWITCH_EXIST_FLAG => {
-            if sw.exist {
-                1
-            } else {
-                0
-            }
-        }
+        GET_LOCAL_EXTRA_SWITCH_ONOFF_FLAG => i64::from(sw.onoff),
+        GET_LOCAL_EXTRA_SWITCH_ENABLE_FLAG => i64::from(sw.enable),
+        GET_LOCAL_EXTRA_SWITCH_EXIST_FLAG => i64::from(sw.exist),
         CHECK_LOCAL_EXTRA_SWITCH_ENABLE => sw.check_enabled(),
         GET_LOCAL_EXTRA_MODE_VALUE => mode.value,
-        GET_LOCAL_EXTRA_MODE_ENABLE_FLAG => {
-            if mode.enable {
-                1
-            } else {
-                0
-            }
-        }
-        GET_LOCAL_EXTRA_MODE_EXIST_FLAG => {
-            if mode.exist {
-                1
-            } else {
-                0
-            }
-        }
+        GET_LOCAL_EXTRA_MODE_ENABLE_FLAG => i64::from(mode.enable),
+        GET_LOCAL_EXTRA_MODE_EXIST_FLAG => i64::from(mode.exist),
         CHECK_LOCAL_EXTRA_MODE_ENABLE => mode.check_enabled(),
         _ => return None,
     })
@@ -404,16 +482,32 @@ fn set_local_extra(
     params: &[Value],
     st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState,
 ) -> bool {
-    let idx = local_extra_index(params);
-    let value = local_extra_value_param(params);
+    let idx = p_i64(params, 0) as usize;
     match op {
-        SET_LOCAL_EXTRA_SWITCH_ONOFF_FLAG => st.local_extra_switches[idx].onoff = value,
-        SET_LOCAL_EXTRA_SWITCH_ENABLE_FLAG => st.local_extra_switches[idx].enable = value,
-        SET_LOCAL_EXTRA_SWITCH_EXIST_FLAG => st.local_extra_switches[idx].exist = value,
-        SET_LOCAL_EXTRA_MODE_ENABLE_FLAG => st.local_extra_modes[idx].enable = value,
-        SET_LOCAL_EXTRA_MODE_EXIST_FLAG => st.local_extra_modes[idx].exist = value,
-        SET_LOCAL_EXTRA_MODE_VALUE => {
-            st.local_extra_modes[idx].value = local_extra_i64_param(params)
+        SET_LOCAL_EXTRA_SWITCH_ONOFF_FLAG
+        | SET_LOCAL_EXTRA_SWITCH_ENABLE_FLAG
+        | SET_LOCAL_EXTRA_SWITCH_EXIST_FLAG => {
+            let Some(sw) = st.local_extra_switches.get_mut(idx) else {
+                return true;
+            };
+            let value = local_extra_value_param(params);
+            match op {
+                SET_LOCAL_EXTRA_SWITCH_ONOFF_FLAG => sw.onoff = value,
+                SET_LOCAL_EXTRA_SWITCH_ENABLE_FLAG => sw.enable = value,
+                _ => sw.exist = value,
+            }
+        }
+        SET_LOCAL_EXTRA_MODE_ENABLE_FLAG
+        | SET_LOCAL_EXTRA_MODE_EXIST_FLAG
+        | SET_LOCAL_EXTRA_MODE_VALUE => {
+            let Some(mode) = st.local_extra_modes.get_mut(idx) else {
+                return true;
+            };
+            match op {
+                SET_LOCAL_EXTRA_MODE_ENABLE_FLAG => mode.enable = local_extra_value_param(params),
+                SET_LOCAL_EXTRA_MODE_EXIST_FLAG => mode.exist = local_extra_value_param(params),
+                _ => mode.value = local_extra_i64_param(params),
+            }
         }
         _ => return false,
     }
@@ -422,7 +516,8 @@ fn set_local_extra(
     true
 }
 
-fn get_toggle_get(op: i32, st: &crate::native_vm::runtime::globals::SyscomRuntimeState) -> Option<i64> {
+fn get_toggle_get(op: i32, ctx: &CommandContext) -> Option<i64> {
+    let st = &ctx.globals.syscom;
     Some(match op {
         GET_READ_SKIP_ONOFF_FLAG => {
             if st.read_skip.onoff {
@@ -445,7 +540,7 @@ fn get_toggle_get(op: i32, st: &crate::native_vm::runtime::globals::SyscomRuntim
                 0
             }
         }
-        CHECK_READ_SKIP_ENABLE => st.read_skip.check_enabled(),
+        CHECK_READ_SKIP_ENABLE => i64::from(ctx.menu_conditions().read_skip),
         GET_AUTO_SKIP_ONOFF_FLAG => {
             if st.auto_skip.onoff {
                 1
@@ -511,7 +606,7 @@ fn get_toggle_get(op: i32, st: &crate::native_vm::runtime::globals::SyscomRuntim
                 0
             }
         }
-        CHECK_HIDE_MWND_ENABLE => st.hide_mwnd.check_enabled(),
+        CHECK_HIDE_MWND_ENABLE => st.hide_mwnd.check_enabled() * i64::from(ctx.menu_conditions().hide_mwnd),
         GET_MSG_BACK_ENABLE_FLAG => {
             if st.msg_back.enable {
                 1
@@ -526,7 +621,7 @@ fn get_toggle_get(op: i32, st: &crate::native_vm::runtime::globals::SyscomRuntim
                 0
             }
         }
-        CHECK_MSG_BACK_ENABLE => st.msg_back.check_enabled(),
+        CHECK_MSG_BACK_ENABLE => i64::from(ctx.msg_back_is_enable()),
         CHECK_MSG_BACK_OPEN => {
             if st.msg_back_open {
                 1
@@ -548,7 +643,7 @@ fn get_toggle_get(op: i32, st: &crate::native_vm::runtime::globals::SyscomRuntim
                 0
             }
         }
-        CHECK_RETURN_TO_SEL_ENABLE => st.return_to_sel.check_enabled(),
+        CHECK_RETURN_TO_SEL_ENABLE => st.return_to_sel.check_enabled() * i64::from(ctx.menu_conditions().return_to_sel),
         GET_RETURN_TO_MENU_ENABLE_FLAG => {
             if st.return_to_menu.enable {
                 1
@@ -593,7 +688,7 @@ fn get_toggle_get(op: i32, st: &crate::native_vm::runtime::globals::SyscomRuntim
                 0
             }
         }
-        CHECK_SAVE_ENABLE => st.save_feature.check_enabled(),
+        CHECK_SAVE_ENABLE => st.save_feature.check_enabled() * i64::from(ctx.menu_conditions().save),
         GET_LOAD_ENABLE_FLAG => {
             if st.load_feature.enable {
                 1
@@ -727,6 +822,29 @@ pub fn menu_load_slot(ctx: &mut CommandContext, quick: bool, idx: usize) {
     ctx.request_runtime_load(runtime_save_kind(kind), idx);
 }
 
+/// Keep the Gameexe duration available to GET_* even when animation is
+/// suppressed. Both SCRIPT flags are independent. As with voice stopping,
+/// an explicit OFF takes precedence if a script leaves both flags set.
+pub(crate) fn mwnd_animation_duration(ctx: &CommandContext, ms: i64) -> i64 {
+    let script = &ctx.globals.script;
+    let st = &ctx.globals.syscom;
+    let disabled = cfg_get_int(
+        st,
+        GET_NO_MWND_ANIME_ONOFF,
+        i64::from(st.original_config.no_mwnd_anime_flag),
+    ) != 0;
+    if !script.mwnd_anime_on_flag && (script.mwnd_anime_off_flag || disabled) {
+        0
+    } else {
+        ms.max(0)
+    }
+}
+
+pub(crate) fn wipe_animation_disabled(ctx: &CommandContext) -> bool {
+    let st = &ctx.globals.syscom;
+    cfg_get_int(st, GET_NO_WIPE_ANIME_ONOFF, i64::from(st.original_config.no_wipe_anime_flag)) != 0
+}
+
 fn saveload_alert_on(ctx: &CommandContext) -> bool {
     cfg_get_int(&ctx.globals.syscom, GET_SAVELOAD_ALERT_ONOFF, 1) != 0
 }
@@ -739,30 +857,27 @@ fn slot_exists_for_menu_action(ctx: &mut CommandContext, quick: bool, idx: usize
         .unwrap_or(false)
 }
 
-fn request_confirmed_save_or_load(
+fn queue_slot_proc(
     ctx: &mut CommandContext,
     kind: SyscomPendingProcKind,
     idx: usize,
     warning: bool,
-    needs_existing_slot: bool,
+    se_play: bool,
+    fade_out: bool,
 ) -> bool {
-    if warning
-        && saveload_alert_on(ctx)
-        && (!needs_existing_slot
-            || slot_exists_for_menu_action(
-                ctx,
-                matches!(
-                    kind,
-                    SyscomPendingProcKind::QuickSave | SyscomPendingProcKind::QuickLoad
-                ),
-                idx,
-            ))
-    {
+    let warning = warning && saveload_alert_on(ctx)
+        && match kind {
+            SyscomPendingProcKind::EndSave => local_save_file_exists(ctx, SaveKind::End, 0),
+            SyscomPendingProcKind::Save | SyscomPendingProcKind::QuickSave =>
+                slot_exists_for_menu_action(ctx, kind == SyscomPendingProcKind::QuickSave, idx),
+            _ => true,
+        };
+    if warning || se_play || fade_out {
         ctx.globals.syscom.pending_proc = Some(SyscomPendingProc {
             kind,
-            warning: true,
-            se_play: false,
-            fade_out: false,
+            warning,
+            se_play,
+            fade_out,
             leave_msgbk: false,
             save_id: idx as i64,
         });
@@ -775,7 +890,24 @@ fn request_confirmed_save_or_load(
     }
 }
 
-fn local_save_available(ctx: &CommandContext) -> bool {
+/// Both a confirmed warning and a direct call submit the same slot request.
+/// END_SAVE has no script slot number and uses its own capture priority.
+pub(crate) fn submit_slot_request(ctx: &mut CommandContext, kind: SyscomPendingProcKind, idx: usize) {
+    use SyscomPendingProcKind::*;
+    match kind {
+        Save | QuickSave => menu_save_slot(ctx, kind == QuickSave, idx),
+        Load | QuickLoad => menu_load_slot(ctx, kind == QuickLoad, idx),
+        EndSave => {
+            if !request_end_save(ctx) {
+                ctx.wait.cancel_save_confirmation();
+            }
+        }
+        EndLoad => ctx.request_runtime_load(RuntimeSaveKind::End, 0),
+        _ => unreachable!("not a save or load request"),
+    }
+}
+
+pub(in crate::native_vm::runtime) fn local_save_available(ctx: &CommandContext) -> bool {
     ctx.local_save_snapshot
         .as_ref()
         .map(|s| !s.local_stream.is_empty())
@@ -810,21 +942,6 @@ fn local_save_file_exists(ctx: &CommandContext, kind: SaveKind, idx: usize) -> b
 
 pub(crate) fn save_dir(project_dir: &Path) -> PathBuf {
     original_save::save_dir(project_dir)
-}
-
-fn slot_path_with_counts(
-    project_dir: &Path,
-    quick: bool,
-    idx: usize,
-    save_cnt: usize,
-    quick_cnt: usize,
-) -> PathBuf {
-    let kind = if quick {
-        SaveKind::Quick
-    } else {
-        SaveKind::Normal
-    };
-    original_save::save_file_path_with_counts(project_dir, save_cnt, quick_cnt, kind, idx)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -888,22 +1005,45 @@ fn save_thumb_config(ctx: &CommandContext) -> SaveThumbConfig {
     out
 }
 
-pub(crate) fn thumb_candidate_paths(dir: &Path, idx: i64) -> [PathBuf; 2] {
-    let project_dir = dir.parent().unwrap_or(dir);
-    original_save::thumb_candidate_paths_for_no(project_dir, idx.max(0) as usize)
-}
-
-fn thumb_path_for_no_with_config(
-    project_dir: &Path,
-    config: SaveThumbConfig,
-    save_no: usize,
-) -> PathBuf {
-    let stem = format!("{save_no:04}");
-    let ext = match config.thumb_type {
-        SaveThumbType::Bmp => "bmp",
-        SaveThumbType::Png => "png",
+pub(super) fn read_thumbnail(ctx: &CommandContext, idx: i64) -> Result<Option<RgbaImage>> {
+    let Ok(index) = usize::try_from(idx) else {
+        return Ok(None);
     };
-    save_dir(project_dir).join(format!("{stem}.{ext}"))
+    let mut paths = original_save::thumb_candidate_paths_for_no(&ctx.project_dir, index);
+    let config = save_thumb_config(ctx);
+    // CAPTURE_FOR_LOCAL_SAVE uses a timestamp and always writes a PNG.
+    if config.enabled
+        && config.thumb_type == SaveThumbType::Bmp
+        && resolve_save_no(ctx, idx).is_some()
+    {
+        paths.swap(0, 1);
+    }
+    for path in paths {
+        let Some(bytes) = original_save::read_slot_bytes(&path, 64 << 20)? else {
+            continue;
+        };
+        let format = image::ImageFormat::from_path(&path)?;
+        let reader = || image::io::Reader::with_format(std::io::Cursor::new(&bytes), format);
+        let (width, height) = reader().into_dimensions()?;
+        let size = capture_bytes(width, height)?;
+        let mut decoder = reader();
+        let mut limits = image::io::Limits::default();
+        limits.max_alloc = Some(64 << 20);
+        decoder.limits(limits);
+        let rgba = decoder.decode()?.into_rgba8().into_raw();
+        anyhow::ensure!(
+            rgba.len() == size,
+            "Siglus thumbnail size changed during decode"
+        );
+        return Ok(Some(RgbaImage {
+            width,
+            height,
+            center_x: 0,
+            center_y: 0,
+            rgba,
+        }));
+    }
+    Ok(None)
 }
 
 fn pick_thumb_source_name(ctx: &CommandContext) -> Option<String> {
@@ -940,11 +1080,11 @@ fn capture_slot_thumb(
         && let Ok(img_id) = ctx.images.load_g00(&name, 0)
         && let Some(img) = ctx.images.get(&img_id)
     {
-        return Ok(resize_rgba(img.as_ref(), config.width, config.height));
+        return resize_rgba(img.as_ref(), config.width, config.height);
     }
 
     let img = ctx.capture_frame_rgba()?;
-    Ok(resize_rgba(&img, config.width, config.height))
+    resize_rgba(&img, config.width, config.height)
 }
 
 pub(crate) const CAPTURE_PRIOR_NONE: i32 = 0;
@@ -1000,6 +1140,10 @@ pub(crate) fn prepare_runtime_save_thumb_capture_from_image(
 
     // C++ CAPTURE_FROM_FILE replaces the save-thumbnail texture directly and
     // deliberately leaves the current capture-priority owner unchanged.
+    if let Err(err) = capture_bytes(img.width, img.height) {
+        log::error!("Siglus save thumbnail: {err}");
+        return;
+    }
     ctx.globals.save_thumb_capture_image = Some(img.clone());
 }
 
@@ -1018,7 +1162,13 @@ pub(crate) fn capture_for_local_save(
             return 0;
         }
     };
-    let resized = resize_rgba(img, width.max(1), height.max(1));
+    let resized = match resize_rgba(img, width.max(1), height.max(1)) {
+        Ok(image) => image,
+        Err(err) => {
+            log::error!("GLOBAL.CAPTURE_FOR_LOCAL_SAVE: {err}");
+            return 0;
+        }
+    };
     let path = original_save::save_dir(&ctx.project_dir).join(format!("{capture_time}.png"));
     if let Err(err) = write_rgba_png_opaque(&path, &resized) {
         log::error!(
@@ -1030,42 +1180,37 @@ pub(crate) fn capture_for_local_save(
     capture_time
 }
 
-fn write_slot_thumb_for_save_no(ctx: &mut CommandContext, save_no: usize) {
+/// Do all encoding before entering the client's publication path.
+pub(crate) fn write_runtime_slot(
+    ctx: &CommandContext,
+    path: &Path,
+    slot: &SaveSlotState,
+    env: &original_save::OriginalLocalSaveEnvelope,
+) -> Result<()> {
     let config = save_thumb_config(ctx);
     if !config.enabled {
-        return;
+        return original_save::write_local_save_file(path, slot, env);
     }
-    let Some(img) = ctx.globals.save_thumb_capture_image.clone() else {
-        ctx.unknown
-            .record_note(&format!("save_thumb.capture.missing:{save_no}"));
-        return;
+    let save = original_save::encode_local_save(slot, env)?;
+    let thumbnail = match &ctx.globals.save_thumb_capture_image {
+        Some(image) => {
+            anyhow::ensure!(
+                image.rgba.len() == capture_bytes(image.width, image.height)?,
+                "Siglus thumbnail pixel count"
+            );
+            let encoded = match config.thumb_type {
+                SaveThumbType::Png => encode_rgba_png_opaque(image)?,
+                SaveThumbType::Bmp => encode_rgba_bmp_top_down(image)?,
+            };
+            Some(encoded)
+        }
+        None => {
+            // A slot without a capture cannot reuse the previous game's image.
+            log::warn!("Siglus save has no thumbnail capture: {}", path.display());
+            None
+        }
     };
-    let path = thumb_path_for_no_with_config(&ctx.project_dir, config, save_no);
-    if save_load_trace_enabled() {
-        eprintln!(
-            "[SG_SAVELOAD_TRACE][SYSCOM] write_slot_thumb save_no={} path={} size={}x{} type={:?}",
-            save_no,
-            path.display(),
-            img.width,
-            img.height,
-            config.thumb_type
-        );
-    }
-    remove_game_file(&path);
-    let result = match config.thumb_type {
-        SaveThumbType::Bmp => write_rgba_bmp_top_down(&path, &img),
-        SaveThumbType::Png => write_rgba_png_opaque(&path, &img),
-    };
-    if let Err(err) = result {
-        eprintln!(
-            "[SG_SAVE] failed to write save thumb {}: {err:#}",
-            path.display()
-        );
-    }
-}
-
-pub(crate) fn write_runtime_slot_thumb(ctx: &mut CommandContext, save_no: usize) {
-    write_slot_thumb_for_save_no(ctx, save_no);
+    slot_files::publish_slot(path, &save, config.thumb_type, thumbnail.as_deref())
 }
 
 fn escape_str(s: &str) -> String {
@@ -1130,21 +1275,54 @@ fn resize_original_config_arrays(
     cfg.global_extra_mode_flag.truncate(4);
 }
 
+// These values belong to config.sav. SCRIPT overrides are local to the
+// running script and live in the local save stream instead.
+pub(crate) fn configured_auto_waits(
+    st: &crate::native_vm::runtime::globals::SyscomRuntimeState,
+) -> (i64, i64) {
+    (
+        cfg_get_int(
+            st,
+            GET_AUTO_MODE_MOJI_WAIT,
+            st.original_config.auto_mode_moji_wait,
+        ),
+        cfg_get_int(
+            st,
+            GET_AUTO_MODE_MIN_WAIT,
+            st.original_config.auto_mode_min_wait,
+        ),
+    )
+}
+
+pub(crate) fn instant_messages(
+    st: &crate::native_vm::runtime::globals::SyscomRuntimeState,
+) -> bool {
+    cfg_get_int(
+        st,
+        GET_MESSAGE_NOWAIT,
+        i64::from(st.original_config.message_speed_nowait),
+    ) != 0
+}
+
 pub fn config_state_for_save(
     ctx: &CommandContext,
 ) -> crate::native_vm::runtime::globals::OriginalConfigRuntimeState {
     let mut cfg = ctx.globals.syscom.original_config.clone();
     resize_original_config_arrays(ctx, &mut cfg);
 
-    cfg.screen_size_mode =
-        cfg_get_int(&ctx.globals.syscom, GET_WINDOW_MODE, cfg.screen_size_mode).clamp(0, 1);
-    let window_scale = cfg_get_int(
-        &ctx.globals.syscom,
-        GET_WINDOW_MODE_SIZE,
-        cfg.screen_size_scale.0,
-    )
-    .max(1);
-    cfg.screen_size_scale = (window_scale, window_scale);
+    // The Steam save has modes beyond SYSCOM's 0/1 and separate X/Y scales.
+    // Merge live overrides only when the projected script value changed.
+    // Same-value requests update original_config at the point of the edit.
+    let mode = cfg.screen_size_mode.clamp(0, 1);
+    let live_mode = cfg_get_int(&ctx.globals.syscom, GET_WINDOW_MODE, mode);
+    if matches!(live_mode, 0 | 1) && live_mode != mode {
+        cfg.screen_size_mode = live_mode;
+    }
+    let scale = cfg.screen_size_scale.0.max(1);
+    let live_scale = cfg_get_int(&ctx.globals.syscom, GET_WINDOW_MODE_SIZE, scale).max(1);
+    if live_scale != scale {
+        cfg.screen_size_scale = (live_scale, live_scale);
+    }
 
     cfg.all_sound_user_volume = cfg_get_int(
         &ctx.globals.syscom,
@@ -1230,10 +1408,9 @@ pub fn config_state_for_save(
     cfg.font_shadow = cfg_get_int(&ctx.globals.syscom, GET_FONT_DECORATION, cfg.font_shadow);
 
     cfg.message_speed = cfg_get_int(&ctx.globals.syscom, GET_MESSAGE_SPEED, cfg.message_speed);
-    cfg.message_speed_nowait = ctx.globals.script.msg_nowait;
+    cfg.message_speed_nowait = instant_messages(&ctx.globals.syscom);
     cfg.auto_mode_onoff = ctx.globals.syscom.auto_mode.onoff;
-    cfg.auto_mode_moji_wait = ctx.globals.script.auto_mode_moji_wait;
-    cfg.auto_mode_min_wait = ctx.globals.script.auto_mode_min_wait;
+    (cfg.auto_mode_moji_wait, cfg.auto_mode_min_wait) = configured_auto_waits(&ctx.globals.syscom);
     cfg.mouse_cursor_hide_onoff = cfg_get_int(
         &ctx.globals.syscom,
         GET_MOUSE_CURSOR_HIDE_ONOFF,
@@ -1412,10 +1589,7 @@ fn apply_original_config_to_runtime(ctx: &mut CommandContext) {
         GET_MESSAGE_NOWAIT,
         if cfg.message_speed_nowait { 1 } else { 0 },
     );
-    ctx.globals.script.msg_nowait = cfg.message_speed_nowait;
     ctx.globals.syscom.auto_mode.onoff = cfg.auto_mode_onoff;
-    ctx.globals.script.auto_mode_moji_wait = cfg.auto_mode_moji_wait;
-    ctx.globals.script.auto_mode_min_wait = cfg.auto_mode_min_wait;
     cfg_set_int(
         &mut ctx.globals.syscom,
         GET_AUTO_MODE_MOJI_WAIT,
@@ -1603,7 +1777,7 @@ pub fn write_config_save(ctx: &CommandContext) {
 fn load_config_save(ctx: &mut CommandContext) -> Result<()> {
     let mut cfg = original_config_defaults(ctx);
     let config_path = original_save::save_dir(&ctx.project_dir).join("config.sav");
-    if !crate::native_vm::resource::game_file_exists(&config_path) {
+    if !original_save::save_exists(&config_path)? {
         resize_original_config_arrays(ctx, &mut cfg);
         ctx.globals.syscom.original_config = cfg;
         apply_original_config_to_runtime(ctx);
@@ -1623,6 +1797,11 @@ fn load_config_save(ctx: &mut CommandContext) -> Result<()> {
 }
 
 fn write_read_flags(ctx: &CommandContext) -> Result<()> {
+    // A partial pack must not replace the imported history at shutdown.
+    let retained = &ctx.globals.unmatched_read_rows;
+    if !retained.is_empty() && !ctx.globals.read_flags_changed {
+        return Ok(());
+    }
     let metadata = ctx.scene_metadata()?;
     let mut rows = Vec::with_capacity(metadata.rows.len());
     for (scene_no, (scene_name, flag_count)) in metadata.rows.iter().enumerate() {
@@ -1636,36 +1815,38 @@ fn write_read_flags(ctx: &CommandContext) -> Result<()> {
         flags.truncate(*flag_count);
         rows.push((scene_name.clone(), flags));
     }
-    original_save::write_read_save_file(&ctx.project_dir, &rows)
+    original_save::write_read_save_file(&ctx.project_dir, &rows, retained)
 }
 
 fn load_read_flags(ctx: &mut CommandContext) -> Result<()> {
     let read_path = original_save::save_dir(&ctx.project_dir).join("read.sav");
-    if crate::native_vm::resource::resolve_windows_case_insensitive_file(&read_path)?.is_none() {
+    if !original_save::save_exists(&read_path)? {
         return Ok(());
     }
+    // A failed read must not become an empty table that shutdown persists.
+    let rows = anyhow::Context::context(
+        original_save::read_read_save_file(&ctx.project_dir),
+        "load Siglus read.sav",
+    )?;
     let metadata = ctx.scene_metadata()?;
     ctx.globals.read_flags.clear();
+    ctx.globals.unmatched_read_rows.clear();
+    ctx.globals.read_flags_changed = false;
     for (scene_no, (_, flag_count)) in metadata.rows.iter().enumerate() {
         ctx.globals
             .ensure_read_flag_count(scene_no as i64, *flag_count);
     }
 
-    let rows = match original_save::read_read_save_file(&ctx.project_dir) {
-        Ok(rows) => rows,
-        Err(_) => return Ok(()),
-    };
     for (scene_name, saved_flags) in rows {
-        let Some(scene_no) = metadata.find_scene_no(&scene_name) else {
-            continue;
-        };
-        let Some((_, real_flag_count)) = metadata.rows.get(scene_no) else {
-            continue;
-        };
-        // Original C++ applies a row only when its saved count exactly matches
-        // Gp_lexer->get_read_flag_cnt(scene_no).
-        if saved_flags.len() == *real_flag_count {
+        // The original lexer applies flags only on an exact count match.
+        // Preserve incompatible rows for a later run with their own pack.
+        if let Some(scene_no) = metadata.find_scene_no(&scene_name)
+            && let Some((_, count)) = metadata.rows.get(scene_no)
+            && saved_flags.len() == *count
+        {
             ctx.globals.read_flags.insert(scene_no as i64, saved_flags);
+        } else {
+            ctx.globals.unmatched_read_rows.push((scene_name, saved_flags));
         }
     }
     Ok(())
@@ -1835,7 +2016,7 @@ pub fn write_global_save(ctx: &CommandContext) {
 
 pub fn load_global_save(ctx: &mut CommandContext) -> Result<()> {
     let global_path = original_save::save_dir(&ctx.project_dir).join("global.sav");
-    if crate::native_vm::resource::resolve_windows_case_insensitive_file(&global_path)?.is_some() {
+    if original_save::save_exists(&global_path)? {
         let (header, payload) = original_save::read_global_save_file(&ctx.project_dir)?;
         let fixed_flag_cnt = ctx
             .tables
@@ -1981,24 +2162,35 @@ pub(crate) fn write_save_flag_values(
     let Some((kind, idx)) = resolve_script_save_slot(ctx, quick, raw_idx) else {
         return false;
     };
-    let slot = load_save_slot(ctx, kind, idx);
-    if !slot.exist {
+    !values.is_empty() && edit_save_header(ctx, kind, idx, original_save::HeaderEdit::Flags(values))
+}
+
+fn edit_save_header(
+    ctx: &mut CommandContext,
+    kind: SaveKind,
+    idx: usize,
+    edit: original_save::HeaderEdit<'_>,
+) -> bool {
+    if !load_save_slot(ctx, kind, idx).exist {
         return false;
     }
-    for (i, value) in values
-        .iter()
-        .copied()
-        .take(original_save::SAVE_FLAG_MAX_CNT)
-        .enumerate()
-    {
-        if value == 0 {
-            slot.values.remove(&(i as i32));
-        } else {
-            slot.values.insert(i as i32, value);
+    let path = original_save::save_file_path_with_counts(
+        &ctx.project_dir,
+        configured_save_count(ctx, false),
+        configured_save_count(ctx, true),
+        kind,
+        idx,
+    );
+    // C_tnm_save_cache::save_cache clears the cache before opening the file.
+    // The next GET_SAVE_* reloads the disk header even if publication failed.
+    invalidate_save_slot(ctx, kind, idx);
+    match original_save::write_header_in_place(&path, edit) {
+        Ok(()) => true,
+        Err(err) => {
+            log::error!("Siglus header update failed at {}: {err:#}", path.display());
+            false
         }
     }
-    persist_save_slot(ctx, kind, idx);
-    true
 }
 
 fn sync_slots_from_disk_with_counts(
@@ -2048,298 +2240,6 @@ pub(crate) fn sync_save_slots_from_disk(ctx: &mut CommandContext, quick: bool) {
     }
 }
 
-fn persist_slot_with_counts(
-    project_dir: &Path,
-    quick: bool,
-    save_cnt: usize,
-    quick_cnt: usize,
-    slots: &mut [SaveSlotState],
-    idx: usize,
-) {
-    let kind = if quick {
-        SaveKind::Quick
-    } else {
-        SaveKind::Normal
-    };
-    persist_kind_slot(project_dir, kind, save_cnt, quick_cnt, slots, idx);
-}
-
-fn persist_kind_slot(
-    project_dir: &Path,
-    kind: SaveKind,
-    save_cnt: usize,
-    quick_cnt: usize,
-    slots: &mut [SaveSlotState],
-    idx: usize,
-) {
-    let Some(slot) = slots.get(idx) else {
-        return;
-    };
-    // SET_SAVE_COMMENT / SET_SAVE_VALUE only rewrite an existing header in the
-    // original engine. They must never fabricate a local-save payload.
-    if !slot.header_cache_valid || !slot.exist {
-        return;
-    }
-
-    let path =
-        original_save::save_file_path_with_counts(project_dir, save_cnt, quick_cnt, kind, idx);
-    let Some(existing_path) = crate::native_vm::resource::resolve_game_file(&path).ok().flatten() else {
-        return;
-    };
-    let header = original_save::OriginalSaveHeader::from_slot(slot, slot.packed_data_size);
-
-    // C_tnm_save_cache::save_cache() calls clear_cache(save_no) before opening
-    // the file and does not repopulate save_header after the write.  Therefore
-    // the next GET_SAVE_* must reload the header from disk.  Keeping the Rust
-    // positive cache alive here can make a later LOAD_SCENE observe state that
-    // the original engine would have discarded.
-    if let Some(slot) = slots.get_mut(idx) {
-        slot.header_cache_valid = false;
-    }
-
-    if let Err(err) = original_save::write_header_in_place(&existing_path, &header) {
-        eprintln!(
-            "[SG_SAVE] failed to update original save header {}: {err:#}",
-            existing_path.display()
-        );
-    }
-}
-
-fn slot_thumb_save_no(save_cnt: usize, quick_cnt: usize, quick: bool, idx: usize) -> usize {
-    let kind = if quick {
-        SaveKind::Quick
-    } else {
-        SaveKind::Normal
-    };
-    original_save::original_save_no(save_cnt, quick_cnt, kind, idx)
-}
-
-fn remove_thumb_file(
-    project_dir: &Path,
-    save_cnt: usize,
-    quick_cnt: usize,
-    quick: bool,
-    config: SaveThumbConfig,
-    idx: usize,
-) {
-    if !config.enabled {
-        return;
-    }
-    let save_no = slot_thumb_save_no(save_cnt, quick_cnt, quick, idx);
-    remove_game_file(&thumb_path_for_no_with_config(project_dir, config, save_no));
-}
-
-fn copy_thumb_file(
-    project_dir: &Path,
-    save_cnt: usize,
-    quick_cnt: usize,
-    quick: bool,
-    config: SaveThumbConfig,
-    src: usize,
-    dst: usize,
-) {
-    if !config.enabled {
-        return;
-    }
-    let src_no = slot_thumb_save_no(save_cnt, quick_cnt, quick, src);
-    let dst_no = slot_thumb_save_no(save_cnt, quick_cnt, quick, dst);
-    let src_path = thumb_path_for_no_with_config(project_dir, config, src_no);
-    let dst_path = thumb_path_for_no_with_config(project_dir, config, dst_no);
-    if let Some(src_path) = crate::native_vm::resource::resolve_game_file(&src_path).ok().flatten() {
-        if let Some(parent) = dst_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        copy_game_file(&src_path, &dst_path);
-    } else {
-        remove_game_file(&dst_path);
-    }
-}
-
-fn swap_thumb_file(
-    project_dir: &Path,
-    save_cnt: usize,
-    quick_cnt: usize,
-    quick: bool,
-    config: SaveThumbConfig,
-    a: usize,
-    b: usize,
-) {
-    if !config.enabled || a == b {
-        return;
-    }
-    let a_no = slot_thumb_save_no(save_cnt, quick_cnt, quick, a);
-    let b_no = slot_thumb_save_no(save_cnt, quick_cnt, quick, b);
-    let pa = thumb_path_for_no_with_config(project_dir, config, a_no);
-    let pb = thumb_path_for_no_with_config(project_dir, config, b_no);
-    let tmp = pa.with_extension(format!(
-        "{}.swap",
-        pa.extension().and_then(|v| v.to_str()).unwrap_or("tmp")
-    ));
-    let pa_existing = crate::native_vm::resource::resolve_game_file(&pa).ok().flatten();
-    let pb_existing = crate::native_vm::resource::resolve_game_file(&pb).ok().flatten();
-    let a_exists = pa_existing.is_some();
-    let b_exists = pb_existing.is_some();
-    if let Some(existing) = pa_existing.as_ref() {
-        rename_game_file(existing, &tmp);
-    }
-    if let Some(existing) = pb_existing.as_ref() {
-        if let Some(parent) = pa.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        rename_game_file(existing, &pa);
-    } else {
-        remove_game_file(&pa);
-    }
-    if a_exists {
-        if let Some(parent) = pb.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        rename_game_file(&tmp, &pb);
-    } else {
-        remove_game_file(&pb);
-    }
-    remove_game_file(&tmp);
-}
-
-fn copy_save_file(
-    project_dir: &Path,
-    quick: bool,
-    save_cnt: usize,
-    quick_cnt: usize,
-    src: usize,
-    dst: usize,
-) {
-    let src_path = slot_path_with_counts(project_dir, quick, src, save_cnt, quick_cnt);
-    let dst_path = slot_path_with_counts(project_dir, quick, dst, save_cnt, quick_cnt);
-    if let Some(src_path) = crate::native_vm::resource::resolve_game_file(&src_path).ok().flatten() {
-        if let Some(parent) = dst_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        copy_game_file(&src_path, &dst_path);
-    } else {
-        remove_game_file(&dst_path);
-    }
-}
-
-fn swap_save_file(
-    project_dir: &Path,
-    quick: bool,
-    save_cnt: usize,
-    quick_cnt: usize,
-    a: usize,
-    b: usize,
-) {
-    if a == b {
-        return;
-    }
-    let pa = slot_path_with_counts(project_dir, quick, a, save_cnt, quick_cnt);
-    let pb = slot_path_with_counts(project_dir, quick, b, save_cnt, quick_cnt);
-    let tmp = pa.with_extension("sav.swap");
-    let pa_existing = crate::native_vm::resource::resolve_game_file(&pa).ok().flatten();
-    let pb_existing = crate::native_vm::resource::resolve_game_file(&pb).ok().flatten();
-    let a_exists = pa_existing.is_some();
-    let b_exists = pb_existing.is_some();
-    if let Some(existing) = pa_existing.as_ref() {
-        rename_game_file(existing, &tmp);
-    }
-    if let Some(existing) = pb_existing.as_ref() {
-        if let Some(parent) = pa.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        rename_game_file(existing, &pa);
-    } else {
-        remove_game_file(&pa);
-    }
-    if a_exists {
-        if let Some(parent) = pb.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        rename_game_file(&tmp, &pb);
-    } else {
-        remove_game_file(&pb);
-    }
-    remove_game_file(&tmp);
-}
-
-fn copy_slot(
-    project_dir: &Path,
-    quick: bool,
-    save_cnt: usize,
-    quick_cnt: usize,
-    thumb_config: SaveThumbConfig,
-    slots: &mut Vec<SaveSlotState>,
-    src: usize,
-    dst: usize,
-) -> bool {
-    ensure_slot_loaded_with_counts(project_dir, quick, save_cnt, quick_cnt, slots, src);
-    let Some(src_slot) = slots.get(src).cloned() else {
-        return false;
-    };
-    if !src_slot.exist {
-        return false;
-    }
-    *ensure_slot(slots, dst) = src_slot;
-    copy_save_file(project_dir, quick, save_cnt, quick_cnt, src, dst);
-    copy_thumb_file(
-        project_dir,
-        save_cnt,
-        quick_cnt,
-        quick,
-        thumb_config,
-        src,
-        dst,
-    );
-    true
-}
-
-fn change_slot(
-    project_dir: &Path,
-    quick: bool,
-    save_cnt: usize,
-    quick_cnt: usize,
-    thumb_config: SaveThumbConfig,
-    slots: &mut Vec<SaveSlotState>,
-    a: usize,
-    b: usize,
-) -> bool {
-    ensure_slot_loaded_with_counts(project_dir, quick, save_cnt, quick_cnt, slots, a);
-    ensure_slot_loaded_with_counts(project_dir, quick, save_cnt, quick_cnt, slots, b);
-    let max_idx = a.max(b);
-    if slots.len() <= max_idx {
-        slots.resize_with(max_idx + 1, SaveSlotState::default);
-    }
-    slots.swap(a, b);
-    swap_save_file(project_dir, quick, save_cnt, quick_cnt, a, b);
-    swap_thumb_file(project_dir, save_cnt, quick_cnt, quick, thumb_config, a, b);
-    true
-}
-
-fn delete_slot(
-    project_dir: &Path,
-    quick: bool,
-    save_cnt: usize,
-    quick_cnt: usize,
-    thumb_config: SaveThumbConfig,
-    slots: &mut Vec<SaveSlotState>,
-    idx: usize,
-) -> bool {
-    ensure_slot_loaded_with_counts(project_dir, quick, save_cnt, quick_cnt, slots, idx);
-    let existed = slots.get(idx).map(|s| s.exist).unwrap_or(false);
-    let mut deleted = SaveSlotState {
-        header_cache_valid: true,
-        ..Default::default()
-    };
-    // tnm_delete_save_file() clears the cache, then the next existence check
-    // observes the missing file. We already know the deletion result here, so
-    // retain the equivalent negative-cache state directly.
-
-    *ensure_slot(slots, idx) = deleted;
-    let path = slot_path_with_counts(project_dir, quick, idx, save_cnt, quick_cnt);
-    remove_game_file(&path);
-    remove_thumb_file(project_dir, save_cnt, quick_cnt, quick, thumb_config, idx);
-    existed
-}
-
 fn capture_flags_path(image_path: &Path) -> PathBuf {
     let mut p = image_path.to_path_buf();
     let ext = p
@@ -2371,29 +2271,30 @@ fn named_element(params: &[Value], id: i32) -> Option<Vec<i32>> {
     })
 }
 
-fn save_capture_flags_sidecar(ctx: &CommandContext, image_path: &Path, params: &[Value]) {
-    let Some(flag_chain) = named_element(params, 2) else {
-        return;
-    };
-    let Some(flag_form) = flag_chain.first().copied() else {
-        return;
-    };
+fn save_capture_flags_sidecar(ctx: &CommandContext, image_path: &Path, params: &[Value]) -> Result<()> {
+    let flag_form = named_element(params, 2).and_then(|v| v.first().copied());
+    let str_form = named_element(params, 5).and_then(|v| v.first().copied());
+    if flag_form.is_none() && str_form.is_none() {
+        return Ok(());
+    }
+    capture_ranges(params)?;
     let flag_index = named_i64(params, 3, 0).max(0) as usize;
     let flag_cnt = named_i64(params, 4, 0).max(0) as usize;
-    let str_chain = named_element(params, 5);
     let str_index = named_i64(params, 6, 0).max(0) as usize;
     let str_cnt = named_i64(params, 7, 0).max(0) as usize;
 
     let mut out = String::new();
     out.push_str("version=1\n");
     out.push_str(&format!("flag_cnt={flag_cnt}\n"));
-    if let Some(list) = ctx.globals.int_lists.get(&(flag_form as u32)) {
+    if let Some(form) = flag_form
+        && let Some(list) = ctx.globals.int_lists.get(&(form as u32))
+    {
         for i in 0..flag_cnt {
             let v = list.get(flag_index + i).copied().unwrap_or(0);
             out.push_str(&format!("flag.{i}={v}\n"));
         }
     }
-    if let Some(str_form) = str_chain.and_then(|v| v.first().copied()) {
+    if let Some(str_form) = str_form {
         out.push_str(&format!("str_cnt={str_cnt}\n"));
         if let Some(list) = ctx.globals.str_lists.get(&(str_form as u32)) {
             for i in 0..str_cnt {
@@ -2402,23 +2303,34 @@ fn save_capture_flags_sidecar(ctx: &CommandContext, image_path: &Path, params: &
             }
         }
     }
-    if let Some(parent) = image_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let sidecar = capture_flags_path(image_path);
-    if fs::write(&sidecar, out).is_ok() {
-        mark_game_file_written(&sidecar);
-    }
+    original_save::publish_save(&capture_flags_path(image_path), out.as_bytes())
 }
 
 fn load_capture_flags_sidecar(
     ctx: &mut CommandContext,
     image_path: &Path,
     params: &[Value],
-) -> bool {
+) -> Result<bool> {
+    capture_ranges(params)?;
     let path = capture_flags_path(image_path);
-    let Ok(data) = crate::native_vm::resource::read_file_to_string(&path) else {
-        return crate::native_vm::resource::game_file_exists(image_path);
+    let data = if let Some((storage, target)) = crate::host_scope::save_target(&path)? {
+        let (_, image) = crate::host_scope::save_target(image_path)?
+            .ok_or_else(|| anyhow::anyhow!("missing Siglus capture provider"))?;
+        if !storage.exists(&image) {
+            return Ok(false);
+        }
+        if !storage.exists(&target) {
+            return Ok(true);
+        }
+        String::from_utf8(storage.read(&target)?)?
+    } else {
+        if !crate::native_vm::resource::game_file_exists(image_path) {
+            return Ok(false);
+        }
+        if !crate::native_vm::resource::game_file_exists(&path) {
+            return Ok(true);
+        }
+        crate::native_vm::resource::read_file_to_string(&path)?
     };
     if let Some(flag_chain) = named_element(params, 2)
         && let Some(flag_form) = flag_chain.first().copied()
@@ -2466,16 +2378,16 @@ fn load_capture_flags_sidecar(
             list[str_index + i] = v;
         }
     }
-    true
+    Ok(true)
 }
 
-fn write_msg_back(ctx: &CommandContext) {
+fn write_msg_back(ctx: &CommandContext) -> Result<()> {
     let form_id = ctx.ids.form_global_msgbk;
     if form_id == 0 {
-        return;
+        return Ok(());
     }
     let Some(st) = ctx.globals.msgbk_forms.get(&form_id) else {
-        return;
+        return Ok(());
     };
     let dir = save_dir(&ctx.project_dir);
     let path = dir.join("msg_back.txt");
@@ -2511,43 +2423,10 @@ fn write_msg_back(ctx: &CommandContext) {
         }
         out.push('\n');
     }
-    if std::fs::write(&path, out).is_ok() {
-        mark_game_file_written(&path);
-    }
+    original_save::publish_save(&path, out.as_bytes())
 }
 
-fn open_msg_back_proc(ctx: &mut CommandContext) -> bool {
-    if ctx.globals.script.msg_back_disable || ctx.globals.syscom.msg_back.check_enabled() == 0 {
-        return false;
-    }
-    ctx.globals.syscom.read_skip.onoff = false;
-    ctx.globals.syscom.msg_back_open = true;
-    ctx.globals.syscom.msg_back_proc_initialized = false;
-    let form_id = ctx.ids.form_global_msgbk;
-    let (count, target) = ctx
-        .globals
-        .msgbk_forms
-        .get(&form_id)
-        .map(|st| {
-            let indices = st.ordered_history_indices();
-            let target = if indices.contains(&st.history_last_pos) {
-                st.history_last_pos as isize
-            } else {
-                indices
-                    .last()
-                    .copied()
-                    .map(|idx| idx as isize)
-                    .unwrap_or(-1)
-            };
-            (indices.len(), target)
-        })
-        .unwrap_or((0, -1));
-    ctx.globals.syscom.msg_back_view_pos = count.saturating_sub(1);
-    ctx.globals.syscom.msg_back_target_no = target;
-    true
-}
-
-fn configured_save_count(ctx: &CommandContext, quick: bool) -> usize {
+pub(crate) fn configured_save_count(ctx: &CommandContext, quick: bool) -> usize {
     let keys: [&str; 2] = if quick {
         ["#QUICK_SAVE.CNT", "QUICK_SAVE.CNT"]
     } else {
@@ -2617,6 +2496,15 @@ fn save_slots_mut(ctx: &mut CommandContext, kind: SaveKind) -> &mut Vec<SaveSlot
     }
 }
 
+pub(crate) fn prepare_quick_load_button(ctx: &mut CommandContext, slot: i64) {
+    if let Ok(index) = usize::try_from(slot)
+        && index < ctx.tables.quick_slot_count
+    {
+        // Prime the existing header cache once, never during a draw or hit test.
+        load_save_slot(ctx, SaveKind::Quick, index);
+    }
+}
+
 fn load_save_slot(ctx: &mut CommandContext, kind: SaveKind, idx: usize) -> &mut SaveSlotState {
     let project = ctx.project_dir.clone();
     let normal = configured_save_count(ctx, false);
@@ -2626,101 +2514,10 @@ fn load_save_slot(ctx: &mut CommandContext, kind: SaveKind, idx: usize) -> &mut 
     &mut slots[idx]
 }
 
-fn persist_save_slot(ctx: &mut CommandContext, kind: SaveKind, idx: usize) {
-    let project = ctx.project_dir.clone();
-    let normal = configured_save_count(ctx, false);
-    let quick = configured_save_count(ctx, true);
-    persist_kind_slot(
-        &project,
-        kind,
-        normal,
-        quick,
-        save_slots_mut(ctx, kind),
-        idx,
-    );
-}
-
 fn invalidate_save_slot(ctx: &mut CommandContext, kind: SaveKind, idx: usize) {
     if let Some(slot) = save_slots_mut(ctx, kind).get_mut(idx) {
         slot.header_cache_valid = false;
     }
-}
-
-// File operations take absolute numbers too. Use the physical paths directly,
-// then invalidate the owning family instead of creating a second header cache.
-fn copy_or_change_save_no(ctx: &mut CommandContext, src: i64, dst: i64, swap: bool) -> bool {
-    let Some((src_kind, src_idx)) = resolve_save_no(ctx, src) else {
-        return false;
-    };
-    let Some((dst_kind, dst_idx)) = resolve_save_no(ctx, dst) else {
-        return false;
-    };
-    if !swap && !load_save_slot(ctx, src_kind, src_idx).exist {
-        return false;
-    }
-    if src == dst {
-        return true;
-    }
-    let normal = configured_save_count(ctx, false);
-    let quick = configured_save_count(ctx, true);
-    let config = save_thumb_config(ctx);
-    if swap {
-        swap_save_file(
-            &ctx.project_dir,
-            false,
-            normal,
-            quick,
-            src as usize,
-            dst as usize,
-        );
-        swap_thumb_file(
-            &ctx.project_dir,
-            normal,
-            quick,
-            false,
-            config,
-            src as usize,
-            dst as usize,
-        );
-        invalidate_save_slot(ctx, src_kind, src_idx);
-    } else {
-        copy_save_file(
-            &ctx.project_dir,
-            false,
-            normal,
-            quick,
-            src as usize,
-            dst as usize,
-        );
-        copy_thumb_file(
-            &ctx.project_dir,
-            normal,
-            quick,
-            false,
-            config,
-            src as usize,
-            dst as usize,
-        );
-    }
-    invalidate_save_slot(ctx, dst_kind, dst_idx);
-    true
-}
-
-fn delete_save_no(ctx: &mut CommandContext, raw: i64) -> bool {
-    let Some((kind, idx)) = resolve_save_no(ctx, raw) else {
-        return false;
-    };
-    let existed = load_save_slot(ctx, kind, idx).exist;
-    let normal = configured_save_count(ctx, false);
-    let quick = configured_save_count(ctx, true);
-    let config = save_thumb_config(ctx);
-    remove_game_file(&original_save::save_file_path_for_no(
-        &ctx.project_dir,
-        raw as usize,
-    ));
-    remove_thumb_file(&ctx.project_dir, normal, quick, false, config, raw as usize);
-    invalidate_save_slot(ctx, kind, idx);
-    existed
 }
 
 const FALLBACK_BACK: i64 = -1;
@@ -2813,15 +2610,19 @@ fn open_fallback_notice(
 fn open_system_menu_fallback(ctx: &mut CommandContext) {
     ctx.globals.syscom.fallback_origin = None;
     let mut buttons = Vec::new();
-    if fallback_feature_available(&ctx.globals.syscom.save_feature) && local_save_available(ctx) {
+    let availability = ctx.menu_conditions();
+    if availability.save {
         buttons.push(fallback_button("セーブ / Save", 0));
     }
     if fallback_feature_available(&ctx.globals.syscom.load_feature) {
         buttons.push(fallback_button("ロード / Load", 1));
     }
     buttons.push(fallback_button("コンフィグ / Config", 2));
-    if fallback_feature_available(&ctx.globals.syscom.msg_back) {
+    if availability.msg_back {
         buttons.push(fallback_button("バックログ / Backlog", 3));
+    }
+    if availability.return_to_sel {
+        buttons.push(fallback_button("前の選択肢に戻る / Previous choice", 7));
     }
     if fallback_feature_available(&ctx.globals.syscom.hide_mwnd) {
         let label = if ctx.globals.syscom.hide_mwnd.onoff {
@@ -3066,8 +2867,7 @@ fn open_config_volume_fallback(ctx: &mut CommandContext, sound_type: usize) {
 
 fn open_config_message_fallback(ctx: &mut CommandContext) {
     let speed = cfg_get_int(&ctx.globals.syscom, GET_MESSAGE_SPEED, 20).clamp(0, 100);
-    let nowait = ctx.globals.script.msg_nowait
-        || cfg_get_int(&ctx.globals.syscom, GET_MESSAGE_NOWAIT, 0) != 0;
+    let nowait = instant_messages(&ctx.globals.syscom);
     request_fallback_dialog(
         ctx,
         SyscomFallbackDialogKind::ConfigMessage,
@@ -3087,8 +2887,9 @@ fn open_config_message_fallback(ctx: &mut CommandContext) {
 }
 
 fn open_config_auto_fallback(ctx: &mut CommandContext) {
-    let moji_wait = ctx.globals.script.auto_mode_moji_wait.clamp(0, 500);
-    let min_wait = ctx.globals.script.auto_mode_min_wait.clamp(0, 5000);
+    let (moji_wait, min_wait) = configured_auto_waits(&ctx.globals.syscom);
+    let moji_wait = moji_wait.clamp(0, 500);
+    let min_wait = min_wait.clamp(0, 5000);
     request_fallback_dialog(
         ctx,
         SyscomFallbackDialogKind::ConfigAuto,
@@ -3106,11 +2907,7 @@ fn open_config_auto_fallback(ctx: &mut CommandContext) {
 
 fn fallback_font_names(ctx: &mut CommandContext) -> Vec<String> {
     if ctx.globals.syscom.font_list.is_empty() {
-        ctx.globals.syscom.font_list = vec![
-            "ＭＳ ゴシック".to_string(),
-            "ＭＳ 明朝".to_string(),
-            "メイリオ".to_string(),
-        ];
+        ctx.globals.syscom.font_list = ctx.font_cache.menu_font_names(&ctx.project_dir);
     }
     let current = {
         let value = cfg_get_str(&ctx.globals.syscom, GET_FONT_NAME);
@@ -3153,6 +2950,28 @@ fn open_config_font_fallback(ctx: &mut CommandContext) {
             fallback_button("太字 / Bold", 1),
             fallback_button("装飾 / Decoration", 2),
             fallback_button("戻る / Back", FALLBACK_BACK),
+        ],
+    );
+}
+
+fn open_joypad_fallback(ctx: &mut CommandContext) {
+    let config = &ctx.globals.syscom.original_config;
+    request_fallback_dialog(
+        ctx,
+        SyscomFallbackDialogKind::ConfigJoypad,
+        0,
+        None,
+        "Controller settings",
+        format!(
+            "Swap A/B: {}\nSwap X/Y: {}",
+            fallback_onoff(config.joypad_swap_ab),
+            fallback_onoff(config.joypad_swap_xy),
+        ),
+        vec![
+            fallback_button("Swap A/B", 0),
+            fallback_button("Swap X/Y", 1),
+            fallback_button("Reset", 2),
+            fallback_button("Close", FALLBACK_CLOSE),
         ],
     );
 }
@@ -3215,6 +3034,7 @@ fn reopen_fallback_kind(
         SyscomFallbackDialogKind::ConfigMessage => open_config_message_fallback(ctx),
         SyscomFallbackDialogKind::ConfigAuto => open_config_auto_fallback(ctx),
         SyscomFallbackDialogKind::ConfigFont => open_config_font_fallback(ctx),
+        SyscomFallbackDialogKind::ConfigJoypad => open_joypad_fallback(ctx),
         SyscomFallbackDialogKind::ConfigOther => open_config_other_fallback(ctx),
         SyscomFallbackDialogKind::Notice => close_fallback_dialog(ctx, false),
     }
@@ -3234,6 +3054,11 @@ pub fn open_fallback_dialog(ctx: &mut CommandContext, kind: SyscomPendingProcKin
         }
         SyscomPendingProcKind::OpenLoad => {
             open_save_load_fallback(ctx, false, 0, None);
+        }
+        SyscomPendingProcKind::OpenConfigDialog
+            if ctx.globals.syscom.last_menu_call == OPEN_JOYPAD_CONFIG =>
+        {
+            open_joypad_fallback(ctx)
         }
         SyscomPendingProcKind::OpenConfig | SyscomPendingProcKind::OpenConfigDialog => {
             open_config_root_fallback(ctx, None)
@@ -3315,8 +3140,8 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
                 open_config_root_fallback(ctx, Some(SyscomFallbackDialogKind::SystemMenu))
             }
             3 => {
-                ctx.globals.syscom.msg_back_open = true;
-                queue_fallback_pending_proc(ctx, SyscomPendingProcKind::MsgBack, false, 0);
+                close_fallback_dialog(ctx, false);
+                ctx.open_msg_back_proc();
             }
             4 => {
                 ctx.globals.syscom.hide_mwnd.onoff = !ctx.globals.syscom.hide_mwnd.onoff;
@@ -3324,6 +3149,9 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
             }
             5 => queue_fallback_pending_proc(ctx, SyscomPendingProcKind::ReturnToMenu, true, 0),
             6 => queue_fallback_pending_proc(ctx, SyscomPendingProcKind::EndGame, true, 0),
+            7 if ctx.menu_conditions().return_to_sel => {
+                queue_fallback_pending_proc(ctx, SyscomPendingProcKind::ReturnToSel, true, 0);
+            }
             _ => close_fallback_dialog(ctx, false),
         },
         SyscomFallbackDialogKind::SaveMenu | SyscomFallbackDialogKind::LoadMenu => {
@@ -3362,12 +3190,13 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
                                 Some(SyscomFallbackDialogKind::SaveMenu),
                             );
                         } else {
-                            let queued = request_confirmed_save_or_load(
+                            let queued = queue_slot_proc(
                                 ctx,
                                 SyscomPendingProcKind::Save,
                                 idx,
                                 true,
-                                true,
+                                false,
+                                false,
                             );
                             if queued {
                                 ctx.globals.syscom.fallback_origin = None;
@@ -3379,11 +3208,12 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
                             }
                         }
                     } else if local_save_file_exists(ctx, SaveKind::Normal, idx) {
-                        let queued = request_confirmed_save_or_load(
+                        let queued = queue_slot_proc(
                             ctx,
                             SyscomPendingProcKind::Load,
                             idx,
                             true,
+                            false,
                             false,
                         );
                         if queued {
@@ -3428,14 +3258,14 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
                 } else {
                     0
                 };
-                cfg_set_int(&mut ctx.globals.syscom, GET_WINDOW_MODE, next);
+                request_window_mode(&mut ctx.globals.syscom, next);
                 open_config_window_fallback(ctx);
             }
             1 => {
                 const SIZES: &[i64] = &[50, 75, 100, 150, 200];
                 let current = cfg_get_int(&ctx.globals.syscom, GET_WINDOW_MODE_SIZE, 100);
                 let next = cycle_i64(current, SIZES);
-                cfg_set_int(&mut ctx.globals.syscom, GET_WINDOW_MODE_SIZE, next);
+                set_window_scale(&mut ctx.globals.syscom, next);
                 open_config_window_fallback(ctx);
             }
             _ => {
@@ -3477,9 +3307,7 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
                 open_config_message_fallback(ctx);
             }
             1 => {
-                let next = !(ctx.globals.script.msg_nowait
-                    || cfg_get_int(&ctx.globals.syscom, GET_MESSAGE_NOWAIT, 0) != 0);
-                ctx.globals.script.msg_nowait = next;
+                let next = !instant_messages(&ctx.globals.syscom);
                 cfg_set_int(
                     &mut ctx.globals.syscom,
                     GET_MESSAGE_NOWAIT,
@@ -3495,15 +3323,13 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
         SyscomFallbackDialogKind::ConfigAuto => match result {
             0 => {
                 const WAITS: &[i64] = &[0, 20, 40, 70, 100, 150, 250, 500];
-                let next = cycle_i64(ctx.globals.script.auto_mode_moji_wait, WAITS);
-                ctx.globals.script.auto_mode_moji_wait = next;
+                let next = cycle_i64(configured_auto_waits(&ctx.globals.syscom).0, WAITS);
                 cfg_set_int(&mut ctx.globals.syscom, GET_AUTO_MODE_MOJI_WAIT, next);
                 open_config_auto_fallback(ctx);
             }
             1 => {
                 const WAITS: &[i64] = &[0, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000];
-                let next = cycle_i64(ctx.globals.script.auto_mode_min_wait, WAITS);
-                ctx.globals.script.auto_mode_min_wait = next;
+                let next = cycle_i64(configured_auto_waits(&ctx.globals.syscom).1, WAITS);
                 cfg_set_int(&mut ctx.globals.syscom, GET_AUTO_MODE_MIN_WAIT, next);
                 open_config_auto_fallback(ctx);
             }
@@ -3547,6 +3373,29 @@ pub(crate) fn poll_fallback_dialog(ctx: &mut CommandContext) {
                 open_config_root_fallback(ctx, origin)
             }
         },
+        SyscomFallbackDialogKind::ConfigJoypad => {
+            let config = &mut ctx.globals.syscom.original_config;
+            match result {
+                0 => config.joypad_swap_ab = !config.joypad_swap_ab,
+                1 => config.joypad_swap_xy = !config.joypad_swap_xy,
+                2 => {
+                    let defaults = original_config_defaults(ctx);
+                    ctx.globals
+                        .syscom
+                        .original_config
+                        .copy_joypad_from(&defaults);
+                }
+                _ => {
+                    write_config_save(ctx);
+                    close_fallback_dialog(ctx, false);
+                    return;
+                }
+            }
+            open_joypad_fallback(ctx);
+            if let Some(modal) = ctx.globals.system.messagebox_modal.as_mut() {
+                modal.cursor = result as usize;
+            }
+        }
         SyscomFallbackDialogKind::ConfigOther => {
             let key = match result {
                 0 => Some(GET_WHEEL_NEXT_MESSAGE_ONOFF),
@@ -3696,6 +3545,19 @@ fn slot_str(slot: &SaveSlotState, op: i32) -> String {
     }
 }
 
+fn system_extra<'a>(ctx: &'a CommandContext, key: &str, index: i64) -> Option<&'a str> {
+    let config = ctx.tables.gameexe.as_ref()?;
+    let index = usize::try_from(index).ok()?;
+    let count = config
+        .get_item(&format!("{key}.CNT"), 0)?
+        .parse::<usize>()
+        .ok()?;
+    if index >= count {
+        return None;
+    }
+    config.get_indexed_item_unquoted(key, index, 0)
+}
+
 fn cfg_get_int(st: &crate::native_vm::runtime::globals::SyscomRuntimeState, key: i32, default: i64) -> i64 {
     st.config_int.get(&key).copied().unwrap_or(default)
 }
@@ -3704,6 +3566,13 @@ pub(crate) const WINDOW_MODE_REQUEST: u8 = 1;
 pub(crate) const WINDOW_SIZE_REQUEST: u8 = 2;
 
 fn cfg_set_int(st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState, key: i32, value: i64) {
+    // The renderer observes original_config. Dialog and script edits must
+    // be visible before a configuration file is written or reopened.
+    match key {
+        GET_FONT_BOLD => st.original_config.font_futoku = value != 0,
+        GET_FONT_DECORATION => st.original_config.font_shadow = value,
+        _ => {}
+    }
     if st.config_int.insert(key, value) != Some(value) {
         st.window_config_dirty |= match key {
             GET_WINDOW_MODE => WINDOW_MODE_REQUEST,
@@ -3713,10 +3582,14 @@ fn cfg_set_int(st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState, 
     }
 }
 
-fn request_window_mode(st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState, mode: i64) {
+pub(crate) fn request_window_mode(
+    st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState,
+    mode: i64,
+) {
     // cmd_syscom.cpp ignores modes other than WINDOW/FULL. An explicit
     // same-value command still applies after a native window-control change.
     if matches!(mode, 0 | 1) {
+        st.original_config.screen_size_mode = mode;
         cfg_set_int(st, GET_WINDOW_MODE, mode);
         st.window_config_dirty |= WINDOW_MODE_REQUEST;
     }
@@ -3725,6 +3598,11 @@ fn request_window_mode(st: &mut crate::native_vm::runtime::globals::SyscomRuntim
 fn request_window_size(st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState, size: i64) {
     // C++ SET_WINDOW_MODE_SIZE also leaves fullscreen.
     request_window_mode(st, 0);
+    set_window_scale(st, size);
+}
+
+fn set_window_scale(st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState, size: i64) {
+    st.original_config.screen_size_scale = (size.max(1), size.max(1));
     cfg_set_int(st, GET_WINDOW_MODE_SIZE, size);
     st.window_config_dirty |= WINDOW_SIZE_REQUEST;
 }
@@ -4165,40 +4043,35 @@ fn cfg_get_str(st: &crate::native_vm::runtime::globals::SyscomRuntimeState, key:
 }
 
 fn cfg_set_str(st: &mut crate::native_vm::runtime::globals::SyscomRuntimeState, key: i32, value: String) {
+    if key == GET_FONT_NAME {
+        st.original_config.font_name.clone_from(&value);
+    }
     st.config_str.insert(key, value);
 }
 
-fn join_game_path(base: &Path, raw: &str) -> PathBuf {
-    if raw.is_empty() {
-        return base.to_path_buf();
+// A capture name is a logical user file, never an installation path.
+// Use a separate subtree so a script cannot replace a slot or its thumbnail.
+fn capture_path(raw: &str) -> Result<PathBuf> {
+    use crysirror_core::path::{Mount, VfsPath};
+    let name = VfsPath::new(Mount::Save, &raw.replace('\\', "/"))?;
+    let relative = VfsPath::new(Mount::Save, &format!("captures/{}", name.relative()))?;
+    VfsPath::new(Mount::Save, &format!("{}.siglus_flags", relative.relative()))?;
+    let root = crate::host_scope::user_root()
+        .ok_or_else(|| anyhow::anyhow!("Siglus capture requires a user root"))?;
+    Ok(root.join(relative.relative()))
+}
+
+fn capture_ranges(params: &[Value]) -> Result<()> {
+    for (start, count) in [(3, 4), (6, 7)] {
+        let offset = named_i64(params, start, 0);
+        let len = named_i64(params, count, 0);
+        anyhow::ensure!(
+            offset >= 0 && len >= 0
+                && offset.saturating_add(len) <= original_save::MAX_SNAPSHOT_COUNT as i64,
+            "invalid Siglus capture flags range"
+        );
     }
-    let norm = raw.replace('\\', "/");
-    let p = Path::new(&norm);
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        base.join(p)
-    }
-}
-
-fn remove_game_file(path: &Path) {
-    let _ = fs::remove_file(path);
-    crate::native_vm::resource::invalidate_game_path_cache(path);
-}
-
-fn copy_game_file(src: &Path, dst: &Path) {
-    let _ = fs::copy(src, dst);
-    crate::native_vm::resource::invalidate_game_path_cache(dst);
-}
-
-fn rename_game_file(src: &Path, dst: &Path) {
-    let _ = fs::rename(src, dst);
-    crate::native_vm::resource::invalidate_game_path_cache(src);
-    crate::native_vm::resource::invalidate_game_path_cache(dst);
-}
-
-fn mark_game_file_written(path: &Path) {
-    crate::native_vm::resource::invalidate_game_path_cache(path);
+    Ok(())
 }
 
 fn opaque_rgba(img: &RgbaImage) -> RgbaImage {
@@ -4215,21 +4088,30 @@ fn opaque_rgba(img: &RgbaImage) -> RgbaImage {
     }
 }
 
-fn write_rgba_png(path: &Path, img: &RgbaImage) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let Some(buf) = image::RgbaImage::from_raw(img.width, img.height, img.rgba.clone()) else {
-        anyhow::bail!("invalid rgba buffer for {}x{} image", img.width, img.height);
-    };
-    buf.save(path)?;
-    mark_game_file_written(path);
-    Ok(())
+fn write_capture(path: &Path, img: &RgbaImage) -> Result<()> {
+    let format = image::ImageFormat::from_path(path)?;
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::write_buffer_with_format(
+        &mut bytes, &img.rgba, img.width, img.height, image::ColorType::Rgba8, format,
+    )?;
+    original_save::publish_save(path, bytes.get_ref())
 }
 
 fn write_rgba_png_opaque(path: &Path, img: &RgbaImage) -> Result<()> {
+    original_save::publish_save(path, &encode_rgba_png_opaque(img)?)
+}
+
+fn encode_rgba_png_opaque(img: &RgbaImage) -> Result<Vec<u8>> {
     let opaque = opaque_rgba(img);
-    write_rgba_png(path, &opaque)
+    use image::ImageEncoder;
+    let mut encoded = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut encoded).write_image(
+        &opaque.rgba,
+        opaque.width,
+        opaque.height,
+        image::ColorType::Rgba8,
+    )?;
+    Ok(encoded)
 }
 
 fn push_u16_le(out: &mut Vec<u8>, value: u16) {
@@ -4244,10 +4126,7 @@ fn push_i32_le(out: &mut Vec<u8>, value: i32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-fn write_rgba_bmp_top_down(path: &Path, img: &RgbaImage) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+fn encode_rgba_bmp_top_down(img: &RgbaImage) -> Result<Vec<u8>> {
     let width = img.width;
     let height = img.height;
     if width == 0 || height == 0 {
@@ -4281,44 +4160,50 @@ fn write_rgba_bmp_top_down(path: &Path, img: &RgbaImage) -> Result<()> {
         out.push(px[0]);
         out.push(px[3]);
     }
-    fs::write(path, out)?;
-    mark_game_file_written(path);
-    Ok(())
+    Ok(out)
 }
 
-fn resize_rgba(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
-    if img.width == 0 || img.height == 0 || w == 0 || h == 0 {
-        return img.clone();
-    }
+// Match the offline thumbnail importer's RGBA pixel budget before
+// multiplying dimensions or allocating an output buffer.
+fn capture_bytes(w: u32, h: u32) -> Result<usize> {
+    let pixels = u64::from(w) * u64::from(h);
+    anyhow::ensure!((1..=16_777_216).contains(&pixels), "invalid Siglus capture size {w}x{h}");
+    Ok(pixels as usize * 4)
+}
+
+fn resize_rgba(img: &RgbaImage, w: u32, h: u32) -> Result<RgbaImage> {
+    let size = capture_bytes(w, h)?;
+    anyhow::ensure!(
+        img.width != 0 && img.height != 0
+            && u64::from(img.width) * u64::from(img.height) == (img.rgba.len() / 4) as u64
+            && img.rgba.len().is_multiple_of(4),
+        "invalid Siglus capture source"
+    );
     if img.width == w && img.height == h {
-        return img.clone();
+        return Ok(img.clone());
     }
-    let mut out = vec![0u8; (w * h * 4) as usize];
+    let mut out = vec![0u8; size];
     for y in 0..h {
         let src_y = (y as u64 * img.height as u64 / h as u64) as u32;
         for x in 0..w {
             let src_x = (x as u64 * img.width as u64 / w as u64) as u32;
-            let si = ((src_y * img.width + src_x) * 4) as usize;
+            let si = (src_y as usize * img.width as usize + src_x as usize) * 4;
             let di = ((y * w + x) * 4) as usize;
             out[di..di + 4].copy_from_slice(&img.rgba[si..si + 4]);
         }
     }
-    RgbaImage {
+    Ok(RgbaImage {
         width: w,
         height: h,
         center_x: 0,
         center_y: 0,
         rgba: out,
-    }
+    })
 }
 
-pub(crate) fn resize_capture_rgba_nearest(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
-    resize_rgba(img, w, h)
-}
-
-fn blend_tweet_overlay_fullscreen(base: &mut RgbaImage, overlay: &RgbaImage) {
+fn blend_tweet_overlay_fullscreen(base: &mut RgbaImage, overlay: &RgbaImage) -> Result<()> {
     if base.width == 0 || base.height == 0 || overlay.width == 0 || overlay.height == 0 {
-        return;
+        return Ok(());
     }
 
     // Original C_tnm_wnd::disp_proc_capture_for_tweet renders the configured
@@ -4326,7 +4211,7 @@ fn blend_tweet_overlay_fullscreen(base: &mut RgbaImage, overlay: &RgbaImage) {
     // Stretch the source over the whole capture target, then apply the normal
     // source-alpha / inverse-source-alpha blend into the X8R8G8B8-equivalent
     // opaque capture buffer.
-    let scaled = resize_rgba(overlay, base.width, base.height);
+    let scaled = resize_rgba(overlay, base.width, base.height)?;
     for (dst, src) in base
         .rgba
         .as_chunks_mut::<4>()
@@ -4346,6 +4231,7 @@ fn blend_tweet_overlay_fullscreen(base: &mut RgbaImage, overlay: &RgbaImage) {
         }
         dst[3] = 255;
     }
+    Ok(())
 }
 
 /// Create the image consumed by SYSCOM.OPEN_TWEET_DIALOG.
@@ -4363,7 +4249,7 @@ pub fn capture_for_tweet(ctx: &mut CommandContext) -> Result<RgbaImage> {
     match ctx.images.load_g00(&overlap_name, 0) {
         Ok(image_id) => {
             if let Some(overlay) = ctx.images.get(&image_id).map(|image| (*image).clone()) {
-                blend_tweet_overlay_fullscreen(&mut capture, &overlay);
+                blend_tweet_overlay_fullscreen(&mut capture, &overlay)?;
             }
         }
         Err(err) => {
@@ -4411,48 +4297,6 @@ fn open_tweet_dialog(_ctx: &mut CommandContext) -> Result<()> {
     Ok(())
 }
 
-fn font_exists(project_dir: &Path, name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    if crate::native_vm::text_render::font_name_matches_embedded_default(name) {
-        return true;
-    }
-
-    let name_lower = name.to_ascii_lowercase();
-    for font_dir in [project_dir.join("font"), project_dir.join("fonts")] {
-        let Some(font_dir) = crate::native_vm::resource::resolve_game_path(&font_dir).ok().flatten() else {
-            continue;
-        };
-        let Ok(entries) = fs::read_dir(font_dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let ext = path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if ext != "ttf" && ext != "otf" && ext != "ttc" {
-                continue;
-            }
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if stem == name_lower {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Result<bool> {
     let Some(call) = parse_call(ctx, form_id, args) else {
         return Ok(false);
@@ -4460,16 +4304,6 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
     let op = call.op;
     let params = call.params;
 
-    // eng_syscom.cpp::tnm_syscom_read_skip_is_enable() also gates read skip
-    // on the current message's committed read flag unless unread-skip is on.
-    if op == CHECK_READ_SKIP_ENABLE {
-        ctx.push(Value::Int(if ctx.runtime_read_skip_is_enable() {
-            1
-        } else {
-            0
-        }));
-        return Ok(true);
-    }
     if matches!(
         op,
         SET_READ_SKIP_ONOFF_FLAG | SET_READ_SKIP_ENABLE_FLAG | SET_READ_SKIP_EXIST_FLAG
@@ -4492,7 +4326,7 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             ctx.push(Value::Int(v));
             return Ok(true);
         }
-        if let Some(v) = get_toggle_get(op, st) {
+        if let Some(v) = get_toggle_get(op, ctx) {
             ctx.push(Value::Int(v));
             return Ok(true);
         }
@@ -4590,52 +4424,17 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             }
         }
         INIT_SYSCOM_FLAG => {
-            let enabled = ToggleFeatureState {
-                onoff: false,
-                enable: true,
-                exist: true,
-            };
-            ctx.globals.syscom.read_skip = enabled;
-            ctx.globals.syscom.auto_skip = enabled;
-            ctx.globals.syscom.auto_mode = enabled;
-            ctx.globals.syscom.hide_mwnd = enabled;
-            ctx.globals.syscom.local_extra_switch = enabled;
-            ctx.globals.syscom.local_extra_mode = ValueFeatureState {
-                value: 0,
-                enable: true,
-                exist: true,
-            };
-            ctx.globals.syscom.local_extra_switches = [enabled; 4];
-            ctx.globals.syscom.local_extra_modes = [ValueFeatureState {
-                value: 0,
-                enable: true,
-                exist: true,
-            }; 4];
-            ctx.globals.syscom.msg_back = enabled;
-            ctx.globals.syscom.return_to_sel = enabled;
-            ctx.globals.syscom.return_to_menu = enabled;
-            ctx.globals.syscom.end_game = enabled;
-            ctx.globals.syscom.save_feature = enabled;
-            ctx.globals.syscom.load_feature = enabled;
+            init_menu_flags(ctx);
+
             ctx.globals.syscom.msg_back_open = false;
             ctx.runtime_update_read_skip_menu();
         }
         OPEN_MSG_BACK => {
-            if open_msg_back_proc(ctx) {
-                ctx.globals.syscom.pending_proc = Some(SyscomPendingProc {
-                    kind: SyscomPendingProcKind::MsgBack,
-                    warning: false,
-                    se_play: false,
-                    fade_out: false,
-                    leave_msgbk: false,
-                    save_id: 0,
-                });
-            }
+            ctx.open_msg_back_proc();
             ctx.globals.syscom.last_menu_call = OPEN_MSG_BACK;
         }
         CLOSE_MSG_BACK => {
-            ctx.globals.syscom.msg_back_open = false;
-            ctx.globals.syscom.msg_back_proc_initialized = false;
+            ctx.close_msg_back_proc();
             ctx.globals.syscom.last_menu_call = CLOSE_MSG_BACK;
         }
         RETURN_TO_SEL => {
@@ -4760,189 +4559,93 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             ctx.globals.syscom.last_menu_call = CALL_LOAD_MENU;
             return Ok(true);
         }
-        SAVE => {
-            let raw = p_i64(params, 0);
-            let address = resolve_save_no(ctx, raw);
-            let idx = usize::try_from(raw).unwrap_or(usize::MAX);
-            let warning = p_bool(params, 1);
-            let ok = address.is_some() && local_save_available(ctx);
-            if ok
-                && !request_confirmed_save_or_load(
-                    ctx,
-                    SyscomPendingProcKind::Save,
-                    idx,
-                    warning,
-                    true,
-                )
-                && ok
-            {
-                menu_save_slot(ctx, false, idx);
+        SAVE | QUICK_SAVE | END_SAVE | LOAD | QUICK_LOAD | END_LOAD => {
+            let kind = match op {
+                SAVE => SyscomPendingProcKind::Save,
+                QUICK_SAVE => SyscomPendingProcKind::QuickSave,
+                END_SAVE => SyscomPendingProcKind::EndSave,
+                LOAD => SyscomPendingProcKind::Load,
+                QUICK_LOAD => SyscomPendingProcKind::QuickLoad,
+                END_LOAD => SyscomPendingProcKind::EndLoad,
+                _ => unreachable!(),
+            };
+            let save = matches!(op, SAVE | QUICK_SAVE | END_SAVE);
+            let end = matches!(op, END_SAVE | END_LOAD);
+            let quick = matches!(op, QUICK_SAVE | QUICK_LOAD);
+            let raw = if end { 0 } else { p_i64(params, 0) };
+            let flags = usize::from(!end);
+            let warning = p_bool(params, flags);
+            let se_play = p_bool(params, flags + 1);
+            let fade_out = !save && p_bool(params, flags + 2);
+            let address = if end {
+                Some((SaveKind::End, 0))
+            } else {
+                resolve_script_save_slot(ctx, quick, raw)
+            };
+            ctx.globals.syscom.last_menu_call = op;
+            let Some((family, index)) = address else {
+                if save {
+                    ctx.push(Value::Int(0));
+                }
+                return Ok(true);
+            };
+            let available = if save {
+                local_save_available(ctx)
+            } else {
+                local_save_file_exists(ctx, family, index)
+            };
+            if available {
+                // A normal command may use an absolute quick or end index.
+                // Preserve that address until menu_save/load_slot resolves it.
+                let idx = raw as usize;
+                if queue_slot_proc(ctx, kind, idx, warning, se_play, fade_out) {
+                    if save && ctx.vm_call.as_ref().is_some_and(|call| {
+                        call.ret_form == i64::from(super::codes::FM_INT)
+                    }) {
+                        ctx.wait.wait_save_confirmation(RuntimeSaveRequest {
+                            kind: runtime_save_kind(family),
+                            index,
+                        });
+                        return Ok(true);
+                    }
+                } else {
+                    submit_slot_request(ctx, kind, idx);
+                }
             }
-            ctx.globals.syscom.last_menu_call = SAVE;
-            ctx.push(Value::Int(if ok { 1 } else { 0 }));
+            if save {
+                ctx.push(Value::Int(i64::from(available)));
+            }
             return Ok(true);
         }
-        LOAD => {
-            let raw = p_i64(params, 0);
-            let address = resolve_save_no(ctx, raw);
-            let idx = usize::try_from(raw).unwrap_or(usize::MAX);
-            let warning = p_bool(params, 1);
-            let ok = address
-                .map(|(kind, index)| local_save_file_exists(ctx, kind, index))
-                .unwrap_or(false);
-            if ok
-                && !request_confirmed_save_or_load(
-                    ctx,
-                    SyscomPendingProcKind::Load,
-                    idx,
-                    warning,
-                    false,
-                )
-            {
-                menu_load_slot(ctx, false, idx);
-            }
-            ctx.globals.syscom.last_menu_call = LOAD;
-        }
-        QUICK_SAVE => {
-            let idx = p_i64(params, 0).max(0) as usize;
-            let warning = p_bool(params, 1);
-            let ok = idx < configured_save_count(ctx, true) && local_save_available(ctx);
-            if ok
-                && !request_confirmed_save_or_load(
-                    ctx,
-                    SyscomPendingProcKind::QuickSave,
-                    idx,
-                    warning,
-                    true,
-                )
-                && ok
-            {
-                menu_save_slot(ctx, true, idx);
-            }
-            ctx.globals.syscom.last_menu_call = QUICK_SAVE;
-            ctx.push(Value::Int(if ok { 1 } else { 0 }));
-            return Ok(true);
-        }
-        QUICK_LOAD => {
-            let idx = p_i64(params, 0).max(0) as usize;
-            let warning = p_bool(params, 1);
-            let ok = idx < configured_save_count(ctx, true)
-                && local_save_file_exists(ctx, SaveKind::Quick, idx);
-            if ok
-                && !request_confirmed_save_or_load(
-                    ctx,
-                    SyscomPendingProcKind::QuickLoad,
-                    idx,
-                    warning,
-                    false,
-                )
-            {
-                menu_load_slot(ctx, true, idx);
-            }
-            ctx.globals.syscom.last_menu_call = QUICK_LOAD;
-        }
-        END_SAVE => {
-            // C++ `END_SAVE(warning, se_play)` always targets
-            // save_cnt + quick_save_cnt; it has no script-supplied index.
-            let _warning = p_bool(params, 0);
-            let ok = request_end_save(ctx);
-            ctx.push(Value::Int(if ok { 1 } else { 0 }));
-            return Ok(true);
-        }
-        END_LOAD => {
-            // C++ `END_LOAD(warning, se_play, fade_out)` loads the single end-save
-            // slot at save_cnt + quick_save_cnt.
-            if local_save_file_exists(ctx, SaveKind::End, 0) {
-                ctx.request_runtime_load(RuntimeSaveKind::End, 0);
-            }
-            ctx.globals.syscom.last_menu_call = END_LOAD;
-        }
-        INNER_SAVE => {
-            let idx = p_i64(params, 0).max(0) as usize;
-            let ok = local_save_available(ctx);
-            if ok {
-                ctx.request_runtime_save(RuntimeSaveKind::Inner, idx);
-            }
-            ctx.push(Value::Int(if ok { 1 } else { 0 }));
-            return Ok(true);
-        }
-        INNER_LOAD => {
-            let idx = p_i64(params, 0).max(0) as usize;
-            ctx.globals.syscom.last_menu_call = INNER_LOAD;
-            let exists = ctx
-                .globals
-                .syscom
-                .inner_save_streams
-                .get(idx)
-                .map(|s| !s.is_empty())
-                .unwrap_or(false);
-            if exists {
-                ctx.request_runtime_load(RuntimeSaveKind::Inner, idx);
-            }
-            ctx.push(Value::Int(if exists { 1 } else { 0 }));
-            return Ok(true);
-        }
-        CLEAR_INNER_SAVE => {
-            let idx = p_i64(params, 0).max(0) as usize;
-            let existed = ctx
-                .globals
-                .syscom
-                .inner_save_streams
-                .get(idx)
-                .map(|s| !s.is_empty())
-                .unwrap_or(false);
-            if let Some(slot) = ctx.globals.syscom.inner_save_streams.get_mut(idx) {
-                slot.clear();
-            }
-            ctx.globals.syscom.inner_save_exists = ctx
-                .globals
-                .syscom
-                .inner_save_streams
-                .iter()
-                .any(|s| !s.is_empty());
-            ctx.push(Value::Int(if existed { 1 } else { 0 }));
-            return Ok(true);
-        }
-        COPY_INNER_SAVE => {
-            let from = p_i64(params, 0).max(0) as usize;
-            let to = p_i64(params, 1).max(0) as usize;
-            let Some(stream) = ctx
-                .globals
-                .syscom
-                .inner_save_streams
-                .get(from)
-                .cloned()
-                .filter(|s| !s.is_empty())
-            else {
+        INNER_SAVE | INNER_LOAD | CLEAR_INNER_SAVE | COPY_INNER_SAVE | CHECK_INNER_SAVE => {
+            use crate::native_vm::runtime::globals::SyscomRuntimeState;
+            let slot = |n| SyscomRuntimeState::inner_slot(p_i64(params, n));
+            let Some(idx) = slot(0) else {
                 ctx.push(Value::Int(0));
                 return Ok(true);
             };
-            if ctx.globals.syscom.inner_save_streams.len() <= to {
-                ctx.globals
-                    .syscom
-                    .inner_save_streams
-                    .resize_with(to + 1, Vec::new);
-            }
-            ctx.globals.syscom.inner_save_streams[to] = stream;
-            ctx.globals.syscom.inner_save_exists = true;
-            ctx.push(Value::Int(1));
-            return Ok(true);
-        }
-        CHECK_INNER_SAVE => {
-            let idx = p_i64(params, 0).max(0) as usize;
-            let v = if ctx
-                .globals
-                .syscom
-                .inner_save_streams
-                .get(idx)
-                .map(|s| !s.is_empty())
-                .unwrap_or(false)
-            {
-                1
-            } else {
-                0
+            let ok = match op {
+                INNER_SAVE => {
+                    let ok = ctx.local_save_snapshot.as_ref()
+                        .is_some_and(|s| ctx.globals.syscom.fits_inner_snapshot(idx, s));
+                    if ok {
+                        ctx.request_runtime_save(RuntimeSaveKind::Inner, idx);
+                    }
+                    ok
+                }
+                INNER_LOAD => {
+                    ctx.globals.syscom.last_menu_call = INNER_LOAD;
+                    let exists = ctx.globals.syscom.inner_stream(idx).is_some();
+                    if exists {
+                        ctx.request_runtime_load(RuntimeSaveKind::Inner, idx);
+                    }
+                    exists
+                }
+                CLEAR_INNER_SAVE => ctx.globals.syscom.clear_inner_stream(idx),
+                COPY_INNER_SAVE => slot(1).is_some_and(|to| ctx.globals.syscom.copy_inner_stream(idx, to)),
+                _ => ctx.globals.syscom.inner_stream(idx).is_some(),
             };
-            ctx.push(Value::Int(v));
+            ctx.push(Value::Int(i64::from(ok)));
             return Ok(true);
         }
         MSG_BACK_LOAD => {
@@ -4956,7 +4659,9 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             });
             ctx.globals.syscom.last_menu_call = MSG_BACK_LOAD;
             ctx.globals.syscom.msg_back_open = false;
-            write_msg_back(ctx);
+            if ctx.globals.syscom.msg_back_load_tid < 0 {
+                write_msg_back(ctx)?;
+            }
         }
         GET_SAVE_CNT => {
             let v = configured_save_count(ctx, false) as i64;
@@ -5030,58 +4735,48 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             ctx.push(Value::Str(value));
             return Ok(true);
         }
-        SET_SAVE_COMMENT => {
-            if let Some((kind, idx)) = resolve_save_no(ctx, p_i64(params, 0)) {
-                let slot = load_save_slot(ctx, kind, idx);
-                if slot.exist {
-                    slot.comment = params
-                        .get(1)
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    persist_save_slot(ctx, kind, idx);
+        SET_SAVE_COMMENT | SET_QUICK_SAVE_COMMENT => {
+            if let (Some(no), Some(comment)) = (
+                params.first().and_then(Value::as_i64),
+                params.get(1).and_then(Value::as_str),
+            ) {
+                if let Some((kind, idx)) = resolve_script_save_slot(ctx, op == SET_QUICK_SAVE_COMMENT, no) {
+                    edit_save_header(ctx, kind, idx, original_save::HeaderEdit::Comment(comment));
                 }
             }
             return Ok(true);
         }
-        GET_SAVE_VALUE => {
+        GET_SAVE_VALUE | GET_QUICK_SAVE_VALUE | SET_SAVE_VALUE | SET_QUICK_SAVE_VALUE => {
+            let Some(no) = params.first().and_then(Value::as_i64) else {
+                return Ok(true);
+            };
             let Some(Value::Element(chain)) = params.get(1).map(Value::unwrap_named) else {
                 return Ok(true);
             };
             let Some(&form_id) = chain.first() else {
                 return Ok(true);
             };
-            let start = p_i64(params, 2).max(0) as usize;
-            let count = (p_i64(params, 3).max(0) as usize).min(original_save::SAVE_FLAG_MAX_CNT);
-            if let Some(values) = read_save_flag_values(ctx, false, p_i64(params, 0), count) {
+            let count = p_i64(params, 3).clamp(0, original_save::SAVE_FLAG_MAX_CNT as i64) as usize;
+            if count == 0 {
+                return Ok(true);
+            }
+            let start = super::checked_index(p_i64(params, 2))?;
+            let end = start + count;
+            anyhow::ensure!(end <= original_save::MAX_SNAPSHOT_COUNT, "invalid Siglus save flag range");
+            let quick = matches!(op, GET_QUICK_SAVE_VALUE | SET_QUICK_SAVE_VALUE);
+            if matches!(op, SET_SAVE_VALUE | SET_QUICK_SAVE_VALUE) {
+                let list = ctx.globals.int_lists.get(&(form_id as u32));
+                let values: Vec<_> = (start..end)
+                    .map(|i| list.and_then(|list| list.get(i)).copied().unwrap_or(0))
+                    .collect();
+                write_save_flag_values(ctx, quick, no, &values);
+            } else if let Some(values) = read_save_flag_values(ctx, quick, no, count) {
                 let list = ctx.globals.int_lists.entry(form_id as u32).or_default();
-                if list.len() < start + count {
-                    list.resize(start + count, 0);
+                if list.len() < end {
+                    list.resize(end, 0);
                 }
-                list[start..start + count].copy_from_slice(&values);
+                list[start..end].copy_from_slice(&values);
             }
-            return Ok(true);
-        }
-        SET_SAVE_VALUE => {
-            let Some(Value::Element(chain)) = params.get(1).map(Value::unwrap_named) else {
-                return Ok(true);
-            };
-            let Some(&form_id) = chain.first() else {
-                return Ok(true);
-            };
-            let start = p_i64(params, 2).max(0) as usize;
-            let count = (p_i64(params, 3).max(0) as usize).min(original_save::SAVE_FLAG_MAX_CNT);
-            let values: Vec<_> = (0..count)
-                .map(|i| {
-                    ctx.globals
-                        .int_lists
-                        .get(&(form_id as u32))
-                        .and_then(|list| list.get(start + i))
-                        .copied()
-                        .unwrap_or(0)
-                })
-                .collect();
-            write_save_flag_values(ctx, false, p_i64(params, 0), &values);
             return Ok(true);
         }
         GET_QUICK_SAVE_EXIST
@@ -5155,154 +4850,6 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             ctx.push(Value::Str(v));
             return Ok(true);
         }
-        SET_QUICK_SAVE_COMMENT => {
-            let raw_idx = p_i64(params, 0);
-            let quick_cnt = configured_save_count(ctx, true);
-            if raw_idx < 0 || raw_idx as usize >= quick_cnt {
-                return Ok(true);
-            }
-            let idx = raw_idx as usize;
-            let save_cnt = configured_save_count(ctx, false);
-            ensure_slot_loaded_with_counts(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                &mut ctx.globals.syscom.quick_save_slots,
-                idx,
-            );
-            if !ctx
-                .globals
-                .syscom
-                .quick_save_slots
-                .get(idx)
-                .map(|slot| slot.exist)
-                .unwrap_or(false)
-            {
-                return Ok(true);
-            }
-            let comment = params
-                .get(1)
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            ctx.globals.syscom.quick_save_slots[idx].comment = comment;
-            persist_slot_with_counts(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                &mut ctx.globals.syscom.quick_save_slots,
-                idx,
-            );
-            return Ok(true);
-        }
-        GET_QUICK_SAVE_VALUE => {
-            let raw_idx = p_i64(params, 0);
-            let quick_cnt = configured_save_count(ctx, true);
-            if raw_idx < 0 || raw_idx as usize >= quick_cnt {
-                return Ok(true);
-            }
-            let idx = raw_idx as usize;
-            let save_cnt = configured_save_count(ctx, false);
-            ensure_slot_loaded_with_counts(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                &mut ctx.globals.syscom.quick_save_slots,
-                idx,
-            );
-            let Some(slot) = ctx
-                .globals
-                .syscom
-                .quick_save_slots
-                .get(idx)
-                .filter(|slot| slot.exist)
-            else {
-                return Ok(true);
-            };
-            let Some(Value::Element(chain)) = params.get(1).map(|v| v.unwrap_named()) else {
-                return Ok(true);
-            };
-            let Some(form_id) = chain.first().copied() else {
-                return Ok(true);
-            };
-            let flag_index = p_i64(params, 2).max(0) as usize;
-            let flag_cnt = (p_i64(params, 3).max(0) as usize).min(original_save::SAVE_FLAG_MAX_CNT);
-            let values: Vec<i64> = (0..flag_cnt)
-                .map(|i| slot.values.get(&(i as i32)).copied().unwrap_or(0))
-                .collect();
-            let list = ctx.globals.int_lists.entry(form_id as u32).or_default();
-            if list.len() < flag_index + flag_cnt {
-                list.resize(flag_index + flag_cnt, 0);
-            }
-            for (i, value) in values.into_iter().enumerate() {
-                list[flag_index + i] = value;
-            }
-            return Ok(true);
-        }
-        SET_QUICK_SAVE_VALUE => {
-            let raw_idx = p_i64(params, 0);
-            let quick_cnt = configured_save_count(ctx, true);
-            if raw_idx < 0 || raw_idx as usize >= quick_cnt {
-                return Ok(true);
-            }
-            let idx = raw_idx as usize;
-            let save_cnt = configured_save_count(ctx, false);
-            ensure_slot_loaded_with_counts(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                &mut ctx.globals.syscom.quick_save_slots,
-                idx,
-            );
-            if !ctx
-                .globals
-                .syscom
-                .quick_save_slots
-                .get(idx)
-                .map(|slot| slot.exist)
-                .unwrap_or(false)
-            {
-                return Ok(true);
-            }
-            let Some(Value::Element(chain)) = params.get(1).map(|v| v.unwrap_named()) else {
-                return Ok(true);
-            };
-            let Some(form_id) = chain.first().copied() else {
-                return Ok(true);
-            };
-            let flag_index = p_i64(params, 2).max(0) as usize;
-            let flag_cnt = (p_i64(params, 3).max(0) as usize).min(original_save::SAVE_FLAG_MAX_CNT);
-            let values: Vec<i64> = (0..flag_cnt)
-                .map(|i| {
-                    ctx.globals
-                        .int_lists
-                        .get(&(form_id as u32))
-                        .and_then(|list| list.get(flag_index + i).copied())
-                        .unwrap_or(0)
-                })
-                .collect();
-            let slot = &mut ctx.globals.syscom.quick_save_slots[idx];
-            for (i, value) in values.into_iter().enumerate() {
-                if value == 0 {
-                    slot.values.remove(&(i as i32));
-                } else {
-                    slot.values.insert(i as i32, value);
-                }
-            }
-            persist_slot_with_counts(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                &mut ctx.globals.syscom.quick_save_slots,
-                idx,
-            );
-            return Ok(true);
-        }
         GET_END_SAVE_EXIST => {
             let idx = usize::try_from(p_i64(params, 0)).ok();
             let exists = idx
@@ -5312,80 +4859,11 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             ctx.push(Value::Int(i64::from(exists)));
             return Ok(true);
         }
-        COPY_SAVE => {
-            let ok = copy_or_change_save_no(ctx, p_i64(params, 0), p_i64(params, 1), false);
+        COPY_SAVE | CHANGE_SAVE | DELETE_SAVE | COPY_QUICK_SAVE | CHANGE_QUICK_SAVE
+        | DELETE_QUICK_SAVE => {
+            let ok = slot_files::edit(ctx, op, params)?;
             ctx.globals.syscom.last_menu_call = op;
             ctx.push(Value::Int(i64::from(ok)));
-            return Ok(true);
-        }
-        COPY_QUICK_SAVE => {
-            let src = p_i64(params, 0).max(0) as usize;
-            let dst = p_i64(params, 1).max(0) as usize;
-            let save_cnt = configured_save_count(ctx, false);
-            let quick_cnt = configured_save_count(ctx, true);
-            let thumb_config = save_thumb_config(ctx);
-            let ok = copy_slot(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                thumb_config,
-                &mut ctx.globals.syscom.quick_save_slots,
-                src,
-                dst,
-            );
-            ctx.globals.syscom.last_menu_call = op;
-            ctx.push(Value::Int(if ok { 1 } else { 0 }));
-            return Ok(true);
-        }
-        CHANGE_SAVE => {
-            let ok = copy_or_change_save_no(ctx, p_i64(params, 0), p_i64(params, 1), true);
-            ctx.globals.syscom.last_menu_call = op;
-            ctx.push(Value::Int(i64::from(ok)));
-            return Ok(true);
-        }
-        CHANGE_QUICK_SAVE => {
-            let a = p_i64(params, 0).max(0) as usize;
-            let b = p_i64(params, 1).max(0) as usize;
-            let save_cnt = configured_save_count(ctx, false);
-            let quick_cnt = configured_save_count(ctx, true);
-            let thumb_config = save_thumb_config(ctx);
-            let ok = change_slot(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                thumb_config,
-                &mut ctx.globals.syscom.quick_save_slots,
-                a,
-                b,
-            );
-            ctx.globals.syscom.last_menu_call = op;
-            ctx.push(Value::Int(if ok { 1 } else { 0 }));
-            return Ok(true);
-        }
-        DELETE_SAVE => {
-            let ok = delete_save_no(ctx, p_i64(params, 0));
-            ctx.globals.syscom.last_menu_call = op;
-            ctx.push(Value::Int(i64::from(ok)));
-            return Ok(true);
-        }
-        DELETE_QUICK_SAVE => {
-            let idx = p_i64(params, 0).max(0) as usize;
-            let save_cnt = configured_save_count(ctx, false);
-            let quick_cnt = configured_save_count(ctx, true);
-            let thumb_config = save_thumb_config(ctx);
-            let ok = delete_slot(
-                &ctx.project_dir,
-                true,
-                save_cnt,
-                quick_cnt,
-                thumb_config,
-                &mut ctx.globals.syscom.quick_save_slots,
-                idx,
-            );
-            ctx.globals.syscom.last_menu_call = op;
-            ctx.push(Value::Int(if ok { 1 } else { 0 }));
             return Ok(true);
         }
         CALL_CONFIG_MENU => {
@@ -5403,7 +4881,7 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
         | CALL_CONFIG_AUTO_MODE_MENU
         | CALL_CONFIG_FONT_MENU
         | CALL_CONFIG_SYSTEM_MENU
-        | CALL_CONFIG_MOVIE_MENU => {
+        | OPEN_JOYPAD_CONFIG => {
             // C++ cmd_syscom opens cfg_wnd_solo_* directly for these calls.
             // Re-entering CONFIG_SCENE would share the active EXCALL storage;
             // returning from the inner menu frees the outer menu's objects.
@@ -5858,7 +5336,6 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
         }
         SET_MESSAGE_NOWAIT => {
             let v = p_bool(params, 0);
-            ctx.globals.script.msg_nowait = v;
             cfg_set_int(
                 &mut ctx.globals.syscom,
                 GET_MESSAGE_NOWAIT,
@@ -5867,7 +5344,6 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
         }
         SET_MESSAGE_NOWAIT_DEFAULT => {
             let value = gameexe_bool_or(ctx, "CONFIG.MESSAGE_SPEED_NOWAIT.ONOFF", false);
-            ctx.globals.script.msg_nowait = value;
             cfg_set_int(
                 &mut ctx.globals.syscom,
                 GET_MESSAGE_NOWAIT,
@@ -5875,41 +5351,33 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             );
         }
         GET_MESSAGE_NOWAIT => {
-            let v = if ctx.globals.script.msg_nowait {
-                1
-            } else {
-                cfg_get_int(&ctx.globals.syscom, GET_MESSAGE_NOWAIT, 0)
-            };
+            let v = i64::from(instant_messages(&ctx.globals.syscom));
             ctx.push(Value::Int(v));
             return Ok(true);
         }
         SET_AUTO_MODE_MOJI_WAIT => {
             let v = p_i64(params, 0).clamp(0, 500);
-            ctx.globals.script.auto_mode_moji_wait = v;
             cfg_set_int(&mut ctx.globals.syscom, GET_AUTO_MODE_MOJI_WAIT, v);
         }
         SET_AUTO_MODE_MOJI_WAIT_DEFAULT => {
             let value = 70;
-            ctx.globals.script.auto_mode_moji_wait = value;
             cfg_set_int(&mut ctx.globals.syscom, GET_AUTO_MODE_MOJI_WAIT, value);
         }
         GET_AUTO_MODE_MOJI_WAIT => {
-            let v = ctx.globals.script.auto_mode_moji_wait;
+            let v = configured_auto_waits(&ctx.globals.syscom).0;
             ctx.push(Value::Int(v));
             return Ok(true);
         }
         SET_AUTO_MODE_MIN_WAIT => {
             let v = p_i64(params, 0).clamp(0, 5000);
-            ctx.globals.script.auto_mode_min_wait = v;
             cfg_set_int(&mut ctx.globals.syscom, GET_AUTO_MODE_MIN_WAIT, v);
         }
         SET_AUTO_MODE_MIN_WAIT_DEFAULT => {
             let value = 300;
-            ctx.globals.script.auto_mode_min_wait = value;
             cfg_set_int(&mut ctx.globals.syscom, GET_AUTO_MODE_MIN_WAIT, value);
         }
         GET_AUTO_MODE_MIN_WAIT => {
-            let v = ctx.globals.script.auto_mode_min_wait;
+            let v = configured_auto_waits(&ctx.globals.syscom).1;
             ctx.push(Value::Int(v));
             return Ok(true);
         }
@@ -6239,12 +5707,10 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            ctx.globals.syscom.original_config.font_name = v.clone();
             cfg_set_str(&mut ctx.globals.syscom, GET_FONT_NAME, v);
         }
         SET_FONT_NAME_DEFAULT => {
             let value = config_default_font_name(ctx);
-            ctx.globals.syscom.original_config.font_name = value.clone();
             cfg_set_str(&mut ctx.globals.syscom, GET_FONT_NAME, value);
         }
         GET_FONT_NAME => {
@@ -6257,13 +5723,12 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
         }
         IS_FONT_EXIST => {
             let name = params.first().and_then(|v| v.as_str()).unwrap_or("");
-            let exists = font_exists(&ctx.project_dir, name);
+            let exists = ctx.font_cache.has_project_font(&ctx.project_dir, name);
             ctx.push(Value::Int(if exists { 1 } else { 0 }));
             return Ok(true);
         }
         SET_FONT_BOLD => {
             let value = p_bool(params, 0);
-            ctx.globals.syscom.original_config.font_futoku = value;
             cfg_set_int(
                 &mut ctx.globals.syscom,
                 GET_FONT_BOLD,
@@ -6272,7 +5737,6 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
         }
         SET_FONT_BOLD_DEFAULT => {
             let value = gameexe_bool_or(ctx, "CONFIG.FONT.FUTOKU", false);
-            ctx.globals.syscom.original_config.font_futoku = value;
             cfg_set_int(
                 &mut ctx.globals.syscom,
                 GET_FONT_BOLD,
@@ -6286,12 +5750,10 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
         }
         SET_FONT_DECORATION => {
             let value = p_i64(params, 0).clamp(0, 3);
-            ctx.globals.syscom.original_config.font_shadow = value;
             cfg_set_int(&mut ctx.globals.syscom, GET_FONT_DECORATION, value);
         }
         SET_FONT_DECORATION_DEFAULT => {
             let value = gameexe_i64_or(ctx, "CONFIG.FONT.SHADOW", 2).clamp(0, 3);
-            ctx.globals.syscom.original_config.font_shadow = value;
             cfg_set_int(&mut ctx.globals.syscom, GET_FONT_DECORATION, value);
         }
         GET_FONT_DECORATION => {
@@ -6300,8 +5762,9 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             return Ok(true);
         }
         CREATE_CAPTURE_BUFFER => {
-            let w = p_i64(params, 0).max(1) as u32;
-            let h = p_i64(params, 1).max(1) as u32;
+            let w = u32::try_from(p_i64(params, 0).max(1))?;
+            let h = u32::try_from(p_i64(params, 1).max(1))?;
+            capture_bytes(w, h)?;
             ctx.globals.syscom.capture_size = Some((w, h));
             ctx.globals.syscom.capture_buffer = None;
         }
@@ -6312,7 +5775,7 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
         CAPTURE_TO_CAPTURE_BUFFER => {
             let mut img = ctx.capture_frame_rgba()?;
             if let Some((w, h)) = ctx.globals.syscom.capture_size {
-                img = resize_rgba(&img, w, h);
+                img = resize_rgba(&img, w, h)?;
             }
             ctx.globals.syscom.capture_buffer = Some(img);
         }
@@ -6328,17 +5791,18 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
                 name.push('.');
                 name.push_str(extension);
             }
-            let path = join_game_path(&ctx.project_dir, &name);
+            capture_ranges(params)?;
+            let path = capture_path(&name)?;
             if ctx.globals.syscom.capture_buffer.is_none() {
                 let mut img = ctx.capture_frame_rgba()?;
                 if let Some((w, h)) = ctx.globals.syscom.capture_size {
-                    img = resize_rgba(&img, w, h);
+                    img = resize_rgba(&img, w, h)?;
                 }
                 ctx.globals.syscom.capture_buffer = Some(img);
             }
             if let Some(img) = ctx.globals.syscom.capture_buffer.as_ref() {
-                write_rgba_png(&path, img);
-                save_capture_flags_sidecar(ctx, &path, params);
+                write_capture(&path, img)?;
+                save_capture_flags_sidecar(ctx, &path, params)?;
                 ctx.push(Value::Int(1));
             } else {
                 ctx.push(Value::Int(0));
@@ -6357,19 +5821,19 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
                 name.push('.');
                 name.push_str(extension);
             }
-            let path = join_game_path(&ctx.project_dir, &name);
-            let ok = load_capture_flags_sidecar(ctx, &path, params);
+            let path = capture_path(&name)?;
+            let ok = load_capture_flags_sidecar(ctx, &path, params)?;
             ctx.push(Value::Int(if ok { 1 } else { 0 }));
             return Ok(true);
         }
         CAPTURE_AND_SAVE_BUFFER_TO_PNG => {
             let file_name = params.get(2).and_then(|v| v.as_str()).unwrap_or("");
-            let path = join_game_path(&ctx.project_dir, file_name);
+            let path = capture_path(file_name)?;
             let mut img = ctx.capture_frame_rgba()?;
             if let Some((w, h)) = ctx.globals.syscom.capture_size {
-                img = resize_rgba(&img, w, h);
+                img = resize_rgba(&img, w, h)?;
             }
-            write_rgba_png(&path, &img);
+            write_capture(&path, &img)?;
         }
         OPEN_TWEET_DIALOG => {
             open_tweet_dialog(ctx)?;
@@ -6384,12 +5848,16 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             ctx.globals.syscom.return_scene_once = Some((name, z_no));
         }
         GET_SYSTEM_EXTRA_INT_VALUE => {
-            let v = ctx.globals.syscom.system_extra_int_value;
+            let v = system_extra(ctx, "SYSTEM.EXTRA_INT_VALUE", p_i64(params, 0))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_default();
             ctx.push(Value::Int(v));
             return Ok(true);
         }
         GET_SYSTEM_EXTRA_STR_VALUE => {
-            let v = ctx.globals.syscom.system_extra_str_value.clone();
+            let v = system_extra(ctx, "SYSTEM.EXTRA_STR_VALUE", p_i64(params, 0))
+                .unwrap_or_default()
+                .to_owned();
             ctx.push(Value::Str(v));
             return Ok(true);
         }
@@ -6413,13 +5881,6 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
                 0
             }));
             return Ok(true);
-        }
-        OPEN_JOYPAD_CONFIG => {
-            // Recovered newer-engine behavior: this opens the engine's native
-            // joypad configuration window.  The cross-platform port does not
-            // implement that native window; unlike the old placeholder, this is
-            // not an input-resync opcode.
-            log::error!("SYSCOM.334 native Joypad configuration window is not implemented");
         }
         _ => {
             return Ok(false);
@@ -6451,7 +5912,7 @@ mod tweet_compat_tests {
             rgba: vec![255, 64, 0, 128],
         };
 
-        blend_tweet_overlay_fullscreen(&mut base, &overlay);
+        blend_tweet_overlay_fullscreen(&mut base, &overlay).unwrap();
         for pixel in base.rgba.as_chunks::<4>().0.iter() {
             assert_eq!(pixel, &[128, 32, 0, 255]);
         }
@@ -6539,8 +6000,9 @@ mod global_save_init_tests {
                 assert_eq!(loaded.title, slot.title);
                 assert_eq!(loaded.year, 2026);
                 assert_eq!(fs::read(&path).unwrap(), bytes);
-                loaded.comment = "updated".into();
-                persist_save_slot(&mut ctx, kind, idx);
+                assert!(edit_save_header(
+                    &mut ctx, kind, idx, original_save::HeaderEdit::Comment("updated"),
+                ));
                 assert!(write_save_flag_values(&mut ctx, false, no, &[17]));
                 assert_eq!(
                     read_save_flag_values(&mut ctx, false, no, 1),
@@ -6565,12 +6027,12 @@ mod global_save_init_tests {
                 assert_eq!((load.kind, load.index), (runtime_save_kind(kind), idx));
             }
             // A copy/delete across families must invalidate that family's cache.
-            assert!(copy_or_change_save_no(&mut ctx, 1009, 1010, false));
+            assert!(slot_files::edit(&mut ctx, COPY_SAVE, &[Value::Int(1009), Value::Int(1010)]).unwrap());
             assert_eq!(
                 load_save_slot(&mut ctx, SaveKind::Quick, 0).title,
                 "slot-1009"
             );
-            assert!(delete_save_no(&mut ctx, 1010));
+            assert!(slot_files::edit(&mut ctx, DELETE_SAVE, &[Value::Int(1010)]).unwrap());
             assert!(!load_save_slot(&mut ctx, SaveKind::Quick, 0).exist);
             fs::remove_dir_all(project).unwrap();
         }
@@ -6797,7 +6259,189 @@ mod global_save_init_tests {
     }
 
     #[test]
-    fn config_dialog_edits_update_script_state_and_survive_reopening() {
+    fn joypad_dialog_saves_swaps_and_maps_script_button_events() {
+        use crate::native_vm::runtime::{VmCallMeta, input::VmKey};
+
+        fn press(ctx: &mut CommandContext, key: VmKey) {
+            ctx.on_key_down(key);
+            ctx.on_key_up(key);
+            poll_fallback_dialog(ctx);
+        }
+
+        fn query(ctx: &mut CommandContext, button: i32, op: i32) -> bool {
+            ctx.vm_call = Some(VmCallMeta {
+                element: vec![
+                    ctx.ids.form_global_joypad as i32,
+                    0,
+                    ctx.ids.elm_array,
+                    button,
+                    op,
+                ],
+                ..Default::default()
+            });
+            assert!(crate::native_vm::runtime::forms::joypad::dispatch(ctx, &[]).unwrap());
+            ctx.pop().unwrap().as_i64().unwrap() != 0
+        }
+
+        let project_dir = test_project_dir();
+        fs::create_dir_all(&project_dir).unwrap();
+        let mut ctx = CommandContext::new(project_dir.clone());
+        load_global_save(&mut ctx).unwrap();
+        let mut expected = config_state_for_save(&ctx);
+        let form = ctx.ids.form_global_syscom;
+        ctx.vm_call = Some(VmCallMeta {
+            element: vec![form as i32, OPEN_JOYPAD_CONFIG],
+            ..Default::default()
+        });
+        assert!(dispatch(&mut ctx, form, &[]).unwrap());
+        assert_eq!(ctx.pop().unwrap().as_i64(), Some(0));
+        let proc = ctx.globals.syscom.pending_proc.take().unwrap();
+        open_fallback_dialog(&mut ctx, proc.kind);
+        assert_eq!(
+            ctx.globals.syscom.fallback_dialog.as_ref().unwrap().kind,
+            SyscomFallbackDialogKind::ConfigJoypad
+        );
+        press(&mut ctx, VmKey::Enter);
+        expected.joypad_swap_ab = true;
+        assert_eq!(config_state_for_save(&ctx), expected);
+        press(&mut ctx, VmKey::ArrowDown);
+        press(&mut ctx, VmKey::Enter);
+        expected.joypad_swap_xy = true;
+        assert_eq!(config_state_for_save(&ctx), expected);
+        press(&mut ctx, VmKey::ArrowDown);
+        press(&mut ctx, VmKey::Enter);
+        assert!(!ctx.globals.syscom.original_config.joypad_swap_ab);
+        assert!(!ctx.globals.syscom.original_config.joypad_swap_xy);
+        press(&mut ctx, VmKey::ArrowUp);
+        press(&mut ctx, VmKey::Enter);
+        assert!(!ctx.globals.syscom.original_config.joypad_swap_ab);
+        assert!(ctx.globals.syscom.original_config.joypad_swap_xy);
+        press(&mut ctx, VmKey::ArrowUp);
+        press(&mut ctx, VmKey::Enter);
+        press(&mut ctx, VmKey::Escape);
+        assert!(ctx.globals.syscom.fallback_dialog.is_none());
+        assert!(ctx.globals.system.messagebox_modal.is_none());
+        assert!(ctx.pop().is_none());
+
+        let mut ctx = CommandContext::new(project_dir.clone());
+        load_global_save(&mut ctx).unwrap();
+        assert_eq!(config_state_for_save(&ctx), expected);
+        let down = ctx.ids.key_op_on_down;
+        let held = ctx.ids.key_op_is_down;
+        let up = ctx.ids.key_op_on_up;
+        for (raw, mapped) in [(0, 1), (1, 0), (2, 3), (3, 2), (4, 4)] {
+            ctx.on_joypad_button(raw, true);
+            ctx.sync_script_input_from_runtime();
+            assert!(query(&mut ctx, mapped, down));
+            if raw as i32 != mapped {
+                assert!(!query(&mut ctx, raw as i32, held));
+            }
+            ctx.input.next_frame();
+            ctx.sync_script_input_from_runtime();
+            assert!(query(&mut ctx, mapped, held));
+            assert!(!query(&mut ctx, mapped, down));
+            ctx.on_joypad_button(raw, false);
+            ctx.sync_script_input_from_runtime();
+            assert!(query(&mut ctx, mapped, up));
+            assert!(!query(&mut ctx, mapped, held));
+            ctx.input.next_frame();
+        }
+        fs::remove_dir_all(project_dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a local Summer Pockets Steam configuration"]
+    fn steam_config_preserves_player_choices_after_local_script_changes() -> Result<()> {
+        let source = std::env::var_os("CRYSIRROR_TEST_SIGLUS_SAVES")
+            .ok_or_else(|| anyhow::anyhow!("missing Steam save directory"))?;
+        let root = tempfile::tempdir()?;
+        let project = root.path().to_path_buf();
+        let storage = original_save::save_dir(&project);
+        fs::create_dir_all(&storage)?;
+        let path = storage.join("config.sav");
+        fs::copy(PathBuf::from(source).join("config.sav"), &path)?;
+        let mut ctx = CommandContext::new(project.clone());
+        load_config_save(&mut ctx)?;
+        let expected = ctx.globals.syscom.original_config.clone();
+        assert_eq!(
+            configured_auto_waits(&ctx.globals.syscom),
+            (expected.auto_mode_moji_wait, expected.auto_mode_min_wait)
+        );
+        assert_eq!(
+            instant_messages(&ctx.globals.syscom),
+            expected.message_speed_nowait
+        );
+
+        ctx.globals.script.msg_nowait = !expected.message_speed_nowait;
+        ctx.globals.script.auto_mode_moji_wait = 2500;
+        ctx.globals.script.auto_mode_min_wait = 7200;
+        ctx.globals.script.msg_speed = 1301;
+        fs::remove_file(&path)?;
+        write_config_save(&ctx);
+        assert!(path.is_file());
+        let mut reopened = CommandContext::new(project);
+        load_config_save(&mut reopened)?;
+        assert_eq!(reopened.globals.syscom.original_config, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn fallback_font_menu_changes_the_live_view_and_persists_the_same_state() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut ctx = CommandContext::new(root.path().to_owned());
+        load_config_save(&mut ctx)?;
+        let before = config_state_for_save(&ctx);
+        ctx.globals.syscom.font_list = vec![before.font_name.clone(), "Alternate".into()];
+        open_config_font_fallback(&mut ctx);
+        for result in [0, 1, 2] {
+            ctx.globals.system.messagebox_modal_result = Some(result);
+            poll_fallback_dialog(&mut ctx);
+        }
+        let changed = config_state_for_save(&ctx);
+        assert_eq!(changed.font_name, "Alternate");
+        assert_eq!(changed.font_futoku, !before.font_futoku);
+        assert_eq!(changed.font_shadow, (before.font_shadow + 1) % 4);
+        assert_eq!(ctx.effective_font_name(), changed.font_name);
+        assert_eq!(ctx.effective_font_bold(), changed.font_futoku);
+        assert_eq!(ctx.effective_font_shadow_mode(), changed.font_shadow);
+        write_config_save(&ctx);
+        let mut reopened = CommandContext::new(root.path().to_owned());
+        load_config_save(&mut reopened)?;
+        assert_eq!(reopened.effective_font_name(), changed.font_name);
+        assert_eq!(reopened.effective_font_bold(), changed.font_futoku);
+        assert_eq!(reopened.effective_font_shadow_mode(), changed.font_shadow);
+        Ok(())
+    }
+
+    #[test]
+    fn native_window_fields_change_only_on_explicit_edits() {
+        let mut ctx = CommandContext::new(test_project_dir());
+        let mut config = config_state_for_save(&ctx);
+        config.screen_size_mode = 2;
+        config.screen_size_mode_window = 2;
+        config.screen_size_scale = (75, 81);
+        apply_config_dialog_state(&mut ctx, config);
+        request_window_mode(&mut ctx.globals.syscom, 7);
+        let saved = config_state_for_save(&ctx);
+        assert_eq!(saved.screen_size_mode, 2);
+        assert_eq!(saved.screen_size_scale, (75, 81));
+
+        // A valid request still counts when it matches the current script value.
+        let mode = cfg_get_int(&ctx.globals.syscom, GET_WINDOW_MODE, -1);
+        assert!(matches!(mode, 0 | 1));
+        request_window_mode(&mut ctx.globals.syscom, mode);
+        let saved = config_state_for_save(&ctx);
+        assert_eq!(saved.screen_size_mode, mode);
+        assert_eq!(saved.screen_size_scale, (75, 81));
+        request_window_size(&mut ctx.globals.syscom, 75);
+        let saved = config_state_for_save(&ctx);
+        assert_eq!(saved.screen_size_mode, 0);
+        assert_eq!(saved.screen_size_mode_window, 2);
+        assert_eq!(saved.screen_size_scale, (75, 75));
+    }
+
+    #[test]
+    fn config_dialog_edits_preserve_script_overrides_and_survive_reopening() {
         let project_dir = test_project_dir();
         fs::create_dir_all(&project_dir).unwrap();
         let mut ctx = CommandContext::new(project_dir.clone());
@@ -6811,6 +6455,11 @@ mod global_save_init_tests {
         config.play_sound_check[3] = false;
         config.message_speed = 31;
         config.auto_mode_moji_wait = 90;
+        config.auto_mode_min_wait = 250;
+        config.message_speed_nowait = false;
+        ctx.globals.script.auto_mode_moji_wait = 1100;
+        ctx.globals.script.auto_mode_min_wait = 700;
+        ctx.globals.script.msg_nowait = true;
         config.chrkoe[0].volume = 170;
         config.global_extra_switch_flag[0] = false;
         config.skip_unread_message_flag = true;
@@ -6818,7 +6467,11 @@ mod global_save_init_tests {
         config.joypad_swap_xy = true;
         apply_config_dialog_state(&mut ctx, config.clone());
         assert_eq!(cfg_get_int(&ctx.globals.syscom, GET_BGM_VOLUME, -1), 87);
-        assert_eq!(ctx.globals.script.auto_mode_moji_wait, 90);
+        assert_eq!(configured_auto_waits(&ctx.globals.syscom), (90, 250));
+        assert_eq!(ctx.globals.script.auto_mode_moji_wait, 1100);
+        assert_eq!(ctx.globals.script.auto_mode_min_wait, 700);
+        assert!(ctx.globals.script.msg_nowait);
+        assert!(!instant_messages(&ctx.globals.syscom));
         assert_eq!(config_state_for_save(&ctx), config);
         write_config_save(&ctx);
         reveal_config_voice_name(&mut ctx, "Alias");

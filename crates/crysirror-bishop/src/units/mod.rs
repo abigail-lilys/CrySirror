@@ -29,8 +29,7 @@
 //! fields are shared-VM host functions (one per entry; see
 //! [`crate::vm`] for the id layout) plus a metatable whose `__index` is a host
 //! function that fails by name, so an unknown entry cannot silently resolve
-//! to nil. An unknown unit name fails naming the request and the six names
-//! (`SATD-bishop-script-registry`).
+//! to nil. An unknown unit name fails naming the request and the six names.
 //!
 //! A second `LoadExScript` of the same unit is **idempotent**: it returns the
 //! same entry table and keeps the unit state. The choice is grounded in
@@ -43,17 +42,15 @@
 //!
 //! Every hole is a named refusal, never nil, an empty table or a blank panel:
 //!
-//! - unknown unit name → named error with the six verbatim names
-//!   (`SATD-bishop-script-registry`);
+//! - unknown unit name → named error with the six verbatim names;
 //! - unknown entry name → named error naming the unit, the entry and the
-//!   declared entries (`SATD-bishop-unit-entries`);
+//!   declared entries;
 //! - declared but unimplemented entry (`territory`, `training`, `day_result`,
-//!   `check_achievement`) → named `Open` error (`SATD-bishop-unit-entries`);
+//!   `check_achievement`) → named `Open` error;
 //! - unknown argument type/count, empty text or an undecodable UTF-16LE body
-//!   → named error naming the parameter (`SATD-bishop-unit-parameters`);
+//!   → named error naming the parameter;
 //! - wheel paging is not modelled: the shared `InputFrame` carries buttons and
-//!   a pointer, no wheel field, so the scroll bar consumes drag/click only
-//!   (`SATD-bishop-unit-input`).
+//!   a pointer, no wheel field, so the scroll bar consumes drag/click only.
 
 use anyhow::{Result, bail, ensure};
 use crysirror_core::service::{HostServices, InputFrame};
@@ -71,13 +68,13 @@ pub mod training;
 pub use ch_info_window::ChInfoWindow;
 pub use scroll_bar::ScrollBar;
 
-/// SATD key: the entry surface (unknown names, declared-but-Open entries, the
+/// gap: the entry surface (unknown names, declared-but-Open entries, the
 /// provisional entry shape of the rewrite).
-pub const SATD_UNIT_ENTRIES: &str = "SATD-bishop-unit-entries";
-/// SATD key: argument shapes and text decoding of the rewritten entries.
-pub const SATD_UNIT_PARAMETERS: &str = "SATD-bishop-unit-parameters";
-/// SATD key: pointer/wheel input consumption of the rewritten units.
-pub const SATD_UNIT_INPUT: &str = "SATD-bishop-unit-input";
+pub const GAP_UNIT_ENTRIES: &str = "unit entries";
+/// gap: argument shapes and text decoding of the rewritten entries.
+pub const GAP_UNIT_PARAMETERS: &str = "unit parameters";
+/// gap: pointer/wheel input consumption of the rewritten units.
+pub const GAP_UNIT_INPUT: &str = "unit input";
 
 /// One of the six units `boot.lua` loads, verbatim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -137,7 +134,7 @@ pub enum EntryStatus {
     /// The minimal rewrite implements the entry in this module.
     Implemented,
     /// Declared by the design row but not reached by the minimal path (or its
-    /// state source is not decoded); calling it fails with the SATD key.
+    /// state source is not decoded); calling it fails with the gap.
     Open,
 }
 
@@ -154,7 +151,7 @@ pub struct Entry {
 /// A declared but unimplemented entry, refused by name.
 pub(crate) fn open_entry(unit: Unit, entry: &Entry) -> anyhow::Error {
     anyhow::anyhow!(
-        "Bishop unit `{}` entry `{}` is Open: {} (SATD-bishop-unit-entries)",
+        "Bishop unit `{}` entry `{}` is Open: {}",
         unit.script_name(),
         entry.name,
         entry.purpose
@@ -165,7 +162,7 @@ pub(crate) fn open_entry(unit: Unit, entry: &Entry) -> anyhow::Error {
 pub(crate) fn unknown_entry(unit: Unit, name: &str) -> anyhow::Error {
     let declared: Vec<&str> = unit.entries().iter().map(|entry| entry.name).collect();
     anyhow::anyhow!(
-        "Bishop unit `{}` has no entry `{name}`; the minimal rewrite declares {} (SATD-bishop-unit-entries)",
+        "Bishop unit `{}` has no entry `{name}`; the minimal rewrite declares {}",
         unit.script_name(),
         declared.join(", ")
     )
@@ -180,7 +177,7 @@ pub(crate) fn bad_argument(
 ) -> anyhow::Error {
     let found: Vec<&str> = found.iter().map(Value::type_name).collect();
     anyhow::anyhow!(
-        "Bishop unit `{}` entry `{}` expects {} ({}) but parameter `{parameter}` found {} argument(s) ({}) (SATD-bishop-unit-parameters)",
+        "Bishop unit `{}` entry `{}` expects {} ({}) but parameter `{parameter}` found {} argument(s) ({})",
         unit.script_name(),
         entry.name,
         entry.signature,
@@ -390,7 +387,7 @@ fn open_only(unit: Unit, entry: usize) -> Result<Vec<Value>> {
     let declared = unit.entries();
     let Some(entry) = declared.get(entry) else {
         bail!(
-            "Bishop unit `{}` has no entry {entry}; the minimal rewrite declares {} (SATD-bishop-unit-entries)",
+            "Bishop unit `{}` has no entry {entry}; the minimal rewrite declares {}",
             unit.script_name(),
             declared
                 .iter()

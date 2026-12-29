@@ -1,7 +1,6 @@
 # ADR 0088: KAG3 semantic adapter and shared engine prerequisites
 
-Date: 2026-10-27
-Status: implemented bounded native profile; complete games/plugins/saves remain partial
+Status: accepted.
 
 ## Purpose and source boundary
 
@@ -92,7 +91,7 @@ Default/arrow/hidden cursors and empty hints are supported; other cursor resourc
 nonempty tooltip UI, focusable layers and modal input require additional mappings.
 Identity adjustGamma is an actual no-op. ADR 0090 subsequently adds shared
 worker gamma, grayscale and flips for loaded/processed/uniform images, plus
-a full-clip layerExRaster facade. Composed Canvas/text readback, unsupported
+a clip-aware layerExRaster facade. Composed Canvas/text readback, unsupported
 blend/clip/partial-replace operations still fail visibly.
 
 ## Native persistence and deliberately incomplete surfaces
@@ -115,28 +114,3 @@ Opening/playing/stopping media fails explicitly: shared prepared media plus
 pause/seek/status semantics need a proper adapter. This declaration is not video
 playback. Native XP3 auto-path mounting also remains unsupported; external assets
 may already be supplied through the engine's resource/VFS layer.
-
-## Verification boundary
-
-Release tests distinguish shared capabilities without a VM, self-authored native
-semantic fixtures and an ignored external-source/font KAG3 test that must be run
-explicitly. The latter executes unmodified pinned stock system scripts with a
-self-authored scenario and generated correctly sized wait-glyph sheets, testing
-text, line/page waits and input. Actual compilation, behavior and GPU results are
-recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md); ignored tests alone are not passes. No commercial
-game or complete KAG3/KiriKiri compatibility follows from this bounded profile.
-
-The external stock-script acceptance can be reproduced without committing fonts
-or upstream system files:
-
-```sh
-CRYSIRROR_KAG3_SOURCE=/absolute/path/to/pinned/kag3 \
-CRYSIRROR_TEST_FONT=/absolute/path/to/system-font.ttc \
-cargo test --release -p crysirror-krkr --test kag3 -- --ignored
-```
-
-A normal project declares adapter `krkr`, its asset-root-relative `config.root`,
-and a default `startup.tjs`. Build the desktop with `--features krkr` explicitly;
-add `arc-formats` when using shared optional TLG/native resource codecs. This
-feature remains outside the default distribution. Unsupported native plugins do
-not load OS DLLs; declared registration-only shells never export functional APIs.

@@ -40,7 +40,7 @@ Shared capabilities added for this engine: palette-preserving PNG/BMP/XYZ decode
 
 ## Not covered
 
-Movies (Play Movie) are logged and skipped. Japanese/English RTP file-name translation is not applied. Maniac Patch, DynRPG and Destiny patch features are not implemented. Wave-type picture and transition distortion, mosaic and zoom transitions are approximated as described above. Battle presentation follows the editor's layout in general terms; 2003 battler weapon animations, System2 gauge graphics and the alternative/traditional window layouts are simplified. The adapter has not been run against original 2000/2003 games on this machine (none are present); see the [validation note](../../docs/validation/rpg2k-2026-12-07.md).
+Movies (Play Movie) are logged and skipped. Japanese/English RTP file-name translation is not applied. Maniac Patch, DynRPG and Destiny patch features are not implemented. Wave-type picture and transition distortion, mosaic and zoom transitions are approximated as described above. Battle presentation follows the editor's layout in general terms; 2003 battler weapon animations, System2 gauge graphics and the alternative/traditional window layouts are simplified. The adapter has not been run against original 2000/2003 games on this machine (none are present).
 
 Behaviour references: EasyRPG Player at commit `f7dc476f919752f01b6e80424e09d012e8ea844b` (GPL) was read for runtime semantics; none of its code is included.
 

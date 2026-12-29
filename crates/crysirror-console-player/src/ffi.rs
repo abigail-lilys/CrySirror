@@ -151,6 +151,9 @@ pub unsafe extern "C" fn crysirror_console_switch_input(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn crysirror_console_move_pointer(player: *mut Player, x: i32, y: i32, seconds: f64) {
+    #[cfg(not(any(console_engine = "all", console_engine = "siglus")))]
+    let _ = (player, x, y, seconds);
+    #[cfg(any(console_engine = "all", console_engine = "siglus"))]
     if let Some(Player(s)) = unsafe { player.as_mut() }
         && let session::Session::Siglus(engine) = &mut s.opened.session {
         engine.move_pointer(x, y, seconds);

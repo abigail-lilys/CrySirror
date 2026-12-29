@@ -17,6 +17,12 @@ COM/Win32, libopus/libvorbis C/C++, SDK, mixer or renderer implementation is
 embedded or copied. The adapter validates the engine's decoder capability,
 then uses the existing engine-owned worker/resource/AudioRequest path.
 CrySirror's existing pure-Rust Opus decoder and Symphonia Vorbis decoder retain
-their own notices. Non-default native codec options fail explicitly; source
-ReplayGain metadata is exposed by shared AudioResourceInfo and native playback
-fails visibly where the original Vorbis module would apply it.
+their own notices. The host selects output precision and Vorbis gain
+per client before the decoder yields PCM. The original Opus gain option only
+logs its value. Vorbis defaults to track ReplayGain and falls back to track
+when album mode is selected and no album gain is present.
+
+TCWF0 format and prediction rules
+https://github.com/2468785842/krkr2/blob/7149e207a12209430f5d44ee7d2307f9e2fba6c7/cpp/plugins/wutcwf.cpp
+The shared Rust source decodes one channel group at a time and implements
+positioning through the engine AudioSource interface.

@@ -130,3 +130,17 @@ fn malformed_index_and_cancel_leave_original_pc_operands_and_string() {
     assert_eq!(scan.stack, [slot]);
     assert_eq!(scan.heap.string(slot).unwrap().as_slice(), b"a long text");
 }
+#[test]
+fn characters_of_a_chinese_release_are_cut_whole() {
+    use crysirror_system4::code_page::CodePage;
+    let text = [b'a', 0xc0, 0xb4, b'c'];
+    for (page, cut) in [(CodePage::Gbk, &[0xc0, 0xb4][..]), (CodePage::ShiftJis, &[0xc0][..])] {
+        let mut m = machine(0x8f);
+        let program = Program { code_page: page, ..m.program.as_ref().clone() };
+        m.program = Arc::new(program);
+        let source = string(&mut m, &text);
+        m.stack = vec![source, 1, 1];
+        assert_eq!(m.step().unwrap(), Step::Advanced);
+        assert_eq!(m.heap.string(source).unwrap().as_slice(), cut);
+    }
+}

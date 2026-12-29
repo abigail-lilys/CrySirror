@@ -9,6 +9,7 @@ use crysirror_core::{
 use serde_json::json;
 pub(crate) const BACK_SCENE: u32 = 0x40ff_0000;
 pub(crate) const MAIN_SPRITE: u32 = 0x40ff_0001;
+pub(crate) const VIEW_CLEAR: u32 = 0x40ff_0002;
 #[derive(Clone, Debug)]
 pub struct Sact {
     owner: Option<ClientId>,
@@ -100,6 +101,14 @@ impl Sact {
         self.initialized = true;
         self.calls += 1;
         Ok(1)
+    }
+}
+
+#[cfg(test)]
+impl Sact {
+    /// Makes a prepared fixture belong to a client, as `init` would.
+    pub(crate) fn claim_for_tests(&mut self, client: ClientId) {
+        self.owner = Some(client);
     }
 }
 

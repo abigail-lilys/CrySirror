@@ -1,9 +1,6 @@
 # Memory and resource ownership
 
-This is the maintenance contract for changed allocation paths, not a claim that
-a global allocator/budget manager or complete device telemetry is implemented.
-Use the [memory skill](../.agents/skills/crysirror-memory-management/SKILL.md),
-[async contracts](ASYNC_SERVICES.md) and the relevant subsystem source.
+See [async contracts](ASYNC_SERVICES.md) for task ownership and completion.
 
 ## Account for physical backing and overlapping work
 
@@ -20,12 +17,12 @@ Budget distinct physical allocations, including old/new overlap during upload,
 scene changes and restore. One texture with several views has one shared
 backing allocation but may have separate descriptor costs. A CPU-decoded image,
 GPU texture and upload staging are separate allocations even if they represent
-the same pixels. On a unified-memory platform, CPU/GPU labels do not imply two
-allocations or one shared budget; per-platform texture budgets are explicit
-(the renderer admits 256 MiB per presented frame by default, and the embedded
-mobile host raises it to 2048 MiB because a retail scene legitimately held
-325 textures / 268 MB and the first game frame 540 textures / 534 MB and the opening frame sequence 588 textures / 803 MB; console hosts keep the default). The resident CPU lease catalog that keeps uploaded pixels borrowable is budgeted the same way (512 MiB default, raised by the same embedded host).
-independent physical pools.
+the same pixels. On unified memory, count shared backing once.
+
+The [renderer](../crates/crysirror-wgpu/src/lib.rs) defaults to 256 MiB of
+textures per frame. The [CPU pixel catalog](../crates/crysirror-runtime/src/published_images.rs)
+defaults to 512 MiB. The [embedded host](../crates/crysirror-desktop/src/app/embedded.rs)
+sets these limits to 6 GiB and 2 GiB respectively.
 
 Keep requested payload size separate from committed/aligned size. Include
 stride/tile padding, block compression, levels/layers/faces, multisampling,
@@ -82,6 +79,12 @@ operations to conceal allocation pressure. Declared 3D tier reductions are
 documented in [render tiers](../crates/crysirror-render-tier/README.md); they do
 not authorize degrading visual-novel composition.
 
+The wgpu renderer may retain up to 128 small immutable snapshot textures and
+2 MiB of their payload per renderer for recent reuse. Entries move out of the
+active map and use the existing texture budget. Combined renderer and
+compositor admission drops optional entries before rejecting work at that
+budget. Explicit readback and active presentation retain their own leases.
+
 ## Diagnostics and allocation failure
 
 Record what the source can actually expose: allocation purpose/format, requested
@@ -103,6 +106,53 @@ diagnostics, not complete engine-wide accounting. Switch's shared backend
 tracks submission retirement; inspect its actual allocator/driver diagnostics
 before claiming process-wide memory measurements.
 
+### Prepared CPU asset cache
+
+On publication, the runtime compares the decoded payload size and current
+residency against the prepared-cache budget. Under pressure it can reclaim
+recent automatic entries before the idle timer expires. It first checks that
+enough bytes are reclaimable, then removes the least recently used entries
+until the incoming payload fits. Explicit tickets, active streaming leases
+and payloads shared with consumers retain their ownership.
+
+If current owners prevent admission, the error reports the resident and
+incoming byte counts. An automatic request denied for this reason can decode
+again on a subsequent lookup once sufficient space is available. Oversized
+payloads and decoder errors retain their failure status.
+
+For ordinary TLG and WebP assets, metadata queries, prefetch and visible image lookups
+share the prepared image entry for the client and resolved path. The worker
+derives dimensions, verified opacity and the encoded content fingerprint from
+the same decode. The RGBA surface uses the existing prepared cache budget, and
+the worker uses the shared image scratch budget. A mount refresh invalidates
+the ticket and its metadata together.
+
+Image workers can reuse prepared TLG and WebP pixels after verifying the encoded bytes
+through the job's scoped reader. The lookup is nonblocking and checks the
+client, resolved path, dimensions and fingerprint. The destination copy stays
+within the job's scratch reservation. In an ordered composite, consecutive
+writes can reuse the same verified source until the next source is loaded.
+
+### Dynamic font sources
+
+Outline and shaping consumers share immutable encoded font bytes. The interner
+keeps weak references, so the source survives only while a consumer owns it.
+For a storage load, the runtime reserves both buffers during conversion from
+the I/O vector to shared storage and returns the temporary charge immediately.
+The remaining reservation follows the source through rendering and shaping.
+Bitmap faces also retain their separate decoded coverage reservation.
+On 64-bit Windows, Linux and macOS, worker-loaded TTC/OTC collections have a
+64 MiB encoded input limit. Other worker font inputs retain a 32 MiB limit.
+The 256 MiB dynamic font budget includes the full collection and I/O overlap.
+
+### wgpu subtree rendering
+
+Subtree renderers share their parent's immutable pipelines and bind group
+layouts for the same device and output format. Each renderer retains its own
+targets, output history and texture cache. The full-screen wipe output is
+allocated on the first active screen wipe at the current size. Ordinary
+subtree captures present from the compositing history textures.
+
 ## Platform review and validation
 
 - [PS Vita characteristics](../platform/psv/PLATFORM.md): user heap/CDRAM,
@@ -110,6 +160,8 @@ before claiming process-wide memory measurements.
 - [Switch characteristics](../platform/switch/PLATFORM.md): shared process
   backing, deko3d blocks/layouts, descriptors, cache visibility and fences.
 - [Native packaging](NATIVE_PACKAGING.md): session/view and device lifetime.
+- [Console engine modules](adr/0107-console-engine-modules.md) covers executable
+  segments, loading peaks and safe retirement when switching engines.
 
 Compare the same profile/build/environment at boot, after load/scene change,
 after retirement and after repeated replacement/close when relevant. Record

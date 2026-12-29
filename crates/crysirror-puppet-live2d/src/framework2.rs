@@ -8,6 +8,7 @@
 //! `Date.now()`); arithmetic is in doubles over the model's f32 parameters.
 use crate::cubism2::Model2;
 use anyhow::{Context, Result, ensure};
+use crysirror_puppet_physics::hair2::{Hair2Snapshot, Hair2Store, Hairs2};
 use serde_json::Value;
 
 /// `ALive2DModel.setParamFloat`: blend with the current value by `weight`.
@@ -568,200 +569,36 @@ impl Pose2 {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Point {
-    mass: f64,
-    x: f64,
-    y: f64,
-    vx: f64,
-    vy: f64,
-    ax: f64,
-    ay: f64,
-    fx: f64,
-    fy: f64,
-    last_x: f64,
-    last_y: f64,
-    last_vx: f64,
-    last_vy: f64,
-}
-impl Point {
-    fn remember(&mut self) {
-        (self.last_x, self.last_y, self.last_vx, self.last_vy) = (self.x, self.y, self.vx, self.vy);
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Src {
-    X,
-    Y,
-    Angle,
-}
-
-/// `PhysicsHair`: a two-point pendulum.
-#[derive(Clone, Debug)]
-struct Hair {
-    p1: Point,
-    p2: Point,
-    length: f64,
-    angle_g: f64,
-    resist: f64,
-    angle: f64,
-    last_angle: f64,
-    angle_v: f64,
-    init_time: f64,
-    last_time: f64,
-    srcs: Vec<(Src, String, f64, f64)>,
-    targets: Vec<(bool, String, f64, f64)>,
-}
-impl Hair {
-    fn new(length: f64, resist: f64, mass: f64) -> Self {
-        let mut h = Self {
-            p1: Point { mass: 1., ..Default::default() },
-            p2: Point { mass: 1., ..Default::default() },
-            length: 0.,
-            angle_g: 0.,
-            resist: 0.,
-            angle: 0.,
-            last_angle: 0.,
-            angle_v: 0.,
-            init_time: 0.,
-            last_time: 0.,
-            srcs: Vec::new(),
-            targets: Vec::new(),
-        };
-        // The constructor's setup(0.3, 0.5, 0.1), then the file's values.
-        for (l, r, m) in [(0.3, 0.5, 0.1), (length, resist, mass)] {
-            h.last_angle = h.direction();
-            h.p2.remember();
-            h.length = l;
-            h.resist = r;
-            h.p1.mass = m;
-            h.p2.mass = m;
-            h.p2.y = l;
-            h.last_angle = h.direction();
-            h.p2.remember();
-        }
-        h
-    }
-    fn direction(&self) -> f64 {
-        -180. * (self.p1.x - self.p2.x).atan2(-(self.p1.y - self.p2.y)) / std::f64::consts::PI
-    }
-    fn update(&mut self, m: &mut Model2, time: f64) {
-        if self.init_time == 0. {
-            self.init_time = time;
-            self.last_time = time;
-            self.length = ((self.p1.x - self.p2.x) * (self.p1.x - self.p2.x) + (self.p1.y - self.p2.y) * (self.p1.y - self.p2.y)).sqrt();
-            return;
-        }
-        let dt = (time - self.last_time) / 1000.;
-        if dt != 0. {
-            for (src, id, scale, weight) in self.srcs.iter().rev() {
-                let i = m.param_index(id);
-                let v = scale * m.param(i);
-                match src {
-                    Src::X => self.p1.x += (v - self.p1.x) * weight,
-                    Src::Y => self.p1.y += (v - self.p1.y) * weight,
-                    Src::Angle => self.angle_g += (v - self.angle_g) * weight,
-                }
-            }
-            self.simulate(dt);
-            self.angle = self.direction();
-            self.angle_v = (self.angle - self.last_angle) / dt;
-            self.last_angle = self.angle;
-        }
-        for (velocity, id, scale, weight) in self.targets.iter().rev() {
-            let v = if *velocity { self.angle_v } else { self.angle };
-            set_param(m, id, scale * v, *weight);
-        }
-        self.last_time = time;
-    }
-    /// `_$oo`.
-    fn simulate(&mut self, dt: f64) {
-        let dt = if dt < 0.033 { 0.033 } else { dt };
-        let inv = 1. / dt;
-        let p1 = &mut self.p1;
-        p1.vx = (p1.x - p1.last_x) * inv;
-        p1.vy = (p1.y - p1.last_y) * inv;
-        p1.ax = (p1.vx - p1.last_vx) * inv;
-        p1.ay = (p1.vy - p1.last_vy) * inv;
-        p1.fx = p1.ax * p1.mass;
-        p1.fy = p1.ay * p1.mass;
-        p1.remember();
-        let a = -(self.p1.y - self.p2.y).atan2(self.p1.x - self.p2.x);
-        let (cos, sin) = (a.cos(), a.sin());
-        let g = 9.8 * self.p2.mass;
-        let ga = self.angle_g * (std::f64::consts::PI / 180.);
-        let f = g * (a - ga).cos();
-        let (fl, fv) = (f * sin, f * cos);
-        let ak = -self.p1.fx * sin * sin;
-        let at = -self.p1.fy * sin * cos;
-        let aj = -self.p2.vx * self.resist;
-        let as_ = -self.p2.vy * self.resist;
-        let p2 = &mut self.p2;
-        p2.fx = fl + ak + aj;
-        p2.fy = fv + at + as_;
-        p2.ax = p2.fx / p2.mass;
-        p2.ay = p2.fy / p2.mass;
-        p2.vx += p2.ax * dt;
-        p2.vy += p2.ay * dt;
-        p2.x += p2.vx * dt;
-        p2.y += p2.vy * dt;
-        let d = ((self.p1.x - self.p2.x) * (self.p1.x - self.p2.x) + (self.p1.y - self.p2.y) * (self.p1.y - self.p2.y)).sqrt();
-        let p2 = &mut self.p2;
-        p2.x = self.p1.x + self.length * (p2.x - self.p1.x) / d;
-        p2.y = self.p1.y + self.length * (p2.y - self.p1.y) / d;
-        p2.vx = (p2.x - p2.last_x) * inv;
-        p2.vy = (p2.y - p2.last_y) * inv;
-        p2.remember();
-    }
-}
-
-/// `L2DPhysics` (`physics_hair`), timed from its creation.
+/// `L2DPhysics` (`physics_hair`) over a Cubism 2 model. The pendulums
+/// (`PhysicsHair`) live in the shared `crysirror_puppet_physics::hair2`.
 #[derive(Clone, Debug)]
 pub struct Physics2 {
-    hairs: Vec<Hair>,
-    start: f64,
+    hairs: Hairs2,
+}
+impl Hair2Store for Model2 {
+    fn read(&mut self, id: &str) -> f64 {
+        let i = self.param_index(id);
+        self.param(i)
+    }
+    fn blend(&mut self, id: &str, v: f64, weight: f64) {
+        set_param(self, id, v, weight);
+    }
 }
 impl Physics2 {
     pub fn parse(json: &[u8], now: f64) -> Result<Self> {
-        let v: Value = serde_json::from_slice(json.strip_prefix(b"\xef\xbb\xbf").unwrap_or(json)).context("Live2D 2 physics json")?;
-        let num = |x: Option<&Value>| x.and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()))).unwrap_or(f64::NAN);
-        let mut hairs = Vec::new();
-        for p in v.get("physics_hair").and_then(Value::as_array).context("physics_hair")? {
-            let s = p.get("setup");
-            let mut h = Hair::new(num(s.and_then(|s| s.get("length"))), num(s.and_then(|s| s.get("regist"))), num(s.and_then(|s| s.get("mass"))));
-            for src in p.get("src").and_then(Value::as_array).into_iter().flatten() {
-                let kind = match src.get("ptype").and_then(Value::as_str) {
-                    Some("y") => Src::Y,
-                    Some("angle") => Src::Angle,
-                    Some("x") => Src::X,
-                    t => {
-                        log::warn!("Live2D 2 physics: invalid source type {t:?}");
-                        Src::X
-                    }
-                };
-                h.srcs.push((kind, src.get("id").and_then(Value::as_str).unwrap_or("").to_owned(), num(src.get("scale")), num(src.get("weight"))));
-            }
-            for t in p.get("targets").and_then(Value::as_array).into_iter().flatten() {
-                let velocity = match t.get("ptype").and_then(Value::as_str) {
-                    Some("angle_v") => true,
-                    Some("angle") => false,
-                    k => {
-                        log::warn!("Live2D 2 physics: invalid target type {k:?}");
-                        false
-                    }
-                };
-                h.targets.push((velocity, t.get("id").and_then(Value::as_str).unwrap_or("").to_owned(), num(t.get("scale")), num(t.get("weight"))));
-            }
-            hairs.push(h);
+        for t in Hairs2::unknown_types(json) {
+            log::warn!("Live2D 2 physics: invalid {t} type");
         }
-        Ok(Self { hairs, start: now })
+        Ok(Self { hairs: Hairs2::parse(json, now)? })
     }
     pub fn update(&mut self, m: &mut Model2, now: f64) {
-        let t = now - self.start;
-        for h in &mut self.hairs {
-            h.update(m, t);
-        }
+        self.hairs.update(m, now);
+    }
+    pub fn snapshot(&self) -> Hair2Snapshot {
+        self.hairs.snapshot()
+    }
+    pub fn restore(&mut self, snapshot: &Hair2Snapshot) -> Result<()> {
+        self.hairs.restore(snapshot)
     }
 }
 

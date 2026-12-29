@@ -1,0 +1,34 @@
+[package]
+name = "crysirror-luca"
+description = "PROTOTYPE LUCA System native script adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["runtime"]
+runtime = ["dep:crysirror-runtime"]
+
+[dependencies]
+crysirror-runtime = { workspace = true, optional = true }
+crysirror-tasks.workspace = true
+crysirror-audio.workspace = true
+serde.workspace = true
+anyhow.workspace = true
+encoding_rs = "0.8"
+crysirror-core.workspace = true
+crysirror-resource.workspace = true
+crysirror-video = { path = "../crysirror-video" }
+crysirror-io.workspace = true
+crysirror-image.workspace = true
+crysirror-scene.workspace = true
+crysirror-text.workspace = true
+serde_json.workspace = true
+half = { version = "2", default-features = false }
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+
+[dev-dependencies]
+crysirror-runtime.workspace = true
+tempfile = "3.12"

@@ -90,7 +90,7 @@ pub fn assembly_names(
             ensure!(r.remaining() == 0, "unexpected MonoManager fields");
             names.into_iter().filter(|n| !n.is_empty()).collect()
         }
-        22 => {
+        22.. => {
             #[derive(Deserialize)]
             struct Assemblies {
                 names: Vec<String>,
@@ -137,7 +137,7 @@ pub fn load(
 ) -> Result<Vec<Callback>> {
     match managers.format {
         15 | 17 | 19..=21 => binary_callbacks(&manager_bytes(managers, 300)?, managers.format),
-        22 => json_callbacks(&json()?),
+        22.. => json_callbacks(&json()?),
         format => bail!("unsupported Unity runtime initialization manager format {format}"),
     }
 }

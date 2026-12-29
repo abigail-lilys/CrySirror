@@ -27,6 +27,13 @@ use crate::native::{
 };
 use crysirror_dotnet::clr::{ObjectRef, Runtime, Value, heap::RootedObject};
 
+pub(crate) fn release_operation_handle(e: &Engine, ptr: isize) -> R<()> {
+    if ptr != 0 {
+        e.ops.lock().map_err(|_| host("operation lock"))?.0.remove(&ptr);
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(crate) struct Operation {
     pub done: bool,
@@ -44,7 +51,9 @@ pub(crate) struct Operation {
     pub native_owner: Option<ObjectRef>,
     /// Completes at the start of the next frame.
     pub deferred: bool,
+    pub(super) window_move: Option<(isize, [i32; 2])>,
     pub skip_bundle_checks: bool,
+    pub bundle_check_mask: i32,
     pub legacy_2017_bundle: Option<super::assets::request_2017::Pending>,
     pub(crate) local_resources_2017: Option<super::assets::resources_2017::Pending>,
 }
@@ -58,7 +67,8 @@ enum SceneAction {
 pub(crate) struct SceneRequest {
     action: SceneAction,
     must_complete_next_frame: bool,
-    op: isize,
+    // The early void LoadLevel API queues a scene with no managed handle.
+    op: Option<isize>,
 }
 
 impl Engine {
@@ -87,6 +97,20 @@ impl Engine {
             o.progress = 0.9;
         })
     }
+    pub(super) fn move_window(&self, vm: &mut Runtime, target: (isize, [i32; 2]), pointer: bool) -> R<Value> {
+        if pointer {
+            let id = modern_mono_operations::allocate_operation(self, vm, false, |id| {
+                self.with_op(id, |op| op.window_move = Some(target))?;
+                self.defer_op(id)
+            })?;
+            Ok(Value::NativeInt(id))
+        } else {
+            let op = Operation { window_move: Some(target), ..Default::default() };
+            let (obj, id) = self.new_operation(vm, "UnityEngine.AsyncOperation", op)?;
+            self.defer_op(id)?;
+            Ok(Value::Object(obj))
+        }
+    }
     /// Complete the operations deferred during the previous frame.
     pub(crate) fn complete_deferred(&self, vm: &mut Runtime) -> R<()> {
         let frame = self.clock()?.frame;
@@ -100,7 +124,17 @@ impl Engine {
             if super::assets::resources_async::discard_unclaimed(self, id)? {
                 continue;
             }
-            self.with_op(id, |o| o.deferred = false)?;
+            let (movement, unclaimed) = self.with_op(id, |o| {
+                o.deferred = false;
+                (o.window_move.take(), o.native_pending)
+            })?;
+            if let Some(target) = movement {
+                if unclaimed {
+                    self.ops.lock().map_err(|_| host("operation lock"))?.0.remove(&id);
+                    continue;
+                }
+                self.gfx()?.main_window = target;
+            }
             self.complete_op(vm, id)?;
         }
         Ok(())
@@ -117,7 +151,7 @@ impl Engine {
             o.progress = 1.0;
             (o.wrapper.as_ref().map(|w| w.object()), o.native_owner.is_some())
         })?;
-        let result = (|| {
+        let result: R<()> = (|| {
             if let Some(w) = wrapper {
                 let ty = vm.runtime_type(&Value::Object(w))?;
                 if let Some(m) = crate::player_scene::message(vm, &ty, "InvokeCompletionEvent").map_err(anyhow_err)? {
@@ -132,14 +166,15 @@ impl Engine {
             let mut t = self.ops.lock().map_err(|_| host("operation lock"))?;
             if let Some(op) = t.0.get_mut(&id) { op.wrapper = None; }
         }
-        result
+        result?;
+        super::tasks::operation_done(self, vm, id)
     }
 }
 
-fn operation_pointer_field(e: &Engine, vm: &Runtime) -> &'static str {
-    use crate::player::legacy3::{UNITY_34, UNITY_35, original_main_data_engine};
+pub(super) fn operation_pointer_field(e: &Engine, vm: &Runtime) -> &'static str {
+    use crate::player::legacy3::{UNITY_32, UNITY_33, UNITY_34, UNITY_35, original_main_data_engine};
     let version = e.unity_version.as_str();
-    if matches!(version, "3.0.0f5" | "3.1.0f4" | UNITY_34 | UNITY_35)
+    if matches!(version, "3.0.0f5" | "3.1.0f4" | UNITY_32 | UNITY_33 | UNITY_34 | UNITY_35)
         && original_main_data_engine(vm, version).is_some()
     {
         "m_AsyncOperation"
@@ -248,6 +283,7 @@ fn load_file_into(
     {
         let mut clock = e.clock.lock().map_err(|_| host("clock"))?;
         clock.level_load_time = clock.time;
+        clock.reset_smoothing = true;
     }
     let scripts = lifecycle::scripts_of(e, &gos)?;
     lifecycle::activate(e, vm, &scripts)?;
@@ -286,6 +322,7 @@ fn unload_scene(e: &Engine, vm: &mut Runtime, handle: i32, legacy_single: bool) 
     };
     e.world()?.scenes.retain(|s| s.handle != handle);
     super::auto::release_scene(e, handle)?;
+    super::runtime_services::content::retire_content_scene(e, vm, handle)?;
     notified
 }
 
@@ -324,7 +361,7 @@ fn unload_ready(e: &Engine, h: i32) -> R<bool> {
 
 fn enqueue_unload(e: &Engine, h: i32, op: isize) -> R<()> {
     e.scene_requests.lock().map_err(|_| host("scene requests"))?.push_back(SceneRequest {
-        action: SceneAction::Unload(h), must_complete_next_frame: false, op,
+        action: SceneAction::Unload(h), must_complete_next_frame: false, op: Some(op),
     });
     Ok(())
 }
@@ -343,10 +380,33 @@ fn request_unload(e: &Engine, vm: &mut Runtime, h: i32, immediately: bool) -> R<
     Ok(Some(Value::Object(obj)))
 }
 
+/// ContentLoadInterface supplies its own serialized file and scene name,
+/// but shares activation, lifecycle, teardown and notification ordering.
+pub(super) fn queue_content_scene(e: &Engine, name: &str, file: usize, additive: bool) -> R<i32> {
+    let source = SceneSource::Bundle { path: name.to_owned(), file };
+    let mut world = e.world()?;
+    let mut queue = e.scene_requests.lock().map_err(|_| host("scene requests"))?;
+    let handle = world.new_scene(name, name, -1);
+    queue.push_back(SceneRequest {
+        action: SceneAction::Load { source, additive, handle },
+        must_complete_next_frame: false, op: None,
+    });
+    Ok(handle)
+}
+
+pub(super) fn queue_content_unload(e: &Engine, handle: i32) -> R<bool> {
+    if !unload_ready(e, handle)? { return Ok(false); }
+    e.scene_requests.lock().map_err(|_| host("scene requests"))?.push_back(SceneRequest {
+        action: SceneAction::Unload(handle), must_complete_next_frame: false, op: None,
+    });
+    Ok(true)
+}
+
 /// Advance scene operations from the previous frame. Leave the unprocessed
 /// queue visible during callbacks: a queued unload already affects public
 /// Scene.isLoaded, although its hierarchy remains active until teardown.
 pub(crate) fn process_requests(e: &Engine, vm: &mut Runtime) -> R<()> {
+    super::runtime_services::content::integrate_content(e, vm)?;
     let (count, forced) = {
         let queue = e.scene_requests.lock().map_err(|_| host("scene requests"))?;
         (queue.len(), queue.iter().rposition(|r| r.must_complete_next_frame))
@@ -354,22 +414,23 @@ pub(crate) fn process_requests(e: &Engine, vm: &mut Runtime) -> R<()> {
     for i in 0..count {
         let request = e.scene_requests.lock().map_err(|_| host("scene requests"))?
             .front().cloned().ok_or_else(|| host("scene request disappeared"))?;
-        if forced.is_some_and(|until| i <= until) {
+        if forced.is_some_and(|until| i <= until) && let Some(op) = request.op {
             // Native forced scene loads drain earlier preload operations
             // before the corresponding scene can enter Awake. Keep the
             // separately verified TextAsset queue in that earlier order.
-            super::assets::resources_async::complete_before_scene(e, vm, request.op)?;
+            super::assets::resources_async::complete_before_scene(e, vm, op)?;
         }
         let result = match request.action {
             SceneAction::Load { source, additive, handle } => {
-                let held = forced.is_none_or(|until| i > until)
-                    && !e.with_op(request.op, |o| o.allow_activation)?;
-                if held {
+                if let Some(op) = request.op
+                    && forced.is_none_or(|until| i > until)
+                    && !e.with_op(op, |o| o.allow_activation)?
+                {
                     // Resolve the serialized scene before publishing readiness,
                     // but do not materialize objects or invoke guest callbacks.
                     match source.file(e) {
                         Ok(_) => {
-                            e.with_op(request.op, |o| o.progress = 0.9)?;
+                            e.with_op(op, |o| o.progress = 0.9)?;
                             break;
                         }
                         Err(err) => Err(err),
@@ -387,7 +448,7 @@ pub(crate) fn process_requests(e: &Engine, vm: &mut Runtime) -> R<()> {
         let popped = e.scene_requests.lock().map_err(|_| host("scene requests"))?.pop_front();
         debug_assert!(popped.is_some_and(|r| r.op == request.op));
         result?;
-        e.complete_op(vm, request.op)?;
+        if let Some(op) = request.op { e.complete_op(vm, op)?; }
     }
     Ok(())
 }
@@ -413,6 +474,12 @@ fn request(e: &Engine, vm: &mut Runtime, name: &Value, index: i32, additive: boo
     let Some(source) = scene_source(e, name.as_deref(), index)? else {
         return Ok(Some(Value::Null));
     };
+    if must_complete_next_frame && matches!(super::generated_wrappers::release(&e.unity_version), 1 | 2) {
+        // No result is exposed by these overloads, and pre-2.6 frameworks
+        // do not declare AsyncOperation. Preserve the normal frame boundary.
+        queue_load(e, source, additive, true, None)?;
+        return Ok(None);
+    }
     let (obj, op) = e.new_operation(vm, "UnityEngine.AsyncOperation", Operation {
         scene_load: true, ..Operation::default()
     })?;
@@ -421,6 +488,10 @@ fn request(e: &Engine, vm: &mut Runtime, name: &Value, index: i32, additive: boo
 }
 
 fn enqueue_load(e: &Engine, source: SceneSource, additive: bool, must_complete_next_frame: bool, op: isize) -> R<()> {
+    queue_load(e, source, additive, must_complete_next_frame, Some(op))
+}
+
+fn queue_load(e: &Engine, source: SceneSource, additive: bool, must_complete_next_frame: bool, op: Option<isize>) -> R<()> {
     // The public Scene is a value type holding a stable handle. Scripts
     // can cache it immediately after LoadScene and wait on that same
     // handle, before the hierarchy becomes reachable on the next frame.
@@ -599,6 +670,31 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared, binding_spans: Option<&super
         let h = handle_arg(e, vm, &a[0])?;
         request_unload(e, vm, h, false)
     });
+    if e.unity_version.starts_with("5.") {
+        // Before the async overload, all three forms return a synchronous
+        // success flag. Do not allocate an AsyncOperation for these calls.
+        let unload = |e: &Engine, vm: &mut Runtime, h: Option<i32>| {
+            let Some(h) = h else { return Ok(Some(Value::I32(0))); };
+            if !unload_ready(e, h)? { return Ok(Some(Value::I32(0))); }
+            unload_selected(e, vm, h)?;
+            Ok(Some(Value::I32(1)))
+        };
+        on(vm, e, SM, &["INTERNAL_CALL_UnloadScene"], 1, true, move |e, vm, a| {
+            let h = handle_arg(e, vm, &a[0])?;
+            unload(e, vm, Some(h))
+        });
+        for (ty, name) in [(SM, "UnloadSceneNameIndexInternal"), ("UnityEngine.Application", "UnloadLevel")] {
+            on(vm, e, ty, &[name], 2, true, move |e, vm, a| {
+                let name = if a[0].is_null() { String::new() } else { text(vm, &a[0])? };
+                let index = a[1].as_i32()?;
+                let h = e.world()?.scenes.iter().find(|s| {
+                    if name.is_empty() { index >= 0 && s.build_index == index }
+                    else { s.name.eq_ignore_ascii_case(&name) || s.path.eq_ignore_ascii_case(&name) }
+                }).map(|s| s.handle);
+                unload(e, vm, h)
+            });
+        }
+    }
     // 2018.x (name, index, immediately, out success); 2019.x adds
     // UnloadSceneOptions before the out parameter.
     for arity in [4usize, 5] {
@@ -808,10 +904,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared, binding_spans: Option<&super
         Ok(None)
     });
     on(vm, e, AO, &["InternalDestroy"], 1, true, |e, _, a| {
-        if let Value::NativeInt(p) = a[0]
-            && let Ok(mut t) = e.ops.lock()
-        {
-            t.0.remove(&p);
+        if let Value::NativeInt(p) = a[0] {
+            release_operation_handle(e, p)?;
         }
         Ok(None)
     });

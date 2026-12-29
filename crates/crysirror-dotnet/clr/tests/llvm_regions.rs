@@ -124,7 +124,7 @@ public class Mixed {
         .env("CRYSIRROR_REGION_TEST", mode)
         .env_remove("CRYSIRROR_CLR_LLVM_EAGER")
         .env_remove("CRYSIRROR_CLR_LLVM_REGIONS")
-        .env_remove("CRYSIRROR_CLR_LLVM_CACHE")
+        .env("CRYSIRROR_CLR_LLVM_CACHE", "1")
         .env("CRYSIRROR_CLR_LLVM_REPORT", "1");
         if mode == "disabled" {
             cmd.env("CRYSIRROR_CLR_LLVM_CACHE", "0");

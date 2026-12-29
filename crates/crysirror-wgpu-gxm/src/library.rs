@@ -76,6 +76,14 @@ impl Library {
 }
 
 impl ShaderLibrary for Library {
+    fn prepare_canvas(&self, driver: &dyn Driver, source: &str, stage: Stage) -> Result<(), String> {
+        let hash = crysirror_wgpu_deko3d::library::hash(source);
+        let (code, _) = self.code(&hash, None, stage)?;
+        if code.starts_with(b"unavailable ") {
+            return Err(format!("missing Canvas GXP {hash} {stage:?}"));
+        }
+        self.program(driver, source, &hash, None, stage, &[]).map(|_| ())
+    }
     fn program(&self, driver: &dyn Driver, _source: &str, hash: &str, entry: Option<&str>, stage: Stage, _constants: &[(&str, f64)]) -> Result<Arc<Program>, String> {
         let key = (hash.to_string(), entry.unwrap_or("-").to_string(), stage);
         if let Some(p) = self.loaded.lock().unwrap().get(&key) {
@@ -95,6 +103,113 @@ impl ShaderLibrary for Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn renderer_quad_source_resolves_all_filter_permutations() {
+        // A self-consistent catalogue can still be stale after a WGSL edit.
+        let library = Library::embedded().unwrap();
+        let hash = crysirror_wgpu_deko3d::library::hash(crysirror_shaders::wgsl::QUAD_V2);
+        for (stage, entry) in [
+            (Stage::Vertex, "vs_main"),
+            (Stage::Vertex, "vs_plain"),
+            (Stage::Fragment, "fs_main"),
+            (Stage::Fragment, "fs_premultiply"),
+            (Stage::Fragment, "fs_filtered"),
+            (Stage::Fragment, "fs_filtered_premultiply"),
+            (Stage::Fragment, "fs_stored"),
+        ] {
+            let (code, _) = library.code(&hash, Some(entry), stage).unwrap();
+            assert!(!code.starts_with(b"unavailable "), "{hash} {entry}");
+            let spec: Value = serde_json::from_slice(&code).unwrap();
+            let variants = spec["gxm"]["variants"].as_array().unwrap();
+            if !matches!(entry, "fs_filtered" | "fs_filtered_premultiply" | "fs_stored") {
+                assert_eq!(variants.len(), 1, "{entry}");
+                continue;
+            }
+            let mut routes = std::collections::BTreeSet::new();
+            for v in variants {
+                let mask = v["quad_mask"].as_bool().unwrap_or(false);
+                let d = v["distortion"].as_u64().unwrap();
+                let s = v["sampling"].as_u64().unwrap();
+                assert!(d <= 10 && s < 5 && (!mask || (entry != "fs_stored" && d == 0)));
+                assert!(routes.insert((mask, d, s)), "duplicate {entry} {mask} {d} {s}");
+            }
+            assert_eq!(routes.len(), if entry == "fs_stored" { 55 } else { 60 });
+        }
+    }
+
+    #[test]
+    fn renderer_effects_resolve_by_source_stage_and_binding() {
+        let library = Library::embedded().unwrap();
+        let sources = crysirror_shaders::modules();
+        let pbr = "vs_main vs_skinned vs_aux vs_skinned_aux vs_outline vs_outline_skinned vs_screen_light fs_main fs_outline fs_reduced_scene_fog fs_screen_light";
+        for (name, entries) in [
+            ("smaa", "vs_main fs_edges fs_weights fs_neighborhood"),
+            ("dof", "vs_main fs_horizontal fs_vertical"),
+            ("lines", "vs_line fs_line"),
+            ("fog_pattern", "vs_main fs_fog"),
+            ("vfx_composite", "vs fs fs_reduced fs_half_depth"),
+            ("vfx_heat_source", "vs fs"),
+            ("vfx_heat_displacement", "vs fs"),
+            ("vfx_render", "vs_sprite vs_mesh vs_ribbon fs_additive_color"),
+            ("pbr", pbr),
+            ("sun_shadow_mask", pbr),
+            ("sun_shadow_mask", "vs_shadow_mask fs_shadow_mask"),
+            ("nd_spatial_bloom", "cs_nd_bloom_horizontal cs_nd_bloom_vertical"),
+            ("present", "vs_main fs_decode fs_copy fs_encode"),
+            (
+                "puppet",
+                "vs_part vs_full vs_backdrop fs_part fs_mask fs_coverage fs_covered fs_destination fs_destination_covered fs_unpremultiply",
+            ),
+        ] {
+            let module = sources.iter().find(|m| m.name == name).unwrap();
+            let hash = crysirror_wgpu_deko3d::library::hash(&module.source);
+            for entry in entries.split_whitespace() {
+                let stage = if entry.starts_with("vs") {
+                    Stage::Vertex
+                } else if entry.starts_with("fs") {
+                    Stage::Fragment
+                } else {
+                    Stage::Compute
+                };
+                let (code, reflection) = library.code(&hash, Some(entry), stage).unwrap();
+                assert!(!code.starts_with(b"unavailable "), "{name}/{entry}");
+                let spec: Value = serde_json::from_slice(&code).unwrap();
+                let g = &spec["gxm"];
+                if name == "nd_spatial_bloom" {
+                    assert_eq!(
+                        g["lowering"],
+                        if entry.ends_with("vertical") {
+                            "nd_vertical"
+                        } else {
+                            "nd_horizontal"
+                        }
+                    );
+                    assert_eq!(reflection.uniforms, [(0, 0, 0)]);
+                    assert_eq!(reflection.storage, [(0, 1, 1), (0, 2, 2)]);
+                    continue;
+                }
+                let variant = &g["variants"][0];
+                let program = crysirror_shaders::native::psv_program(variant["program"].as_str().unwrap()).unwrap();
+                assert_eq!(program.stage, if entry.starts_with("vs") { "vertex" } else { "fragment" });
+                let family = if name == "sun_shadow_mask" && !entry.ends_with("shadow_mask") {
+                    "pbr"
+                } else {
+                    name
+                };
+                assert!(program.name.starts_with(&format!("shared_{family}_{entry}_")), "{}", program.name);
+                match entry {
+                    "vs_skinned" | "vs_skinned_aux" | "vs_outline_skinned" => {
+                        assert!(reflection.storage.iter().any(|&(g, b, _)| (g, b) == (2, 1)))
+                    }
+                    "vs_sprite" | "vs_mesh" => assert_eq!(reflection.storage, [(0, 1, 1), (0, 2, 2)]),
+                    "fs_screen_light" => assert!(reflection.storage.iter().any(|&(g, b, _)| (g, b) == (0, 9))),
+                    "fs_reduced" => assert!(reflection.uniforms.iter().any(|&(g, b, _)| (g, b) == (0, 3))),
+                    _ => {}
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_cooked_variant_is_in_the_native_catalog() {
         let library = Library::embedded().unwrap();

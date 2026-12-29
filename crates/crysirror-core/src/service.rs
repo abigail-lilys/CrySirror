@@ -11,6 +11,8 @@ mod pattern;
 pub use pattern::*;
 mod media_probe;
 pub use media_probe::*;
+mod audio_channels;
+pub use audio_channels::PreparedAudioChannels;
 mod audio_loop;
 pub use audio_loop::*;
 mod audio_release;
@@ -51,6 +53,8 @@ mod font;
 pub use font::*;
 mod frame_history;
 pub use frame_history::*;
+mod program_device;
+pub use program_device::*;
 mod input_observation;
 pub use input_observation::*;
 mod text_input;
@@ -78,11 +82,19 @@ pub const UNWRAPPED_TEXT_LAYOUT: &str = "simple-horizontal-unwrapped-v1";
 pub trait AssetReader: Send + Sync {
     fn len(&self) -> Result<u64>;
     fn read_at(&self, offset: u64, output: &mut [u8]) -> Result<usize>;
+    /// The bytes and length cannot change while this reader is alive.
+    /// Read-only access alone does not imply an immutable backing source.
+    fn is_immutable(&self) -> bool {
+        false
+    }
 }
 
 /// Bounded fallback for in-memory/provider assets; disk hosts can stream.
 pub struct MemoryAssetReader(pub Arc<[u8]>);
 impl AssetReader for MemoryAssetReader {
+    fn is_immutable(&self) -> bool {
+        true
+    }
     fn len(&self) -> Result<u64> {
         Ok(self.0.len() as u64)
     }
@@ -134,7 +146,8 @@ pub trait AudioCaptureSource: Send + Sync {
 #[derive(Clone)]
 pub struct PcmAudio {
     rate: u32,
-    frames: Arc<[[f32; 2]]>,
+    // Share the owned allocation. Converting Vec to Arc<[T]> copies every frame.
+    frames: Arc<alloc::boxed::Box<[[f32; 2]]>>,
     storage: Option<Arc<dyn Send + Sync>>,
 }
 impl PcmAudio {
@@ -154,7 +167,7 @@ impl PcmAudio {
         }
         Ok(Self {
             rate,
-            frames: frames.into(),
+            frames: Arc::new(frames.into_boxed_slice()),
             storage: None,
         })
     }
@@ -455,6 +468,26 @@ pub struct AudioAsset {
     /// Optional native declared decoded-frame boundary.
     pub frame_limit: Option<u64>,
 }
+/// Optional decoder output policies. Only the matching codec is affected.
+/// A missing policy leaves the decoder's native floating point output untouched.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AudioDecodePolicy {
+    pub vorbis: Option<VorbisOutput>,
+    pub opus_pcm16: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VorbisOutput {
+    pub gain_db: f32,
+    pub replay_gain: ReplayGainMode,
+    pub pcm16: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayGainMode {
+    Off,
+    Track,
+    /// Use track gain when no album tag is present.
+    Album,
+}
 /// Worker-prepared numeric transform, separate from source transport/pitch.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioResourceTransform {
@@ -472,6 +505,13 @@ pub enum AudioResourceTransform {
     /// Independently gained stereo stems (1..=64) of one voice, mixed in
     /// lockstep; see [`MultiTrackStem`] and `AudioRequest::SetTrackGains`.
     MultiTrack(alloc::sync::Arc<[MultiTrackStem]>),
+    /// Apply codec policy before the ordered filters, independently per stem.
+    /// Empty stems select the primary source. Empty filters retain streaming.
+    WavePipeline {
+        decode: AudioDecodePolicy,
+        stems: alloc::sync::Arc<[MultiTrackStem]>,
+        filters: alloc::sync::Arc<[WaveFilter]>,
+    },
 }
 /// One stem of a multi-track resource: the resource's own asset or another
 /// asset of the same client and rate, optionally a stereo pick of its decoded
@@ -514,6 +554,13 @@ impl AudioResourceTransform {
             }
             Self::MultiTrack(stems) if !stems.is_empty() && stems.len() <= 64 => {
                 stems.iter().try_for_each(MultiTrackStem::validate)
+            }
+            Self::WavePipeline { decode, stems, filters }
+                if stems.len() <= 64 && filters.len() <= 16
+                    && decode.vorbis.is_none_or(|v| v.gain_db.is_finite()) =>
+            {
+                stems.iter().try_for_each(MultiTrackStem::validate)?;
+                filters.iter().try_for_each(WaveFilter::validate)
             }
             _ => Err(crate::Error::Invalid("audio transform parameters")),
         }
@@ -723,6 +770,12 @@ pub enum WaveFilter {
     /// DSPFilters-style cascade. `params[0]` is replaced by the stream rate;
     /// the rest follow the design's parameter order.
     Iir { kind: IirKind, family: IirFamily, structure: IirStructure, params: [f64; 8] },
+    /// A parameter change on a connected filter. The design is updated
+    /// once per source frame, sharing coefficients across channels.
+    IirRamp {
+        kind: IirKind, family: IirFamily, structure: IirStructure,
+        from: [f64; 8], params: [f64; 8], start: u64, frames: u32,
+    },
     /// Linear gain, then by `mode`: 0 nothing, 1..=4 a sigmoid soft limit
     /// above `threshold` (x/(1+|x|), 2·atan(πx/2)/π, x/√(1+x²), tanh), any
     /// other value a hard clip to ±`threshold`.
@@ -814,6 +867,9 @@ impl WaveFilter {
             }
             Self::GraphicEq { gains } => gains.iter().all(|g| g.is_finite()),
             Self::Iir { params, .. } => params.iter().all(|v| v.is_finite()),
+            Self::IirRamp { from, params, frames, .. } => {
+                (1..=65536).contains(frames) && from.iter().chain(params).all(|v| v.is_finite())
+            }
             Self::GainLimit { gain, threshold, .. } => gain.is_finite() && threshold.is_finite(),
             Self::PhaseVocoder { pitch, time, window, overlap } => {
                 pitch.is_finite() && *pitch > 0. && time.is_finite() && *time > 0.
@@ -1136,6 +1192,16 @@ pub enum MediaRequest {
         audio: bool,
         gain: f32,
     },
+    /// Decode colour in the left half and alpha from the blue channel of
+    /// the right half of each picture (KiriKiri layerExMovie alpha movies).
+    /// Geometry is half the encoded width.
+    PlaySideAlpha {
+        id: u32,
+        asset: String,
+        looping: bool,
+        audio: bool,
+        gain: f32,
+    },
     Stop {
         id: u32,
     },
@@ -1170,6 +1236,8 @@ pub enum MediaRequest {
         id: u32,
         position_ms: u64,
     },
+    /// Change the AVI audio ordinal without moving the presentation clock.
+    SelectAudioStream { id: u32, stream: u32 },
     /// Scale the presentation clock from the current position on: `rate`
     /// stream milliseconds per clock millisecond, finite 0..=16 (0 holds the
     /// picture and silences audio). Audio follows at the same rate, keeping
@@ -1185,6 +1253,7 @@ impl MediaRequest {
         match self {
             Self::Play { id, .. }
             | Self::PlayAlpha { id, .. }
+            | Self::PlaySideAlpha { id, .. }
             | Self::SetGain { id, .. }
             | Self::Stop { id }
             | Self::Remove { id }
@@ -1192,6 +1261,7 @@ impl MediaRequest {
             | Self::Pause { id }
             | Self::Resume { id }
             | Self::Seek { id, .. }
+            | Self::SelectAudioStream { id, .. }
             | Self::SetRate { id, .. } => *id,
         }
     }
@@ -1332,6 +1402,9 @@ pub enum EngineQuery {
     InputRouteStats,
     Layer(u32),
     LayerCrossfade(u32),
+    /// Snapshot of the active screen transition owned by this client.
+    /// Returns JSON null when absent or owned by another client.
+    LayerTransition,
     /// Owned layer motion tracks and their engine-sampled values.
     LayerMotion(u32),
     /// Retained incremental queues, exact owner generation/revision and channels.
@@ -1378,6 +1451,8 @@ pub enum EngineQuery {
     UiSubtreeEvents(u32),
     UiEvents,
     MenuEvents,
+    /// Optional visibility of this client’s retained context menu.
+    ContextMenuOpen(u32),
     /// Only `dialog_result` events (modal message dialog choices).
     DialogEvents,
 }
@@ -1684,7 +1759,15 @@ pub trait ImageMetadata: Send + Sync {
     /// opacity and fingerprint can be read as one decoded metadata record.
     /// Synchronous-only providers retain their normal size lookup.
     fn prepare_metadata(&self, _asset: &str) -> Result<bool> { Ok(true) }
+    /// Trim only cache-owned images for this client, oldest first. Active
+    /// resources and explicitly held asset tickets must survive this call.
+    fn trim_image_cache(&self, _limit_bytes: usize) {}
+    /// Hint that a small PNG UI tree will soon require image metadata.
+    /// Optional and nonblocking. Missing assets still fail on demand.
+    fn prefetch_ui_metadata(&self, _directories: &[&str]) {}
     fn size(&self, asset: &str) -> Result<[u32; 2]>;
+    /// Physical density declared by the encoded image, in pixels per inch.
+    fn image_dpi(&self, _asset: &str) -> Result<Option<[f32; 2]>> { Ok(None) }
     /// True only when every decoded texel has alpha 255.
     fn opaque(&self, _asset: &str) -> Result<bool> {
         Err(crate::Error::Unsupported("image alpha metadata"))
@@ -1701,7 +1784,7 @@ pub struct TextExtent {
     pub descent: f32,
 }
 
-/// One Unicode scalar at an unwrapped floating-point baseline. Synthetic bold
+/// One Unicode scalar at a floating-point baseline. Synthetic bold
 /// does not change this simple layout's advance; shaping has a separate API.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SimpleTextPlacement {
@@ -1726,6 +1809,18 @@ pub trait TextMeasurement: Send + Sync {
         _text: &str,
     ) -> Result<Vec<SimpleTextPlacement>> {
         Err(crate::Error::Unsupported("simple text placement"))
+    }
+    /// Return simple-horizontal-v1 placements within a local pixel rectangle.
+    /// Hard breaks and tabs move the pen without producing glyphs. A line
+    /// starting below the rectangle terminates the returned scalar sequence.
+    fn position_wrapped(
+        &self,
+        _font: &str,
+        _size: u16,
+        _text: &str,
+        _bounds: [u32; 2],
+    ) -> Result<Vec<SimpleTextPlacement>> {
+        Err(crate::Error::Unsupported("wrapped text placement"))
     }
 }
 
@@ -1850,6 +1945,13 @@ pub trait HostServices: FileSystem {
     ) -> Result<crate::image_processing::ImageJob> {
         Err(crate::Error::Unsupported("frame capture presenter"))
     }
+    /// Capture a composed frame without the caller's own output layer.
+    /// Presenters that cannot isolate it must never return an unfiltered frame.
+    fn begin_frame_without_layer(
+        &mut self, _client: ClientId, _layer: u32,
+    ) -> Result<crate::image_processing::ImageJob> {
+        Err(crate::Error::Unsupported("isolated frame capture"))
+    }
     /// Freeze an owned persistent Layer target at the next presenter fence.
     /// The job owns bounded staging/output admission; deletion or replacement
     /// cancels its generation. Returned RGBA contains bitmap pixels before the
@@ -1918,6 +2020,8 @@ pub trait HostServices: FileSystem {
         Err(crate::Error::Unsupported("host civil timezone policy"))
     }
 
+    /// Optional client-specific inbound HTTP capability, independent of outbound origins.
+    fn loopback_http(&self, _client: ClientId) -> Option<Arc<dyn LoopbackHttpGrant>> { None }
     /// Observe an exact-origin grant installed by the host owner. VM/project
     /// data cannot install grants. The request still requires separate admission.
     fn http_origin_allowed(&self, _client: ClientId, _origin: &str) -> Result<bool> {
@@ -2007,6 +2111,10 @@ pub trait HostServices: FileSystem {
         Ok(false)
     }
     fn mesh_frame_history(&self, _client: ClientId) -> Result<Option<Arc<dyn MeshFrameHistory>>> {
+        Ok(None)
+    }
+    /// The host's program device for this client, if it installed one.
+    fn program_device(&self, _client: ClientId) -> Result<Option<Arc<dyn ProgramDevice>>> {
         Ok(None)
     }
     fn capture_audio_sequence(
@@ -2183,6 +2291,13 @@ pub trait HostServices: FileSystem {
             "channel audio transport inspection",
         ))
     }
+    /// Remaining output frames of an initial or resume fade. Unlike transport
+    /// age, this envelope can wait for decoded input. A live channel without
+    /// an incoming fade returns zero. Absent channels and hosts without
+    /// envelope inspection return None.
+    fn audio_fade_in_frames(&self, _client: ClientId, _channel: u32) -> Result<Option<u64>> {
+        Ok(None)
+    }
     /// Mark the currently allocated channel for retirement at the next
     /// nonempty mixer render, or cancel that mark. Returns whether its
     /// mark changed. It has no effect on a pending replacement generation.
@@ -2338,6 +2453,16 @@ pub trait HostServices: FileSystem {
     fn request_canvas_size(&mut self, _client: ClientId, _size: [u32; 2]) -> Result<()> {
         Err(crate::Error::Unsupported("logical canvas resizing"))
     }
+    /// Resize a sole native client's logical canvas and physical game window
+    /// to the actual monitor's pixels. Virtual/headless dimensions do not
+    /// meet this contract; only the active desktop owner may grant it.
+    fn request_monitor_sized_canvas(&mut self, _client: ClientId) -> Result<[u32; 2]> {
+        Err(crate::Error::Unsupported("native monitor-sized game window"))
+    }
+    /// Request game-local window stacking without changing system settings.
+    fn request_game_window_topmost(&mut self, _client: ClientId, _topmost: bool) -> Result<()> {
+        Err(crate::Error::Unsupported("native game window stacking"))
+    }
     /// Publish decoded straight RGBA pixels for a presenting host's window icon.
     /// Virtual hosts accept the same bounded logical request.
     fn request_window_icon(
@@ -2395,6 +2520,11 @@ pub trait HostServices: FileSystem {
     fn input_sources(&self,_client:ClientId)->Result<InputSourcesObservation>{
         Err(crate::Error::Unsupported("input source observation"))
     }
+
+    /// Replace this client's rumble for the admitted frame. Each entry pairs a
+    /// controller ID with [strong, weak] motor levels, 0..=65535. Hosts without
+    /// physical feedback can ignore the request. Never persist device output.
+    fn set_controller_rumble(&mut self, _client: ClientId, _motors: &[(u32, [u16; 2])]) {}
 
     /// Whether shared UI owns the last admitted physical input frame. This
     /// owner fact belongs to the same routing frame as `input_observation`;

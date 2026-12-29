@@ -94,7 +94,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     // EC RVA 0x653F70 -> 0x322F00 reads the bit from the active compiler's
     // tier block. Bind the private entry; the retail CIL public wrapper
     // supplies the tier and define unchanged.
-    let method = if e.unity_version == "2017.4.24f1" {
+    let method = if e.unity_version == "2017.4.24f1" || e.unity_version.starts_with("2018.1.") {
         "HasShaderDefineImpl"
     } else {
         "HasShaderDefine"
@@ -103,31 +103,26 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let (f, _) = auto::static_fields(e, TYPE)?;
         Ok(boolean(define(&f, a[0].as_i32()?, a[1].as_i32()?)?))
     });
-    on(
-        vm,
-        e,
-        "UnityEngine.Graphics",
-        &["get_activeTier"],
-        0,
-        true,
-        |e, _, _| Ok(Some(Value::I32(e.settings()?.graphics_tier))),
-    );
-    on(
-        vm,
-        e,
-        "UnityEngine.Graphics",
-        &["set_activeTier"],
-        1,
-        true,
-        |e, _, a| {
+    for (owner, getter, setter) in [
+        ("UnityEngine.Graphics", "get_activeTier", "set_activeTier"),
+        (
+            "UnityEngine.Shader",
+            "get_globalShaderHardwareTier",
+            "set_globalShaderHardwareTier",
+        ),
+    ] {
+        on(vm, e, owner, &[getter], 0, true, |e, _, _| {
+            Ok(Some(Value::I32(e.settings()?.graphics_tier)))
+        });
+        on(vm, e, owner, &[setter], 1, true, |e, _, a| {
             let tier = a[0].as_i32()?;
             if !(0..3).contains(&tier) {
                 return Err(host("invalid GraphicsTier"));
             }
             e.settings()?.graphics_tier = tier;
             Ok(None)
-        },
-    );
+        });
+    }
 }
 #[test]
 fn tier_and_compiler_bitsets() -> anyhow::Result<()> {
@@ -165,27 +160,41 @@ fn installed_ec_shader_define_tiers() -> anyhow::Result<()> {
     e.files()?.player_file("globalgamemanagers")?;
     let (settings, file) = auto::static_fields(&e, TYPE)?;
     anyhow::ensure!(file.is_some(), "missing installed GraphicsSettings");
-    let words = settings.array("m_ShaderDefinesPerShaderCompiler")
-        .and_then(|records| records.iter().find_map(|r| match r {
-            F::Struct(record) if record.int("shaderPlatform") == Some(4) => Some(record),
-            _ => None,
-        })).ok_or_else(|| anyhow::anyhow!("missing D3D11 compiler record"))?;
+    let words = settings
+        .array("m_ShaderDefinesPerShaderCompiler")
+        .and_then(|records| {
+            records.iter().find_map(|r| match r {
+                F::Struct(record) if record.int("shaderPlatform") == Some(4) => Some(record),
+                _ => None,
+            })
+        })
+        .ok_or_else(|| anyhow::anyhow!("missing D3D11 compiler record"))?;
     install(&mut vm, &e);
     let mut both = [0; 2];
     for tier in 0..3 {
-        let words = words.array(&format!("defines_Tier{}", tier + 1))
+        let words = words
+            .array(&format!("defines_Tier{}", tier + 1))
             .ok_or_else(|| anyhow::anyhow!("missing compiled tier"))?;
         let Some(F::Int(w)) = words.first() else {
             anyhow::bail!("no compiled shader define bits");
         };
         for bit in 0..=26 {
             let expected = ((*w as u32 >> bit) & 1) as i32;
-            let actual = vm.invoke_static(core, TYPE, "HasShaderDefine",
-                &[Value::I32(tier), Value::I32(bit)])?.expect("Boolean result");
+            let actual = vm
+                .invoke_static(
+                    core,
+                    TYPE,
+                    "HasShaderDefine",
+                    &[Value::I32(tier), Value::I32(bit)],
+                )?
+                .expect("Boolean result");
             assert_eq!(actual.as_i32()?, expected, "tier {tier} bit {bit}");
             both[expected as usize] += 1;
         }
     }
-    assert!(both.iter().all(|&n| n > 0), "no positive or negative defines");
+    assert!(
+        both.iter().all(|&n| n > 0),
+        "no positive or negative defines"
+    );
     Ok(())
 }

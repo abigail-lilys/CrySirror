@@ -340,7 +340,11 @@ pub fn dispatch(ctx: &mut CommandContext, form_id: u32, args: &[Value]) -> Resul
             ctx.push(Value::Int(v));
             return Ok(true);
         }
-        SET_AUTO_MODE_MOJI_CNT => st.auto_mode_moji_cnt = p_i64(params, 0),
+        SET_AUTO_MODE_MOJI_CNT => {
+            if st.auto_mode_flag || ctx.globals.syscom.auto_mode.onoff {
+                st.auto_mode_moji_cnt = p_i64(params, 0).max(0);
+            }
+        }
         SET_MOUSE_CURSOR_HIDE_ONOFF => st.mouse_cursor_hide_onoff = p_i64(params, 0),
         SET_MOUSE_CURSOR_HIDE_ONOFF_DEFAULT => st.mouse_cursor_hide_onoff = -1,
         GET_MOUSE_CURSOR_HIDE_ONOFF => {

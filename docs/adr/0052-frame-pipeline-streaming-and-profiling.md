@@ -1,7 +1,6 @@
 # 0052: Frame extraction graph, profiling, streamed cells and mesh RT instances
 
-Date: 2026-10-26. Status: implemented slice of ADR 0050; validation is recorded
-separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). This does not complete engine-wide asynchronous execution.
+Status: accepted.
 
 ## Dependencies and ownership
 
@@ -97,19 +96,3 @@ triangle counts are diagnostic and may exceed the unique geometry budget.
 The simple primary-ray path retains its existing bounded world-space profile.
 Skinned pose changes still require geometry rebuilding; dynamic refit,
 compaction, alpha-tested candidates, RT reflections/GI and denoising remain open.
-
-## Demonstrations and acceptance
-
-Use public Khronos DamagedHelmet and Sponza assets, with download manifests,
-hashes and attribution kept alongside ignored local assets. They are inputs to
-CrySirror's importer, World, resource service and renderer. No third-party
-renderer or composed framebuffer is hosted. Recipes live in
-`examples/aaa-helmet/{instances.json,streaming.ts}` and
-`examples/aaa-fox-sponza/streaming.ts`; commands are in FRAME_PIPELINE.md.
-
-Acceptance distinguishes implementation, compilation/CPU tests and actual GPU
-results. Verify delayed workers with advancing simulation, immutable snapshots,
-restore rejection, graph backpressure/errors, leased resource reclamation,
-cell hierarchy/collision/save behavior, moving/shared/removed RT instances and
-visible demo frames. Record hardware and sample loss; unavailable/ignored GPU
-tests are not passes.

@@ -4,7 +4,7 @@
 //! `background_Choices` buttons cloned from `Choice`) over an
 //! [`adv::Program`] of her personality's scenarios (`adv/scene/cNN`).
 //!
-//! SATD-amanatsu-port: `CommandScene` (the talk/touch/date command menu,
+//! TODO: `CommandScene` (the talk/touch/date command menu,
 //! parameters and favourability) chooses the scenarios in the original; a
 //! talk here plays `e1-approach` and one `e1-N` first-meeting event.
 //! Expressions, character motions, event CGs, auto/skip/log/config buttons
@@ -93,7 +93,7 @@ pub fn first_meeting(index: &HashMap<String, (String, i64)>, seed: u64) -> Vec<S
 }
 
 /// `CommandUI` buttons → the scenario family they play after an `agree`
-/// voice (SATD-amanatsu-port: `EventManager.Get*Asset` choose by
+/// voice (not ported: `EventManager.Get*Asset` choose by
 /// parameters, map and time; massage, invite and H continue into scenes
 /// that are not ported).
 pub fn command_family(button: &str) -> Option<&'static str> {
@@ -151,7 +151,7 @@ pub struct Talk {
     pub selected: Option<usize>,
     pub log: Vec<String>,
     /// `TextController`: characters per second of the message reveal
-    /// (config `Text/FontSpeed`; 100 shows at once). SATD-amanatsu-port:
+    /// (config `Text/FontSpeed`; 100 shows at once). not ported:
     /// the native speed curve is not decoded; the value is read as
     /// characters per second.
     pub chars_per_sec: f32,
@@ -308,7 +308,7 @@ impl Talk {
                     Ok(no) => steps.push(Step::StopVoice(no)),
                     Err(e) => steps.push(Step::Fault(e.to_string())),
                 },
-                adv::Effect::Unported(name, args) => self.log.push(format!("SATD-amanatsu-port: ADV {name} {args:?}")),
+                adv::Effect::Unported(name, args) => self.log.push(format!("not ported: ADV {name} {args:?}")),
                 adv::Effect::Face { values, .. } => steps.push(Step::Face(values)),
                 adv::Effect::Expression { id, .. } => steps.push(Step::Expression(id)),
                 adv::Effect::ClearText => {

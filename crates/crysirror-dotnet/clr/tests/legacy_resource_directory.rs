@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: MPL-2.0
 use unity_clr::Assembly;
 
 const IMAGE: &[u8] = include_bytes!("../../tests/fixtures/UnityEngine.TestShim.dll.bytes");

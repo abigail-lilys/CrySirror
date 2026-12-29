@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 /// that Apply so later CPU edits cannot leak into unmodified levels.
 #[derive(Default)]
 pub(crate) struct Chain {
+    pub(crate) compute_levels: BTreeMap<u32, crate::native::bind::compute::textures::Level>,
     pub(super) staged_raw: Option<std::sync::Arc<RawChain>>,
     pub(super) uploaded_raw: Option<std::sync::Arc<RawChain>>,
     pub(super) edited_base: bool,
@@ -287,6 +288,7 @@ pub(crate) fn copy_levels(e: &Engine, id: i32, copies: Vec<(u32, Pixels)>) -> R<
         let c = gfx.mip_chains.entry(id).or_default();
         c.pending.remove(&level);
         c.encoded_levels.remove(&level);
+        c.compute_levels.remove(&level);
         if level == 0 {
             c.edited_base = true;
             gfx.texture_edits.remove(&id);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! `GraphicsFormatUtility`: format traits derived from the GraphicsFormat
-//! enum as declared in the player's UnityEngine assemblies (values 0-140 of
-//! Unity 2019.4; later formats are rejected) and mip sizes. TextureFormat
+//! enum as declared in the players' UnityEngine assemblies (2019.4 to
+//! 2022.3; unknown formats are rejected) and mip sizes. TextureFormat
 //! conversion uses the table in `graphics_format`.
 //!
 //! Format strings are the enum names. Swizzles are the identity for present
@@ -30,7 +30,8 @@ const NAMES: &[(i32, &str)] = &[
     (76, "A2B10G10R10_UIntPack32"), (77, "A2B10G10R10_SIntPack32"), (78, "A2R10G10B10_UNormPack32"), (79, "A2R10G10B10_UIntPack32"),
     (80, "A2R10G10B10_SIntPack32"), (81, "A2R10G10B10_XRSRGBPack32"), (82, "A2R10G10B10_XRUNormPack32"),
     (83, "R10G10B10_XRSRGBPack32"), (84, "R10G10B10_XRUNormPack32"), (85, "A10R10G10B10_XRSRGBPack32"),
-    (86, "A10R10G10B10_XRUNormPack32"), (96, "RGBA_DXT1_SRGB"), (97, "RGBA_DXT1_UNorm"), (98, "RGBA_DXT3_SRGB"),
+    (86, "A10R10G10B10_XRUNormPack32"), (90, "D16_UNorm"), (91, "D24_UNorm"), (92, "D24_UNorm_S8_UInt"), (93, "D32_SFloat"),
+    (94, "D32_SFloat_S8_UInt"), (95, "S8_UInt"), (96, "RGBA_DXT1_SRGB"), (97, "RGBA_DXT1_UNorm"), (98, "RGBA_DXT3_SRGB"),
     (99, "RGBA_DXT3_UNorm"), (100, "RGBA_DXT5_SRGB"), (101, "RGBA_DXT5_UNorm"), (102, "R_BC4_UNorm"), (103, "R_BC4_SNorm"),
     (104, "RG_BC5_UNorm"), (105, "RG_BC5_SNorm"), (106, "RGB_BC6H_UFloat"), (107, "RGB_BC6H_SFloat"), (108, "RGBA_BC7_SRGB"),
     (109, "RGBA_BC7_UNorm"), (110, "RGB_PVRTC_2Bpp_SRGB"), (111, "RGB_PVRTC_2Bpp_UNorm"), (112, "RGB_PVRTC_4Bpp_SRGB"),
@@ -40,7 +41,8 @@ const NAMES: &[(i32, &str)] = &[
     (126, "R_EAC_SNorm"), (127, "RG_EAC_UNorm"), (128, "RG_EAC_SNorm"), (129, "RGBA_ASTC4X4_SRGB"), (130, "RGBA_ASTC4X4_UNorm"),
     (131, "RGBA_ASTC5X5_SRGB"), (132, "RGBA_ASTC5X5_UNorm"), (133, "RGBA_ASTC6X6_SRGB"), (134, "RGBA_ASTC6X6_UNorm"),
     (135, "RGBA_ASTC8X8_SRGB"), (136, "RGBA_ASTC8X8_UNorm"), (137, "RGBA_ASTC10X10_SRGB"), (138, "RGBA_ASTC10X10_UNorm"),
-    (139, "RGBA_ASTC12X12_SRGB"), (140, "RGBA_ASTC12X12_UNorm"),
+    (139, "RGBA_ASTC12X12_SRGB"), (140, "RGBA_ASTC12X12_UNorm"), (145, "RGBA_ASTC4X4_UFloat"), (146, "RGBA_ASTC5X5_UFloat"), (147, "RGBA_ASTC6X6_UFloat"),
+    (148, "RGBA_ASTC8X8_UFloat"), (149, "RGBA_ASTC10X10_UFloat"), (150, "RGBA_ASTC12X12_UFloat"), (151, "D16_UNorm_S8_UInt"),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -98,8 +100,13 @@ pub(crate) fn traits(format: i32) -> Option<Traits> {
             _ => 16,
         };
         t.block = (bw, bh, bytes);
-        t.half = n.contains("BC6H");
+        t.half = n.contains("BC6H") || n.ends_with("UFloat");
         t.float = t.half;
+        return Some(t);
+    }
+    let (depth, stencil) = depth_stencil_bits(format);
+    if (depth, stencil) != (0, 0) {
+        t.block = (1, 1, match (depth, stencil) { (32, 8) => 8, (0, _) => 1, (16, 0) => 2, _ => 4 });
         return Some(t);
     }
     // Uncompressed: channel letters with bit widths, e.g. A2B10G10R10.
@@ -136,7 +143,21 @@ pub(crate) fn traits(format: i32) -> Option<Traits> {
     Some(t)
 }
 
-fn need(format: i32) -> R<Traits> {
+/// Depth and stencil bits; zero for colour formats.
+pub(crate) fn depth_stencil_bits(format: i32) -> (i32, i32) {
+    match format {
+        90 => (16, 0),
+        91 => (24, 0),
+        92 => (24, 8),
+        93 => (32, 0),
+        94 => (32, 8),
+        95 => (0, 8),
+        151 => (16, 8),
+        _ => (0, 0),
+    }
+}
+
+pub(crate) fn need(format: i32) -> R<Traits> {
     traits(format).ok_or_else(|| host(format!("GraphicsFormat {format} is not available in this player")))
 }
 
@@ -152,7 +173,7 @@ pub(crate) fn mip_size(format: i32, width: u32, height: u32, depth: u32) -> R<u6
         .ok_or_else(|| host("GraphicsFormat mip size exceeds UInt64"))
 }
 
-fn texture_format_of(e: &Engine, id: i32) -> R<i32> {
+pub(crate) fn texture_format_of(e: &Engine, id: i32) -> R<i32> {
     let (f, _) = super::material::asset_fields(e, id).or_else(|_| props::component_fields(e, id))?;
     if let Some(g) = f.int("m_GraphicsFormat").or_else(|| f.int("m_ColorFormat")) {
         return Ok(g as i32);
@@ -195,9 +216,8 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("IsAlphaTestFormat", |t, _| t.alpha > 0 && t.compressed.is_none_or(|_| true)),
         ("IsSwizzleFormat", |t, _| t.bgr),
         ("IsXRFormat", |t, _| t.xr),
-        // The enum of this player has no depth or stencil formats.
-        ("IsDepthFormat", |_, _| false),
-        ("IsStencilFormat", |_, _| false),
+        ("IsDepthFormat", |_, f| depth_stencil_bits(f).0 > 0),
+        ("IsStencilFormat", |_, f| depth_stencil_bits(f).1 > 0),
     ];
     for &(name, pred) in predicates {
         on(vm, e, U, &[name], 1, true, move |_, _, a| {

@@ -13,12 +13,16 @@ use crate::runtime::{
     Runtime, TjsHost, split_delimited_string, split_loaded_lines, split_string_by_regex,
 };
 
+mod regexp;
+
 pub(crate) fn install<H: TjsHost + 'static>(runtime: &mut Runtime<H>) {
     let array = runtime.register_global_native("Array", native_array::<H>);
     install_array_methods(runtime, array);
     let dictionary = runtime.register_global_native("Dictionary", native_dictionary::<H>);
     install_dictionary_methods(runtime, dictionary);
     let regexp = runtime.register_global_native("RegExp", native_regexp::<H>);
+    runtime.register_object_native_property_with_access(regexp, "last", super::NativePropertyAccess::ReadOnly,
+        move|rt,_|Ok(rt.object_member(regexp,"__last")),|_,_,_|Err(TjsError::invalid_param()));
     install_empty_finalize(runtime, regexp);
     let date = runtime.register_global_native("Date", native_date::<H>);
     super::date_api::install_class(runtime,date);
@@ -122,6 +126,7 @@ fn native_regexp<H: TjsHost + 'static>(
     } else {
         runtime.heap[handle.0].set("flags", Variant::String(String::new()));
     }
+    regexp::install(runtime, handle);
     runtime.register_object_native(handle, "compile", regexp_compile::<H>);
     runtime.register_object_native(handle, "_compile", regexp_compile_internal::<H>);
     runtime.register_object_native_property_with_access(
@@ -395,6 +400,7 @@ pub(crate) fn install_array_methods<H: TjsHost + 'static>(
         array_load_struct::<H>,
     );
     runtime.set_shared_native(handle, "Array.split", "split", array_split::<H>);
+    runtime.set_shared_native(handle, "Array.pack", "pack", array_pack::<H>);
     runtime.set_shared_native(handle, "Array.join", "join", array_join::<H>);
     runtime.set_shared_native(handle, "Array.sort", "sort", array_sort::<H>);
     runtime.set_shared_native(handle, "Array.reverse", "reverse", array_reverse::<H>);
@@ -630,7 +636,7 @@ fn array_assign<H: TjsHost + 'static>(
         // `TJS_HIDDENMEMBER` (`tDictionaryEnumCallback`, `:1088-1112`).  A
         // source key that happens to be named like a builtin (`clear`,
         // `count`, ...) is ordinary data and is copied.
-        for (key, value) in runtime.heap[src.0].member_entries() {
+        for (key, value) in runtime.enumerable_entries(src)? {
             runtime.heap[dest.0].array_push(Variant::String(key));
             runtime.heap[dest.0].array_push(value);
         }
@@ -777,6 +783,12 @@ fn array_load_struct<H: TjsHost + 'static>(
     Ok(Variant::Object(handle))
 }
 
+fn array_pack<H: TjsHost + 'static>(runtime:&mut Runtime<H>, this:Option<ObjectHandle>,args:Vec<Variant>)->Result<Variant>{
+    let receiver=require_this(this,"Array.pack")?;
+    let items=runtime.array_elements(receiver).ok_or_else(TjsError::invalid_param)?;
+    crate::octpack::pack(&args,items)
+}
+
 fn array_join<H: TjsHost + 'static>(
     runtime: &mut Runtime<H>,
     this_obj: Option<ObjectHandle>,
@@ -825,8 +837,14 @@ fn array_split<H: TjsHost + 'static>(
         .filter(|value| !matches!(value, Variant::Void))
         .is_some_and(Variant::is_truthy);
     let elements = if let Some(regexp) = regexp_object_handle(runtime, &args[0]) {
-        let regex = regexp_regex(runtime, regexp)?;
-        split_string_by_regex(&string, &regex, purge_empty)
+        // A native replacement RegExp may implement a separate dialect.
+        if runtime.has_object_member(regexp, "split") {
+            let parts = runtime.call_object_method(regexp, "split", args[1..].to_vec())?;
+            parts.object_handle().and_then(|h| runtime.array_elements(h)).ok_or_else(TjsError::invalid_param)?.to_vec()
+        } else {
+            let regex = regexp_regex(runtime, regexp)?;
+            split_string_by_regex(&string, &regex, purge_empty)
+        }
     } else {
         let delimiters = args[0].to_tjs_string()?;
         split_delimited_string(&string, &delimiters, purge_empty)
@@ -1043,7 +1061,7 @@ fn dictionary_assign<H: TjsHost + 'static>(
     }
     // Snapshot after the clear, not before: `d.assign(d, 1)` assigns from the
     // already-emptied destination in the reference too.
-    let members = runtime.heap[src.0].member_entries();
+    let members = runtime.enumerable_entries(src)?;
     // `reserve area`: the enumeration to count the source runs first, then
     // `Owner->RebuildHash(reqcount)` sizes the table, then the copy runs
     // (`:348-359`).
@@ -1381,6 +1399,17 @@ fn deep_clone_struct_value<H: TjsHost + 'static>(
         Ok(Variant::Object(dest))
     } else {
         Ok(value.clone())
+    }
+}
+
+impl<H: TjsHost + 'static> Runtime<H> {
+    /// TJS expression spelling for a scalar, using the same quoting and
+    /// lossless numeric representation as the built-in saveStruct writer.
+    pub fn scalar_expression(&self, value: &Variant) -> Option<String> {
+        match value {
+            Variant::Object(_) | Variant::Closure(_) | Variant::CodeObject(_) => None,
+            _ => Some(StructTextSerializer::new(self).value(value, 0)),
+        }
     }
 }
 
@@ -1994,13 +2023,12 @@ fn regexp_compile<H: TjsHost + 'static>(
     args: Vec<Variant>,
 ) -> Result<Variant> {
     let handle = require_this(this_obj, "RegExp.compile")?;
-    if let Some(pattern) = args.first() {
-        runtime.heap[handle.0].set("pattern", pattern.clone());
-    }
-    if let Some(flags) = args.get(1) {
-        runtime.heap[handle.0].set("flags", flags.clone());
-    }
-    Ok(Variant::Object(handle))
+    let pattern = args.first().ok_or_else(TjsError::bad_param_count)?.clone();
+    let flags = args.get(1).cloned().unwrap_or_else(||Variant::String(String::new()));
+    runtime.heap[handle.0].set("pattern",pattern);
+    runtime.heap[handle.0].set("flags",flags);
+    regexp_regex(runtime,handle)?;
+    Ok(Variant::Void)
 }
 
 fn regexp_compile_internal<H: TjsHost + 'static>(
@@ -2057,18 +2085,7 @@ fn regexp_exec<H: TjsHost + 'static, const RETURN_ARRAY: bool>(
     args: Vec<Variant>,
 ) -> Result<Variant> {
     let handle = require_this(this_obj, if RETURN_ARRAY { "RegExp.exec" } else { "RegExp.test" })?;
-    let target = regexp_target(&args)?;
-    let regex = regexp_regex(runtime, handle)?;
-    let captures = regex.captures(&target);
-    let matched = captures.is_some();
-    // krkrz Exec updates RightContext on a hit. A miss keeps the last suffix.
-    if let Some(full) = captures.as_ref().and_then(|c| c.get(0)) {
-        runtime.set_object_member(handle, "__regexp_right_context", Variant::String(target[full.end()..].into()));
-    }
-    let values = regexp_capture_values(captures);
-    let array = Variant::Object(runtime.alloc_array_object(values));
-    runtime.set_object_member(handle, "__regexp_matches", array.clone());
-    Ok(if RETURN_ARRAY { array } else { Variant::Integer(i64::from(matched)) })
+    regexp::search(runtime,handle,&args,true,RETURN_ARRAY)
 }
 
 fn regexp_match<H: TjsHost + 'static>(
@@ -2077,13 +2094,11 @@ fn regexp_match<H: TjsHost + 'static>(
     args: Vec<Variant>,
 ) -> Result<Variant> {
     let handle = require_this(this_obj, "RegExp.match")?;
-    let target = regexp_target(&args)?;
-    let values = regexp_capture_values(regexp_regex(runtime, handle)?.captures(&target));
-    Ok(Variant::Object(runtime.alloc_array_object(values)))
+    regexp::search(runtime,handle,&args,false,true)
 }
 
 fn regexp_target(args: &[Variant]) -> Result<String> {
-    Ok(args.first().map(Variant::to_tjs_string).transpose()?.unwrap_or_default())
+    args.first().ok_or_else(TjsError::bad_param_count)?.to_tjs_string()
 }
 
 fn regexp_capture_values(captures: Option<regex::Captures<'_>>) -> Vec<Variant> {

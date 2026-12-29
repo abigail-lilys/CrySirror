@@ -56,11 +56,15 @@ struct Out {
     float4 position : POSITION;
     float2 uv : TEXCOORD0;
     float4 color : TEXCOORD1;
+    float3 screen : TEXCOORD2;
+    float2 alpha_transfer : TEXCOORD3;
 };
 
 struct VertexOutput_vs_full {
     float2 uv : TEXCOORD0;
     float4 color : TEXCOORD1;
+    float3 screen : TEXCOORD2;
+    float2 alpha_transfer : TEXCOORD3;
     float4 position : POSITION;
 };
 
@@ -73,8 +77,10 @@ VertexOutput_vs_full main(float cg_vertex_index : ATTR0)
     o.position = float4(((_e9 * 2.0) - (1.0).xx), 0.0, 1.0);
     o.uv = float2(_e9.x, (1.0 - _e9.y));
     o.color = (1.0).xxxx;
-    Out _e29 = o;
-    const Out out_ = _e29;
-    const VertexOutput_vs_full out_1 = { out_.uv, out_.color, out_.position };
+    o.screen = (0.0).xxx;
+    o.alpha_transfer = float2(1.0, 0.0);
+    Out _e36 = o;
+    const Out out_ = _e36;
+    const VertexOutput_vs_full out_1 = { out_.uv, out_.color, out_.screen, out_.alpha_transfer, out_.position };
     return out_1;
 }

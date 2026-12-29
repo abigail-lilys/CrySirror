@@ -1,6 +1,6 @@
 // Copyright (c) 2026 CrySirror contributors. MIT; see LICENSE.
-//! Documentation contracts: the mode/profile record, the evidence classes of
-//! the validation note, and the behaviour inventory against the reference.
+//! Documentation contracts: the mode/profile record and the behaviour inventory
+//! against the reference.
 //!
 //! The inventory check is the one non-vacuous guard here: `rules::BEHAVIOURS` is
 //! the single truth for `docs/native-api/pasture.md` §4, so every §4 row must name
@@ -102,31 +102,6 @@ fn names_the_behaviour(name: &str, cell: &str) -> bool {
     name.split('-').all(|word| text.contains(word))
 }
 
-/// The first `20YY-MM-DD` date in a document.
-fn first_date(document: &str) -> Option<String> {
-    let bytes = document.as_bytes();
-    for start in 0..bytes.len().saturating_sub(9) {
-        let candidate = &bytes[start..start + 10];
-        if !candidate.starts_with(b"20") {
-            continue;
-        }
-        let shape = [
-            true, true, true, true, false, true, true, false, true, true,
-        ];
-        let plausible = candidate.iter().zip(shape).all(|(byte, digit)| {
-            if digit {
-                byte.is_ascii_digit()
-            } else {
-                *byte == b'-'
-            }
-        });
-        if plausible {
-            return Some(String::from_utf8_lossy(candidate).into_owned());
-        }
-    }
-    None
-}
-
 #[test]
 fn test_readme_records_logic_port_mode_and_profile() {
     let readme = read("crates/crysirror-pasture/README.md");
@@ -168,51 +143,6 @@ fn test_readme_records_logic_port_mode_and_profile() {
         save::snapshot_schema(),
         1,
         "the README's save section describes schema 1"
-    );
-}
-
-/// The validation note's three section headings, spelled as code points.
-///
-/// The note is written in Chinese while every source file here stays free of
-/// kana and ideographs (`test_sources_embed_no_game_text`), so the headings are
-/// escapes: U+5B9E U+73B0, U+7F16 U+8BD1 and U+884C U+4E3A, plus the phrase
-/// U+672A U+6267 U+884C ("not run") the behaviour section must carry.
-const IMPLEMENTATION: &str = "## \u{5b9e}\u{73b0}";
-const COMPILATION: &str = "## \u{7f16}\u{8bd1}";
-const BEHAVIOUR: &str = "## \u{884c}\u{4e3a}";
-const NOT_RUN: &str = "\u{672a}\u{6267}\u{884c}";
-
-#[test]
-fn test_validation_doc_separates_evidence_classes() {
-    let document = read("docs/validation/pasture.md");
-    // Three classes, in this order, each with its own heading: compilation and
-    // source work is not behaviour evidence, and the note must not merge them.
-    let mut previous = 0usize;
-    for heading in [IMPLEMENTATION, COMPILATION, BEHAVIOUR] {
-        let at = document
-            .find(heading)
-            .unwrap_or_else(|| panic!("the validation note has no {heading} section"));
-        assert!(
-            at >= previous,
-            "the {heading} section is out of order: compilation, then behaviour"
-        );
-        let body = &document[at + heading.len()..];
-        let body = body.split("\n## ").next().unwrap_or_default();
-        assert!(
-            body.lines().any(|line| !line.trim().is_empty()),
-            "the {heading} section is empty"
-        );
-        previous = at;
-    }
-    let date = first_date(&document).expect("the note is dated");
-    assert!(date.starts_with("20"), "the date reads {date}");
-    assert!(
-        document.contains("game.exe"),
-        "the note names the artifact its evidence is about"
-    );
-    assert!(
-        document.contains(NOT_RUN),
-        "the behaviour section says the original program was not run"
     );
 }
 

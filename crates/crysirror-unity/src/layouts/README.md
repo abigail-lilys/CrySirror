@@ -17,9 +17,32 @@ The Win64 Mono bootstrap profiles 2017.1.5f1, 2017.2.5f1 and 2017.3.1f1
 carry only the layouts needed by their tested format 17 players. Dot
 transcribed the release trees from UnityPy's versioned class database and
 checked their application against same-release standalone scene records.
-See the [early Win64 validation](../../../../docs/validation/unity-early-2017-win64-2026-12-20.md).
+See the early Win64 validation.
 
 The 2019.1.15f1 and 2019.2.23f1 startup profiles share the class layouts
 recorded in `2019.1.15f1.txt`. The release trees come from UnityPy's
 versioned class database. Startup callback tables are read separately
 because the second release adds the subsystem-registration lists.
+
+## Stripped standalone classes
+
+`release.tsv` stores a shared dictionary of fields in child-first order.
+The rows after `#versions` select a dictionary root by class ID and the
+first applicable Unity build. A negative root removes a class. The reader
+expands only classes requested by the player. It uses the player's own
+type trees first and preserves the measured per-player layouts above.
+This table contains no game scripts or MonoBehaviour class 114.
+
+Regenerate from the `UnityPy/resources/lzma.tpk` of a [UnityPy](https://github.com/K0lb3/UnityPy) 1.23.0 build
+with SHA-256 `16f1f8b809d1cd3bc3aeebf0cd43ecd3690b326a7a88b2273e57bcd83f5df608`.
+The tool checks the input digest and emits only release serialization fields.
+
+```sh
+cd crates/crysirror-unity
+python3 tools/gen_release_layouts.py /path/to/lzma.tpk | cmp - src/layouts/release.tsv
+```
+
+The table covers 212 class IDs with 1637 change records from 5.0 through
+6000.7. `measured_fields` in the tool adds the few fields that shipped players
+store but the database lacks. Serialized layout selection alone gives no assurance that a build
+can start or execute its managed scripts.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Internal calls only. Never replace managed wrappers of another generation.
-//! Mask bits 1, 2, 4 select Unity 2017.4, 2018.2 and 2019.4 respectively.
+//! Bits 1, 2, 4 select Unity 2017.4, 2018.2 and 2019.4. 5.x uses 1 + 8.
 use super::Kind;
 use super::Kind::*;
 #[rustfmt::skip]
@@ -141,7 +141,14 @@ pub(super) const CALLS: &[(u8, Kind, &str, usize, bool)] = &[
     (3, NetworkTransport, "GetBroadcastConnectionMessage", 5, true),
     (4, NetworkTransport, "GetBroadcastConnectionMessageInternal", 5, true),
     (5, NetworkTransport, "GetConnectionInfo", 6, true),
-    (2, NetworkTransport, "GetCurrentIncomingMessageAmount", 0, true),
+    (8, ConnectionConfigInternal, "InitIsAcksLong", 1, false),
+    (8, NetworkTransport, "Send", 6, true),
+    (8, NetworkTransport, "StartBroadcastDiscovery", 9, true),
+    (8, NetworkTransport, "GetNetIOTimeuS", 0, true),
+    (8, NetworkTransport, "GetPacketReceivedRate", 3, true),
+    (8, NetworkTransport, "GetRemotePacketReceivedRate", 3, true),
+    (8, NetworkTransport, "GetCurrentOutgoingMessageAmount", 0, true),
+    (10, NetworkTransport, "GetCurrentIncomingMessageAmount", 0, true),
     (7, NetworkTransport, "GetCurrentRTT", 3, true),
     (3, NetworkTransport, "GetCurrentRtt", 3, true),
     (6, NetworkTransport, "GetHostPort", 1, true),
@@ -173,7 +180,7 @@ pub(super) const CALLS: &[(u8, Kind, &str, usize, bool)] = &[
     (7, NetworkTransport, "GetOutgoingUserBytesCount", 0, true),
     (7, NetworkTransport, "GetOutgoingUserBytesCountForConnection", 3, true),
     (7, NetworkTransport, "GetOutgoingUserBytesCountForHost", 2, true),
-    (2, NetworkTransport, "GetPacketSentRate", 3, true),
+    (10, NetworkTransport, "GetPacketSentRate", 3, true),
     (7, NetworkTransport, "GetRemoteDelayTimeMS", 4, true),
     (3, NetworkTransport, "InitWithNoParameters", 0, true),
     (3, NetworkTransport, "InitWithParameters", 1, true),

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MPL-2.0
+var raw=[0x1234,0x1234,0x12345678,0x12345678,-1,1.5,-2.25].pack("vnVNcfd");
+var parts=raw.unpack("vnVNcfd");
+if(raw[0]!=52||raw[2]!=18||raw[4]!=120||raw[8]!=18||parts[4]!=-1||parts[5]!=1.5||parts[6]!=-2.25)throw "pack integer/real";
+var bits=["10000001","11000000","a3","a3"].pack("b8B8h2H2");
+if(bits[0]!=129||bits[1]!=192||bits[2]!=58||bits[3]!=163)throw "pack bit order";
+if(bits.unpack("b8B8h2H2")[1]!="11000000")throw "unpack bits";
+var rejected=false;
+try{[0].pack("@2147483647C");}catch(e){rejected=true;}
+if(!rejected)throw "pack bound";
+var rx=new RegExp("(ab)","g");
+var hit=rx.exec("xab!");
+if(hit[1]!="ab"||rx.index!=2||rx.lastIndex!=3||rx.lastMatch!="ab"||rx.input!="xab!"||rx.leftContext!="x"||rx.rightContext!="!"||rx.lastParen!="ab"||rx.start!=3||RegExp.last!=rx)throw "regexp state";
+rx.start=-1;
+if(rx.start!=4294967295)throw "regexp unsigned";
+rx.start=0;
+if(rx.replace("ab/ab",function(a){return a[1]+"." ;})!="ab./ab.")throw "replace callback";
+if(rx.split("aababz",void,true).join("/")!="a/z")throw "regexp split";
+var calls=0,last="";
+function onLog(line){calls++;last=line;Debug.message("inside");}
+Debug.addLoggingHandler(onLog);
+Debug.addLoggingHandler(onLog);
+Debug.notice("first","second");
+Debug.removeLoggingHandler(onLog);
+Debug.message("after");
+if(calls!=1||last.indexOf("first, second")<0||Debug.getLastLog(1).indexOf("after")<0||Debug.getLastLog(0)!="")throw "debug callback";
+function innerTrace(n){return Scripts.getTraceString(n);}
+function outerTrace(n){return innerTrace(n);}
+if(outerTrace(1).indexOf("innerTrace")<0||outerTrace(1).indexOf("outerTrace")>=0||outerTrace(0).indexOf("outerTrace")<0)throw "trace depth";
+Scripts.dump();
+Scripts.dumpStringHeap();
+if(Debug.getLastLog(2).indexOf("strings")<0)throw "dump";
+if(System.assignMessage("unregistered","x")||!System.assignMessage("TJSMemberNotFound","gone %1"))throw "message id";
+var errorText="";
+try{var broken=System.zzMissing;}catch(e){errorText=e.message;}
+if(errorText!="gone zzMissing")throw "message "+errorText;
+if(Scripts.textEncoding!="UTF-8")throw "script encoding";
+var output=System.dataPath+"test.tjs";
+Scripts.compileStorage("expr.tjs",output,true,true,true);
+if(Scripts.execStorage(output)!=42)throw "compiled expression";
+Scripts.compileStorage("script.tjs",output);
+Scripts.execStorage(output);
+if(global.compiledValue!=77)throw "compiled function";
+Scripts.textEncoding="Shift_JIS";
+if(Scripts.evalStorage("sjis.txt")!="日本")throw "shift jis";
+Scripts.textEncoding="UTF-8";
+Debug.clearLogFileOnError=true;
+Debug.logAsError();
+Debug.message("log file");
+if(!Storages.isExistentStorage(Debug.logLocation+"krkr.console.log"))throw "no log file";
+Debug.message("classic-ok");

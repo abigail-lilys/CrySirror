@@ -2,11 +2,19 @@
 use super::*;
 
 pub(super) fn detect(dir: &SourcePath, names: &[String], name: &str) -> Result<Option<Plan>> {
-    let Some(local) = dir.local_path() else {
-        ensure!(!names.iter().any(|name| matches!(name.to_ascii_lowercase().as_str(), "archive.dat" | "script.src" | "data.pac" | "csv.pac")), "SoftPAL direct integration currently requires a local or OS-mounted game directory");
+    if !names.iter().any(|name| {
+        matches!(
+            name.to_ascii_lowercase().as_str(),
+            "archive.dat" | "script.src" | "data.pac" | "csv.pac"
+        )
+    }) {
         return Ok(None);
+    }
+    let valid = match dir.local_path() {
+        Some(local) => crysirror_softpal::detect_game(local)?,
+        None => crysirror_softpal::detect_storage(dir.storage()?)?,
     };
-    if !crysirror_softpal::detect_game(local)? {
+    if !valid {
         return Ok(None);
     }
     let mut project = project(name, [800, 600], "softpal", json!({}));

@@ -1,8 +1,6 @@
 # 0067: Shared acoustic geometry and asynchronous direct sound
 
-Date: 2026-10-27. Status: implemented direct-sound profile; validation results
-are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). HRTF, reverb and reflected-path follow-ups
-are implemented within the bounded scopes of ADRs 0068 and 0073–0075.
+Status: accepted.
 
 ## Decision
 

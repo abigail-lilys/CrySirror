@@ -1,5 +1,5 @@
 // Copyright (c) 2026 CrySirror contributors. MPL-2.0.
-//! Decode original v5 instruction operands without executing or acknowledging
+//! Decode original instruction operands without executing or acknowledging
 //! native operations. A recognized layout does not establish VM support.
 use crate::{ain::Program, opcodes};
 use anyhow::{ensure, Context, Result};
@@ -13,13 +13,16 @@ pub struct Instruction {
 }
 impl Program {
     pub fn instruction(&self, pc: u32) -> Result<Instruction> {
-        ensure!(self.version == 5, "AIN instruction version");
         let at = pc as usize;
         let end = at
             .checked_add(2)
             .context("AIN instruction address overflow")?;
         let raw = self.code.get(at..end).context("AIN truncated opcode")?;
-        let opcode = u16::from_le_bytes(raw.try_into().unwrap());
+        let mut opcode = u16::from_le_bytes(raw.try_into().unwrap());
+        // The first compiler had SH_STRUCTREF where later ones end a file.
+        if self.version == 0 && opcode == 0x62 {
+            opcode = 0x67;
+        }
         let (name, argc) = opcodes::layout(opcode)
             .with_context(|| format!("unknown AIN layout opcode={opcode:#x} pc={pc:#x}"))?;
         let next = end

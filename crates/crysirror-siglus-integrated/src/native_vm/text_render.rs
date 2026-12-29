@@ -1,8 +1,8 @@
 //! Text rendering helpers.
 //!
 //! TTF/OTF fonts are preferred. The lookup order mirrors the engine use case:
-//! game-local fonts first, then engine-local fonts, then the compile-time
-//! embedded default font, then platform fonts. If no font can be loaded, a
+//! game-local fonts, then the host-supplied face. Only unscoped tools
+//! search platform font directories. If no font can be loaded, a
 //! small ASCII bitmap fallback is used only to keep debug text visible.
 
 use crate::native_vm::assets::RgbaImage;
@@ -11,6 +11,11 @@ use ab_glyph::{Font, FontArc, FontRef, PxScale, ScaleFont, point};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+
+mod project_fonts;
+#[cfg(test)]
+use project_fonts::font_face_names;
+use project_fonts::{FontFiles, files_in};
 
 static MISSING_CONFIGURED_FONTS_LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
@@ -33,7 +38,7 @@ fn log_missing_configured_font_once(requested_name: &str, fallback: Option<&Path
     }
 
     match fallback {
-        Some(path) => log::error!(
+        Some(path) => log::warn!(
             "configured font {:?} was not found; using fallback {:?}",
             requested_name,
             path
@@ -76,7 +81,7 @@ pub fn font_shadow_mode_flags(mode: i64) -> (bool, bool) {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextStyle {
     pub color: (u8, u8, u8),
     pub shadow_color: (u8, u8, u8),
@@ -134,6 +139,7 @@ impl Default for TextStyle {
 pub struct FontCache {
     layout_profile: crate::native_vm::text_layout::TextLayoutProfile,
     font: Option<FontArc>,
+    files: FontFiles,
     loaded_from: Option<PathBuf>,
     loaded_face_index: u32,
     /// Baseline distance from the top of the em square, as a fraction of the em.
@@ -293,6 +299,7 @@ impl FontCache {
         Self {
             layout_profile: Default::default(),
             font: None,
+            files: FontFiles::default(),
             loaded_from: None,
             loaded_face_index: 0,
             em_ascent_ratio: 0.0,
@@ -376,6 +383,9 @@ impl FontCache {
         if self.project_dir.as_deref() != Some(project_dir) {
             self.font = None;
             self.resolved.clear();
+            if self.project_dir.is_some() {
+                self.files = FontFiles::default();
+            }
             self.fallback_files = OnceLock::new();
             self.glyph_fallbacks = Mutex::new(std::collections::HashMap::new());
             self.project_dir = Some(project_dir.to_path_buf());
@@ -425,22 +435,7 @@ impl FontCache {
             let mut paths = Vec::new();
             if let Some(project) = &self.project_dir {
                 for dir in project_font_dirs(project) {
-                    let Some(dir) = crate::native_vm::resource::resolve_game_path(&dir)
-                        .ok()
-                        .flatten()
-                    else {
-                        continue;
-                    };
-                    let Ok(entries) = crate::native_vm::resource::fs::read_dir(dir) else {
-                        continue;
-                    };
-                    let mut fonts: Vec<_> = entries
-                        .flatten()
-                        .map(|entry| entry.path())
-                        .filter(|path| is_supported_font_path(path))
-                        .collect();
-                    fonts.sort_by_key(|path| font_path_priority(path));
-                    paths.extend(fonts);
+                    paths.extend(files_in(&dir));
                 }
             }
             paths.extend(platform_font_candidates());
@@ -453,6 +448,14 @@ impl FontCache {
                     faces: OnceLock::new(),
                 })
                 .collect();
+            if let Some(bytes) = crate::host_scope::system_font()
+                && let Ok(font) = FontRef::try_from_slice(bytes)
+            {
+                files.push(FallbackFontFile {
+                    path: PathBuf::from("system:shared-font"),
+                    faces: OnceLock::from(vec![FontArc::from(font)]),
+                });
+            }
             if let Ok(font) = FontRef::try_from_slice(DEFAULT_FONT_BYTES) {
                 files.push(FallbackFontFile {
                     path: PathBuf::from("embedded:default-font"),
@@ -478,16 +481,12 @@ impl FontCache {
         } else {
             let selected = files.iter().enumerate().find_map(|(file_index, file)| {
                 let faces = file.faces.get_or_init(|| {
-                    let Some((data, _)) = font_file_face(&file.path, "") else {
-                        return Vec::new();
+                    let preferred = if crate::host_scope::font().as_ref() == Some(&file.path) {
+                        crate::host_scope::font_face_index()
+                    } else {
+                        0
                     };
-                    (0..ttf_parser::fonts_in_collection(data).unwrap_or(1))
-                        .filter_map(|index| {
-                            FontRef::try_from_slice_and_index(data, index)
-                                .ok()
-                                .map(FontArc::from)
-                        })
-                        .collect()
+                    self.files.faces(&file.path, preferred)
                 });
                 faces
                     .iter()
@@ -526,15 +525,39 @@ impl FontCache {
         self.em_ascent_ratio = 0.0;
         self.requested_name = normalized.clone();
 
-        let dirs = project_font_dirs(project_dir);
-
-        // A configured face is resolved before generic fallback.  Local game
-        // fonts are matched by file/family spelling, including the '@' prefix
-        // used by the original vertical-font enumeration.
+        let paths: Vec<_> = project_font_dirs(project_dir)
+            .iter()
+            .flat_map(|dir| files_in(dir))
+            .collect();
         if !normalized.is_empty() {
-            for dir in &dirs {
-                if self.load_named_from_font_dir(dir, &normalized) {
-                    return true;
+            // An exact alias in dat/ takes precedence over a partial
+            // family match in font/. Filenames can select an individual
+            // file even when several files carry the same family name.
+            let mut candidates: Vec<_> = paths.iter().collect();
+            candidates.sort_by_key(|path| !project_fonts::file_alias(path, &normalized));
+            for path in &candidates {
+                if let Some((font, index)) = self.files.face(path, &normalized, false) {
+                    return self.install_font_face(path, font, index);
+                }
+            }
+            if let Some(path) = crate::host_scope::font()
+                && let Some((font, index)) = self.files.face(&path, &normalized, false)
+            {
+                return self.install_font_face(&path, font, index);
+            }
+            if let Some(bytes) = crate::host_scope::system_font()
+                && let Some(index) = project_fonts::font_face_names(bytes).iter().position(|names| {
+                    names.iter().any(|n| normalized_font_name(n) == normalized)
+                })
+                && let Ok(font) = FontRef::try_from_slice_and_index(bytes, index as u32)
+            {
+                return self.install_font_face(
+                    Path::new("system:shared-font"), FontArc::from(font), index as u32,
+                );
+            }
+            for path in candidates {
+                if let Some((font, index)) = self.files.face(path, &normalized, true) {
+                    return self.install_font_face(path, font, index);
                 }
             }
             if font_name_matches_embedded_default(requested_name.trim_start_matches('@'))
@@ -543,18 +566,14 @@ impl FontCache {
                 return true;
             }
             for path in platform_font_candidates_for_name(requested_name) {
-                if self.try_load_font_file_named(&path, &normalized) {
-                    return true;
+                if let Some((font, index)) = self.files.face(&path, &normalized, true) {
+                    return self.install_font_face(&path, font, index);
                 }
             }
         }
 
-        // Preserve the old project-first fallback for an empty or unavailable
-        // configured face.  The original opens its font selection warning UI;
-        // this cross-platform port logs and falls back rather than silently
-        // continuing with the previously selected font.
-        for dir in dirs {
-            if self.load_from_font_dir(&dir) {
+        for path in paths {
+            if self.try_load_font_file(&path) {
                 if !normalized.is_empty() {
                     log_missing_configured_font_once(requested_name, self.loaded_from());
                 }
@@ -564,7 +583,7 @@ impl FontCache {
 
         if self.try_load_embedded_default_font() {
             if !normalized.is_empty() {
-                log_missing_configured_font_once(requested_name, None);
+                log_missing_configured_font_once(requested_name, self.loaded_from());
             }
             return true;
         }
@@ -582,116 +601,19 @@ impl FontCache {
         &self.requested_name
     }
 
-    fn load_named_from_font_dir(&mut self, font_dir: &Path, normalized_name: &str) -> bool {
-        let Some(font_dir) = crate::native_vm::resource::resolve_game_path(font_dir)
-            .ok()
-            .flatten()
-        else {
-            return false;
-        };
-        let Ok(entries) = crate::native_vm::resource::fs::read_dir(&font_dir) else {
-            return false;
-        };
-        let mut exact_file = Vec::new();
-        let mut other = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !crate::native_vm::resource::game_file_exists(&path)
-                || !is_supported_font_path(&path)
-            {
-                continue;
-            }
-            let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let file_key = normalize_font_name_for_match(file_name.trim_start_matches('@'));
-            let stem_key = normalize_font_name_for_match(stem.trim_start_matches('@'));
-            if file_key == normalized_name || stem_key == normalized_name {
-                exact_file.push(path);
-            } else {
-                other.push(path);
-            }
-        }
-        exact_file.sort_by_key(|path| font_path_priority(path));
-        other.sort_by_key(|path| font_path_priority(path));
-
-        // A TTC filename identifies the collection, not the face.  Inspect the
-        // OpenType naming table for every face and match the engine-visible
-        // family, full, typographic-family, WWS-family, or PostScript name.
-        exact_file
-            .into_iter()
-            .chain(other)
-            .any(|path| self.try_load_font_file_named(&path, normalized_name))
-    }
-
-    pub fn load_from_font_dir(&mut self, font_dir: &Path) -> bool {
-        if self.font.is_some() {
-            return true;
-        }
-        let Some(font_dir) = crate::native_vm::resource::resolve_game_path(font_dir)
-            .ok()
-            .flatten()
-        else {
-            return false;
-        };
-        let Ok(entries) = crate::native_vm::resource::fs::read_dir(&font_dir) else {
-            return false;
-        };
-
-        let mut files = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if crate::native_vm::resource::game_file_exists(&path) && is_supported_font_path(&path)
-            {
-                files.push(path);
-            }
-        }
-        files.sort_by_key(|path| font_path_priority(path));
-
-        for path in files {
-            if self.try_load_font_file(&path) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn install_font_face(&mut self, path: &Path, data: &'static [u8], face_index: u32) -> bool {
-        match FontRef::try_from_slice_and_index(data, face_index) {
-            Ok(font) => {
-                self.font = Some(FontArc::from(font));
-                self.loaded_from = Some(path.to_path_buf());
-                self.loaded_face_index = face_index;
-                self.em_ascent_ratio = face_em_ascent_ratio(data, face_index);
-                true
-            }
-            Err(_) => false,
-        }
-    }
-
-    fn try_load_font_file_named(&mut self, path: &Path, normalized_name: &str) -> bool {
-        if self.font.is_some() {
-            return true;
-        }
-        if !crate::native_vm::resource::game_file_exists(path) || !is_supported_font_path(path) {
-            return false;
-        }
-        let Some((data, face_index)) = font_file_face(path, normalized_name) else {
-            return false;
-        };
-        self.install_font_face(path, data, face_index)
+    fn install_font_face(&mut self, path: &Path, font: FontArc, face_index: u32) -> bool {
+        self.em_ascent_ratio = face_em_ascent_ratio(font.font_data(), face_index);
+        self.font = Some(font);
+        self.loaded_from = Some(path.to_path_buf());
+        self.loaded_face_index = face_index;
+        true
     }
 
     fn try_load_font_file(&mut self, path: &Path) -> bool {
-        if self.font.is_some() {
-            return true;
-        }
-        if !crate::native_vm::resource::game_file_exists(path) || !is_supported_font_path(path) {
-            return false;
-        }
-        let Some((data, face_index)) = font_file_face(path, "") else {
+        let Some((font, index)) = self.files.face(path, "", false) else {
             return false;
         };
-        self.install_font_face(path, data, face_index)
+        self.install_font_face(path, font, index)
     }
 
     fn try_load_embedded_default_font(&mut self) -> bool {
@@ -699,10 +621,9 @@ impl FontCache {
             return true;
         }
         if let Some(path) = crate::host_scope::font() {
-            if let Some((data, _)) = font_file_face(&path, "") {
-                if self.install_font_face(&path, data, crate::host_scope::font_face_index()) {
-                    return true;
-                }
+            let index = crate::host_scope::font_face_index();
+            if let Some(font) = self.files.at_index(&path, index) {
+                return self.install_font_face(&path, font, index);
             }
         }
         if let Some(bytes) = crate::host_scope::system_font() {
@@ -2645,102 +2566,6 @@ fn normalize_font_name_for_match(name: &str) -> String {
         .collect()
 }
 
-/// A font file seen by any `FontCache`: the normalized names of each face,
-/// and the file's bytes once a face of it is used.
-struct FontFileInfo {
-    face_names: Vec<Vec<String>>,
-    data: Option<&'static [u8]>,
-}
-
-/// Font files by path, for the whole process. Matching a requested name
-/// needs only the face names, so a file is not read again for each new
-/// request (a 22 MiB TTC was read on every font switch, a second or more
-/// on PS Vita). Used files stay loaded once and every face and cache
-/// shares them: each switch used to keep its own copy, hundreds of MiB.
-static FONT_FILES: OnceLock<Mutex<std::collections::HashMap<PathBuf, FontFileInfo>>> =
-    OnceLock::new();
-
-/// The data of the font file at `path` and its face matching
-/// `normalized_name` (the first face for an empty name).
-fn font_file_face(path: &Path, normalized_name: &str) -> Option<(&'static [u8], u32)> {
-    let files = FONT_FILES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
-    let mut files = files.lock().ok()?;
-    if let Some(info) = files.get_mut(path) {
-        let face_index = matching_face_in_names(&info.face_names, normalized_name)?;
-        let data = match info.data {
-            Some(data) => data,
-            None => {
-                let data: &'static [u8] = Box::leak(
-                    crate::native_vm::resource::read_file_bytes(path)
-                        .ok()?
-                        .into_boxed_slice(),
-                );
-                info.data = Some(data);
-                data
-            }
-        };
-        return Some((data, face_index));
-    }
-    let bytes = crate::native_vm::resource::read_file_bytes(path).ok()?;
-    let face_names = font_face_names(&bytes);
-    let face_index = matching_face_in_names(&face_names, normalized_name);
-    // Only files that are used are kept.
-    let data = face_index.map(|_| &*Box::leak(bytes.into_boxed_slice()));
-    files.insert(path.to_path_buf(), FontFileInfo { face_names, data });
-    Some((data?, face_index?))
-}
-
-/// The normalized engine-visible names (family, full, typographic family,
-/// WWS family, PostScript) of every face in a font file or collection.
-fn font_face_names(bytes: &[u8]) -> Vec<Vec<String>> {
-    let face_count = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
-    (0..face_count)
-        .map(|face_index| {
-            let Ok(face) = ttf_parser::Face::parse(bytes, face_index) else {
-                return Vec::new();
-            };
-            face.names()
-                .into_iter()
-                .filter(|name| {
-                    matches!(
-                        name.name_id,
-                        ttf_parser::name::name_id::FAMILY
-                            | ttf_parser::name::name_id::FULL_NAME
-                            | ttf_parser::name::name_id::POST_SCRIPT_NAME
-                            | ttf_parser::name::name_id::TYPOGRAPHIC_FAMILY
-                            | ttf_parser::name::name_id::WWS_FAMILY
-                            | ttf_parser::name::name_id::COMPATIBLE_FULL
-                    )
-                })
-                .filter_map(|name| name.to_string())
-                .map(|value| normalize_font_name_for_match(value.trim_start_matches('@')))
-                .collect()
-        })
-        .collect()
-}
-
-fn matching_face_in_names(face_names: &[Vec<String>], normalized_name: &str) -> Option<u32> {
-    if normalized_name.is_empty() {
-        return Some(0);
-    }
-    let mut partial_match = None;
-    for (face_index, names) in face_names.iter().enumerate() {
-        let face_index = face_index as u32;
-        for key in names {
-            if key == normalized_name {
-                return Some(face_index);
-            }
-            if !key.is_empty()
-                && partial_match.is_none()
-                && (key.contains(normalized_name) || normalized_name.contains(key.as_str()))
-            {
-                partial_match = Some(face_index);
-            }
-        }
-    }
-    partial_match
-}
-
 fn is_supported_font_path(path: &Path) -> bool {
     matches!(
         path.extension()
@@ -2790,6 +2615,9 @@ fn project_font_dirs(project_dir: &Path) -> Vec<PathBuf> {
         project_dir.join("fonts"),
         project_dir.join("dat"),
     ];
+    if crate::host_scope::installed() {
+        return dirs;
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
@@ -2803,6 +2631,10 @@ fn project_font_dirs(project_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn platform_font_candidates_for_name(name: &str) -> Vec<PathBuf> {
+    if crate::host_scope::installed() {
+        // The presenter chooses the fallback face and collection index.
+        return Vec::new();
+    }
     let key = normalize_font_name_for_match(name.trim_start_matches('@'));
     let mut out = Vec::new();
 
@@ -2874,6 +2706,9 @@ fn platform_font_candidates_for_name(name: &str) -> Vec<PathBuf> {
 }
 
 fn platform_font_candidates() -> Vec<PathBuf> {
+    if crate::host_scope::installed() {
+        return crate::host_scope::font().into_iter().collect();
+    }
     let mut out = Vec::new();
 
     #[cfg(target_os = "android")]
@@ -3342,6 +3177,39 @@ mod fallback_tests {
     }
 
     #[test]
+    fn scoped_glyph_fallback_uses_only_project_and_supplied_fonts() {
+        let game = FontProject::new();
+        let primary = game.write("font", "primary.ttf", &primary_font_bytes());
+        let other = FontProject::new();
+        let outside = other.write("dat", "other.ttf", test_font_bytes());
+        let files = FontFiles::default();
+        assert!(files.face(&outside, "", false).is_some());
+        let root = game.0.canonicalize().unwrap();
+        let scope = crate::host_scope::Scope {
+            resource_root: root.clone(),
+            user_root: root,
+            save_storage: None,
+            localized: None,
+            font: None,
+            font_face_index: 0,
+            material: Default::default(),
+            system_font: Some(test_font_bytes()),
+        };
+        crate::host_scope::with_scope(Some(scope), || {
+            assert!(files.face(&outside, "", false).is_none());
+            assert!(platform_font_candidates_for_name("ＭＳ ゴシック").is_empty());
+            let mut cache = FontCache::new();
+            assert!(cache.load_for_project_named(&game.0, ""));
+            assert_eq!(cache.loaded_from(), Some(primary.as_path()));
+            let fonts = cache.resolved_fonts().unwrap();
+            assert_eq!(fonts.primary.glyph_id('中').0, 0);
+            assert_ne!(fonts.for_char('中').glyph_id('中').0, 0);
+            let (index, _) = cache.glyph_fallbacks.lock().unwrap()[&'中'].unwrap();
+            assert_eq!(cache.fallback_files()[index].path, Path::new("system:shared-font"));
+        });
+    }
+
+    #[test]
     fn absent_project_fonts_still_use_host_default() {
         let project = FontProject::new();
         crate::host_scope::with_system_font(test_font_bytes(), || {
@@ -3517,3 +3385,6 @@ mod font_shadow_mode_tests {
         assert_eq!(rgba, [167, 190, 216, 255]);
     }
 }
+
+#[cfg(test)]
+mod project_tests;

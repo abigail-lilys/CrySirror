@@ -44,6 +44,9 @@ pub struct Config {
     /// Ordered, session-local overrides from a selected KiriKiri launcher.
     #[serde(default)]
     pub launcher_overlay: Option<LauncherOverlay>,
+    /// Optional asset directory containing basename replacements from a local launcher.
+    #[serde(default)]
+    pub loose_override_directory: Option<String>,
     /// Engine-published protected-bootstrap profile (`hxv4_bootstrap_profile`
     /// for `Plugins.linkZ`, or `cxdec_bootstrap_profile` for the startup
     /// `Storages.setupArchiveData` facade) the natives must match.
@@ -57,6 +60,9 @@ pub struct Config {
     /// the process locale environment is used, then `en-US`.
     #[serde(default)]
     pub locale: Option<String>,
+    /// Local startup API profile selected for a matching installed edition.
+    #[serde(default)]
+    pub offline_steam_app_id: Option<u32>,
 }
 fn startup() -> String {
     "startup.tjs".into()
@@ -100,6 +106,12 @@ impl Config {
                 !exe.is_empty() && exe.len() <= 255 && !exe.contains(['/', '\\', ':', '\0']) && exe != "." && exe != "..",
                 "KiriKiri executable must be a basename"
             );
+        }
+        if let Some(dir) = &self.loose_override_directory {
+            let path = VfsPath::new(Mount::Asset, dir).map_err(|e| anyhow::anyhow!("{e}"))?;
+            ensure!(path.relative() == dir && !dir.contains(['/', '>'])
+                && !dir.eq_ignore_ascii_case("savedata") && !dir.starts_with("__"),
+                "KiriKiri loose override must be a game asset directory");
         }
         if let Some(overlay) = &self.launcher_overlay {
             overlay.validate()?;
@@ -145,6 +157,7 @@ pub struct KrkrVm {
     input_delivery: Option<input_delivery::Delivery>,
     modal_passes: Vec<modal_window::ParkedPass>,
     last_down: u64,
+    ctrl_repeat_at: Option<u64>,
     last_pointer: [i32; 2],
     last_focus: Option<bool>,
     /// Live TJS object count that triggers the next collection.
@@ -199,6 +212,7 @@ impl KrkrVm {
             input_delivery: None,
             modal_passes: Vec::new(),
             last_down: 0,
+            ctrl_repeat_at: None,
             last_pointer: [-1, -1],
             last_focus: None,
             gc_threshold: 50_000,
@@ -215,13 +229,17 @@ impl KrkrVm {
         storage.media = Some(h.mounted_media(self.client).map_err(err)?);
         let mut host = KrkrHost::new(self.config.canvas, self.config.font_alias.clone());
         host.client = self.client.0;
-        for codec in ["opus","vorbis","ms-adpcm"] {
+        host.httpserv.grant = h.loopback_http(self.client);
+        host.record.capture_available = h.audio_capture_available(self.client);
+        for codec in ["opus","vorbis","ms-adpcm","tcwf"] {
             if h.audio_codec_supported(self.client,codec).map_err(err)? { host.audio_codecs.insert(codec.into()); }
         }
         host.input = input;
+        host.controllers = h.input_sources(self.client).map(|o| o.sources.controllers).unwrap_or_default();
         host.held_buttons = input.buttons_down;
         host.pressed_since_query = input.buttons_down | input.buttons_pressed;
         host.locale = self.config.locale.clone();
+        host.steam_startup.app_id = self.config.offline_steam_app_id;
         host.plugin_shells = self
             .config
             .plugin_shells
@@ -244,8 +262,14 @@ impl KrkrVm {
         host.images = Some(h.image_metadata(self.client).map_err(err)?);
         host.text_measurement = Some(h.text_measurement(self.client).map_err(err)?);
         host.fonts.library=Some(h.font_library(self.client).map_err(err)?);
+        host.gpu.host_device = h.program_device(self.client).map_err(err)?;
         host.now = h.now_ms();
         host.display = h.display_info();
+        if self.config.offline_steam_app_id == Some(4204940) {
+            if let Some(images) = &host.images {
+                images.prefetch_ui_metadata(&["ui/config", "ui/zh_CN/config"]);
+            }
+        }
         let mut rt = Runtime::with_host(host);
         natives::install(&mut rt);
         crate::protect_plugin::install_startup(&mut rt);
@@ -292,6 +316,7 @@ impl KrkrVm {
             rt.set_global_member("__crysirror_arguments", Variant::Object(table));
         }
         let storage = rt.host_mut().storage.as_mut().context("KiriKiri storage unavailable")?;
+        storage.loose_override_directory = self.config.loose_override_directory.as_ref().map(|s| s.to_lowercase());
         if let Some(overlay) = &self.config.launcher_overlay {
             storage.install_launcher_overlay(overlay)?;
         }
@@ -416,6 +441,7 @@ impl KrkrVm {
 
     /// Submit queued engine commands in the order TJS issued them.
     fn flush(&mut self, h: &mut dyn HostServices) -> Result<()> {
+        let _span = crysirror_tasks::profile::span_current("krkr.layers.commit");
         let rt = self.rt.as_mut().context("KiriKiri runtime absent")?;
         natives::native_extra::sync_attention(rt).map_err(|e|anyhow::anyhow!("{e}"))?;
         crate::native_pad::sync(rt).map_err(|e|anyhow::anyhow!("{e}"))?;
@@ -429,6 +455,9 @@ impl KrkrVm {
                 .map_err(err)
                 .with_context(|| format!("engine batch {}", truncate(&String::from_utf8_lossy(&encoded))))?;
         }
+        let host = rt.host_mut();
+        let motors = host.rumble.snapshot(&host.controllers);
+        h.set_controller_rumble(self.client, &motors);
         let mut retired = std::mem::take(&mut rt.host_mut().retired_images);
         retired.extend(rt.host().motion.take_retired_textures());
         for path in retired {
@@ -449,6 +478,7 @@ impl KrkrVm {
             return Ok(());
         }
         *self.events.entry(method).or_default() += 1;
+        let _span = crysirror_tasks::profile::span_current("krkr.script.call");
         rt.call_object_method(target, method, args)
             .map(|_| ())
             .map_err(|e| anyhow::anyhow!("{e}"))
@@ -473,6 +503,9 @@ impl KrkrVm {
         let event=if current {"onActivate"}else{"onDeactivate"};
         let rt=self.rt.as_mut().context("KiriKiri runtime absent")?;
         if !current {
+            if let Some(storage) = &mut rt.host_mut().storage {
+                storage.clear_archive_names();
+            }
             // WindowForm::OnDeactive posts ReleaseCapture before subsequent
             // pointer delivery. This does not itself synthesize MouseLeave.
             crate::native_mouse::release(rt);
@@ -480,6 +513,12 @@ impl KrkrVm {
             rt.host_mut().ui_op(json!({"op":"hide_tooltip"}));
         }
         let system=rt.global_member("System").object_handle().context("System object missing")?;
+        let output=rt.host().windows.iter().find(|(_,w)|w.output).map(|(id,_)|ObjectHandle(*id));
+        if let Some(window)=output
+            && crate::plugin_ports::window_ex::dispatch_message(rt,window,0x1c,i64::from(current),0)?
+        {
+            return Ok(());
+        }
         let callback=rt.object_member(system,event);
         let old=rt.host().can_suspend;rt.host_mut().can_suspend=false;
         // TVPFireOnApplicationActivateEvent calls the stored closure without a
@@ -659,6 +698,7 @@ impl KrkrVm {
     fn drive_sound(&mut self, h: &mut dyn HostServices) -> Result<bool> {
         for _ in 0..128 {
             let rt = self.rt.as_mut().unwrap();
+            if !crate::draw_plugin::poll_metafile(rt) { return Ok(false); }
             if let Some(path) = rt.host().pending_image_metadata.as_ref() {
                 match rt.host().images.as_ref().context("image metadata unavailable")?.prepare_metadata(path) {
                     Ok(false) => return Ok(false),
@@ -677,6 +717,7 @@ impl KrkrVm {
             }
             self.flush(h)?;
             if self.modal_boundary()? {return Ok(false);}
+            if !crate::progress::poll(self.rt.as_mut().unwrap(), h, self.client)? { return Ok(false); }
             {
                 let rt=self.rt.as_mut().unwrap();
                 if let Some(tick)=rt.host().clock_yield_tick {
@@ -692,25 +733,34 @@ impl KrkrVm {
                 return Ok(false);
             }
             if !crate::font_resources::poll(self.rt.as_mut().unwrap())? {return Ok(false);}
+            if !crate::richtext_plugin::poll(self.rt.as_mut().unwrap())? {return Ok(false);}
             if !crate::province::poll(self.rt.as_mut().unwrap())? {return Ok(false);}
             if !crate::fftgraph::poll(self.rt.as_mut().unwrap(),h,self.client)? {return Ok(false);}
             natives::native_extra::poll(self.rt.as_mut().unwrap(),h,self.client)?;
             crate::get_sample::poll(self.rt.as_mut().unwrap(),h,self.client)?;
             if !crate::wv_decoder::poll(self.rt.as_mut().unwrap(),h,self.client)? {return Ok(false);}
+            if !crate::clipboard::poll(self.rt.as_mut().unwrap(), h, self.client)? {return Ok(false);}
+            #[cfg(all(feature="flash",not(target_arch="wasm32")))]
+            if !crate::flash_player::poll(self.rt.as_mut().unwrap(), h, self.client)? {return Ok(false);}
             crate::http_plugin::poll(self.rt.as_mut().unwrap(),h,self.client)?;
             crate::native_pad::poll(self.rt.as_mut().unwrap(),h,self.client)?;
             if !crate::image_api::poll(self.rt.as_mut().unwrap(), h, self.client)? {
                 return Ok(false);
             }
+            if !crate::visual_plugins::poll(self.rt.as_mut().unwrap())? {return Ok(false);}
+            if !crate::gles::poll(self.rt.as_mut().unwrap())? {return Ok(false);}
+            if !crate::gpu_canvas::poll(self.rt.as_mut().unwrap())? {return Ok(false);}
             if !crate::psbfile_plugin::poll(self.rt.as_mut().unwrap(), h, self.client)? {
                 return Ok(false);
             }
+            if !crate::menus::poll(self.rt.as_mut().unwrap(), h, self.client)? {return Ok(false);}
             if !crate::message_dialog::poll(self.rt.as_mut().unwrap(), h, self.client)? {
                 return Ok(false);
             }
             if !crate::edit_dialog::poll(self.rt.as_mut().unwrap(), h, self.client)? {
                 return Ok(false);
             }
+            if !crate::record_plugins::poll(self.rt.as_mut().unwrap(), h, self.client)? {return Ok(false);}
             if !crate::save_struct::poll(self.rt.as_mut().unwrap())? {
                 return Ok(false);
             }
@@ -722,6 +772,7 @@ impl KrkrVm {
             if !crate::layer_movie::drive(self.rt.as_mut().unwrap(),h,self.client)? {return Ok(false);}
             let rt = self.rt.as_mut().unwrap();
             if rt.is_suspended() {
+                let _span = crysirror_tasks::profile::span_current("krkr.script.resume");
                 rt.resume_suspended().map_err(|e| anyhow::anyhow!("{e}"))?;
             } else {
                 // A program close may have suspended in onCloseQuery's save
@@ -731,9 +782,24 @@ impl KrkrVm {
                     && std::mem::take(&mut rt.host_mut().program_close_pending)
                     && rt.host().close_decision
                 {
+                    if let Some((&id,_))=rt.host().windows.iter().find(|(_,w)|w.output) {
+                        natives::finish_output_close(rt,ObjectHandle(id))?;
+                    }
+                }
+                if std::mem::take(&mut rt.host_mut().startup_pending)
+                    && rt.host().windows.is_empty() && rt.host().exit_on_no_window {
                     rt.host_mut().exit_requested = true;
                 }
-                rt.host_mut().bitmap_redraw_pending = false;
+                if rt.host().modal_windows.is_empty() {
+                    let pending:Vec<_>=rt.host().windows.iter().filter_map(|(&id,w)|w.close_pending.then_some(ObjectHandle(id))).collect();
+                    for h in pending {crate::natives::finish_secondary(rt,h)?;}
+                }
+                // Paints in this pass can redraw the cut-in frame and its
+                // clipped portrait separately. Keep the hold across their
+                // resource waits, through the end of the paint pass.
+                if !self.pass.as_ref().is_some_and(|pass| pass.paints.is_some()) {
+                    rt.host_mut().bitmap_redraw_pending = false;
+                }
                 self.flush(h)?;
                 return Ok(true);
             }
@@ -764,6 +830,7 @@ impl KrkrVm {
         let input=self.modal_input(h,input)?;
         let mut input=crate::native_pad::filter_input(self.rt.as_ref().unwrap(),input);
         let host = self.rt.as_mut().unwrap().host_mut();
+        if !booting { host.controllers = h.input_sources(self.client).map(|o| o.sources.controllers).unwrap_or_default(); }
         host.bitmap_work = Some(crate::host::BitmapWorkSlice::default());
         // Startup scripts already observed the first input before boot returned.
         host.prompt_release_mask &= input.buttons_down & !input.buttons_pressed;
@@ -787,10 +854,24 @@ impl KrkrVm {
             return Ok(VmYield::BudgetExhausted);
         }
         if self.pass.is_none() {
+            crate::edit_dialog::modeless::poll_children(self.rt.as_mut().unwrap(),h,self.client,None)?;
             self.observe_focus(h)?;
             crate::video::observe(self.rt.as_mut().unwrap(), h, self.client)?;
             crate::alpha_movie::observe(self.rt.as_mut().unwrap(), h, self.client)?;
             crate::layer_movie::observe(self.rt.as_mut().unwrap(),h,self.client)?;
+            crate::sigcheck_plugin::poll(self.rt.as_mut().unwrap())?;
+            crate::layer_ex_save::poll(self.rt.as_mut().unwrap())?;
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::sqlite_plugin::worker::poll(self.rt.as_mut().unwrap())?;
+            crate::httpserv::poll(self.rt.as_mut().unwrap());
+            crate::messenger::poll(self.rt.as_mut().unwrap()).map_err(|e|anyhow::anyhow!("{e}"))?;
+            for target in crate::clipboard::watchers(self.rt.as_mut().unwrap()) {
+                self.call(target, "onDrawClipboard", vec![])?;
+            }
+            #[cfg(all(feature="flash",not(target_arch="wasm32")))]
+            for target in self.rt.as_mut().unwrap().host_mut().flash.updates() {
+                self.call(target, "onFrameUpdate", vec![])?;
+            }
             while let Some((target, method, args)) = self.rt.as_mut().unwrap().host_mut().http.events.pop_front() {
                 self.call(target, method, args)?;
             }
@@ -813,14 +894,21 @@ impl KrkrVm {
             if std::mem::take(&mut rt.host_mut().user_close_pending) {
                 let modal=rt.host().modal_windows.last().map(|m|m.window);
                 if let Some(modal)=modal {
-                    modal_window::close(rt,ObjectHandle(modal))?;
+                    if !crate::plugin_ports::window_ex::dispatch_message(rt,ObjectHandle(modal),0x10,0,0)? {
+                        modal_window::close(rt,ObjectHandle(modal))?;
+                    }
                 } else { match rt.host().windows.iter().find(|(_,window)|window.output).map(|(handle,_)|*handle) {
                     Some(main) => {
-                        rt.host_mut().closing_by_user = true;
-                        self.call(ObjectHandle(main), "onCloseQuery", vec![Variant::Integer(1)])?;
+                        if !crate::plugin_ports::window_ex::dispatch_message(rt,ObjectHandle(main),0x10,0,0)? {
+                            rt.host_mut().closing_by_user = true;
+                            self.call(ObjectHandle(main), "onCloseQuery", vec![Variant::Integer(1)])?;
+                        }
                     }
                     None => rt.host_mut().exit_requested = true,
                 }}
+            }
+            if !crate::host_plugins::admit_pass(self.rt.as_mut().unwrap(), now) {
+                return Ok(VmYield::BudgetExhausted);
             }
             let menus = h
                 .query_engine(
@@ -940,6 +1028,10 @@ impl KrkrVm {
                 }
                 natives::compact_continuous_handlers(self.rt.as_mut().unwrap());
                 p.phase = 4;
+                crate::irrlicht::events::tick(self.rt.as_mut().unwrap())
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                crate::script_plugins::tick(self.rt.as_mut().unwrap(), p.now as i64)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
                 continue;
             }
             // Layer.callOnPaint: before the frame is drawn, each flagged layer
@@ -971,7 +1063,25 @@ impl KrkrVm {
                 // next paint callback can enter TJS or mutate its Canvases.
                 continue;
             }
+            // Freeze the input scene once. Each subsequent phase goes through
+            // drive_sound again so device and bitmap completions precede display.
+            if phase == 5 && crate::gpu_canvas::window::attached(self.rt.as_ref().unwrap()) {
+                self.flush(h)?;
+                if crate::gpu_canvas::window::start(self.rt.as_mut().unwrap(), h, self.client)? {
+                    self.pass.as_mut().unwrap().phase = 6;
+                    continue;
+                }
+            } else if phase == 6 {
+                if !crate::gpu_canvas::window::render(self.rt.as_mut().unwrap())? {
+                    return Ok(VmYield::BudgetExhausted);
+                }
+                self.pass.as_mut().unwrap().phase = 7;
+                continue;
+            } else if phase == 7 {
+                crate::gpu_canvas::window::present(self.rt.as_mut().unwrap());
+            }
             self.pass = None;
+            self.rt.as_mut().unwrap().host_mut().bitmap_redraw_pending = false;
             self.frames += 1;
             if self.rt.as_ref().unwrap().host().exit_requested {
                 self.halted = true;
@@ -1032,9 +1142,16 @@ impl VmAdapter for KrkrVm {
         if b == 0 {
             return Ok(VmYield::BudgetExhausted);
         }
-        match self.execute(h, i) {
+        let executed = {
+            let _span = crysirror_tasks::profile::span_current("krkr.callbacks");
+            self.execute(h, i)
+        };
+        match executed {
             Ok(y) => {
-                self.collect_garbage();
+                {
+                    let _span = crysirror_tasks::profile::span_current("krkr.collect_garbage");
+                    self.collect_garbage();
+                }
                 // Native resource retirement is committed before this frame's
                 // renderer snapshot or a freed slot can be reused next step.
                 if self.rt.as_ref().is_some_and(|rt|!rt.host().batches.is_empty() || !rt.host().retired_images.is_empty()) {
@@ -1130,6 +1247,7 @@ impl VmAdapter for KrkrVm {
             "log_tail": host.map(|h| h.log.iter().rev().take(std::env::var("CRYSIRROR_KRKR_LOG_TAIL").ok().and_then(|n| n.parse().ok()).unwrap_or(16)).cloned().collect::<Vec<_>>()),
             "error": self.last_error,
             "rendering": "engine retained Layer/Canvas",
+            "presentation_pending": self.presentation_pending(),
             "owns_framebuffer": false,
         }))
         .unwrap_or_default()

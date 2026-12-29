@@ -126,7 +126,7 @@ fn joint(desc: &JointDesc) -> Result<GenericJoint> {
     Ok(data)
 }
 impl PhysicsWorld {
-    fn native_joint(&self, h: JointHandle) -> Result<ImpulseJointHandle> {
+    pub(crate) fn native_joint(&self, h: JointHandle) -> Result<ImpulseJointHandle> {
         ensure!(
             h.client == self.client && h.world == self.nonce,
             "foreign physics joint"
@@ -238,6 +238,7 @@ impl PhysicsWorld {
         self.pending_changes = true;
         self.impulse_joints.remove(h, true);
         self.joint_bodies.remove(&h);
+        self.axis_joints.remove(&h);
         Ok(())
     }
 }

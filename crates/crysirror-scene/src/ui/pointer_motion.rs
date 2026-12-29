@@ -1,4 +1,5 @@
 //! Device-independent pointer animation using signed 16.16 interpolation.
+use crysirror_core::service::SteppedPointerMotion;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,10 +40,12 @@ impl PointerMotion {
             stepped: None,
         }
     }
-    pub fn new_stepped(spec: SteppedPointerMotionSpec) -> Self {
+    pub fn new_stepped(spec: SteppedPointerMotionSpec) -> crysirror_core::Result<Self> {
         let mut motion=Self::new(PointerMotionSpec{start:spec.start,target:spec.target,duration:0,ups:0,mode:0,cancel:0});
-        motion.stepped=Some(SteppedPointerMotion::new(spec));
-        motion
+        let ticks = u32::try_from(spec.ticks)
+            .map_err(|_| crysirror_core::Error::Invalid("negative pointer motion ticks"))?;
+        motion.stepped = Some(SteppedPointerMotion::with_ticks(spec.start, spec.target, ticks)?);
+        Ok(motion)
     }
     ///Externally clocked; ordinary elapsed-time advancement never moves this profile.
     pub fn advance_ticks(&mut self,ticks:u32)->Option<[i32;2]> {
@@ -50,8 +53,8 @@ impl PointerMotion {
         let stepped=self.stepped.as_mut()?;
         let mut point=None;
         for _ in 0..ticks {
-            point=Some(stepped.advance());
-            self.finished=stepped.complete();
+            point = stepped.advance();
+            self.finished = !stepped.active();
             if self.finished{break}
         }
         point
@@ -142,26 +145,22 @@ pub struct SteppedPointerMotionSpec {
     pub target:[i32;2],
     pub ticks:i32,
 }
-#[derive(Clone,Debug)]
-struct SteppedPointerMotion {position:[f32;2],target:[f32;2],delta:[f32;2]}
-impl SteppedPointerMotion {
-    fn new(spec:SteppedPointerMotionSpec)->Self {
-        let position=spec.start.map(|v|v as f32);
-        let target=spec.target.map(|v|v as f32);
-        let delta=std::array::from_fn(|axis|(target[axis]-position[axis])/spec.ticks as f32);
-        Self{position,target,delta}
-    }
-    fn advance(&mut self)->[i32;2] {
-        for axis in 0..2 {
-            self.position[axis]+=self.delta[axis];
-            let step=f64::from(self.delta[axis]).abs();
-            let target=f64::from(self.target[axis]);
-            let position=f64::from(self.position[axis]);
-            if position>=target-step&&position<=target+step {
-                self.position[axis]=self.target[axis];
-            }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stepped_pointer_uses_owner_ticks_and_stops_once() {
+        let spec = SteppedPointerMotionSpec { start: [-10, 7], target: [0, 7], ticks: 3 };
+        let mut motion = PointerMotion::new_stepped(spec).unwrap();
+        assert_eq!(motion.advance_ticks(0), None);
+        assert_eq!(motion.advance_ticks(1), Some([-6, 7]));
+        assert_eq!(motion.advance_ticks(4), Some([0, 7]));
+        assert!(motion.finished());
+        assert_eq!(motion.advance_ticks(1), None);
+        for ticks in [0, -1] {
+            assert!(PointerMotion::new_stepped(SteppedPointerMotionSpec { ticks, ..spec }).is_err());
         }
-        self.position.map(|value|if value.is_finite()&&value>=i32::MIN as f32&&value<2147483648. {value as i32}else{i32::MIN})
     }
-    fn complete(&self)->bool {self.position==self.target}
 }

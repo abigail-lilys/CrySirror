@@ -612,7 +612,7 @@ denominator is not inferred from these rows.
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### layers.rs / ease
+### Layers.rs / ease
 
 ```rust
 fn ease(kind: i64, t: f64) -> f64
@@ -625,7 +625,7 @@ fn ease(kind: i64, t: f64) -> f64
 | `kind` | `3` | Local state/value operations | Handled | [175](../../crates/crysirror-willplus/src/layers.rs#L175) |
 | `kind` | `_` | Local state/value operations | Handled | [176](../../crates/crysirror-willplus/src/layers.rs#L176) |
 
-### layers.rs / Layers::call
+### Layers.rs / Layers::call
 
 ```rust
 fn call(&mut self, method: &str, args: &[Value], now: u64, cursor: [f64; 2], geometry: &mut dyn Geometry) -> Result<Vec<Value>>
@@ -637,7 +637,7 @@ fn call(&mut self, method: &str, args: &[Value], now: u64, cursor: [f64; 2], geo
 | `condition; under method="forwardLayerOrder" \| "swapLayerOrder"` | `method == "swapLayerOrder"` | Local state/value operations | Handled | [757](../../crates/crysirror-willplus/src/layers.rs#L757) |
 | `method` | `other` | Local state/value operations | Unsupported: AdvHD lua_Layers:{other} is not connected | [830](../../crates/crysirror-willplus/src/layers.rs#L830) |
 
-### log.rs / call
+### Log.rs / call
 
 ```rust
 fn call(layers: &mut Layers, log: &[LogEntry], fonts: &BTreeMap<(String, String), crate::vm::FontStyle>, method: &str, args: &[Value], redraw: &mut bool) -> Result<Option<Vec<Value>>>
@@ -648,7 +648,7 @@ fn call(layers: &mut Layers, log: &[LogEntry], fonts: &BTreeMap<(String, String)
 | `condition` | `method == "insertLogLayer"` | Params::default, BTreeMap::new | Handled | [109](../../crates/crysirror-willplus/src/log.rs#L109) |
 | `method` | `_` | Local state/value operations | Handled | [173](../../crates/crysirror-willplus/src/log.rs#L173) |
 
-### program.rs / Decoder<'_, F>::instruction
+### Program.rs / Decoder<'_, F>::instruction
 
 ```rust
 fn instruction(&mut self, choice_body: bool) -> Result<Instruction>
@@ -658,7 +658,7 @@ fn instruction(&mut self, choice_body: bool) -> Result<Instruction>
 | --- | --- | --- | --- | --- |
 | `condition` | `opcode == 0x0f && choice_body` | self.operands, self.instruction | Handled | [136](../../crates/crysirror-willplus/src/program.rs#L136) |
 
-### save.rs / file_name
+### Save.rs / file_name
 
 ```rust
 fn file_name(mode: i64, slot: i64) -> Option<String>
@@ -673,7 +673,7 @@ fn file_name(mode: i64, slot: i64) -> Option<String>
 | `mode` | `MODE_RESUME` | Local state/value operations | Handled | [62](../../crates/crysirror-willplus/src/save.rs#L62) |
 | `mode` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [63](../../crates/crysirror-willplus/src/save.rs#L63) |
 
-### save.rs / Machine::run_processes
+### Save.rs / Machine::run_processes
 
 ```rust
 fn run_processes(&mut self, host: &mut dyn HostServices) -> Result<()>
@@ -697,7 +697,7 @@ fn run_processes(&mut self, host: &mut dyn HostServices) -> Result<()>
 | `name` | `"LUA_PROCESS_UPDATEDATA" \| "LUA_PROCESS_UPDATEMSGSPEED" \| "LUA_PROCESS_UPDATEBGMCUT" \| "LUA_PROCESS_UPDATEBGV" \| "LUA_PROCESS_ASPECTMODE" \| "LUA_PROCESS_SCREENMODE" \| "LUA_PROCESS_MINIMIZED" \| "LUA_PROCESS_MOUSEMOVE" \| "LUA_PROCESS_CHANGELANGUAGE" \| "LUA_PROCESS_RTSNAP"` | Local state/value operations | Empty handler: Original no-op status not established | [299](../../crates/crysirror-willplus/src/save.rs#L299) |
 | `name` | `other` | Local state/value operations | Unsupported: AdvHD NeedProcess({other}, {argument}) is not connected | [301](../../crates/crysirror-willplus/src/save.rs#L301) |
 
-### vm.rs / ease
+### Vm.rs / ease
 
 ```rust
 fn ease(mode: u8, t: f32) -> f32
@@ -709,7 +709,7 @@ fn ease(mode: u8, t: f32) -> f32
 | `mode` | `3` | Local state/value operations | Handled | [319](../../crates/crysirror-willplus/src/vm.rs#L319) |
 | `mode` | `_` | Local state/value operations | Handled | [320](../../crates/crysirror-willplus/src/vm.rs#L320) |
 
-### vm.rs / compare
+### Vm.rs / compare
 
 ```rust
 pub fn compare(op: u8, current: f32, value: f32) -> Result<bool>
@@ -725,7 +725,7 @@ pub fn compare(op: u8, current: f32, value: f32) -> Result<bool>
 | `op & 0x7f` | `5` | Local state/value operations (`current < value`) | Handled | [373](../../crates/crysirror-willplus/src/vm.rs#L373) |
 | `op & 0x7f` | `other` | Local state/value operations | Unsupported: AdvHD 0x01 comparison operator {other} is not connected | [374](../../crates/crysirror-willplus/src/vm.rs#L374) |
 
-### vm.rs / arithmetic
+### Vm.rs / arithmetic
 
 ```rust
 pub fn arithmetic(op: u8, current: f32, operand: f32) -> Result<f32>
@@ -747,7 +747,7 @@ pub fn arithmetic(op: u8, current: f32, operand: f32) -> Result<f32>
 | `op & 0x7f` | `11` | Local state/value operations (negate) | Handled | [409](../../crates/crysirror-willplus/src/vm.rs#L409) |
 | `op & 0x7f` | `other` | Local state/value operations | Unsupported: AdvHD 0x09 operator {other} is not connected | [410](../../crates/crysirror-willplus/src/vm.rs#L410) |
 
-### vm.rs / screen_action
+### Vm.rs / screen_action
 
 ```rust
 pub fn screen_action(screen: SystemScreen) -> ScreenAction
@@ -765,7 +765,7 @@ pub fn screen_action(screen: SystemScreen) -> ScreenAction
 | `screen` | `SystemScreen::Title` | `to_title` | ReturnToTitle | [474](../../crates/crysirror-willplus/src/vm.rs#L474) |
 | `screen` | `SystemScreen::Quit` | `save_global` then halt | Quit | [475](../../crates/crysirror-willplus/src/vm.rs#L475) |
 
-### vm.rs / Bridge<'_>::cfunc
+### Vm.rs / Bridge<'_>::cfunc
 
 ```rust
 fn cfunc(&mut self, name: &str, args: &[crysirror_lua::Value]) -> Result<Vec<crysirror_lua::Value>>
@@ -775,7 +775,7 @@ fn cfunc(&mut self, name: &str, args: &[crysirror_lua::Value]) -> Result<Vec<cry
 | --- | --- | --- | --- | --- |
 | `name` | `other` | Local state/value operations | Unsupported: AdvHD cfunc.{other} is not connected | [1719](../../crates/crysirror-willplus/src/vm.rs#L1719) |
 
-### vm.rs / Bridge<'_>::file_method
+### Vm.rs / Bridge<'_>::file_method
 
 ```rust
 fn file_method(&mut self, this: u32, name: &str, a: &[crysirror_lua::Value]) -> Result<Vec<crysirror_lua::Value>>
@@ -788,7 +788,7 @@ fn file_method(&mut self, this: u32, name: &str, a: &[crysirror_lua::Value]) -> 
 | `name` | `"close"` | VfsPath::new, self.services.write_atomic, self.registry.objects.remove | Handled | [1931](../../crates/crysirror-willplus/src/vm.rs#L1931) |
 | `name` | `other` | Local state/value operations | Unsupported: AdvHD file:{other} is not connected | [1940](../../crates/crysirror-willplus/src/vm.rs#L1940) |
 
-### vm.rs / Bridge<'_>::library
+### Vm.rs / Bridge<'_>::library
 
 ```rust
 fn library(&mut self, (lib, name): (&str, &str), args: &[crysirror_lua::Value]) -> Result<Vec<crysirror_lua::Value>>
@@ -803,7 +803,7 @@ fn library(&mut self, (lib, name): (&str, &str), args: &[crysirror_lua::Value]) 
 | `(lib, name)` | `("io", "open")` | Vec::new, self.services.storage, self.registry.add | Handled | [1968](../../crates/crysirror-willplus/src/vm.rs#L1968) |
 | `(lib, name)` | `other` | Local state/value operations | Unsupported: AdvHD {}.{} is not connected | [1987](../../crates/crysirror-willplus/src/vm.rs#L1987) |
 
-### vm.rs / Bridge<'_>::method
+### Vm.rs / Bridge<'_>::method
 
 ```rust
 fn method(&mut self, lua: &mut crysirror_lua::Lua, object: crate::system::Object, id: u32, name: &str, args: &[crysirror_lua::Value]) -> Result<Vec<crysirror_lua::Value>>
@@ -815,7 +815,7 @@ fn method(&mut self, lua: &mut crysirror_lua::Lua, object: crate::system::Object
 | `name; under (class, name)=("lua_Layers", _)` | `_` | crate::log::call, self.state.ui.call | Handled | [1746](../../crates/crysirror-willplus/src/vm.rs#L1746) |
 | `(class, name)` | `(class, name)` | Local state/value operations | Unsupported: AdvHD {class}:{name} is not connected | [1859](../../crates/crysirror-willplus/src/vm.rs#L1859) |
 
-### vm.rs / Machine::execute
+### Vm.rs / Machine::execute
 
 ```rust
 pub fn execute(&mut self, host: &mut dyn HostServices, program: &Program, i: &Instruction, now: u64) -> Result<Option<VmYield>>
@@ -834,7 +834,7 @@ pub fn execute(&mut self, host: &mut dyn HostServices, program: &Program, i: &In
 | `condition; under i.opcode=0x57` | `short(&o[1])? != 0 && self.tweens_pending(&name)` | Wait::Tweens, VmYield::WaitUntil | Handled | [1686](../../crates/crysirror-willplus/src/vm.rs#L1686) |
 | `i.opcode` | `other` | Local state/value operations | Unsupported: AdvHD WS2 opcode {other:#04x} is not connected | [1801](../../crates/crysirror-willplus/src/vm.rs#L1801) |
 
-### vm.rs / Machine::flush
+### Vm.rs / Machine::flush
 
 ```rust
 fn flush(&mut self, host: &mut dyn HostServices) -> Result<()>
@@ -844,7 +844,7 @@ fn flush(&mut self, host: &mut dyn HostServices) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(id) = op["layer"]["id"].as_u64()` | Local state/value operations | Handled | [544](../../crates/crysirror-willplus/src/vm.rs#L544) |
 
-### vm.rs / Machine::flush_system
+### Vm.rs / Machine::flush_system
 
 ```rust
 fn flush_system(&mut self, host: &mut dyn HostServices, ops: &mut Vec<Json>, live: &mut BTreeSet<u32>) -> Result<()>
@@ -856,7 +856,7 @@ fn flush_system(&mut self, host: &mut dyn HostServices, ops: &mut Vec<Json>, liv
 | `condition; under &item.kind=Kind::Text { size, margins, line, text, font_size, color, edge, reveal }` | `set.name == "system" && item.key == "Txt01"` | self.state.msg.page.clone, self.message_visible, host.now_ms | Handled | [768](../../crates/crysirror-willplus/src/vm.rs#L768) |
 | `condition; under &item.kind=Kind::Text { size, margins, line, text, font_size, color, edge, reveal }` | `set.name == "system" && item.key == "Name01"` | self.state.speaker_raw.is_empty, self.state.speaker.clone, self.state.speaker_raw.clone | Handled | [770](../../crates/crysirror-willplus/src/vm.rs#L770) |
 
-### vm.rs / Machine::lua_call
+### Vm.rs / Machine::lua_call
 
 ```rust
 fn lua_call(&mut self, host: &mut dyn HostServices, name: &str, args: Vec<crysirror_lua::Value>) -> Result<Vec<crysirror_lua::Value>>
@@ -867,7 +867,7 @@ fn lua_call(&mut self, host: &mut dyn HostServices, name: &str, args: Vec<crysir
 | `condition` | `!self.state.system_ready && !matches!(name, "initLegacyGame" \| "initSystemScreen" \| "checkInitVersion")` | self.lua_call, std::env::var_os | Handled | [390](../../crates/crysirror-willplus/src/vm.rs#L390) |
 | `condition` | `matches!(name, "initLegacyGame" \| "initSystemScreen" \| "checkInitVersion")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [390](../../crates/crysirror-willplus/src/vm.rs#L390) |
 
-### vm.rs / Machine::shake
+### Vm.rs / Machine::shake
 
 ```rust
 fn shake(&mut self, now: u64) -> [f32; 2]
@@ -877,7 +877,7 @@ fn shake(&mut self, now: u64) -> [f32; 2]
 | --- | --- | --- | --- | --- |
 | `condition` | `quake.kind == 4` | Local state/value operations | Handled | [940](../../crates/crysirror-willplus/src/vm.rs#L940) |
 
-### vm.rs / Machine::step
+### Vm.rs / Machine::step
 
 ```rust
 fn step(&mut self, host: &mut dyn HostServices, input: InputFrame, budget: u32) -> Result<VmYield>
@@ -887,7 +887,7 @@ fn step(&mut self, host: &mut dyn HostServices, input: InputFrame, budget: u32) 
 | --- | --- | --- | --- | --- |
 | `condition` | `spec.split_once(':').is_some_and(\|(scene, pc)\| scene.eq_ignore_ascii_case(&self.state.scene) && u32::from_str_radix(pc.trim_start_matches("0x"), 16) == Ok(instruction.pc))` | self.flush, VmYield::WaitUntil | Handled | [1075](../../crates/crysirror-willplus/src/vm.rs#L1075) |
 
-### vm.rs / Machine::tick_tweens
+### Vm.rs / Machine::tick_tweens
 
 ```rust
 fn tick_tweens(&mut self, now: u64) -> Result<()>

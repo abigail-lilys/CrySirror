@@ -202,9 +202,11 @@ fn install_indices(vm: &mut Runtime, e: &Shared, asm: usize, owner: &TypeHandle)
                     "NativeArray Mesh indices require a verified CPU triangle range",
                 ));
             };
-            if !matches!((lod, tail), (false, []) | (true, [Value::I32(0)])) {
-                return Err(host("only base Mesh LOD is supported"));
-            }
+            let level = match (lod, tail) {
+                (false, []) => 0,
+                (true, [Value::I32(n)]) => len(*n)?,
+                _ => return Err(host("invalid Mesh LOD argument")),
+            };
             let width = match format {
                 0 => 2,
                 1 => 4,
@@ -227,7 +229,7 @@ fn install_indices(vm: &mut Runtime, e: &Shared, asm: usize, owner: &TypeHandle)
                     }
                 })
                 .collect();
-            publish_cpu_submesh(&e, id, sub, base, indices, recalc)?;
+            publish_cpu_submesh(&e, id, sub, base, indices, recalc, level)?;
             Ok(None)
         },
     );
@@ -258,6 +260,7 @@ pub(super) fn publish_cpu_submesh(
     base: u32,
     indices: Vec<u32>,
     recalc: bool,
+    level: usize,
 ) -> R<()> {
     prepare_cpu_submesh(e, id, sub, indices.len())?;
     let data = mesh(e, id)?;
@@ -271,13 +274,37 @@ pub(super) fn publish_cpu_submesh(
             "CPU triangle index outside Mesh vertex range or format",
         ));
     }
+    if level >= data.lod_count() {
+        return Err(host("invalid Mesh LOD"));
+    }
+    let replacement = if data.lods.is_some() {
+        let (span, rows) = super::lod::splice(&data, sub, level, indices.len())?;
+        let count = data.submeshes[sub].indices.len() - span.len() + indices.len();
+        prepare_cpu_submesh(e, id, sub, count)?;
+        super::lod::budget(&data, data.lod_count(), None)?;
+        Some((span, rows))
+    } else {
+        None
+    };
     drop(data);
     update(e, id, |m| {
-        m.submeshes[sub] = SubMesh {
-            topology: 0,
-            indices,
-            base_vertex: base,
-        };
+        if let Some((span, rows)) = replacement {
+            let table = m.lods.as_mut().expect("multi-level mesh");
+            while table.ranges.len() <= sub {
+                let n = m.submeshes[table.ranges.len()].indices.len();
+                table.ranges.push(vec![[0, n as u32]; table.count]);
+            }
+            table.ranges[sub] = rows;
+            let dest = &mut m.submeshes[sub];
+            dest.indices.splice(span, indices);
+            dest.base_vertex = base;
+        } else {
+            m.submeshes[sub] = SubMesh {
+                topology: 0,
+                indices,
+                base_vertex: base,
+            };
+        }
         m.index_starts.clear();
         if recalc {
             m.recalculate_bounds();

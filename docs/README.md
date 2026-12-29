@@ -19,7 +19,7 @@ coverage table. A registered adapter or bound API is not a tested game.
 
 | Topic | Guide |
 | --- | --- |
-| Engine classes, properties and commands | [API reference](api/REFERENCE.md) |
+| Engine classes, properties and commands | [api.json](api/api.json), [crysirror.d.ts](api/crysirror.d.ts) |
 | JavaScript / TypeScript bindings | [TypeScript declarations](api/crysirror.d.ts) |
 | Machine-readable API definitions | [api.json](api/api.json) |
 | World, layers, UI, text and audio | [Engine systems](ENGINE_SYSTEMS.md) |
@@ -48,5 +48,4 @@ coverage table. A registered adapter or bound API is not a tested game.
 - [RealLive adapter APIs](native-api/reallive.md)
 - [API reference generation](api/README.md)
 - [Architecture decisions](adr/README.md)
-- [Engine roadmap](adr/0041-engine-capability-roadmap.md)
 - [Application icons](../icon/README.md)

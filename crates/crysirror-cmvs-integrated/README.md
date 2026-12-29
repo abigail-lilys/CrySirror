@@ -28,7 +28,6 @@ Mode: `integrated`. The default player registers this crate as `cmvs`.
 
 ## Platform capability status
 
-See [docs/validation/cmvs-integrated.md](../../docs/validation/cmvs-integrated.md) for dated build and observed-behavior records.
 
 | Platform | Implementation status | Notes / Gaps |
 | --- | --- | --- |

@@ -1,0 +1,34 @@
+[package]
+name = "crysirror-system3"
+description = "AliceSoft System 1 to 3.0 scenario interpreter over CrySirror services"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-or-later"
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["runtime"]
+# The adapter and the shared services. The interpreter alone needs only std.
+runtime = [
+    "dep:anyhow",
+    "dep:serde",
+    "dep:crysirror-core",
+    "dep:crysirror-resource",
+    "dep:crysirror-runtime",
+    "crysirror-system35/runtime",
+]
+
+[dependencies]
+crysirror-indexed.workspace = true
+anyhow = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+crysirror-core = { workspace = true, optional = true }
+crysirror-resource = { workspace = true, optional = true }
+crysirror-runtime = { workspace = true, optional = true }
+# The host side, the glyph lines and the survey are those of System 3.5.
+crysirror-system35 = { path = "../crysirror-system35", default-features = false }
+
+[[example]]
+name = "system3_inspect"
+required-features = ["runtime"]

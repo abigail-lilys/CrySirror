@@ -1,15 +1,6 @@
 # ADR 0078: shared gain groups, playback age and Siglus PCM/SE
 
-Date: 2026-10-27. Status: implemented bounded profile.
-Follows ADR 0050 and 0067–0077. Actual validation is recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-## Follow-up implementation (updated 2026-11-03)
-
-Global voice, PCMCH/cue mapping, worker mixing/output, geometry instances and direct Doppler extend this gain-group/PCM profile. Full speech/mouth/category policy and native timing still require their own acceptance.
-
-Follow-ups: [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md), [ADR 0081](0081-prepared-voice-compression-and-siglus-koe.md), [ADR 0082](0082-acoustic-instance-snapshots.md), [ADR 0083](0083-shared-transport-and-siglus-pcmch.md), [ADR 0084](0084-kinematic-doppler-and-motion-capture.md), [ADR 0086](0086-native-pcmevent-and-portable-cue-cursors.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Research and the reusable gap
 
@@ -97,7 +88,7 @@ Audited siglus_rs at existing pin 5f358ef1360b0439e92aed2b749e8f25d8721954:
 complete SFX engine, PCM/SE forms and immutable Kira hub, plus complete SE table
 loader/count definitions. Previous BGM audit covers original argument/wait/save
 paths; sound save/load ordering was checked again. Exact hashes/scopes are in
-[siglus-sfx-source-audit.json](../siglus-sfx-source-audit.json). No native player,
+[siglus-sfx-source-audit.json](../../crates/crysirror-audio/audit/siglus-sfx-source-audit.json). No native player,
 clock, decoder, sample cache, envelope or Kira mixer is copied/linked by the hook.
 
 Global PCM PLAY/STOP maps its independent native slot to engine channel 1;

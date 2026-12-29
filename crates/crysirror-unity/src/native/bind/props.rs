@@ -31,6 +31,24 @@ pub(crate) enum P {
     Object,
 }
 
+impl P {
+    /// The serialized form of the property's default.
+    pub(crate) fn initial(self) -> managed::Value {
+        use managed::Value as V;
+        match self {
+            P::Float(v) => V::Float(f64::from(v)),
+            P::Int(v) => V::Int(i64::from(v)),
+            P::Bool(v) => V::Bool(v),
+            P::Mask(v) => V::Struct(Fields(vec![("m_Bits".into(), V::Int(i64::from(v as u32)))])),
+            P::Color(v) | P::Vec4(v) | P::Rect(v) => V::Floats(v.to_vec()),
+            P::Vec2(v) => V::Floats(v.to_vec()),
+            P::Vec3(v) => V::Floats(v.to_vec()),
+            P::Quat => V::Floats(vec![0., 0., 0., 1.]),
+            P::Object => V::PPtr(PPtr::default()),
+        }
+    }
+}
+
 /// Runtime object references are stored with this file id and the instance
 /// id as path id.
 pub(crate) const INSTANCE_FILE: i32 = -7;
@@ -214,6 +232,9 @@ fn table_fields(
 ) {
     let typed_pair = (only_injected || matches!(ty, "UnityEngine.Camera" | "UnityEngine.AudioSource"))
         && typed::typed_property_profile(vm, e, ty);
+    if let Ok(mut defaults) = e.property_defaults.lock() {
+        defaults.entry(ty).or_default().extend(rows.iter().map(|&(_, path, kind)| (path, kind)));
+    }
     for &(prop, path, kind) in rows {
         let getters = [format!("get_{prop}"), format!("INTERNAL_get_{prop}"), format!("get_{prop}_Injected")];
         let setters = [format!("set_{prop}"), format!("INTERNAL_set_{prop}"), format!("set_{prop}_Injected")];

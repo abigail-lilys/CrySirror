@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Joint2D, Effector2D and ConstantForce2D properties as serialized state.
 //!
-//! The 2D simulation here integrates bodies and contacts but does not solve
-//! joints or apply effector/constant forces; scripts read back what they set,
+//! Constant forces and area effectors run in forces.rs. The joint solver
+//! and other effector classes are still missing. For unsupported joints,
 //! derived joint readings (angle, speed, reaction) report a joint at rest,
 //! and the first use warns that the component is not simulated.
 use super::*;
@@ -12,7 +12,7 @@ fn warn_unsimulated(e: &Engine, class: &str) {
     static WARNED: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
     let set = WARNED.get_or_init(Default::default);
     if set.lock().is_ok_and(|mut s| s.insert(class.to_owned())) {
-        e.warn(format!("{class}: 2D joints, effectors and constant forces are not simulated"));
+        e.warn(format!("{class}: 2D joints are not simulated"));
     }
 }
 
@@ -43,6 +43,16 @@ fn struct_prop(vm: &mut Runtime, e: &Shared, owner: &'static str, prop: &'static
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    if e.unity_version.starts_with("5.0.") || e.unity_version.starts_with("5.1.") {
+        props::table(vm,e,"UnityEngine.AreaEffector2D",&[("forceDirection","m_ForceAngle",P::Float(0.))]);
+    }
+    if e.unity_version.starts_with("5.0.") {
+        props::table(vm,e,"UnityEngine.PlatformEffector2D",&[("sideAngleVariance","m_SideAngleVariance",P::Float(0.))]);
+    }
+    props::table(vm, e, "UnityEngine.Collider2D", &[
+        ("usedByEffector", "m_UsedByEffector", P::Bool(false)),
+        ("isTrigger", "m_IsTrigger", P::Bool(false)),
+    ]);
     const INF: f32 = f32::INFINITY;
     let tables: &[(&'static str, &[(&'static str, &'static str, P)])] = &[
         ("UnityEngine.Joint2D", &[
@@ -50,6 +60,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             ("enableCollision", "m_EnableCollision", P::Bool(false)),
             ("breakForce", "m_BreakForce", P::Float(INF)),
             ("breakTorque", "m_BreakTorque", P::Float(INF)),
+            ("breakAction", "m_BreakAction", P::Int(3)),
         ]),
         ("UnityEngine.AnchoredJoint2D", &[
             ("anchor", "m_Anchor", P::Vec2([0.0, 0.0])),
@@ -114,6 +125,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             ("forceVariation", "m_ForceVariation", P::Float(0.0)),
             ("drag", "m_Drag", P::Float(0.0)),
             ("angularDrag", "m_AngularDrag", P::Float(0.0)),
+            // Named after the solver's term from 6000.4.
+            ("linearDamping", "m_Drag", P::Float(0.0)),
+            ("angularDamping", "m_AngularDrag", P::Float(0.0)),
             ("forceTarget", "m_ForceTarget", P::Int(1)),
         ]),
         ("UnityEngine.BuoyancyEffector2D", &[
@@ -121,6 +135,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             ("density", "m_Density", P::Float(2.0)),
             ("linearDrag", "m_LinearDrag", P::Float(1.0)),
             ("angularDrag", "m_AngularDrag", P::Float(1.0)),
+            ("linearDamping", "m_LinearDrag", P::Float(1.0)),
+            ("angularDamping", "m_AngularDrag", P::Float(1.0)),
             ("flowAngle", "m_FlowAngle", P::Float(0.0)),
             ("flowMagnitude", "m_FlowMagnitude", P::Float(0.0)),
             ("flowVariation", "m_FlowVariation", P::Float(0.0)),
@@ -140,6 +156,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             ("distanceScale", "m_DistanceScale", P::Float(1.0)),
             ("drag", "m_Drag", P::Float(0.0)),
             ("angularDrag", "m_AngularDrag", P::Float(0.0)),
+            // Named after the solver's term from 6000.4.
+            ("linearDamping", "m_Drag", P::Float(0.0)),
+            ("angularDamping", "m_AngularDrag", P::Float(0.0)),
             ("forceSource", "m_ForceSource", P::Int(0)),
             ("forceTarget", "m_ForceTarget", P::Int(1)),
             ("forceMode", "m_ForceMode", P::Int(0)),

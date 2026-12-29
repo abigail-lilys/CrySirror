@@ -1,14 +1,6 @@
 # ADR 0090: Shared worker image resources and native effect facades
 
-Date: 2026-10-27
-Status: implemented bounded CPU-resource/effect profile; complete native plugin coverage remains partial
-
-## Follow-up capture boundary
-
-The initial CPU-resource decision did not implement general composed-frame capture.
-Runtime/presenter frame-capture work was subsequently added; see the 2026-11-02
-entry in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). That is a separate capability and does not
-complete every native plugin or callback/composition profile.
+Status: accepted.
 
 ## Decision
 
@@ -55,11 +47,12 @@ or opaque loaded, processed or uniform images. Flips also call Core RegionMap.fl
 for interaction provinces, preserving overlap order. Composed Canvas/text readback,
 unsupported native blend/clip operations and nonresumable callbacks fail visibly.
 
-layerExRaster.dll is now a real native facade for copyRaster. It preserves the
-reference full-image sine displacement/truncation/phase and uncovered destination
-pixels, through shared SineRowCopy. Inputs are shared image descriptors, never raw
-native buffers. Native size mismatch and zero lines/cycle are no-ops. Overlapping
-self-copy and partial clip profiles fail instead of claiming snapshot equivalence.
+`layerExRaster.dll` maps `copyRaster` to shared image workers. Both paths
+advance the sine phase from the destination clip top, truncate displacements
+toward zero and preserve uncovered pixels. Distinct layers use two immutable
+image inputs. For self-copy the worker owns one mutable output and reads it
+in increasing x order, allowing overlapping writes to feed later reads.
+Size mismatch and zero lines or cycle remain no-ops.
 No C++ plugin, alternate renderer or legacy composed screen is loaded. Other
 plugins can map only when shared capabilities and exact native semantics exist.
 
@@ -67,13 +60,3 @@ Individual processed images are published through existing HostServices surfaces
 and ordinary Canvas Image paints. This is a reusable image operation, not hosting
 a legacy framebuffer. Derived bitmap resources/job receipts are not original VM
 saves, and no save-compatibility extension is claimed.
-
-## Verification
-
-Independent image pixel tests and public API tests require no native VM. Native
-bridge tests exercise a busy shared pool, retained TJS continuation, gamma/gray/
-flip output and actual Plugins.link/copyRaster execution. The self-authored
-examples/shared-effects scene uses public asynchronous APIs and ordinary layers.
-Release compilation and actual Metal capture results are recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md),
-separately from implementation. No game data, fonts, ROMs or rendered assets enter
-the repository.

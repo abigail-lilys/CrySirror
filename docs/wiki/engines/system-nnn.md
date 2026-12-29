@@ -6,7 +6,7 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| [Mugen Kairou 2 ~Rasen~](https://vndb.org/v1458) | [Story](../../validation/system-nnn-alice-2026-11-09.md) | New Game entered the pre-prologue and prologue. |
+| [Mugen Kairou 2 ~Rasen~](https://vndb.org/v1458) | Story | New Game entered the pre-prologue and prologue. |
 
 <!-- vndb:begin -->
 
@@ -137,6 +137,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-system-nnn/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/system_nnn.rs)
 
-## Validation
-
-- [System nnn alice (2026-11-09)](../../validation/system-nnn-alice-2026-11-09.md)

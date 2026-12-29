@@ -173,7 +173,27 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     play::install(vm, e);
     // 2019.4 9343E0: a native exposed-property table resolves a name. The
     // tables here are PlayableDirectors, named by their instance id.
-    if e.unity_version == "2019.4.9f1" {
+    if e.unity_version.starts_with("5.6.") {
+        // Win64 7e61f0 -> ExposedReferenceTable::GetReferenceValue
+        // (2569b0). A matching entry sets valid even for a null target.
+        on(vm,e,"UnityEngine.ExposedPropertyResolver",&["INTERNAL_CALL_ResolveReferenceInternal"],3,true,|e,vm,a|{
+            let raw=a[0].as_native_int()?;
+            if raw==0 {
+                return Err(crysirror_dotnet::clr::Error::Managed{
+                    type_name:"System.ArgumentNullException".into(),
+                    message:"table".into(),stack_trace:vec![]
+                });
+            }
+            let id=i32::try_from(raw).map_err(|_|host("unknown exposed property table"))?;
+            let owner=e.world()?.wrapper(id)?;
+            let (fields,_)=props::component_fields(e,id)?;
+            if !matches!(props::field(&fields,"m_ExposedReferences"),Some(Field::Struct(_))) {
+                return Err(host("object does not own an exposed reference table"))
+            }
+            get_reference(e,vm,&owner,&a[1],&a[2])
+        });
+    }
+    if e.since(2018, 1) {
         on(vm, e, "UnityEngine.ExposedPropertyResolver", &["ResolveReferenceBindingsInternal_Injected"], 3, true, |e, vm, a| {
             let id = i32::try_from(a[0].as_native_int()?).map_err(|_| host("unknown exposed property table"))?;
             let director = {

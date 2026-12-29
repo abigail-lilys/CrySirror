@@ -23,6 +23,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 mod modern_self;
+mod batch;
+mod data;
+mod arrays;
 
 const LP: &str = "UnityEngine.LightProbes";
 const SH: &str = "UnityEngine.Rendering.SphericalHarmonicsL2";
@@ -314,25 +317,101 @@ fn get_interpolated(e: &Engine, vm: &mut Runtime, position: &Value, renderer: &V
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     modern_self::install(vm, e);
+    data::install(vm, e);
+    // 2018.1.9f2 Win64 CoreModule, MethodDefs 1472/1473. This is the
+    // editor's authoring component, separate from the baked LightProbes.
+    // https://docs.unity3d.com/2018.1/Documentation/ScriptReference/LightProbeGroup-probePositions.html
+    // The Player exposes an empty Vector3[] and leaves authoring data
+    // untouched on assignment. Win64 name slot 1404220 maps via 1404238
+    // to RVA 943130 (ret 0) for the setter. Override the serialized getter too.
+    if e.unity_version == "2018.1.9f2" && e.build_target == Some(19) {
+        const GROUP: &str = "UnityEngine.LightProbeGroup";
+        on(vm, e, GROUP, &["get_probePositions"], 0, false, |e, vm, _| {
+            let ty = e.managed_type(vm, "UnityEngine.Vector3")?;
+            Ok(Some(Value::Object(vm.new_array(ty, Vec::new())?)))
+        });
+        on(vm, e, GROUP, &["set_probePositions"], 1, false, |_, _, _| Ok(None));
+    }
+    // Pre-SphericalHarmonicsL2 versions pass all 27 coefficients in a
+    // flat Single[] and select the probe set with an explicit receiver.
+    on(vm, e, LP, &["get_coefficients"], 0, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let flat = probes(e, id)?.coefficients.into_iter().flatten().map(Value::F32).collect();
+        Ok(Some(Value::Object(vm.new_array(crysirror_dotnet::clr::TypeHandle::builtin(12), flat)?)))
+    });
+    on(vm, e, LP, &["set_coefficients"], 1, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let count = probes(e, id)?.positions.len();
+        let values = vm.array_values(&a[1])?;
+        if values.len() != count * 27 {return Err(host("LightProbes requires 27 floats per probe"));}
+        let mut rows = Vec::with_capacity(count);
+        for row in values.chunks_exact(27) {
+            let floats = row.iter().map(crate::native::math::f32_arg).collect::<R<Vec<_>>>()?;
+            rows.push(managed::Value::Floats(floats));
+        }
+        props::update_fields(e, id, |f| props::set_field(f, "m_BakedCoefficients", managed::Value::Array(rows)))?;
+        Ok(None)
+    });
+    on(vm, e, LP, &["INTERNAL_CALL_GetInterpolatedLightProbe"], 4, true, |e, vm, a| {
+        let p = e.layouts.vec3(vm, &a[1])?;
+        let renderer = e.world()?.try_id(&a[2]);
+        let array = a[3].as_object()?;
+        if vm.array_values(&a[3])?.len() < 27 {return Err(host("Light probe output needs 27 floats"));}
+        let pr = if a[0].is_null() {current_probes(e, vm)?} else {
+            let id = e.world()?.id(&a[0])?;
+            probes(e, id)?
+        };
+        let (sh, _) = interpolate(e, &pr, p, renderer)?;
+        for (index, x) in sh.into_iter().enumerate() {
+            vm.write_byref(&crysirror_dotnet::clr::value::ManagedByRef::ArrayElement {array, index}, Value::F32(x))?;
+        }
+        Ok(None)
+    });
     on(vm, e, LP, &["GetInterpolatedProbe_Injected", "INTERNAL_CALL_GetInterpolatedProbe"], 3, true, |e, vm, a| {
         get_interpolated(e, vm, &a[0], &a[1], &a[2])
     });
-    on(vm, e, LP, &["CalculateInterpolatedLightAndOcclusionProbes_Internal"], 4, true, |e, vm, a| {
-        let positions = vm.array_values(&a[0])?;
-        let n = (a[1].as_i32()?.max(0) as usize).min(positions.len());
+    on(vm, e, LP, &[
+        "Internal_CalculateInterpolatedLightAndOcclusionProbes",
+        "CalculateInterpolatedLightAndOcclusionProbes_Internal",
+    ], 4, true, batch::calculate);
+    // `LightProbesQuery` (2022.2+): the same samples through plain memory,
+    // with the enclosing cell carried between calls.
+    const QUERY: &str = "UnityEngine.LightProbesQuery";
+    on(vm, e, QUERY, &["Create"], 0, true, |_, _, _| Ok(Some(Value::NativeInt(1))));
+    on(vm, e, QUERY, &["Destroy"], 1, true, |_, _, _| Ok(None));
+    on(vm, e, QUERY, &["CalculateInterpolatedLightAndOcclusionProbe_Injected"], 5, true, |e, vm, a| {
+        let p = e.layouts.vec3(vm, &a[1])?;
         let pr = current_probes(e, vm)?;
-        let sh_array = (!a[2].is_null()).then(|| a[2].as_object()).transpose()?;
-        let occlusion_array = (!a[3].is_null()).then(|| a[3].as_object()).transpose()?;
-        for (index, position) in positions.iter().take(n).enumerate() {
-            let p = e.layouts.vec3(vm, position)?;
+        let start = crate::native::math::deref(vm, &a[2])?.as_i32()?;
+        if !pr.tets.is_empty() {
+            put(vm, &a[2], Value::I32(locate(&pr, p, start).0))?;
+        }
+        let (sh, occlusion) = interpolate(e, &pr, p, None)?;
+        let v = e.layouts.make(vm, SH, &sh)?;
+        put(vm, &a[3], v)?;
+        let v = e.layouts.make(vm, "UnityEngine.Vector4", &occlusion)?;
+        put(vm, &a[4], v)?;
+        Ok(None)
+    });
+    on(vm, e, QUERY, &["CalculateInterpolatedLightAndOcclusionProbes"], 6, true, |e, vm, a| {
+        let n = usize::try_from(a[5].as_i32()?).map_err(|_| host("negative light probe count"))?;
+        let address = |v: &Value| v.as_native_int().map(|p| p as usize);
+        let (positions, cells) = (vm.read_native(address(&a[1])?, n * 12)?, vm.read_native(address(&a[2])?, n * 4)?);
+        let pr = current_probes(e, vm)?;
+        let (mut found, mut light, mut shade) = (Vec::new(), Vec::new(), Vec::new());
+        for (p, cell) in positions.chunks_exact(12).zip(cells.chunks_exact(4)) {
+            let f = |i: usize| f32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
+            let p = Vec3::new(f(0), f(1), f(2));
+            let start = i32::from_le_bytes(cell.try_into().unwrap());
+            let cell = if pr.tets.is_empty() { start } else { locate(&pr, p, start).0 };
             let (sh, occlusion) = interpolate(e, &pr, p, None)?;
-            if let Some(array) = sh_array {
-                let v = e.layouts.make(vm, SH, &sh)?;
-                vm.write_byref(&crysirror_dotnet::clr::value::ManagedByRef::ArrayElement { array, index }, v)?;
-            }
-            if let Some(array) = occlusion_array {
-                let v = e.layouts.make(vm, "UnityEngine.Vector4", &occlusion)?;
-                vm.write_byref(&crysirror_dotnet::clr::value::ManagedByRef::ArrayElement { array, index }, v)?;
+            found.extend(cell.to_le_bytes());
+            light.extend(sh.iter().flat_map(|v| v.to_le_bytes()));
+            shade.extend(occlusion.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        for (at, bytes) in [(&a[2], found), (&a[3], light), (&a[4], shade)] {
+            if n != 0 {
+                vm.write_native(address(at)?, &bytes)?;
             }
         }
         Ok(None)
@@ -350,6 +429,11 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     // Baked tetrahedralization is used as loaded; there is no additive
     // probe set to merge.
     on(vm, e, LP, &["Tetrahedralize", "TetrahedralizeAsync"], 0, true, |_, _, _| Ok(None));
+    // Probes of every loaded scene are the ones the lightmap settings name.
+    on(vm, e, LP, &["GetInstantiatedLightProbesForScene", "GetSharedLightProbesForScene"], 1, true, |e, vm, _| {
+        let id = current(e, vm)?;
+        Ok(Some(e.world()?.wrapper_opt(id)))
+    });
     on(vm, e, LP, &["get_positions"], 0, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         let pr = probes(e, id)?;
@@ -357,7 +441,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         let items = pr.positions.iter().map(|p| e.layouts.make(vm, "UnityEngine.Vector3", &p.to_array())).collect::<R<Vec<_>>>()?;
         Ok(Some(Value::Object(vm.new_array(ty, items)?)))
     });
-    on(vm, e, LP, &["get_bakedProbes"], 0, false, |e, vm, a| {
+    on(vm, e, LP, &["get_bakedProbes", "GetSHCoefficientsSelf"], 0, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         let pr = probes(e, id)?;
         let ty = e.managed_type(vm, SH)?;

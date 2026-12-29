@@ -13,7 +13,7 @@ The installed-game launcher detects Ren'Py 6.7 through 8.6 installations
 (`renpy/__init__.py`, `vc_version.py`; through 6.11 the version string
 `"Ren'Py 6.10.2d"`, whose letter orders the builds) and selects the matching
 release profile. The common directory is `renpy/common` from 6.15 and
-`common/` beside `renpy/` before. The [validation record](../../docs/validation/renpy.md) records
+`common/` beside `renpy/` before. The validation record records
 behavior evidence; this README describes the implementation.
 
 ## Source identity

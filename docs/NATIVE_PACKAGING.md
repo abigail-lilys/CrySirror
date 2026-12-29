@@ -55,11 +55,9 @@ establish a successful player build or device compatibility.
 
 ## Apple and Android frontends
 
-Use the [platform-host skill](../.agents/skills/crysirror-platform-host/SKILL.md)
-for session/view lifecycle, bridges, NLS/input, packaging, signing and build-only
-CI. Compilation, package creation, signing and device behavior are separate
-results. Native save reconstruction follows the
-[native-save skill](../.agents/skills/crysirror-native-save/SKILL.md).
+Compilation, packaging, signing and device behavior are separate
+results. Native save reconstruction follows
+[ADR 0099](adr/0099-staged-original-save-restore.md).
 
 CrySirror's native application frontends use the shared player library and
 `crysirror-mobile` C/JNI boundary. `crysirror-desktop` still supplies the
@@ -201,3 +199,41 @@ drivers and player/package source. See
 [memory contract](MEMORY_MANAGEMENT.md) and their platform characteristics.
 Source implementation, package compilation, emulator behavior and physical
 hardware validation remain separate evidence for each session/backend.
+
+### Console engine images
+
+The default builds include all configured engines. To build an opt-in
+[split package](adr/0107-console-engine-modules.md), run the following from
+the repository root with the corresponding console toolchain installed.
+
+```sh
+python3 tools/console_images.py psv --list
+python3 tools/console_images.py psv kid leaf luca
+python3 tools/console_images.py switch kid leaf luca
+```
+
+Each argument selects a separately linked player image. For a project that
+uses both KID and Leaf clients, also request `kid+leaf`. The built-in
+`crysirror-script-v1` client needs no image. `cm3d2` includes `com3d2` and
+`entisgls` includes `entisgds`.
+The list describes selectable factories. Device support still depends on
+the adapter and its required platform services and shaders.
+
+Install `target/console-images/crysirror-psv.vpk` as one package. On Switch,
+extract `target/console-images/crysirror-switch.zip` at the SD root and run
+`switch/CrySirror/crysirror.nro` from a loader supporting next-load requests.
+Keep the packaged `engines/` directory together with the launcher. Use only
+trusted packages. Game folders remain under `games/`.
+
+The launcher selects one image and exits. The image takes the pending game
+selection once, leaving `selected-game` and the normal save roots unchanged.
+Start subsequent games from the launcher. Missing images, mismatched
+selections and unavailable switching services report an error. A Switch
+loader without next-load support can run `engines/kid.nro` directly with
+one installed KID game or its folder name in `selected-game`. The other
+engine NROs follow the same rule.
+
+The packager reports loadable segment bytes for each image. Compare this
+with the platform logs at boot, open and frame 60. The Switch process
+counter includes reserved backing. On Vita the kernel's free domains and
+available space inside newlib's heap are distinct.

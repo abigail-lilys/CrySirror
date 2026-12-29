@@ -5,7 +5,7 @@
 //! map variable and the selection event; output: a panel layer plus a
 //! selection write to the variable store; boundary: shared image/layer/input.
 //! The minimal path never reaches it (design row 3), and both its variable
-//! source (`SATD-bishop-variable-store`) and its panel geometry are unproven,
+//! source and its panel geometry are unproven,
 //! so every declared entry is `Open`: entering the unit fails by name and no
 //! blank panel is drawn. The unit is registered so that a script call site
 //! fails visibly at the unit boundary instead of at a missing global.

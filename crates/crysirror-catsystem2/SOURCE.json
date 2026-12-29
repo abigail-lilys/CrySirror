@@ -219,18 +219,18 @@
     "xml_boundary": "unsupported/malformed shared XML fails visibly before native acknowledgement; original permissive parse-failure fallback is not claimed"
   },
   "source_audits": [
-    "../../docs/catsystem2-interpreter-source-audit.json",
-    "../../docs/catsystem2-byte-split-source-audit.json",
-    "../../docs/catsystem2-task-plane-source-audit.json",
-    "../../docs/catsystem2-shared-depth-source-audit.json",
-    "../../docs/catsystem2-state-source-audit.json",
-    "../../docs/catsystem2-input-routing-source-audit.json",
-    "../../docs/catsystem2-image-list-source-audit.json",
-    "../../docs/catsystem2-byte-groups-source-audit.json",
-    "../../docs/catsystem2-fes-source-audit.json",
-    "../../docs/catsystem2-texture-cache-source-audit.json",
-    "../../docs/catsystem2-motion-source-audit.json",
-    "docs/catsystem2-fes-lifecycle-source-audit.json"
+    "audit/catsystem2-interpreter-source-audit.json",
+    "audit/catsystem2-byte-split-source-audit.json",
+    "audit/catsystem2-task-plane-source-audit.json",
+    "audit/catsystem2-shared-depth-source-audit.json",
+    "audit/catsystem2-state-source-audit.json",
+    "audit/catsystem2-input-routing-source-audit.json",
+    "audit/catsystem2-image-list-source-audit.json",
+    "audit/catsystem2-byte-groups-source-audit.json",
+    "audit/catsystem2-fes-source-audit.json",
+    "audit/catsystem2-texture-cache-source-audit.json",
+    "audit/catsystem2-motion-source-audit.json",
+    "audit/catsystem2-fes-lifecycle-source-audit.json"
   ],
   "fes_continuation_2026_11_01": {
     "validated": "Latest release Cat100passed/1ignored (native-motion-set-owner-tests.log); prior string family Cat95/1 +sharedText42/3 final combined tests. Python201OK. Public docs measured ceb843236c48cb69/no-bless8+1 passed. No new game/Desktop/GPU run; frozen batch4 remains partial.",

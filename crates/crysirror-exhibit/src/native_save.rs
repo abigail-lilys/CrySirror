@@ -36,7 +36,7 @@
 //! modulo N_ASAVE and flushes the system bank with S0 = 0. With a thumbnail
 //! settings block (`tn.create` in `res\c\save.layout.rnf`) it also writes a
 //! GYU screenshot `%id%` (`A00000`); CrySirror has no GYU encoder and writes
-//! no thumbnail (SATD-exhibit-native-save).
+//! no thumbnail.
 use crate::{
     profile::{Resident, Sources, setting_fields},
     registers::{Limits, Registers, Value},

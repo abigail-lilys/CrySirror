@@ -202,7 +202,7 @@ impl ChannelAudio {
         }
         let budget = self.jobs.budget.clone();
         let realtime = self.jobs.nonblocking;
-        let midi_bank = self.midi_banks.get(&owner).and_then(std::sync::Weak::upgrade);
+        let banks = self.midi_banks.clone();
         let workers = pool.clone();
         let task = pool.spawn(move |cancel| {
             let mut out = Vec::with_capacity(inputs.len());
@@ -241,9 +241,9 @@ impl ChannelAudio {
                     } => {
                         let gain = p.decode_gain;
                         (
-                            asset(encoded, gain, storage.as_ref(), midi_bank.as_deref())?,
+                            asset(encoded, gain, &storage, &banks, owner)?,
                             intro
-                                .map(|s| asset(s, gain, storage.as_ref(), midi_bank.as_deref()))
+                                .map(|s| asset(s, gain, &storage, &banks, owner))
                                 .transpose()?,
                             p,
                         )

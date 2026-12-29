@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: MPL-2.0
+// Generated from canonical WGSL by crysirror-shader-tools.
+int min(int a,int b){return a<b?a:b;}
+int max(int a,int b){return a>b?a:b;}
+int clamp(int a,int lo,int hi){return min(max(a,lo),hi);}
+int2 min(int2 a,int2 b){return a<b?a:b;}
+int2 max(int2 a,int2 b){return a>b?a:b;}
+int2 clamp(int2 a,int2 lo,int2 hi){return min(max(a,lo),hi);}
+int3 min(int3 a,int3 b){return a<b?a:b;}
+int3 max(int3 a,int3 b){return a>b?a:b;}
+int3 clamp(int3 a,int3 lo,int3 hi){return min(max(a,lo),hi);}
+int4 min(int4 a,int4 b){return a<b?a:b;}
+int4 max(int4 a,int4 b){return a>b?a:b;}
+int4 clamp(int4 a,int4 lo,int4 hi){return min(max(a,lo),hi);}
+
+
+// SGX has no general integer divide. Bias a full-width float estimate
+// below the quotient, refine its small remainder, then correct in integers.
+// The 2^-20 bias dominates f32 conversion/division error (all inputs normal).
+// The refinement quotient is below 2048, so three corrections are sufficient.
+int cg_div_positive(int a,int b){
+ if(b==1)return a;
+ bool negative=a<0;
+ int n=negative?-(a+1):a;
+ float estimate=float(n)/float(b);
+ int q=int(max(floor(estimate-max(estimate*0.00000095367431640625,2.0)),0.0));
+ int r=n-q*b;
+ int correction=max(int(floor(float(r)/float(b)))-2,0);
+ q+=correction;r-=correction*b;
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(negative)return -q-int(r==b-1);
+ return q;
+}
+int cg_div(int a,int b){
+ if(b==0)return a;
+ if(b==(-2147483647-1))return a==b?1:0;
+ if(a==(-2147483647-1)&&b==-1)return a;
+ return b<0?-cg_div_positive(a,-b):cg_div_positive(a,b);
+}
+int2 cg_div(int2 a,int2 b){return int2(cg_div(a.x,b.x),cg_div(a.y,b.y));}
+int3 cg_div(int3 a,int3 b){return int3(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z));}
+int4 cg_div(int4 a,int4 b){return int4(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z),cg_div(a.w,b.w));}
+float4 cg_load(sampler2D tex,int3 p,float4 size){
+ if(any(p.xy<0)||any(p.xy>=int2(size.xy))||p.z!=0)return float4(0,0,0,0);
+ return tex2Dlod(tex,float4((float2(p.xy)+0.5)*size.zw,0,0));
+}
+// Naga uses these for signed/unsigned integer wrapping, never float bitcasts.
+int asint(int v){return int(v);} int2 asint(int2 v){return int2(v);}
+int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
+int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
+int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
+
+struct BackdropOut {
+    float4 position : WPOS;
+    float2 uv : TEXCOORD0;
+    float4 color : TEXCOORD1;
+    float3 screen : TEXCOORD6;
+    float2 alpha_transfer : TEXCOORD7;
+    int4 region : TEXCOORD2;
+    int cell : TEXCOORD3;
+    float4 grid : TEXCOORD4;
+    int mode : TEXCOORD5;
+};
+
+static const bool stored_channels = false;
+static const bool invert_coverage = false;
+static const int destination_effect = 0;
+
+uniform sampler2D backdrop : TEXUNIT0;
+uniform float4 cg_size_backdrop;
+uniform sampler2D destination_coverage : TEXUNIT1;
+uniform float4 cg_size_destination_coverage;
+uniform sampler2D image : TEXUNIT2;
+uniform float4 cg_size_image;
+
+struct FragmentInput_fs_destination_covered {
+    float2 uv_1 : TEXCOORD0;
+    float4 color_2 : TEXCOORD1;
+    int4 region : TEXCOORD2;
+    int cell : TEXCOORD3;
+    float4 grid_1 : TEXCOORD4;
+    int mode_3 : TEXCOORD5;
+    float3 screen_3 : TEXCOORD6;
+    float2 alpha_transfer : TEXCOORD7;
+    float4 position : WPOS;
+};
+
+float4 stored_tap(int2 pixel, int2 size)
+{
+    float4 _e10 = cg_load(image,int3(clamp(pixel, (int(0)).xx, asint(asuint(size) - asuint((int(1)).xx))), int(0)),cg_size_image);
+    return float4(((_e10.xyz <= (0.0031308).xxx) ? (_e10.xyz * 12.92) : ((1.055 * pow(_e10.xyz, (0.41666666).xxx)) - (0.055).xxx)), _e10.w);
+}
+
+int2 naga_f2i32(float2 value) {
+    return int2(clamp(value, -2147483600.0, 2147483500.0));
+}
+
+
+float4 part_sample(float2 uv)
+{
+    if (true) {
+        float4 _e7 = tex2Dlod(image,float4(uv,0,0.0));
+        return _e7;
+    }
+    int2 _e11 = int2(int2(cg_size_image.xy));
+    float2 _e16 = ((uv * float2(_e11)) - (0.5).xx);
+    int2 _e18 = naga_f2i32(floor(_e16));
+    float2 _e19 = frac(_e16);
+    const float4 _e20 = stored_tap(_e18, _e11);
+    const float4 _e25 = stored_tap(asint(asuint(_e18) + asuint(int2(int(1), int(0)))), _e11);
+    const float4 _e32 = stored_tap(asint(asuint(_e18) + asuint(int2(int(0), int(1)))), _e11);
+    const float4 _e36 = stored_tap(asint(asuint(_e18) + asuint((int(1)).xx)), _e11);
+    return lerp(lerp(_e20, _e25, _e19.x), lerp(_e32, _e36, _e19.x), _e19.y);
+}
+
+float4 screened(float4 c, float3 screen)
+{
+    return float4(((c.xyz + screen) - (c.xyz * screen)), c.w);
+}
+
+float4 cubism_screened(float4 texel, float4 color, float3 screen_1)
+{
+    float4 _e3 = (texel * color);
+    return float4(((_e3.xyz + (screen_1 / (max(texel.w, 1e-5)).xxx)) - (_e3.xyz * screen_1)), _e3.w);
+}
+
+float4 source_color(float4 texel_1, float4 color_1, float3 screen_2)
+{
+    if (false) {
+        const float4 _e7 = cubism_screened(texel_1, color_1, screen_2);
+        return _e7;
+    }
+    const float4 _e9 = screened((texel_1 * color_1), screen_2);
+    return _e9;
+}
+
+float4 transfer_alpha(float4 c_1, float2 ab)
+{
+    return float4(c_1.xyz, clamp(((c_1.w * ab.x) + ab.y), 0.0, 1.0));
+}
+
+float mask_factor(float value)
+{
+    return (invert_coverage ? (1.0 - value) : value);
+}
+
+float cubism_luma(float3 c_2)
+{
+    return dot(c_2, float3(0.3, 0.59, 0.11));
+}
+
+float3 cubism_clip(float3 c_3)
+{
+    float3 o = (float3)0;
+
+    const float _e1 = cubism_luma(c_3);
+    float _e6 = max(c_3.x, max(c_3.y, c_3.z));
+    float _e11 = min(c_3.x, min(c_3.y, c_3.z));
+    o = c_3;
+    if ((_e11 < 0.0)) {
+        float3 _e15 = o;
+        o = ((_e1).xxx + (((_e15 - (_e1).xxx) * _e1) / ((_e1 - _e11)).xxx));
+    }
+    if ((_e6 > 1.0)) {
+        float3 _e26 = o;
+        o = ((_e1).xxx + (((_e26 - (_e1).xxx) * (1.0 - _e1)) / ((_e6 - _e1)).xxx));
+    }
+    float3 _e37 = o;
+    return _e37;
+}
+
+float3 cubism_set_luma(float3 c_4, float l)
+{
+    const float _e2 = cubism_luma(c_4);
+    const float3 _e6 = cubism_clip((c_4 + ((l - _e2)).xxx));
+    return _e6;
+}
+
+float3 cubism_set_saturation(float3 c_5, float s)
+{
+    float a = 0.0;
+    float m = 0.0;
+
+    float _e6 = max(c_5.x, max(c_5.y, c_5.z));
+    float _e11 = min(c_5.x, min(c_5.y, c_5.z));
+    if ((_e11 < _e6)) {
+        a = s;
+        m = (((((((c_5.x + c_5.y) + c_5.z) - _e6) - _e11) - _e11) * s) / (_e6 - _e11));
+    }
+    if ((c_5.x == _e6)) {
+        float _e30 = a;
+        float _e31 = m;
+        float _e34 = a;
+        float _e35 = m;
+        return ((c_5.z < c_5.y) ? float3(_e34, _e35, 0.0) : float3(_e30, 0.0, _e31));
+    } else {
+        if ((c_5.y == _e6)) {
+            float _e44 = m;
+            float _e45 = a;
+            float _e48 = a;
+            float _e49 = m;
+            return ((c_5.x < c_5.z) ? float3(0.0, _e48, _e49) : float3(_e44, _e45, 0.0));
+        }
+    }
+    float _e56 = m;
+    float _e57 = a;
+    float _e60 = m;
+    float _e61 = a;
+    return ((c_5.y < c_5.x) ? float3(_e60, 0.0, _e61) : float3(0.0, _e56, _e57));
+}
+
+float cubism_burn(float s_1, float d)
+{
+    if ((abs((d - 1.0)) < 1e-6)) {
+        return 1.0;
+    }
+    if ((abs(s_1) < 1e-6)) {
+        return 0.0;
+    }
+    return (1.0 - min(1.0, ((1.0 - d) / s_1)));
+}
+
+float cubism_dodge(float s_2, float d_1)
+{
+    if ((d_1 <= 0.0)) {
+        return 0.0;
+    }
+    if ((s_2 == 1.0)) {
+        return 1.0;
+    }
+    return min(1.0, (d_1 / (1.0 - s_2)));
+}
+
+float cubism_soft(float s_3, float d_2)
+{
+    if ((s_3 <= 0.5)) {
+        return (d_2 - (((1.0 - (2.0 * s_3)) * d_2) * (1.0 - d_2)));
+    }
+    if ((d_2 <= 0.25)) {
+        return (d_2 + ((((2.0 * s_3) - 1.0) * d_2) * ((((16.0 * d_2) - 12.0) * d_2) + 3.0)));
+    }
+    return (d_2 + (((2.0 * s_3) - 1.0) * (sqrt(d_2) - d_2)));
+}
+
+float3 cubism_color(int mode, float3 s_4, float3 d_3)
+{
+    { int cg_switch_1=mode;
+if(cg_switch_1==3){
+            return min((s_4 + d_3), (1.0).xxx);
+        }
+else if(cg_switch_1==4){
+            return (s_4 + d_3);
+        }
+else if(cg_switch_1==5){
+            return min(s_4, d_3);
+        }
+else if(cg_switch_1==6){
+            return (s_4 * d_3);
+        }
+else if(cg_switch_1==7){
+            const float _e12 = cubism_burn(s_4.x, d_3.x);
+            const float _e15 = cubism_burn(s_4.y, d_3.y);
+            const float _e18 = cubism_burn(s_4.z, d_3.z);
+            return float3(_e12, _e15, _e18);
+        }
+else if(cg_switch_1==8){
+            return max((0.0).xxx, ((s_4 + d_3) - (1.0).xxx));
+        }
+else if(cg_switch_1==9){
+            return max(s_4, d_3);
+        }
+else if(cg_switch_1==10){
+            return ((s_4 + d_3) - (s_4 * d_3));
+        }
+else if(cg_switch_1==11){
+            const float _e33 = cubism_dodge(s_4.x, d_3.x);
+            const float _e36 = cubism_dodge(s_4.y, d_3.y);
+            const float _e39 = cubism_dodge(s_4.z, d_3.z);
+            return float3(_e33, _e36, _e39);
+        }
+else if(cg_switch_1==12){
+            return ((d_3 < (0.5).xxx) ? ((2.0 * s_4) * d_3) : ((1.0).xxx - ((2.0 * ((1.0).xxx - s_4)) * ((1.0).xxx - d_3))));
+        }
+else if(cg_switch_1==13){
+            const float _e62 = cubism_soft(s_4.x, d_3.x);
+            const float _e65 = cubism_soft(s_4.y, d_3.y);
+            const float _e68 = cubism_soft(s_4.z, d_3.z);
+            return float3(_e62, _e65, _e68);
+        }
+else if(cg_switch_1==14){
+            return ((s_4 < (0.5).xxx) ? ((2.0 * s_4) * d_3) : ((1.0).xxx - ((2.0 * ((1.0).xxx - s_4)) * ((1.0).xxx - d_3))));
+        }
+else if(cg_switch_1==15){
+            return ((s_4 < (0.5).xxx) ? max((0.0).xxx, (((2.0 * s_4) + d_3) - (1.0).xxx)) : min((1.0).xxx, ((2.0 * (s_4 - (0.5).xxx)) + d_3)));
+        }
+else if(cg_switch_1==16){
+            const float3 _e122 = cubism_set_saturation(s_4, (max(d_3.x, max(d_3.y, d_3.z)) - min(d_3.x, min(d_3.y, d_3.z))));
+            const float _e123 = cubism_luma(d_3);
+            const float3 _e124 = cubism_set_luma(_e122, _e123);
+            return _e124;
+        }
+else if(cg_switch_1==17){
+            const float _e125 = cubism_luma(d_3);
+            const float3 _e126 = cubism_set_luma(s_4, _e125);
+            return _e126;
+        }
+else {
+            return s_4;
+        }
+}
+}
+
+float3 cubism_weights(int mode_1, float sa, float da)
+{
+    { int cg_switch_0=mode_1;
+if(cg_switch_0==1){
+            return float3((sa * da), 0.0, (da * (1.0 - sa)));
+        }
+else if(cg_switch_0==2){
+            return float3(0.0, 0.0, (da * (1.0 - sa)));
+        }
+else if(cg_switch_0==3){
+            return float3(min(sa, da), max((sa - da), 0.0), max((da - sa), 0.0));
+        }
+else if(cg_switch_0==4){
+            return float3(max(((sa + da) - 1.0), 0.0), min(sa, (1.0 - da)), min(da, (1.0 - sa)));
+        }
+else {
+            return float3((sa * da), (sa * (1.0 - da)), (da * (1.0 - sa)));
+        }
+}
+}
+
+float4 cubism_composite(int mode_2, float4 src, float4 dst_, float coverage)
+{
+    float3 _e12 = ((src.w < 1e-5) ? (0.0).xxx : src.xyz);
+    float3 _e24 = ((dst_.w < 1e-5) ? (0.0).xxx : (dst_.xyz / (max(dst_.w, 1e-5)).xxx));
+    const float3 _e28 = cubism_weights((mode_2 >> 8), (src.w * coverage), dst_.w);
+    const float3 _e31 = cubism_color((mode_2 & 255), _e12, _e24);
+    return float4((((_e31 * _e28.x) + (_e12 * _e28.y)) + (_e24 * _e28.z)), ((_e28.x + _e28.y) + _e28.z));
+}
+
+int2 naga_f2u32(float2 value) {
+    return int2(clamp(value, 0.0, 2147483500.0));
+}
+
+int2 stored_grid_tap(int2 index, float4 grid, int2 extent)
+{
+    int2 _e10 = naga_f2u32((frac(((float2(index)) * (grid.xy) + (grid.zw))) * 2097152.0));
+    return ((((_e10 >> (10).xx) * extent) + (((_e10 & (1023).xx) * extent) >> (10).xx)) >> (11).xx);
+}
+
+int2 naga_div(int2 lhs,int2 rhs){return cg_div(lhs,rhs);}
+
+int naga_div(int lhs,int rhs){return cg_div(lhs,rhs);}
+
+float4 composite_destination(BackdropOut i_1, float4 src_1, float4 dst_1, float coverage_1)
+{
+    float3 base = (float3)0;
+    float3 effected = (float3)0;
+    bool local = (bool)0;
+    int2 center_ = (int2)0;
+    bool local_1 = (bool)0;
+
+    if (false) {
+        const float4 _e9 = cubism_composite(i_1.mode, src_1, dst_1, coverage_1);
+        return _e9;
+    }
+    base = dst_1.xyz;
+    effected = min((src_1.xyz * dst_1.w), dst_1.xyz);
+    if (false) {
+        if (stored_channels) {
+            float3 _e23 = base;
+            base = (round((clamp(_e23, (0.0).xxx, (1.0).xxx) * 255.0)) / (255.0).xxx);
+        }
+        float3 _e37 = base;
+        effected = min((1.0).xxx, (_e37 / max((1e-21).xxx, ((1.0).xxx - src_1.xyz))));
+    } else {
+        if (true) {
+            local = false;
+        } else {
+            local = true;
+        }
+        bool _e59 = local;
+        if (_e59) {
+            effected = (((false ? src_1.xyz : dst_1.xyz) >= (0.5).xxx) ? ((1.0).xxx - ((2.0 * ((1.0).xxx - src_1.xyz)) * ((1.0).xxx - dst_1.xyz))) : ((2.0 * src_1.xyz) * dst_1.xyz));
+        } else {
+            if (false) {
+                int2 _e99 = (naga_f2u32(i_1.position.xy) - i_1.region.xy);
+                center_ = min(((naga_div(_e99, (i_1.cell).xx) * i_1.cell) + (naga_div(i_1.cell, 2)).xx), (i_1.region.zw - (1).xx));
+                if (stored_channels) {
+                    local_1 = (i_1.cell > 1);
+                } else {
+                    local_1 = false;
+                }
+                bool _e124 = local_1;
+                if (_e124) {
+                    const int2 _e131 = stored_grid_tap(naga_div(_e99, (i_1.cell).xx), i_1.grid, i_1.region.zw);
+                    center_ = _e131;
+                }
+                int2 _e133 = center_;
+                float4 _e136 = cg_load(backdrop,int3(int2(_e133), int(0)),cg_size_backdrop);
+                effected = _e136.xyz;
+            }
+        }
+    }
+    float3 _e138 = base;
+    float3 _e139 = effected;
+    return float4(lerp(_e138, _e139, (src_1.w * coverage_1)), dst_1.w);
+}
+
+float4 backdrop_color(BackdropOut i_2)
+{
+    bool local_2 = (bool)0;
+
+    int2 _e3 = naga_f2u32(i_2.position.xy);
+    if (!(any((_e3 < i_2.region.xy)))) {
+        local_2 = any((_e3 >= (i_2.region.xy + i_2.region.zw)));
+    } else {
+        local_2 = true;
+    }
+    bool _e19 = local_2;
+    if (_e19) {
+        discard;
+    }
+    float4 _e26 = cg_load(backdrop,int3(int2((_e3 - i_2.region.xy)), int(0)),cg_size_backdrop);
+    return _e26;
+}
+
+float4 main(FragmentInput_fs_destination_covered fragmentinput_fs_destination_covered) : COLOR
+{
+    BackdropOut i = { fragmentinput_fs_destination_covered.position, fragmentinput_fs_destination_covered.uv_1, fragmentinput_fs_destination_covered.color_2, fragmentinput_fs_destination_covered.screen_3, fragmentinput_fs_destination_covered.alpha_transfer, fragmentinput_fs_destination_covered.region, fragmentinput_fs_destination_covered.cell, fragmentinput_fs_destination_covered.grid_1, fragmentinput_fs_destination_covered.mode_3 };
+    const float4 _e2 = part_sample(i.uv);
+    const float4 _e5 = source_color(_e2, i.color, i.screen);
+    const float4 _e7 = transfer_alpha(_e5, i.alpha_transfer);
+    const float4 _e8 = backdrop_color(i);
+    float4 _e14 = cg_load(destination_coverage,int3(naga_f2i32(i.position.xy), int(0)),cg_size_destination_coverage);
+    const float _e16 = mask_factor(_e14.x);
+    const float4 _e17 = composite_destination(i, _e7, _e8, _e16);
+    return _e17;
+}

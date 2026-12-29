@@ -209,6 +209,7 @@ pub fn pack_screen_emitter(
             blend,
             masks: vec![],
             screen: Vec::new(),
+            alpha_transfer: None,
             invert_mask: false,
             visible: true,
         });

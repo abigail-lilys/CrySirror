@@ -1,22 +1,21 @@
 # PS Vita native shader ABI
 
-These programs use GXM Cg/GXP. The canonical shared 2D WGSL is lowered through
+These programs use GXM Cg/GXP. The canonical shared WGSL is lowered through
 Naga's typed HLSL representation into Cg. HLSL is a build intermediate only.
-There is no OpenGL/vitaGL runtime. Reduced 3D and software BVH ray tracing use
-engine-owned Cg sources.
+There is no OpenGL/vitaGL runtime. The stock PBR and sun-mask paths use
+the reduced GXM material profile in `crysirror-shader-tools/src/psv_effects.rs`.
+The standalone lite programs and software BVH ray tracing use engine-owned Cg
+sources. See the [GXM driver](../../../crysirror-wgpu-gxm/README.md) for
+binding limits and the packed spatial bloom CPU implementation.
 
 Compilation records and named bindings belong in `manifest.json`. GXP programs
 are exposed by `crysirror_shaders::native::PSV_PROGRAMS` with 16-byte alignment.
 A compiled shader catalog does not implement the shared GXM renderer or certify
 pipeline linkage, pixels, performance or hardware behavior.
 
-Native GXM validation admitted all 237 programs and linked all 218 fragment
-programs. Representative offscreen pixels currently pass 6 of 10 checks:
-presentation, plain quads, hardware-sampled filters, kind-0 transitions, basic
-mesh lighting and unoccluded BVH direct lighting. Four encoded/byte filter
-sampling cases still fail. See the
-[observed results](../../../../docs/validation/psv-shared-shaders-2026-11-15.md#native-gxm-validation).
-Compilation success must not be used as visual acceptance.
+The GXM index is keyed by the renderer's exact WGSL source. Refresh both
+`quad` and `quad_v2` together. The renderer requests `quad_v2` and the cooker
+joins the baseline programs with the additional mask variants under that key.
 
 | Rust API | Purpose |
 | --- | --- |
@@ -36,7 +35,7 @@ Compilation success must not be used as visual acceptance.
 | `quad` · `vs_main`, `vs_plain` | Original clip-space vertices, UVs, tint, sample bounds and projective clipping. |
 | `quad` · `fs_main`, `fs_premultiply` | Texture sampling with clip bounds; straight or premultiplied output. |
 | `quad` · `fs_filtered`, `fs_filtered_premultiply` | Native distortion, byte sampling, tone curves, luminance, colour filters, masks and alpha policy. |
-| `quad` · `fs_stored` | All twenty stored-byte blend profiles and original output-alpha rules. |
+| `quad` · `fs_stored` | Stored-byte blends, including the 18 byte-table operations and their channel and opacity rules. |
 | `present` · `vs_main`, `fs_copy`, `fs_decode` | Fullscreen copy and encoded-byte decode before sRGB presentation. |
 | `puppet` · `vs_part`, `fs_part`, `fs_mask`, `vs_full`, `fs_unpremultiply` | Part meshes, premultiplication, alpha-tested stencil mask and final straight-alpha conversion. |
 | `wipe` · `vs_main`, `fs_main` | Original shared transition modes, masks, moves, scales, mosaics, raster and sixteen-tap explosion. |
@@ -44,7 +43,7 @@ Compilation success must not be used as visual acceptance.
 | `composite` · `vs_main`, `fs_main` | Crossfade, universal-rule weights, byte blur blend and premultiplied colour conversion. |
 | `composite_filter` · `cs_main` for both output formats | Equivalent GXM fragment passes, described below. |
 
-The 23 canonical entries retain their operations. The three filter fragments
+The three filter fragments
 have dedicated sampling/distortion combinations to keep native compiler
 expansion and shader cost bounded. Select them with
 `psv_quad_filter_program(entry, distortion, flags)` using the original
@@ -78,13 +77,15 @@ is exact and `floor` matches the original arithmetic right shift. Alpha keeps
 its original 32-bit integer path. Bilinear neighbours share address calculations
 without changing clamp/repeat/mirror behavior.
 
-Transition fragments specialize the original kind: 0, 1, 2, 50, 200,
-210–215, 220–221, 230–231, 240–243, 900 and 901. Mask kinds 5–199 except 50
-share kind 900's identical branch. Other kinds retain the canonical default
-crossfade. `psv_wipe_program(kind)` performs this routing; keep the original
-uniform and all options. The 22 transition variants and 165 quad variants give
-206 native 2D programs for the 23 canonical entries. Together with 31 native
-3D/ray programs, the compiled catalog has 237 programs.
+The two filtered entries also have five sampling variants each for
+undistorted `quad_v2` masks. Together with the 165 baseline filter variants
+and four plain entries, the quad family contains 179 programs.
+
+Transition fragments specialize kinds 0, 1, 2, 50, 200, 210–215, 220–221,
+230–231, 240–243, 900–901, 910–912 and 1001–1002. Mask kinds 5–199 except
+50 share kind 900. Other kinds use the default crossfade.
+`psv_wipe_program(kind)` selects the variant. Keep the original uniform and
+all options.
 
 The wipe vertex stage also reads `wipe` and evaluates the original seed-based
 random centre on the GPU. It passes the draw-constant result at `TEXCOORD1` to
@@ -101,7 +102,7 @@ the seed formula or reducing taps.
 | Texture bindings | Use the manifest's texture-unit mapping and named `cg_size_<texture>` float4: width, height, reciprocal width, reciprocal height. Dimensions must be positive. |
 | Sample/color state | Retain each canonical texture's sRGB/raw/linear role, address and filtering modes. Point loads use texel centres and explicitly return zero outside the texture. |
 | `selected_filter` | Bind one complete original `LayerFilter` record per draw. Split batches whenever its flat slot, clip or sample-bound values differ. The native helpers read that immutable uniform directly. |
-| `cg_loop_limits` | Bind exactly `[10, 3, 3, 16]` with the reflected integer type. This retains radial taps, blur rows/columns and explosion taps while preventing compile-time expansion. These are mandatory constants, not quality settings. |
+| `cg_loop_limits` | Bind exactly `[10, 3, 3, 16]` with the reflected integer type. The bounds control radial taps, blur rows and columns, the three RGB lanes of stored blends and explosion taps. |
 | Integers | Shared unsigned inputs are bounded dimensions, flags, byte weights and box sums below `INT_MAX`. Cg uses signed 32-bit arithmetic. Arbitrary division uses a biased float estimate followed by integer remainder correction, including signed extrema. |
 | Blending/stencil | Preserve the original pipeline's straight/premultiplied blend policy. Puppet mask passes write stencil where alpha is at least 0.5, with colour writes disabled. |
 | Ownership | Retain GXP memory, patched programs, textures, uniform buffers and render targets through GPU completion. Perform resource replacement/retirement on the owning host thread. |

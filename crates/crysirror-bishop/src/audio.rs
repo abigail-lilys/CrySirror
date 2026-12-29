@@ -40,9 +40,11 @@
 //! convention other adapters use ([`crate::audio::AudioRole::channel`]).
 //!
 //! The opcodes that reach these channels are `0x2C`/`0x2D` (BGM play/stop),
-//! `0x2E`/`0x2F` (SE play/stop) and `0x30`/`0x31` (voice play/stop); the
+//! `0x2E`/`0x2F` (looping SE start/stop) and `0x30`/`0x31` (looping voice
+//! start/stop); the one-shot effect is `0x32`, and message voices start from
+//! `0x1D`. The
 //! per-opcode argument evidence and the declared parts of the mapping live in
-//! [`crate::vm`] ("Compact command mapping"). `SATD-bishop-audio` records what
+//! [`crate::vm`] ("Compact command mapping"). `audio` records what
 //! stays declared.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -91,13 +93,6 @@ impl AudioRole {
             Self::Se => SE_CHANNEL,
             Self::Voice => VOICE_CHANNEL,
         }
-    }
-
-    /// Whether a `PlayAudio` of this family loops. Only the BGM family loops;
-    /// the native `0x2C` handler carries a constant loop flag of 1 and the SE
-    /// and voice handlers carry none.
-    pub fn looping(self) -> bool {
-        matches!(self, Self::Bgm)
     }
 
     /// Diagnostic label used by the miss/error text.
@@ -208,7 +203,7 @@ impl AudioCatalog {
                 let Some(key) = entry_key(&entry.path) else {
                     catalog.diagnostics.push(format!(
                         "audio volume `{source}` entry {:?} has no Ogg/WAV suffix; it is not an \
-                         audio name (SATD-bishop-audio)",
+                         audio name",
                         entry.path
                     ));
                     continue;
@@ -218,7 +213,7 @@ impl AudioCatalog {
                 if let Some(previous) = catalog.assets.insert(key.clone(), asset) {
                     catalog.diagnostics.push(format!(
                         "audio volumes carry two entries for stem `{key}`; `{}` stays first and \
-                         `{}` is shadowed (SATD-bishop-audio)",
+                         `{}` is shadowed",
                         previous.relative(),
                         entry.path
                     ));
@@ -269,7 +264,7 @@ impl AudioCatalog {
         let Some(key) = lookup_key(name) else {
             let message = format!(
                 "Bishop {} name {name:?} is empty or carries no stem; no audio entry can match \
-                 it (SATD-bishop-audio)",
+                 it",
                 role.label()
             );
             self.record_miss(&message);
@@ -289,7 +284,7 @@ impl AudioCatalog {
         };
         let message = format!(
             "Bishop {} name `{name}` (stem `{key}`) does not resolve to any mounted audio entry; \
-             mounted volumes: {mounted} (SATD-bishop-audio)",
+             mounted volumes: {mounted}",
             role.label()
         );
         self.record_miss(&message);
@@ -297,13 +292,13 @@ impl AudioCatalog {
     }
 
     /// Resolves one name and builds its `PlayAudio` command at full gain.
-    pub fn play_command(&mut self, role: AudioRole, name: &str) -> Result<Command> {
+    pub fn play_command(&mut self, role: AudioRole, name: &str, looping: bool) -> Result<Command> {
         let asset = self.resolve(role, name)?;
         Ok(Command::PlayAudio {
             channel: role.channel(),
             voice: AudioVoice {
                 asset,
-                looping: role.looping(),
+                looping,
                 gain_milli: FULL_GAIN,
             },
         })
@@ -321,8 +316,7 @@ impl AudioCatalog {
     pub fn gain_command(role: AudioRole, gain_milli: u16) -> Result<Command> {
         ensure!(
             gain_milli <= FULL_GAIN,
-            "Bishop {} gain {gain_milli} is outside the shared 0..={FULL_GAIN} per-mille range \
-             (SATD-bishop-audio)",
+            "Bishop {} gain {gain_milli} is outside the shared 0..={FULL_GAIN} per-mille range",
             role.label()
         );
         Ok(Command::SetAudioGain {
@@ -443,7 +437,7 @@ mod tests {
             .resolve(AudioRole::Bgm, "bgm99")
             .expect_err("no volume is mounted");
         assert!(format!("{error:#}").contains("bgm99"), "{error:#}");
-        assert!(format!("{error:#}").contains("SATD-bishop-audio"));
+        assert!(format!("{error:#}").contains("audio"));
         assert_eq!(catalog.misses().len(), 1);
         // A repeat of the same miss is not recorded twice.
         let _ = catalog.resolve(AudioRole::Bgm, "bgm99");

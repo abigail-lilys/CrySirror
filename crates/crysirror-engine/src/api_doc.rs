@@ -9,8 +9,8 @@
 //! checked-in files differ, so API changes show up as reviewed diffs.
 //!
 //! The *fingerprint* hashes signatures only (names, types, writability, data
-//! fields and their defaults), not prose, so doc fixes do not count as API
-//! changes; every fingerprint must be recorded in `docs/api/CHANGES.md`.
+//! fields and their defaults), not prose; tools can use it to notice a
+//! signature change.
 use crate::object::{ClassRegistry, TypeHint};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -315,8 +315,7 @@ pub fn generate(input: &ApiInput) -> ApiDocs {
          Generated from the class registry, the command table, serde defaults \
          and Rust doc comments. Regenerate with\n\
          `CRYSIRROR_BLESS=1 cargo test --release -p crysirror-engine --test api_docs`.\n\
-         Policy and change log: [README](README.md), [CHANGES](CHANGES.md).\n\n\
-         API fingerprint: `{fingerprint}`\n\n\
+         Maintenance: [README](README.md).\n\n\
          The same classes are exposed to Rust (`EngineContext` calls), to \
          JavaScript/TypeScript (bindings generated from the registry, \
          [crysirror.d.ts](crysirror.d.ts)) and to inspection tools.\n"

@@ -355,7 +355,7 @@ impl Runtime {
                     RUNTIME_SET
                 });
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(ty))?,
+                    self.reflection_object(RuntimeToken::Type(ty.into()))?,
                 )))
             }
             "GetString" | "GetObject" | "GetStream"

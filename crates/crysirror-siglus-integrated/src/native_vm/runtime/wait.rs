@@ -6,11 +6,10 @@
 //!
 //! Cross-platform blocking and wait model.
 
-use crate::native_vm::platform_time::{Duration, Instant};
 
 use crate::native_vm::audio::{BgmEngine, KoeEngine, PcmEngine, SeEngine};
 
-use super::Value;
+use super::{RuntimeSaveRequest, Value};
 use super::constants::RuntimeConstants;
 use super::globals::{GlobalState, ObjectState, StageFormState};
 use super::int_event::IntEvent;
@@ -178,6 +177,54 @@ pub enum AudioWait {
     PcmSlotFade(u8),
 }
 
+// The original wait proc resolves the element again on each poll. A snapshot
+// would miss counter updates and outlive a removed channel or EXCALL owner.
+#[derive(Debug, Clone, Copy)]
+pub enum CounterOwner {
+    List {
+        form_id: u32,
+        index: usize,
+    },
+    FrameAction {
+        form_id: u32,
+        channel: Option<usize>,
+    },
+    Object {
+        stage_form_id: u32,
+        stage_idx: i64,
+        runtime_slot: usize,
+        channel: Option<usize>,
+    },
+}
+
+impl CounterOwner {
+    fn count(self, globals: &GlobalState) -> Option<i64> {
+        let action = match self {
+            Self::List { form_id, index } => {
+                return Some(globals.counter_lists.get(&form_id)?.get(index)?.get_count());
+            }
+            Self::FrameAction { form_id, channel } => match channel {
+                Some(i) => globals.frame_action_lists.get(&form_id)?.get(i)?,
+                None => globals.frame_actions.get(&form_id)?,
+            },
+            Self::Object {
+                stage_form_id,
+                stage_idx,
+                runtime_slot,
+                channel,
+            } => {
+                let obj =
+                    object_active_by_runtime_slot(globals, stage_form_id, stage_idx, runtime_slot)?;
+                match channel {
+                    Some(i) => obj.frame_action_ch.get(i)?,
+                    None => &obj.frame_action,
+                }
+            }
+        };
+        Some(action.counter.get_count())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum EventWait {
     ObjectAll {
@@ -207,6 +254,12 @@ pub enum EventWait {
         index: usize,
         op: i32,
     },
+    WorldCamera {
+        stage_form_id: u32,
+        stage_idx: i64,
+        index: usize,
+        op: i32,
+    },
     StageEffect {
         stage_form_id: u32,
         stage_idx: i64,
@@ -220,8 +273,7 @@ pub enum EventWait {
     },
     FogX,
     CounterThreshold {
-        form_id: u32,
-        index: usize,
+        owner: CounterOwner,
         target: i64,
     },
     PcmEvent {
@@ -795,6 +847,22 @@ fn finish_event_wait_by_key(w: &EventWait, globals: &mut GlobalState, ids: &Runt
                 finish_wait_skipped_event(ev);
             }
         }
+        EventWait::WorldCamera {
+            stage_form_id,
+            stage_idx,
+            index,
+            op,
+        } => {
+            if let Some(ev) = globals
+                .stage_forms
+                .get_mut(stage_form_id)
+                .and_then(|stage| stage.world_lists.get_mut(stage_idx))
+                .and_then(|worlds| worlds.get_mut(*index))
+                .and_then(|world| world.camera_event_mut(ids, *op))
+            {
+                finish_wait_skipped_event(ev);
+            }
+        }
         EventWait::StageEffect {
             stage_form_id,
             stage_idx,
@@ -840,18 +908,25 @@ fn finish_event_wait_by_key(w: &EventWait, globals: &mut GlobalState, ids: &Runt
     }
 }
 
+#[derive(Debug, Clone)]
+struct Timer {
+    remaining_ms: u64,
+    // None for the index means all windows on this stage.
+    mwnd_animation: Option<(u32, i64, Option<usize>)>,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct VmWait {
-    pub until: Option<Instant>,
+    timer: Option<Timer>,
     pub until_frame: Option<u64>,
-    /// True only when `until` represents MWND OPEN/CLOSE animation wait.
-    mwnd_animation_wait: bool,
     pub waiting_for_key: bool,
     /// TNM_PROC_TYPE_SEL_BTN. Unlike KEY_WAIT, a button selection is released
     /// only by C_elm_btn_select::is_processing() becoming false for its
     /// configured sync_type. Ordinary key/message wait notifications must not
     /// pop this process.
     selbtn: bool,
+    pub(crate) mwnd_selection: Option<(u32, i64, usize)>,
+    pub(super) choice_key: Option<u8>,
     /// OBJBTNGROUP.SEL completes only when its button group decides or cancels.
     /// An unrelated click must not supply a default selection result.
     group_selection: Option<(u32, i64, usize)>,
@@ -899,6 +974,9 @@ pub struct VmWait {
 
     /// Blocks VM execution until a runtime modal UI supplies a return value.
     pub system_modal: bool,
+    // The warning's raw YES/NO codes differ from SYSCOM.SAVE's return.
+    // Keep its result separate from the dialog and any suspended menu.
+    save_confirmation: Option<RuntimeSaveRequest>,
 
     pub wipe: bool,
     wipe_key_skip: bool,
@@ -913,11 +991,13 @@ impl VmWait {
     }
 
     pub fn needs_runtime_poll(&self) -> bool {
-        self.message_reveal
+        self.pending_value.is_some()
+            || self.message_reveal
             || self.message_key_wait
             || self.generic_key_wait
             || self.selbtn
-            || self.until.is_some()
+            || self.mwnd_selection.is_some()
+            || self.timer.is_some()
             || self.until_frame.is_some()
             || self.audio.is_some()
             || self.event.is_some()
@@ -934,7 +1014,7 @@ impl VmWait {
     /// must not keep the render loop running while the player is idle.
     pub fn needs_continuous_frame(&self) -> bool {
         self.message_reveal
-            || self.until.is_some()
+            || self.timer.is_some()
             || self.until_frame.is_some()
             || self.audio.is_some()
             || self.event.is_some()
@@ -992,14 +1072,10 @@ impl VmWait {
             }
         }
 
-        // Auto-clear time waits when the deadline is reached.
-        if let Some(t) = self.until
-            && Instant::now() >= t
-        {
+        if self.timer.as_ref().is_some_and(|t| t.remaining_ms == 0) {
             let key_skippable_timewait = self.skip_time_on_key;
-            self.until = None;
+            self.timer = None;
             self.skip_time_on_key = false;
-            self.mwnd_animation_wait = false;
             if key_skippable_timewait {
                 anim_skip_trace("timewait_key naturally finished pending=0");
                 self.pending_value = Some(Value::Int(0));
@@ -1009,11 +1085,10 @@ impl VmWait {
         // C++ TIMEWAIT/TIMEWAIT_KEY are released immediately by global skip
         // unless the current proc has skip_disable_flag. TIMEWAIT_KEY returns
         // the same 0 value as a natural timeout.
-        if skipping && self.until.is_some() {
+        if skipping && self.timer.is_some() {
             let return_value = self.skip_time_on_key;
-            self.until = None;
+            self.timer = None;
             self.skip_time_on_key = false;
-            self.mwnd_animation_wait = false;
             if return_value {
                 self.pending_value = Some(Value::Int(0));
             }
@@ -1138,6 +1213,18 @@ impl VmWait {
                     .and_then(|effect| effect.int_event_by_op(ids, *op))
                     .map(|event| !event.check_event())
                     .unwrap_or(true),
+                EventWait::WorldCamera {
+                    stage_form_id,
+                    stage_idx,
+                    index,
+                    op,
+                } => globals
+                    .stage_forms
+                    .get_mut(stage_form_id)
+                    .and_then(|stage| stage.world_lists.get_mut(stage_idx))
+                    .and_then(|worlds| worlds.get_mut(*index))
+                    .and_then(|world| world.camera_event_mut(ids, *op))
+                    .is_none_or(|event| !event.check_event()),
                 EventWait::StageEffect {
                     stage_form_id,
                     stage_idx,
@@ -1167,16 +1254,9 @@ impl VmWait {
                     .map(|event| !event.check_event())
                     .unwrap_or(true),
                 EventWait::FogX => !globals.fog_global.x_event.check_event(),
-                EventWait::CounterThreshold {
-                    form_id,
-                    index,
-                    target,
-                } => globals
-                    .counter_lists
-                    .get(form_id)
-                    .and_then(|v| v.get(*index))
-                    .map(|c| c.get_count() - *target >= 0)
-                    .unwrap_or(true),
+                EventWait::CounterThreshold { owner, target } => {
+                    owner.count(globals).is_none_or(|count| count >= *target)
+                }
                 EventWait::PcmEvent { form_id, index } => globals
                     .pcm_event_lists
                     .get(form_id)
@@ -1316,11 +1396,16 @@ impl VmWait {
             }
         }
 
+        if globals.focused_stage_mwnd.is_none() {
+            self.mwnd_selection = None;
+            self.choice_key = None;
+        }
         self.selbtn
+            || self.mwnd_selection.is_some()
             || self.group_selection.is_some()
             || self.waiting_for_key
             || self.message_reveal
-            || self.until.is_some()
+            || self.timer.is_some()
             || self.until_frame.is_some()
             || self.audio.is_some()
             || self.event.is_some()
@@ -1329,7 +1414,26 @@ impl VmWait {
             || self.quake.is_some()
             || self.global_movie
             || self.system_modal
+            || self.save_confirmation.is_some()
             || self.wipe
+    }
+
+    pub(super) fn wait_save_confirmation(&mut self, slot: RuntimeSaveRequest) {
+        self.mark_block_request();
+        self.save_confirmation = Some(slot);
+    }
+
+    pub(crate) fn finish_slot_save(&mut self, slot: RuntimeSaveRequest, written: bool) {
+        if self.save_confirmation == Some(slot) {
+            self.save_confirmation = None;
+            self.pending_value = Some(Value::Int(i64::from(written)));
+        }
+    }
+
+    pub(crate) fn cancel_save_confirmation(&mut self) {
+        if self.save_confirmation.take().is_some() {
+            self.pending_value = Some(Value::Int(0));
+        }
     }
 
     pub fn wait_system_modal(&mut self) {
@@ -1355,28 +1459,35 @@ impl VmWait {
         self.system_modal
     }
 
+    pub(crate) fn advance_script_timer(&mut self, dt_ms: u32) {
+        if let Some(timer) = &mut self.timer {
+            timer.remaining_ms = timer.remaining_ms.saturating_sub(u64::from(dt_ms));
+        }
+    }
+
     pub fn wait_ms(&mut self, ms: u64) {
         if ms == 0 {
             return;
         }
         self.mark_block_request();
-        self.until = Some(Instant::now() + Duration::from_millis(ms));
+        self.timer = Some(Timer { remaining_ms: ms, mwnd_animation: None });
         self.skip_time_on_key = false;
-        self.mwnd_animation_wait = false;
     }
 
-    pub fn wait_mwnd_animation(&mut self, ms: u64) {
+    pub fn wait_mwnd_animation(&mut self, ms: u64, form: u32, stage: i64, index: Option<usize>) {
         if ms == 0 {
             return;
         }
         self.mark_block_request();
-        self.until = Some(Instant::now() + Duration::from_millis(ms));
+        self.timer = Some(Timer {
+            remaining_ms: ms,
+            mwnd_animation: Some((form, stage, index)),
+        });
         self.skip_time_on_key = false;
-        self.mwnd_animation_wait = true;
     }
 
-    pub fn mwnd_animation_waiting(&self) -> bool {
-        self.mwnd_animation_wait && self.until.is_some()
+    pub fn mwnd_animation_target(&self) -> Option<(u32, i64, Option<usize>)> {
+        self.timer.as_ref()?.mwnd_animation
     }
 
     pub fn wait_next_frame(&mut self, current_frame: u64) {
@@ -1392,18 +1503,33 @@ impl VmWait {
             return;
         }
         self.mark_block_request();
-        self.until = Some(Instant::now() + Duration::from_millis(ms));
+        self.timer = Some(Timer { remaining_ms: ms, mwnd_animation: None });
         self.skip_time_on_key = true;
-        self.mwnd_animation_wait = false;
         anim_skip_trace(format!(
             "wait_ms_key start ms={} block_generation={}",
             ms, self.block_generation
         ));
     }
 
+    pub fn wait_mwnd_selection(&mut self, target: (u32, i64, usize)) {
+        self.mark_block_request();
+        self.choice_key = None;
+        self.mwnd_selection = Some(target);
+    }
+
+    pub(super) fn finish_mwnd_selection(&mut self, result: i64) {
+        self.mwnd_selection = None;
+        self.choice_key = None;
+        self.pending_value = Some(Value::Int(result));
+    }
+
     pub fn wait_selbtn(&mut self) {
         self.mark_block_request();
         self.selbtn = true;
+    }
+
+    pub(super) fn selbtn_waiting(&self) -> bool {
+        self.selbtn
     }
 
     pub fn set_selbtn_result(&mut self, result: i64) {
@@ -1425,7 +1551,7 @@ impl VmWait {
     }
 
     pub(crate) fn button_selection_waiting(&self) -> bool {
-        self.selbtn || self.group_selection.is_some()
+        self.selbtn || self.mwnd_selection.is_some() || self.group_selection.is_some()
     }
 
     pub fn wait_input_key(&mut self, skip_disabled: bool) {
@@ -1691,6 +1817,28 @@ impl VmWait {
         }
     }
 
+    pub(crate) fn wait_world_camera(
+        &mut self,
+        stage_form_id: u32,
+        stage_idx: i64,
+        index: usize,
+        op: i32,
+        key_skip: bool,
+    ) {
+        self.mark_block_request();
+        self.event = Some(EventWait::WorldCamera {
+            stage_form_id,
+            stage_idx,
+            index,
+            op,
+        });
+        self.event_key_skip = key_skip;
+        self.event_return_value = key_skip;
+        if key_skip {
+            self.waiting_for_key = true;
+        }
+    }
+
     pub fn wait_stage_effect(
         &mut self,
         stage_form_id: u32,
@@ -1749,12 +1897,23 @@ impl VmWait {
         key_skip: bool,
         return_value_flag: bool,
     ) {
-        self.mark_block_request();
-        self.event = Some(EventWait::CounterThreshold {
-            form_id,
-            index,
+        self.wait_counter_owner(
+            CounterOwner::List { form_id, index },
             target,
-        });
+            key_skip,
+            return_value_flag,
+        );
+    }
+
+    pub(crate) fn wait_counter_owner(
+        &mut self,
+        owner: CounterOwner,
+        target: i64,
+        key_skip: bool,
+        return_value_flag: bool,
+    ) {
+        self.mark_block_request();
+        self.event = Some(EventWait::CounterThreshold { owner, target });
         self.event_key_skip = key_skip;
         self.event_return_value = return_value_flag;
         if key_skip {
@@ -1833,7 +1992,7 @@ impl VmWait {
                 "notify_movie_down_up skipped TIMEWAIT_KEY pending={}",
                 result
             ));
-            self.until = None;
+            self.timer = None;
             self.skip_time_on_key = false;
             self.pending_value = Some(Value::Int(result));
             skipped = true;
@@ -1925,9 +2084,10 @@ impl VmWait {
 
     pub fn clear(&mut self) {
         self.selbtn = false;
+        self.mwnd_selection = None;
+        self.choice_key = None;
         self.group_selection = None;
-        self.until = None;
-        self.mwnd_animation_wait = false;
+        self.timer = None;
         self.waiting_for_key = false;
         self.generic_key_wait = false;
         self.generic_key_wait_skip_disabled = false;
@@ -1951,9 +2111,40 @@ impl VmWait {
         self.quake_key_skip = false;
         self.pending_value = None;
         self.system_modal = false;
+        self.save_confirmation = None;
         self.wipe = false;
         self.wipe_key_skip = false;
         self.wipe_return_value = false;
+    }
+}
+
+#[cfg(test)]
+mod save_confirmation_tests {
+    use super::*;
+    use crate::native_vm::runtime::RuntimeSaveKind;
+
+    #[test]
+    fn only_the_requested_slot_can_finish_a_save_expression() {
+        let mut wait = VmWait::default();
+        let slot = RuntimeSaveRequest { kind: RuntimeSaveKind::Quick, index: 1 };
+        wait.wait_save_confirmation(slot);
+        wait.finish_system_modal_void();
+        wait.finish_slot_save(RuntimeSaveRequest { index: 0, ..slot }, true);
+        wait.finish_slot_save(RuntimeSaveRequest { kind: RuntimeSaveKind::Normal, ..slot }, true);
+        assert!(wait.pending_value.is_none());
+        wait.finish_slot_save(slot, true);
+        wait.cancel_save_confirmation();
+        assert_eq!(wait.pending_value.take().and_then(|v| v.as_i64()), Some(1));
+
+        wait.wait_save_confirmation(slot);
+        wait.cancel_save_confirmation();
+        wait.finish_slot_save(slot, true);
+        assert_eq!(wait.pending_value.take().and_then(|v| v.as_i64()), Some(0));
+
+        wait.wait_save_confirmation(slot);
+        wait.clear();
+        wait.finish_slot_save(slot, true);
+        assert!(wait.pending_value.is_none());
     }
 }
 

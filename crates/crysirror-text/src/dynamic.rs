@@ -1,5 +1,5 @@
 //! Immutable dynamic faces shared by measurement and renderer views.
-use crate::TextSystem;
+use crate::{outline_font::FontBacking, TextSystem};
 use ab_glyph::FontArc;
 use anyhow::{Context, Result, ensure};
 use crysirror_core::state::ClientId;
@@ -9,11 +9,51 @@ use std::{
 };
 /// Maximum encoded size of one font face source.
 pub const MAX_FONT_BYTES: usize = 32 * 1024 * 1024;
+/// Encoded size ceiling for worker-loaded outline fonts. Desktop collections
+/// can contain several faces sharing tables in one immutable byte buffer.
+pub fn outline_source_limit(prefix: &[u8]) -> usize {
+    if cfg!(all(target_pointer_width = "64", any(target_os = "windows", target_os = "linux", target_os = "macos")))
+        && prefix.starts_with(b"ttcf")
+    {
+        64 * 1024 * 1024
+    } else {
+        MAX_FONT_BYTES
+    }
+}
+/// An immutable TTF, OTF or TTC source for workers that lay out their own glyphs.
+/// All selected faces borrow one allocation. Dropping the source leaves existing
+/// faces usable until the last consumer releases them.
+#[derive(Clone)]
+pub struct OutlineSource(Arc<FontBacking>);
+
+impl OutlineSource {
+    /// Admit encoded bytes under the same limit as a dynamic outline face.
+    /// Face and collection index validation happens in [Self::face].
+    pub fn new(bytes: Arc<[u8]>) -> Result<Self> {
+        ensure!(
+            !bytes.is_empty() && bytes.len() <= outline_source_limit(&bytes),
+            "font byte limit"
+        );
+        Ok(Self(FontBacking::new(bytes)))
+    }
+
+    /// Borrow a collection face through the shared outline backend.
+    pub fn face(&self, index: u32) -> Result<FontArc, ab_glyph::InvalidFont> {
+        crate::font_arc(self.0.clone(), index)
+    }
+}
+
+impl std::fmt::Debug for OutlineSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutlineSource").field("bytes", &self.0.len()).finish()
+    }
+}
+
 /// Worker-prepared outline/shaping font; publication performs no parsing.
 pub struct PreparedFontFace {
     pub(crate) font: Option<FontArc>,
     pub(crate) precomputed: Option<Arc<crate::precomputed_font::PrecomputedFont>>,
-    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) bytes: Arc<FontBacking>,
     /// Selected collection face index.
     pub face_index: u32,
     /// Face count in the encoded source collection.
@@ -23,13 +63,12 @@ pub struct PreparedFontFace {
     /// Unicode family/full/PostScript names from the validated face.
     pub families: Vec<String>,
     pub(crate) style: Option<crysirror_core::service::FontFaceStyle>,
-    retention: Option<Arc<dyn Send + Sync>>,
 }
 impl PreparedFontFace {
     /// Validate both outline and shaping backends on a CPU worker.
     pub fn prepare(bytes: Arc<[u8]>, face_index: u32) -> Result<Self> {
         ensure!(
-            !bytes.is_empty() && bytes.len() <= MAX_FONT_BYTES,
+            !bytes.is_empty() && bytes.len() <= outline_source_limit(&bytes),
             "font byte limit"
         );
         // WOFF/WOFF2 sources are decoded to their sfnt once, here.
@@ -41,9 +80,8 @@ impl PreparedFontFace {
             .context("invalid shaping font face/index")?;
         let families = family_names(&face)?;
         let style = face_style(&face);
-        let shared = crate::intern_font_arc(bytes);
-        let bytes = shared.clone();
-        let font = crate::font_arc(shared, face_index).map_err(|e| anyhow::anyhow!("font outline: {e}"))?;
+        let bytes = FontBacking::new(bytes);
+        let font = crate::font_arc(bytes.clone(), face_index).map_err(|e| anyhow::anyhow!("font outline: {e}"))?;
         let digest = if face_index == 0 {
             blake3::hash(&bytes).to_hex().to_string()
         } else {
@@ -61,7 +99,6 @@ impl PreparedFontFace {
             digest,
             families,
             style,
-            retention: None,
         })
     }
     /// Prepare a fixed-size coverage face without an outline/shaping backend.
@@ -79,13 +116,12 @@ impl PreparedFontFace {
         Ok(Self {
             font: None,
             precomputed: Some(Arc::new(face)),
-            bytes,
+            bytes: FontBacking::new(bytes),
             face_index: 0,
             collection_faces: 1,
             digest: hash.finalize().to_hex().to_string(),
             families: Vec::new(),
             style: None,
-            retention: None,
         })
     }
     /// Keep a host memory reservation alive with every font clone.
@@ -97,7 +133,7 @@ impl PreparedFontFace {
                 .expect("prepared bitmap face shared before publication")
                 .retain_storage(lease.clone());
         }
-        self.retention = Some(lease);
+        self.bytes.retain_storage(lease);
     }
     /// Resident source size, excluding parsed outline backend overhead.
     pub fn byte_len(&self) -> usize {

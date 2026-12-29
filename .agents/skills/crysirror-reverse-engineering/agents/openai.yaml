@@ -1,4 +1,4 @@
 interface:
   display_name: "CrySirror Reverse Engineering"
-  short_description: "Guide engine research from tool setup to native API mapping"
-  default_prompt: "Use $crysirror-reverse-engineering to help me prepare local analysis tools, identify this game engine and map its native behavior for CrySirror."
+  short_description: "Trace original engine behavior, ABI and formats"
+  default_prompt: "Use $crysirror-reverse-engineering to trace this behavior in the original program and map it for CrySirror."

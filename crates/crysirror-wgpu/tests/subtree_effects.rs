@@ -38,6 +38,58 @@ fn begin(rt: &mut Runtime, effect: serde_json::Value, elapsed: u64) {
     rt.tick(elapsed, InputFrame::default()).unwrap();
 }
 #[test]
+#[ignore = "requires a real wgpu adapter; execute explicitly"]
+fn scroll_preserves_stripes_in_all_directions_and_stay_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    let project = dir.path().join("project.json");
+    std::fs::write(&project, serde_json::to_vec(&json!({
+        "schema":2,"name":"scroll","content_revision":"1","assets":"assets","canvas":[8,4],
+        "clients":[{"name":"app","adapter":"crysirror-script-v1","game":"fixture"}]
+    })).unwrap()).unwrap();
+    let mut rt = Runtime::load(&project, &dir.path().join("state")).unwrap();
+    let gpu = Arc::new(pollster::block_on(Gpu::request(&wgpu::Instance::default(), None)).unwrap());
+    let mut renderer = Renderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    for (edge, horizontal, reverse) in [
+        ("left", true, false), ("top", false, false), ("right", true, true), ("bottom", false, true),
+    ] {
+        let length = if horizontal { 8 } else { 4 };
+        let phase = length / 4;
+        let mut nodes = vec![
+            node(1, None, 0, [0,0,8,4], [0;4], true),
+            node(10, None, 1, [0,0,8,4], [0;4], false),
+        ];
+        for i in 0..length {
+            let rect = if horizontal { [i,0,1,4] } else { [0,i,8,1] };
+            nodes.push(node(20+i, Some(1), i as i32, rect, [24*(i as u8+1),0,0,255], true));
+            nodes.push(node(40+i, Some(10), i as i32, rect, [0,24*(i as u8+1),0,255], true));
+        }
+        submit(&mut rt, json!(nodes));
+        for stationary in [None, Some("outgoing"), Some("incoming")] {
+            begin(&mut rt, json!({"kind":"scroll","from":edge,"stationary":stationary}), 250);
+            let frame = capture(&mut renderer, &mut rt);
+            for i in 0..length {
+                let incoming = if reverse { i >= length - phase } else { i < phase };
+                let fixed = stationary == Some(if incoming { "incoming" } else { "outgoing" });
+                let source = if fixed {
+                    i
+                } else if reverse {
+                    (i + phase) % length
+                } else {
+                    (i + length - phase) % length
+                };
+                let value = 24 * (source as u8 + 1);
+                let expected = if incoming { [0,value,0,255] } else { [value,0,0,255] };
+                let (x, y) = if horizontal { (i,1) } else { (1,i) };
+                assert_eq!(frame.get_pixel(x,y).0, expected, "{edge} {stationary:?} pixel {i}");
+            }
+            submit(&mut rt, json!([{"op":"end_crossfade","id":1}]));
+        }
+        submit(&mut rt, json!([{"op":"remove","id":1},{"op":"remove","id":10}]));
+    }
+}
+
+#[test]
 fn transition_shaders_validate_without_a_device() {
     for (source, format) in [
         (

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! A backtracking matcher for Ruby's (Onigmo's) pattern syntax: backreferences, lookahead and
 //! lookbehind, atomic groups, possessive and counted repetition, nested and intersected
 //! classes. Patterns compile to a small instruction list run with an explicit choice stack and

@@ -188,7 +188,7 @@ fn direct<const FAMILY: u16>(cx: &mut Context<'_>, c: Cell, next: usize) -> Opti
     }
     let s = &mut frame.stack;
     let op = c.op;
-    let max = usize::from(frame.body.max_stack);
+    let max = usize::from(frame.code.body.max_stack);
     match FAMILY {
         0x00 => {}
         0x0a => {
@@ -200,7 +200,7 @@ fn direct<const FAMILY: u16>(cx: &mut Context<'_>, c: Cell, next: usize) -> Opti
         }
         0x7b => {
             let domain = vm.domain.as_mut()?;
-            let SiteEntry::Field(f) = domain.site_cache.get(&(frame.serial, c.bits as u32))? else {
+            let SiteEntry::Field(f) = domain.site_cache.get(&(frame.code.serial, c.bits as u32))? else {
                 return None;
             };
             if f.owner.is_builtin() {
@@ -674,17 +674,16 @@ pub(super) struct Tier {
 }
 impl Tier {
     pub(super) fn open(enabled: bool) -> Option<Self> {
-        if !enabled || std::env::var_os("CRYSIRROR_CLR_BASELINE").is_some_and(|v| v == "0") {
+        // Opt-in: its per-instruction helpers do not use the interpreter's
+        // inline caches, so it is slower on object code.
+        if !enabled || std::env::var_os("CRYSIRROR_CLR_BASELINE").is_none_or(|v| v != "1") {
             return None;
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let root = std::env::var_os("CRYSIRROR_CLR_LLVM_CACHE")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::home_dir().map(|d| d.join("Library/Caches/CrySirror/llvm-v1")));
+        let root = super::cache_root(std::env::var_os("CRYSIRROR_CLR_LLVM_CACHE"));
         Some(Self {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             store: root
-                .filter(|p| p.is_absolute())
                 .and_then(|p| store::Store::private_cache(p).ok()),
             modules: Default::default(),
             used: 0,

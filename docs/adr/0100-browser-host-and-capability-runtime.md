@@ -1,7 +1,6 @@
 # ADR 0100: Browser host over shared Runtime capabilities
 
-Date: 2026-11-04
-Status: implemented 2D/PBR browser host and shared CPU workers; wider engine migration remains partial
+Status: accepted.
 
 ## Decision
 
@@ -98,6 +97,3 @@ restarting the browser host.
 - WebGPU canvas textures use a configured sRGB view for the shared linear
   renderer. The surface's base unorm format alone would darken the picture.
 
-Implementation, builds and observed behavior are recorded separately in
-[the current validation receipt](../validation/browser-parallel-3d.md). The
-[initial receipt](../validation/browser-host.md) records the earlier 2D slice.

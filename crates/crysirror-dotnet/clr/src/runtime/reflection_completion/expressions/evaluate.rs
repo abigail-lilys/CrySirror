@@ -567,7 +567,7 @@ impl Runtime {
                         self.value_type(&value)?
                     };
                     if kind == TYPE_EQUAL {
-                        actual == target
+                        actual == std::sync::Arc::unwrap_or_clone(target)
                     } else {
                         self.type_assignable(&actual, &target)?
                     }

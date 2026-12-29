@@ -340,7 +340,7 @@ fn build_kind(vm:&mut Runtime,nodes:&mut Vec<Node>,index:usize)->VmResult<Kind>{
     Ok(Kind::Object{constructor,members,ordered})
 }
 pub(super) fn plan(vm:&mut Runtime,ty:&TypeHandle)->VmResult<Plan>{
-    vm.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone())));
+    vm.transient_roots.push(Value::Token(RuntimeToken::Type(ty.clone().into())));
     if vm.reflection_contains_generic_parameters(ty)?{return Err(mapping("Type contains unbound generic parameters.").into());}
     let attrs=if ty.is_builtin(){Attributes::default()}else{attributes(vm,ty,ty.token)?};
     let ns=attrs.root.as_ref().and_then(|a|a.ns.clone()).or_else(||attrs.type_name.as_ref().and_then(|a|a.ns.clone())).unwrap_or_default();
@@ -374,13 +374,13 @@ pub(super) fn plan(vm:&mut Runtime,ty:&TypeHandle)->VmResult<Plan>{
 }
 
 pub(super) fn read_member(vm:&mut Runtime,receiver:&Value,member:&Member)->VmResult<Value>{
-    if let Some(field)=&member.field{return Ok(vm.read_byref(&ManagedByRef::Field{object:receiver.as_object()?,field:field.clone()})?);}
+    if let Some(field)=&member.field{return Ok(vm.read_byref(&ManagedByRef::Field{object:receiver.as_object()?,field:field.clone().into()})?);}
     let method=member.getter.as_ref().ok_or_else(||invalid("XML DTO getter"))?;
     let target=vm.virtual_target(CallTarget::Managed(method.clone()),receiver)?;
     vm.invoke_target(target,vec![receiver.clone()])?.ok_or_else(||invalid("XML DTO getter returned void").into())
 }
 pub(super) fn write_member(vm:&mut Runtime,receiver:&Value,member:&Member,value:Value)->VmResult<()>{
-    if let Some(field)=&member.field{return Ok(vm.write_byref(&ManagedByRef::Field{object:receiver.as_object()?,field:field.clone()},value)?);}
+    if let Some(field)=&member.field{return Ok(vm.write_byref(&ManagedByRef::Field{object:receiver.as_object()?,field:field.clone().into()},value)?);}
     let method=member.setter.as_ref().ok_or_else(||invalid("XML DTO setter"))?;
     let target=vm.virtual_target(CallTarget::Managed(method.clone()),receiver)?;
     vm.invoke_target(target,vec![receiver.clone(),value])?;Ok(())

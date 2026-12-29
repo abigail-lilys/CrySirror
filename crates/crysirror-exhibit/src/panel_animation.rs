@@ -364,7 +364,7 @@ impl Animations {
         }
         // The native inactive slot cannot paint (0x81090); its lane only
         // lengthens the channel. A wait covered by a bound lane is exact;
-        // an uncovered one ends with the bound lanes here (SATD).
+        // an uncovered one ends with the bound lanes here.
         let _ = empty_fades.iter().all(|(_, d)| covered_empty_fade(&lanes, if skip { 0 } else { *d }));
         if !lanes.is_empty() {
             self.channels.insert(

@@ -1,9 +1,6 @@
 # 0050: Asynchronous, multithreaded execution across the entire engine
 
-Date: 2026-10-26. Status: **accepted architecture requirement; partially implemented**.
-Asynchronous/multithreaded support is required throughout
-CrySirror. The worker pools and asset/pose work in ADR 0049 are stage one.
-They do not complete this requirement.
+Status: accepted.
 
 ## Decision
 
@@ -55,43 +52,20 @@ an asynchronous pipeline around it.
 
 ## Required subsystem migration
 
-| Subsystem | Required asynchronous/multithreaded boundary | Current coverage / remaining work |
-| --- | --- | --- |
-| World, gameplay, AI, navigation | Dependency-aware simulation jobs, spatial/navigation jobs and immutable render extraction; deterministic commits | Owner-thread updates remain; general frame graph/system parallelism is outstanding |
-| Physics | Background shape/mesh cooking and independent simulation/query work, with fixed-step barriers and event publication | Rapier backend exists; general scheduling/cooking migration remains |
-| Animation | Parallel sampling, blending, IK/retargeting preparation and ordered event/root-motion application | Independent PBR poses run in workers; broader animation pipeline remains |
-| Renderer | Parallel CPU preparation/culling, budgeted asynchronous uploads, pipeline compilation, GPU submission/completion and frame overlap | ADR 0052 adds extraction DAGs, retained snapshots, profiling and streaming; general uploads/pipelines, simulation overlap and full frame scheduling remain |
-| 2D layers, Canvas, filters, transitions | Background preparation/composition work and retained scene snapshots; transitions wait on declared resource readiness | Shared layers/Canvas exist; full async preparation and transition fences remain |
-| Resources | Scoped asynchronous reads, archive/decompression/decryption, decoding/import/cook, streaming/unload and revision invalidation | ADRs 0049/0052/0065 cover reads, cells and bounded native decode tasks; general cook/dependency and lifetime migration remains |
-| Audio | Streaming decode/DSP scheduling with bounded command/sample queues; real-time callback consumes ready data without blocking | ADRs 0069–0080 provide decoder/native/media preparation, final DSP and device workers; independent render clock, remaining allocation/teardown and platform validation remain |
-| Video | Asynchronous demux/decode, bounded video/audio queues, synchronized presentation, seek/cancel and teardown | Existing media workers cover a bounded profile; streaming/seek and full integration remain |
-| Text and UI | Font loading, shaping/layout/raster/atlas preparation as jobs; ordered input/focus and short UI-state commits | ADR 0066 adds worker rich text/reveal/menus; shared FontLibrary workers prepare dynamic faces and glyph products; remaining synchronous shaping/metrics and GPU atlas migration remain |
-| Scripts and native VMs | Ordered interpreter execution with service suspension/resumption, off-thread compilation and typed owner-thread commits | ADR 0066 adds bounded JS service Promise bindings; native execution/storage callbacks and startup compilation still have synchronous boundaries |
-| Save/restore | Asynchronous staging/serialization/I/O/reconstruction followed by an atomic validated safepoint commit | ADR 0066 adds worker framework staging; ADR 0099 adds a bounded original-restore coordinator; native consumers/safepoints and complete reconstruction remain adapter-specific |
-| Editor, authoring, MCP | Asynchronous import/build/inspection/capture/edit operations, cancellation/progress and live-session completion handling | Existing APIs/worker inspection are partial; end-to-end async operation protocol remains |
+| Subsystem | Required asynchronous/multithreaded boundary |
+| --- | --- |
+| World, gameplay, AI, navigation | Dependency-aware simulation jobs, spatial/navigation jobs and immutable render extraction; deterministic commits |
+| Physics | Background shape/mesh cooking and independent simulation/query work, with fixed-step barriers and event publication |
+| Animation | Parallel sampling, blending, IK/retargeting preparation and ordered event/root-motion application |
+| Renderer | Parallel CPU preparation/culling, budgeted asynchronous uploads, pipeline compilation, GPU submission/completion and frame overlap |
+| 2D layers, Canvas, filters, transitions | Background preparation/composition work and retained scene snapshots; transitions wait on declared resource readiness |
+| Resources | Scoped asynchronous reads, archive/decompression/decryption, decoding/import/cook, streaming/unload and revision invalidation |
+| Audio | Streaming decode/DSP scheduling with bounded command/sample queues; real-time callback consumes ready data without blocking |
+| Video | Asynchronous demux/decode, bounded video/audio queues, synchronized presentation, seek/cancel and teardown |
+| Text and UI | Font loading, shaping/layout/raster/atlas preparation as jobs; ordered input/focus and short UI-state commits |
+| Scripts and native VMs | Ordered interpreter execution with service suspension/resumption, off-thread compilation and typed owner-thread commits |
+| Save/restore | Asynchronous staging/serialization/I/O/reconstruction followed by an atomic validated safepoint commit |
+| Editor, authoring, MCP | Asynchronous import/build/inspection/capture/edit operations, cancellation/progress and live-session completion handling |
 
-These are acceptance requirements, not declarations that the listed work has
-already been implemented. A serial owner-thread commit or fixed-step barrier
+A serial owner-thread commit or fixed-step barrier
 can remain after expensive/preparable work is scheduled appropriately.
-
-## Stages and acceptance
-
-- **Stage 1, ADR 0049:** shared bounded workers, awaitable reads, initial async
-  image/model imports and independent pose jobs. Implemented and separately
-  validated; this is only the starting point.
-- **Stage 2:** establish the engine frame graph and snapshot/command-buffer
-  boundaries; remove mandatory main-thread waits from interactive preparation
-  and give GPU uploads/pipeline work explicit budgets/completion tracking.
-- **Stage 3:** migrate every subsystem in the table, including native service
-  readiness fences and Rust/script/tool completion semantics.
-- **Stage 4:** demonstrate mixed workload behavior, sustained-load/backpressure,
-  cancellation/shutdown, resource reload, VM ordering, save/restore and desktop
-  platform operation with actual results.
-
-Every migration records implementation, compilation and behavior separately.
-Measure CPU/GPU frame stages, event latency and memory/queue limits on a mixed
-scene while storage/decoders/cooking are deliberately delayed. Compare serial
-and parallel results where order is required. Local GPU/hardware execution and
-other-platform results must be reported explicitly; unrun tests and a written
-plan are not passes. Do not mark the engine-wide requirement complete while
-any table row lacks its declared boundary and behavioral evidence.

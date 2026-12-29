@@ -426,7 +426,7 @@ impl Runtime {
         for frame in &self.frames {
             // A frame with no managed arguments still owns executable metadata.
             // Parking publishes this token together with the ordinary roots.
-            roots.push(Value::MethodPtr((*frame.method).clone()));
+            roots.push(Value::MethodPtr(((*frame.method).clone()).into()));
             roots.extend(frame.args.iter().cloned());
             roots.extend(frame.locals.iter().cloned());
             roots.extend(frame.stack.iter().cloned());
@@ -443,6 +443,19 @@ impl Runtime {
         self.interpreted_handler_roots(&mut roots);
         roots
     }
+    /// Notify parked native bindings after changing a wait predicate while
+    /// owning this domain. Other wake sources share the same event epoch.
+    pub fn notify_domain_waiters(&self) {
+        self.thread_notify();
+    }
+
+    /// Park a native binding while releasing the managed execution domain.
+    /// The caller must drop all adapter locks first and recheck its predicate
+    /// after every wake, including on timeout. A zero timeout yields once.
+    pub fn park_domain_thread(&mut self, timeout: Option<Duration>) -> Result<()> {
+        self.thread_park(timeout)
+    }
+
     pub(crate) fn thread_notify(&self) {
         let mut state = self.thread_gate.lock();
         state.event_epoch = state.event_epoch.wrapping_add(1);

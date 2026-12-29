@@ -7,14 +7,26 @@ use anyhow::{Result, ensure};
 /// same four-byte aligned field group after the GUID.
 pub fn screen_size(managers: &SerializedFile) -> Result<Option<[u32; 2]>> {
     let known = ["5.6.", "2017.4.", "2018.2.", "2019.4.", "2020.3."];
-    if !known.iter().any(|p| managers.unity_version.starts_with(p)) {
-        return Ok(None);
-    }
     let Some(obj) = managers.objects.iter().find(|o| o.class_id == 129) else {
         return Ok(None);
     };
     ensure!(obj.size < 8 << 20, "oversized Unity PlayerSettings");
     let bytes = managers.bytes(obj)?;
+    // A stripped player can include an unfamiliar patch even when the
+    // serialized screen settings are identical. Use complete named fields
+    // before falling back to the measured prefixes on older Windows players.
+    let read_dimensions = |tree: &crate::typetree::TypeTree| {
+        let fields = tree.decode(&bytes).ok()?;
+        Some((fields.int("defaultScreenWidth")?, fields.int("defaultScreenHeight")?))
+    };
+    if let Some((width, height)) = managers.tree(obj).and_then(read_dimensions)
+        .or_else(|| crate::layouts::layout(&managers.unity_version, 129).as_ref().and_then(read_dimensions))
+    {
+        return dimensions(width, height);
+    }
+    if !known.iter().any(|p| managers.unity_version.starts_with(p)) {
+        return Ok(None);
+    }
     let mut r = Reader::new(&bytes);
     r.take(36)?; // GUID, aligned Android flags, orientation/device, ODR, accelerometer
     r.bytes()?; // companyName
@@ -29,7 +41,10 @@ pub fn screen_size(managers: &SerializedFile) -> Result<Option<[u32; 2]>> {
     for _ in 0..4 {
         r.pptr64()?;
     }
-    let (width, height) = (r.i32()?, r.i32()?);
+    dimensions(i64::from(r.i32()?), i64::from(r.i32()?))
+}
+
+fn dimensions(width: i64, height: i64) -> Result<Option<[u32; 2]>> {
     if width == 0 || height == 0 {
         return Ok(None);
     }
@@ -37,7 +52,7 @@ pub fn screen_size(managers: &SerializedFile) -> Result<Option<[u32; 2]>> {
         width > 0 && height > 0,
         "negative Unity default render dimensions"
     );
-    Ok(Some([width as u32, height as u32]))
+    Ok(Some([u32::try_from(width)?, u32::try_from(height)?]))
 }
 
 /// Application properties alongside the build that supplies the managed assemblies.

@@ -1,7 +1,6 @@
 # 0055: RT from renderer GPU streams; dynamic BLAS; alpha-tested casters
 
-Date: 2026-10-26. Status: implemented (Metal validated). Extends ADR 0051 and
-the instancing of ADR 0052.
+Status: accepted.
 
 ## Context
 
@@ -51,17 +50,3 @@ caching, instancing, dynamic update/refit), alpha-tested occluders.
 
 Soft shadows, local-light RT shadows, RT reflections/GI and denoising
 (the next steps); compaction; per-instance LOD for RT.
-
-## Evidence
-
-- CPU: shader validation test (one `rayQueryProceed` per query, no loops on
-  proceed flags).
-- Apple M5 / Metal, explicit `cargo test --release -p crysirror-wgpu --test
-  hardware_rt -- --ignored --test-threads=1`: 4 passed — shared BLAS for
-  identical cubes and TLAS-only rebuild on rigid motion; uniform-alpha mask
-  (alpha 1 casts, 0.2 relights the floor); a 2×2 checker alpha texture
-  halves the shadow (410 → 205 pixels); a skinned FBX bar reuses its
-  dynamic BLAS for an unchanged pose and rebuilds it when bent.
-- Khronos Sponza (local, not distributed), release desktop render with
-  `--renderer hardware-raytrace`: 103 instances, 14 alpha-tested (3 baked
-  materials), static BLAS 103, TLAS builds 1.

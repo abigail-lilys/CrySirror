@@ -1,4 +1,4 @@
-// Systems showcase (ADR 0014): terrain + heightfield collision, particles,
+// Systems showcase: terrain + heightfield collision, particles,
 // gameplay abilities/effects/attributes, animation state machines and
 // montages, behaviour-tree AI on a baked nav grid, level streaming and a
 // layer HUD. Controls: WASD, Shift run, Space attack (bite), Q/E orbit.

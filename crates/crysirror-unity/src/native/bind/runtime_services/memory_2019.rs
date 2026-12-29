@@ -82,7 +82,7 @@ fn requested_alignment(arg: &Value) -> R<usize> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2019, 1) {
         return;
     }
     // Keep ownership with this binding set/CLR domain, never with native

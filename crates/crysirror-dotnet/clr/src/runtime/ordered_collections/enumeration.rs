@@ -38,7 +38,8 @@ impl Runtime {
             ]),
         };
         let value = Value::Struct(Box::new(record));
-        if e.owner == *ty {
+        // A sorted list hands out its enumerator as an interface.
+        if e.owner == *ty && !self.base_type_name(ty)?.starts_with(LIST) {
             Ok(value)
         } else {
             Ok(Value::Object(

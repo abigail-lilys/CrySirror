@@ -444,11 +444,25 @@ pub enum ImageCompositeMath {
     OpaqueOnAlphaScalar256,
     /// Straight-alpha input over straight-alpha destination, scalar /256 tables.
     AlphaOnAlphaScalar256,
+    /// Exact 32-bit pixel comparison: equal pixels become transparent zero,
+    /// others take the source (YU-RIS 0.555 CGACT XOR, `0x43a04c`).
+    /// Composite-layer opacity must be 255.
+    MatchClear,
+    /// Exact 32-bit pixel comparison: equal pixels are kept, others become
+    /// transparent zero (YU-RIS 0.555 CGACT AND, `0x43a1f0`).
+    MatchKeep,
     /// Photoshop-like colour blend (krkr `tvpps.c` tables); `hold_alpha`
     /// keeps the destination alpha, otherwise alpha is written as zero.
     Ps {
         blend: PsBlend,
         hold_alpha: bool,
+    },
+    /// Byte-table operation at its own 0..=256 opacity (see
+    /// `image_blend::ByteTableBlend`); the layer opacity only gates it.
+    ByteTable {
+        blend: crate::image_blend::ByteTableBlend,
+        opacity: u16,
+        alpha_channel: bool,
     },
 }
 /// Photoshop-like colour operations with exact byte-table forms.

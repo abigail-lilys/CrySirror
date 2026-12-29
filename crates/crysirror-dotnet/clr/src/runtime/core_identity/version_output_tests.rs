@@ -41,9 +41,10 @@ fn bad_outputs(vm: &mut Runtime, element: u32) -> Vec<(ObjectRef, ManagedByRef)>
         address(vm, element + 1, false),
     ];
     let (owner, mut bad) = address(vm, element, false);
-    let ManagedByRef::MemoryView { byte_offset, .. } = &mut bad else {
+    let ManagedByRef::MemoryView(view) = &mut bad else {
         panic!("expected byte alias")
     };
+        let MemoryView { byte_offset, .. } = &mut **view;
     *byte_offset = usize::MAX;
     values.push((owner, bad));
     values

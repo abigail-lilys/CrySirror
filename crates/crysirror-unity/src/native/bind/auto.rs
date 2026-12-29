@@ -21,7 +21,8 @@ const CLASSES: &[&str] = &[
     "UnityEngine.LODGroup", "UnityEngine.Collider", "UnityEngine.BoxCollider", "UnityEngine.SphereCollider", "UnityEngine.CapsuleCollider",
     "UnityEngine.MeshCollider", "UnityEngine.WheelCollider", "UnityEngine.TerrainCollider", "UnityEngine.CharacterController",
     "UnityEngine.Rigidbody", "UnityEngine.Joint", "UnityEngine.HingeJoint", "UnityEngine.SpringJoint", "UnityEngine.FixedJoint",
-    "UnityEngine.CharacterJoint", "UnityEngine.ConfigurableJoint", "UnityEngine.PhysicMaterial", "UnityEngine.Collider2D",
+    "UnityEngine.CharacterJoint", "UnityEngine.ConfigurableJoint", "UnityEngine.ArticulationBody", "UnityEngine.PhysicMaterial", "UnityEngine.PhysicsMaterial",
+    "UnityEngine.Collider2D",
     "UnityEngine.BoxCollider2D", "UnityEngine.CircleCollider2D", "UnityEngine.PolygonCollider2D", "UnityEngine.EdgeCollider2D",
     "UnityEngine.CapsuleCollider2D", "UnityEngine.CompositeCollider2D", "UnityEngine.Rigidbody2D", "UnityEngine.WindZone",
     "UnityEngine.AudioReverbZone", "UnityEngine.AudioEchoFilter", "UnityEngine.AudioLowPassFilter", "UnityEngine.AudioHighPassFilter",
@@ -32,6 +33,7 @@ const CLASSES: &[&str] = &[
     "UnityEngine.Halo", "UnityEngine.RenderSettings", "UnityEngine.QualitySettings", "UnityEngine.Physics", "UnityEngine.Physics2D",
     "UnityEngine.LightmapSettings", "UnityEngine.Rendering.GraphicsSettings", "UnityEngine.RenderTexture", "UnityEngine.Texture",
     "UnityEngine.Tilemaps.TilemapCollider2D", "UnityEngine.U2D.SpriteShapeRenderer",
+    "UnityEngine.Experimental.U2D.SpriteShapeRenderer",
 ];
 
 /// Key of the BuildSettings object (globalgamemanagers) for `static_fields`.
@@ -40,8 +42,10 @@ pub(crate) const BUILD_SETTINGS: &str = "crysirror:BuildSettings";
 /// Serialized settings object behind a static class.
 fn settings_class(ty: &str) -> Option<i32> {
     Some(match ty {
-        "UnityEngine.Rendering.SplashScreen" => 129,
+        "UnityEngine.Rendering.SplashScreen" | "UnityEngine.PlayerSettings" => 129,
         super::framework18::CONNECT => 310,
+        "UnityEngine.Advertisements.UnityAdsManager" => 292,
+        "UnityEngine.Analytics.UnityAnalyticsManager" => 303,
         "UnityEngine.RenderSettings" => 104,
         "UnityEngine.QualitySettings" => 47,
         "UnityEngine.Physics" => 55,
@@ -58,6 +62,7 @@ fn settings_class(ty: &str) -> Option<i32> {
 fn alias(ty: &str, prop: &str) -> Option<&'static str> {
     Some(match (ty, prop) {
         ("UnityEngine.Rendering.GraphicsSettings", "INTERNAL_renderPipelineAsset" | "INTERNAL_defaultRenderPipeline") => "m_CustomRenderPipeline",
+        ("UnityEngine.Rendering.GraphicsSettings", "INTERNAL_currentRenderPipelineGlobalSettings") => "m_CurrentRenderPipelineGlobalSettings",
         ("UnityEngine.QualitySettings", "INTERNAL_renderPipeline") => "customRenderPipeline",
         ("UnityEngine.RenderSettings", "ambientLight") => "m_AmbientSkyColor",
         ("UnityEngine.Skybox", "material") => "m_CustomSkybox",
@@ -79,6 +84,28 @@ fn alias(ty: &str, prop: &str) -> Option<&'static str> {
         ("UnityEngine.Light", "shadowNearPlane") => "m_Shadows.m_NearPlane",
         ("UnityEngine.Light", "shadowResolution") => "m_Shadows.m_Resolution",
         ("UnityEngine.Light", "bakingOutput") => "m_BakingOutput",
+        ("UnityEngine.Light", "shadowCustomResolution") => "m_Shadows.m_CustomResolution",
+        ("UnityEngine.ReflectionProbe", "nearClipPlane") => "m_NearClip",
+        ("UnityEngine.ReflectionProbe", "farClipPlane") => "m_FarClip",
+        ("UnityEngine.ReflectionProbe", "backgroundColor") => "m_BackGroundColor",
+        ("UnityEngine.ReflectionProbe", "hdr") => "m_HDR",
+        ("UnityEngine.Renderer", "allowOcclusionWhenDynamic") => "m_DynamicOccludee",
+        ("UnityEngine.Renderer", "motionVectorGenerationMode") => "m_MotionVectors",
+        ("UnityEngine.SpriteRenderer", "tileMode") => "m_SpriteTileMode",
+        ("UnityEngine.LineRenderer" | "UnityEngine.TrailRenderer", prop) => match prop {
+            "widthMultiplier" => "m_Parameters.widthMultiplier",
+            "numCornerVertices" => "m_Parameters.numCornerVertices",
+            "numCapVertices" => "m_Parameters.numCapVertices",
+            "alignment" => "m_Parameters.alignment",
+            "textureMode" => "m_Parameters.textureMode",
+            "textureScale" => "m_Parameters.textureScale",
+            "shadowBias" => "m_Parameters.shadowBias",
+            "generateLightingData" => "m_Parameters.generateLightingData",
+            _ => return None,
+        },
+        ("UnityEngine.Rigidbody", "automaticCenterOfMass") => "m_ImplicitCom",
+        ("UnityEngine.Rigidbody", "automaticInertiaTensor") => "m_ImplicitTensor",
+        ("UnityEngine.Rigidbody2D", "sleepMode") => "m_SleepingMode",
         (_, "shadowCastingMode") => "m_CastShadows",
         (_, "interpolation") => "m_Interpolate",
         (_, "collisionDetectionMode") => "m_CollisionDetection",
@@ -117,6 +144,15 @@ impl Engine {
     }
 }
 
+// In Mono 3.0/3.1 inventory runs the matching core library can be
+// absent. Resolve direct base TypeRefs from the actual Unity TypeDef
+// without constructing a System.Enum or System.ValueType type handle.
+fn direct_base(vm: &Runtime, ty: &TypeHandle, expected: &str) -> bool {
+    let Ok(a) = vm.assembly(ty.assembly) else { return false };
+    a.type_def(ty.token).ok().and_then(|d| d.extends)
+        .and_then(|parent| a.type_name(parent).ok()).is_some_and(|n| n == expected)
+}
+
 fn kind_of(e: &Engine, vm: &mut Runtime, ty: &TypeHandle) -> Option<Kind> {
     let name = vm.type_name(ty).ok()?;
     Some(match name.as_str() {
@@ -138,11 +174,11 @@ fn kind_of(e: &Engine, vm: &mut Runtime, ty: &TypeHandle) -> Option<Kind> {
         "UnityEngine.Vector2Int" => Kind::Struct("UnityEngine.Vector2Int"),
         "UnityEngine.Vector3Int" => Kind::Struct("UnityEngine.Vector3Int"),
         _ => {
-            if vm.enum_underlying(ty).ok().flatten().is_some() {
+            if vm.enum_underlying(ty).ok().flatten().is_some() || direct_base(vm, ty, "System.Enum") {
                 Kind::Int
             } else if e.derives(vm, ty, "UnityEngine.Object").unwrap_or(false) {
                 Kind::Object
-            } else if name.starts_with("UnityEngine.") && vm.value_type_handle(ty).unwrap_or(false) && composite_fields(e, vm, &name).is_some() {
+            } else if name.starts_with("UnityEngine.") && (vm.value_type_handle(ty).unwrap_or(false) || direct_base(vm, ty, "System.ValueType")) && composite_fields(e, vm, &name).is_some() {
                 Kind::Composite(Box::leak(name.into_boxed_str()))
             } else {
                 return None;
@@ -218,9 +254,16 @@ pub(crate) fn store(e: &Engine, ty: &str, id: Option<i32>, path: &str, v: manage
         }
         None => {
             let key = scope(e, ty)?;
-            if let Some((f, _)) = e.statics()?.settings.entry(key).or_default().get_mut(ty) {
-                props::set_field(f, path, v);
+            // A setter can be the first access in a scene. Preserve the
+            // other serialized settings when creating the writable entry.
+            if !e.statics()?.settings.get(&key).is_some_and(|m| m.contains_key(ty)) {
+                let entry = load_settings(e, ty)?;
+                e.statics()?.settings.entry(key).or_default().entry(ty.to_owned()).or_insert(entry);
             }
+            let mut state = e.statics()?;
+            let (fields, _) = state.settings.get_mut(&key).and_then(|m| m.get_mut(ty))
+                .ok_or_else(|| crate::native::host(format!("settings disappeared for {ty}")))?;
+            props::set_field(fields, path, v);
             Ok(())
         }
     }
@@ -243,7 +286,7 @@ fn composite_fields(e: &Engine, vm: &mut Runtime, name: &str) -> Option<Vec<(cry
             "System.Single" => Kind::Float,
             "System.Double" => Kind::Double,
             "System.Int32" | "System.UInt32" | "System.Int16" | "System.UInt16" | "System.Byte" => Kind::Int,
-            _ if vm.enum_underlying(&ty).ok().flatten().is_some() => Kind::Int,
+            _ if vm.enum_underlying(&ty).ok().flatten().is_some() || direct_base(vm, &ty, "System.Enum") => Kind::Int,
             _ => return None,
         };
         out.push((f.clone(), plain(&def.name), kind));
@@ -253,12 +296,17 @@ fn composite_fields(e: &Engine, vm: &mut Runtime, name: &str) -> Option<Vec<(cry
 
 fn composite_get(e: &Engine, vm: &mut Runtime, name: &str, raw: Option<&managed::Value>) -> R<Value> {
     let layout = e.layouts.get(vm, name)?;
-    let Value::Struct(mut s) = vm.default_value(&layout.ty)? else { return Err(host(format!("{name} layout"))) };
+    let mut s = match vm.default_value(&layout.ty) {
+        Ok(Value::Struct(s)) => s,
+        _ if direct_base(vm, &layout.ty, "System.ValueType") => Box::new(crysirror_dotnet::clr::value::StructValue::new(layout.ty)),
+        _ => return Err(host(format!("{name} layout"))),
+    };
     let fields = composite_fields(e, vm, name).ok_or_else(|| host(format!("{name} fields")))?;
-    let Some(managed::Value::Struct(src)) = raw else { return Ok(Value::Struct(s)) };
+    let empty = Fields::default();
+    let src = match raw { Some(managed::Value::Struct(src)) => src, _ => &empty };
     for (handle, key, kind) in fields {
-        let Some(v) = src.0.iter().find(|(n, _)| plain(n) == key).map(|(_, v)| v) else { continue };
-        let n = props::num(Some(v)).unwrap_or(0.0);
+        let v = src.0.iter().find(|(n, _)| plain(n) == key).map(|(_, v)| v);
+        let n = props::num(v).unwrap_or(0.0);
         s.fields.insert(handle, match kind {
             Kind::Bool => Value::I32(i32::from(n != 0.0)),
             Kind::Float => Value::F32(n as f32),
@@ -289,7 +337,7 @@ fn composite_set(e: &Engine, vm: &mut Runtime, name: &str, old: Option<&managed:
     Ok(managed::Value::Struct(out))
 }
 
-fn path_for(ty: &str, prop: &str, f: &Fields) -> String {
+pub(super) fn path_for(ty: &str, prop: &str, f: &Fields) -> String {
     if let Some(a) = alias(ty, prop) {
         return a.to_owned();
     }
@@ -305,15 +353,37 @@ fn path_for(ty: &str, prop: &str, f: &Fields) -> String {
     format!("m_{pascal}")
 }
 
+/// Properties that are views of another field: the bits of the constraints
+/// that `freezeRotation` covers.
+fn frozen(ty: &str, prop: &str) -> Option<i64> {
+    match (ty, prop) {
+        ("UnityEngine.Rigidbody", "freezeRotation") => Some(0x70),
+        ("UnityEngine.Rigidbody2D", "freezeRotation") => Some(4),
+        _ => None,
+    }
+}
+
 fn get(e: &Engine, vm: &mut Runtime, ty: &'static str, prop: &str, kind: Kind, this: Option<&Value>) -> R<Value> {
-    let (f, file, _) = fields_of(e, vm, ty, this)?;
+    let (f, file, id) = fields_of(e, vm, ty, this)?;
+    if let Some(bits) = frozen(ty, prop) {
+        return Ok(Value::I32(i32::from(f.int("m_Constraints").unwrap_or(0) & bits == bits)));
+    }
+    if (ty, prop) == ("UnityEngine.Rigidbody2D", "isKinematic") && let Some(body) = f.int("m_BodyType") {
+        return Ok(Value::I32(i32::from(body == 1)));
+    }
     let path = path_for(ty, prop, &f);
-    let raw = props::field(&f, &path).cloned();
+    let mut raw = props::field(&f, &path).cloned();
+    if raw.is_none() && let Some(id) = id {
+        let class = e.world()?.obj(id)?.class;
+        raw = super::defaults::value(class, &path).map(props::P::initial);
+    }
     let num = |d: f64| match &raw {
         Some(managed::Value::Struct(s)) => s.int("m_Bits").map(|b| b as f64).unwrap_or(d),
         other => props::num(other.as_ref()).unwrap_or(d),
     };
     Ok(match kind {
+        // On in every new project; settings files from 2022.2 on carry it.
+        Kind::Bool if ty == "UnityEngine.Physics" && prop == "invokeCollisionCallbacks" => Value::I32(i32::from(num(1.0) != 0.0)),
         Kind::Bool => Value::I32(i32::from(num(0.0) != 0.0)),
         Kind::Int => Value::I32(num(0.0) as i64 as i32),
         Kind::Long => Value::I64(num(0.0) as i64),
@@ -350,6 +420,14 @@ fn set(e: &Engine, vm: &mut Runtime, ty: &'static str, prop: &str, kind: Kind, t
     let (f, _, id) = fields_of(e, vm, ty, this)?;
     let path = path_for(ty, prop, &f);
     let value = crate::native::math::deref(vm, value)?;
+    if let Some(bits) = frozen(ty, prop) {
+        let old = f.int("m_Constraints").unwrap_or(0);
+        let new = if bool_arg(&value)? { old | bits } else { old & !bits };
+        return store(e, ty, id, "m_Constraints", managed::Value::Int(new));
+    }
+    if (ty, prop) == ("UnityEngine.Rigidbody2D", "isKinematic") && f.int("m_BodyType").is_some() {
+        return store(e, ty, id, "m_BodyType", managed::Value::Int(i64::from(bool_arg(&value)?)));
+    }
     let v = match kind {
         Kind::Bool => managed::Value::Bool(bool_arg(&value)?),
         Kind::Int => managed::Value::Int(i64::from(value.as_i32()?)),
@@ -391,7 +469,7 @@ pub(crate) fn release_scene(e: &Engine, handle: i32) -> R<()> {
 fn install_render_component_reset_2019(vm: &mut Runtime, e: &Shared) {
     use managed::Value as F;
     use crate::native::world::Kind as ObjectKind;
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2018, 1) {
         return;
     }
     for (ty, class) in [("UnityEngine.Light", 108), ("UnityEngine.ReflectionProbe", 215)] {
@@ -471,7 +549,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             ("importance", "m_Importance", props::P::Int(1)),
         ],
     );
-    if e.unity_version == "2019.4.9f1" {
+    if e.since(2019, 3) {
         on(vm, e, "UnityEngine.Rendering.GraphicsSettings", &["GetAllConfiguredRenderPipelines"], 0, true, |e, vm, _| {
             let (defaults, settings_file) = static_fields(e, "UnityEngine.Rendering.GraphicsSettings")?;
             let (quality_file, quality) = e.settings()?.quality.pipelines();
@@ -512,18 +590,31 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         });
     }
     let mut plans = Vec::new();
+    let early = e.unity_version.starts_with("1.");
+    let generated = super::generated_wrappers::applies(&e.unity_version);
     for &ty in CLASSES {
         let Ok(handle) = e.managed_type(vm, ty) else { continue };
         let Ok(asm) = vm.assembly(handle.assembly) else { continue };
         let Ok(def) = asm.type_def(handle.token) else { continue };
         for &t in &def.methods {
             let Ok(m) = asm.method(t) else { continue };
-            if m.body.is_some() || m.flags & 0x0400 != 0 {
-                continue;
-            }
             let is_static = !m.signature.has_this;
             let arity = m.signature.params.len();
-            if vm.has_named_binding(ty, &m.name, arity, is_static) {
+            if early {
+                // The accessor is managed; `on` binds the call behind it.
+                let Some(target) = super::early_wrappers::callee(asm, m) else { continue };
+                if vm.has_named_binding(ty, &target.name, target.signature.params.len(), true) {
+                    continue;
+                }
+            } else if generated && m.body.is_some() {
+                let Some(target) = super::generated_wrappers::injected(asm, &def.methods, m) else { continue };
+                if vm.has_any_binding(ty, &target.name, target.signature.params.len(), true)
+                    || vm.has_named_binding(ty, &m.name, arity, is_static)
+                    || super::generated_wrappers::is_planned(e, ty, &m.name, arity, is_static)
+                {
+                    continue;
+                }
+            } else if m.body.is_some() || m.flags & 0x0400 != 0 || vm.has_named_binding(ty, &m.name, arity, is_static) {
                 continue;
             }
             let bare = m.name.strip_prefix("INTERNAL_").unwrap_or(&m.name);
@@ -548,6 +639,8 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     for (ty, name, prop, getter, arity, is_static, asm, sig) in plans {
         let Ok(value_ty) = vm.signature_type(asm, &sig, &[], &[]) else { continue };
         let Some(kind) = kind_of(e, vm, &value_ty) else { continue };
+        #[cfg(test)]
+        super::inventory::accessor(vm, asm, ty, &name, arity, is_static, "serialized-state");
         let label: &'static str = Box::leak(name.into_boxed_str());
         let prop: &'static str = Box::leak(prop.into_boxed_str());
         if getter {
@@ -579,7 +672,14 @@ pub(super) fn physics_vec3(e: &Engine, vm: &mut Runtime, name: &str, default: gl
 
 pub(super) fn physics_flag(e: &Engine, vm: &mut Runtime, name:&str, default:bool) -> R<bool> {
     let (fields, _, _) = fields_of(e, vm, "UnityEngine.Physics", None)?;
-    Ok(fields.bool(name).unwrap_or(default))
+    // The setting was called raycastsHitTriggers before 5.2.
+    let old = if name == "m_QueriesHitTriggers" { fields.bool("m_RaycastsHitTriggers") } else { None };
+    // 2022.2 replaced the automatic simulation switch with a mode: fixed
+    // update, update, script.
+    if name == "m_AutoSimulation" && let Some(mode) = fields.int("m_SimulationMode") {
+        return Ok(mode != 2);
+    }
+    Ok(fields.bool(name).or(old).unwrap_or(default))
 }
 
 #[test]

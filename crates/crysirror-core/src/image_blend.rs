@@ -169,3 +169,61 @@ impl RgbaBlendState {
         Ok(())
     }
 }
+
+/// Destination-reading byte operation defined by a 256×256 table
+/// `T[source][destination]` of stored (gamma-encoded) channel values. The
+/// table forms and the weighting `d + floor(w·(T − d) / 256)` are
+/// implemented by `crysirror_image::rgb_lut::byte_table`; this is only the
+/// operation contract shared by the image worker and the renderer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ByteTableBlend {
+    Add,
+    /// `max(0, s − d)`: the source minus the destination.
+    Subtract,
+    Multiply,
+    /// `min(255, 255·s / d)`: the source divided by the destination.
+    Divide,
+    Screen,
+    Lighten,
+    Darken,
+    Difference,
+    Exclusion,
+    Overlay,
+    ColorDodge,
+    ColorBurn,
+    LinearBurn,
+    HardLight,
+    SoftLight,
+    VividLight,
+    LinearLight,
+    PinLight,
+}
+
+impl ByteTableBlend {
+    /// Every operation, in table-index order (`index()`).
+    pub const ALL: [Self; 18] = [
+        Self::Add,
+        Self::Subtract,
+        Self::Multiply,
+        Self::Divide,
+        Self::Screen,
+        Self::Lighten,
+        Self::Darken,
+        Self::Difference,
+        Self::Exclusion,
+        Self::Overlay,
+        Self::ColorDodge,
+        Self::ColorBurn,
+        Self::LinearBurn,
+        Self::HardLight,
+        Self::SoftLight,
+        Self::VividLight,
+        Self::LinearLight,
+        Self::PinLight,
+    ];
+    /// Stable index into `ALL` (also the renderer's operation code).
+    pub fn index(self) -> u8 {
+        Self::ALL.iter().position(|b| *b == self).unwrap_or(0) as u8
+    }
+}

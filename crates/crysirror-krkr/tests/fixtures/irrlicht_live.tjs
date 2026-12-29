@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("krrlicht.dll");
+var w=new Window(),dev=new Irrlicht.SimpleDevice(w,64,64),m=dev.sceneManager,d=dev.videoDriver,fs=dev.fileSystem;
+var mesh=m.getMesh("tri.ms3d"),n=m.addAnimatedMeshSceneNode(mesh);
+var bone=n.getJointNode("root"),shadow=n.addShadowVolumeSceneNode(89,true,100);
+var dummy=m.addDummyTransformationSceneNode(null,7),cam=m.addCameraSceneNode(null,new Irrlicht.vector3df(0,0,-8),new Irrlicht.vector3df(0,0,0),8);
+var writer=m.createMeshWriter(Irrlicht.EMWT_STL);
+var pos=new Irrlicht.vector3df(1,2,3),size=new Irrlicht.dimension2df(8,2);
+var text=m.addTextSceneNode(null,"old",0xff00ff00,null,pos,11);
+var billboard=m.addBillboardTextSceneNode(null,"hello",dummy,size,pos,12,0xffffffff,0xffff0000);
+
+// Main.cpp at dec49af9. Check the live object as well as class-qualified names.
+var z=new Irrlicht.vector3df(0,0,0),unit=new Irrlicht.vector3df(1,1,1);
+var body=m.addCubeSceneNode(2),world=m.createTriangleSelectorFromBoundingBox(body);
+var path=System.dataPath+"probe.out",missing="",total=0;
+function surface(c,o,methods,props){
+ if(!(o instanceof c))missing+=" type:"+c;
+ var keys=[].split(" ",methods);
+ for(var j=0;j<keys.count;j++){
+  var k=keys[j];if(k=="")continue;
+  total++;
+  try{if(typeof o[k]!="Object"||typeof Irrlicht[c][k]!="Object")missing+=" "+c+"."+k;}catch(e){missing+=" !"+c+"."+k;}
+ }
+ keys.split(" ",props);
+ for(var j=0;j<keys.count;j++){
+  var k=keys[j];if(k=="")continue;
+  total++;
+  try{var v=o[k];}catch(e){missing+=" !"+c+"."+k;}
+ }
+}
+surface("IAnimatedMesh",mesh,"getBoundingBox getFrameCount getMesh getMeshBuffer getMeshBuffer2 getMeshBufferCount getMeshType setBoundingBox setMaterialFlag","boundingBox");
+surface("IAnimatedMeshSceneNode",n,"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition addShadowVolumeSceneNode animateJoints getEndFrame getFrameNr getJointNode getJointNode2 getMS3DJointNode getMesh getStartFrame getXJointNode isReadOnlyMaterials setAnimationEndCallback setAnimationSpeed setCurrentFrame setFrameLoop setJointMode setLoopMode setMD2Animation setMesh setReadOnlyMaterials setRenderFromIdentity setTransitionTime","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible mesh readOnlymaterials");
+surface("IAnimationEndCallBack",new Irrlicht.IAnimationEndCallBack(),"","");
+surface("IAttributes",m.getParameters(),"","");
+surface("IBillboardSceneNode",m.addBillboardSceneNode(null,size,pos,56,0xffffffff,0xffffffff),"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition getColor getSize setColor setColor2 setSize","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible size");
+surface("IBoneSceneNode",bone,"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition getAnimationMode getBoneIndex getBoneName getSkinningSpace setAnimationMode setSkinningSpace updateAbsolutePositionOfAllChildren","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible animationMode positionHint rotationHint scaleHint skinningSpace");
+surface("ICameraSceneNode",cam,"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition getAspectRatio getFOV getFarValue getNearValue getProjectionMatrix getTarget getUpVector getViewFrustum getViewMatrix isInputReceiverEnabled isOrthogonal setAspectRatio setFOV setFarValue setInputReceiverEnabled setIsOrthogonal setNearValue setProjectionMatrix setTarget setUpVector","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible aspectRatio farValue fov inputReceiverEnabled nearValue orthogonal projectionMatrix target upVector");
+surface("IDummyTransformationSceneNode",dummy,"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition getRelativeTransformationMatrix","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible ");
+surface("IFileList",fs.createFileList(),"","");
+surface("IFileSystem",fs,"addFolderFileArchive addPakFileArchive addZipFileArchive changeWorkingDirectoryTo createAndOpenFile createAndWriteFile createEmptyAttributes createFileList existFile getWorkingDirectory","");
+surface("IGUIEnvironment",dev.guiEnvironment,"","");
+surface("IGUIFont",new Irrlicht.IGUIFont(),"","");
+surface("IImage",d.createScreenShot(),"","");
+surface("ILightSceneNode",m.addLightSceneNode(null,pos,[1,0,0,1],20,42),"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition getLightData setLightData","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible ");
+surface("ILogger",dev.logger,"getLogLevel log logHint setLogLevel","logLevel");
+surface("IMesh",mesh.getMesh(0),"getBoundingBox getMeshBuffer getMeshBuffer2 getMeshBufferCount setBoundingBox setMaterialFlag","boundingBox");
+surface("IMeshBuffer",mesh.getMeshBuffer(0),"append getBoundingBox getIndexCount getMaterial getVertexCount getVertexType setBoundingBox","boundingBox");
+surface("IMeshCache",m.getMeshCache(),"","");
+surface("IMeshManipulator",m.getMeshManipulator(),"","");
+surface("IMeshSceneNode",m.addMeshSceneNode(mesh.getMesh(0)),"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition getMesh isReadOnlyMaterials setMesh setReadOnlyMaterials","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible mesh readOnlymaterials");
+surface("IMeshWriter",writer,"getType writeMesh","");
+surface("IParticleSystemSceneNode",m.addParticleSystemSceneNode(false,null,35),"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition ","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible ");
+surface("IReadFile",fs.createAndOpenFile("tri.ms3d"),"getFileName getPos getSize seek","");
+surface("ISceneCollisionManager",m.getSceneCollisionManager(),"","");
+surface("ISceneManager",m,"addAnimatedMeshSceneNode addArrowMesh addBillboardSceneNode addBillboardTextSceneNode addCameraSceneNode addCameraSceneNodeMaya addCubeSceneNode addDummyTransformationSceneNode addEmptySceneNode addHillPlaneMesh addLightSceneNode addMeshSceneNode addOctTreeSceneNode addOctTreeSceneNode2 addParticleSystemSceneNode addQuake3SceneNode addSceneNode addSkyDomeSceneNode addSphereMesh addSphereSceneNode addTerrainMesh addTerrainSceneNode addTextSceneNode addToDeletionQueue addWaterSurfaceSceneNode clear createCollisionResponseAnimator createDeleteAnimator createFlyCircleAnimator createFlyStraightAnimator createMeshWriter createNewSceneManager createOctTreeTriangleSelector createRotationAnimator createTerrainTriangleSelector createTriangleSelector createTriangleSelectorFromBoundingBox drawAll getActiveCamera getAmbientLight getDefaultSceneNodeFactory getGUIEnvironment getMesh getMeshCache getMeshManipulator getParameters getRootSceneNode getSceneCollisionManager getSceneNodeAnimatorFactory getSceneNodeFactory getSceneNodeFromId getSceneNodeFromName getSceneNodeFromType getSceneNodeTypeName getShadowColor getVideoDriver loadScene loadSceneFile postEventFromUser registerNodeForRendering saveScene saveSceneFile setActiveCamera setAmbientLight setShadowColor","activeCamera ambientLight shadowColor");
+surface("ISceneNode",m.addEmptySceneNode(),"addAnimator addChild clone deserializeAttributes getAbsolutePosition getAbsoluteTransformation getAutomaticCulling getBoundingBox getID getMaterial getMaterialCount getName getParent getPosition getRelativeTransformation getRotation getScale getTransformedBoundingBox getTriangleSelector getType isDebugDataVisible isDebugObject isVisible remove removeAll removeAnimator removeAnimators removeChild render serializeAttributes setAutomaticCulling setDebugDataVisible setID setMaterialFlag setMaterialTexture setMaterialType setName setParent setPosition setRotation setScale setTriangleSelector setVisible updateAbsolutePosition ","automaticCulling debugDataVisible id name parent position rotation scale triangleSelector visible ");
+surface("ISceneNodeAnimator",m.createRotationAnimator(pos),"animateNode createClone getType","");
+surface("ISceneNodeAnimatorCollisionResponse",m.createCollisionResponseAnimator(world,body,unit,z,z,0.001),"getEllipsoidRadius getEllipsoidTranslation getGravity getWorld isFalling setEllipsoidRadius setEllipsoidTranslation setGravity setWorld","ellipsoidRadius ellipsoidTranslation gravity world");
+surface("ISceneNodeAnimatorFactory",m.getSceneNodeAnimatorFactory(0),"","");
+surface("ISceneNodeFactory",m.getSceneNodeFactory(0),"","");
+surface("IShadowVolumeSceneNode",shadow,"setMeshToRenderFrom","");
+surface("ITerrainSceneNode",m.addTerrainSceneNode("height.png",null,17,z),"","");
+surface("ITextSceneNode",text,"setText setTextColor","");
+surface("ITexture",d.getTexture("height.png"),"","");
+surface("ITriangleSelector",world,"","");
+surface("IVideoDriver",d,"addDynamicLight addTexture addTexture2 clearZBuffer createAttributesFromMaterial createImage createImage2 createImage3 createImageFromFile createRenderTargetTexture createScreenShot deleteAllDynamicLights draw2DImage draw2DImage2 draw2DLine draw2DPolygon draw3DBox draw3DLine draw3DTriangle drawMeshBuffer drawStencilShadow drawStencilShadowVolume enableClipPlane fillMaterialStructureFromAttributes findTexture getCurrentRenderTargetSize getDriverType getDynamicLight getFPS getMaximalDynamicLightAmount getMaximalPrimitiveCount getMeshManipulator getName getPrimitiveCountDrawn getScreenSize getTexture getTextureByIndex getTextureCount getTransform getViewPort makeColorKeyTexture makeColorKeyTexture2 makeNormalMapTexture queryFeature removeAllTextures removeTexture renameTexture setClipPlane setFog setMaterial setMaterialRendererName setRenderTarget setTextureCreationFlag setTransform setViewPort writeImageToFile","viewport");
+surface("IWriteFile",fs.createAndWriteFile(path,false),"getFileName getPos seek","");
+m.setAmbientLight([0.25,0.5,1,1]);
+if(m.ambientLight.red!=0.25||m.getAmbientLight().green!=0.5)throw "ambient";
+var spin=m.createRotationAnimator(unit);
+bone.addAnimator(spin);bone.removeAnimator(spin);bone.addAnimator(spin);bone.removeAnimators();
+bone.setMaterialFlag(0,true);bone.setMaterialTexture(0,null);
+bone.remove();
+if(bone.parent!=null)throw "detach";
+if(total!=759)throw "count";
+if(missing!="")throw missing;
+Debug.message("classic-ok");

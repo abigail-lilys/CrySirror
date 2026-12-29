@@ -14,7 +14,7 @@
 //!   until the next input; Escape, the right button or 99 close the chart.
 //!
 //! The progress marks, hover descriptions, node captions and the preview's
-//! transform are not drawn (SATD-exhibit-rld).
+//! transform are not drawn.
 use crate::registers::{Registers, Value};
 use anyhow::{Result, bail};
 

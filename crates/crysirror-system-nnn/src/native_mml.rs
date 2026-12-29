@@ -110,7 +110,7 @@ impl Mml {
             let mut infinite = false;
             for mut node in body {
                 match &mut node {
-                    Node::Clip(_) => (),
+                    Node::Clip(_) | Node::ClipWithGain { .. } => (),
                     Node::Sequence(children) => {
                         let (v, forever) = trim(std::mem::take(children));
                         *children = v;
@@ -133,7 +133,7 @@ impl Mml {
         let mut names = Vec::<Vec<u8>>::new();
         fn remap(node: &mut Node, old: &[Vec<u8>], names: &mut Vec<Vec<u8>>) {
             match node {
-                Node::Clip(i) => {
+                Node::Clip(i) | Node::ClipWithGain { index: i, .. } => {
                     let name = &old[usize::from(*i)];
                     let index = names.iter().position(|s| s == name).unwrap_or_else(|| {
                         names.push(name.clone());

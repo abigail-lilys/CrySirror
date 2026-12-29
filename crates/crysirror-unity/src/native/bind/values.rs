@@ -187,6 +187,17 @@ pub(super) fn ptr(vm: &mut Runtime, this: &Value) -> R<isize> {
     }
 }
 
+pub(super) fn wrap_curve(e: &Engine, vm: &mut Runtime, curve: Curve) -> R<Value> {
+    let ty = e.managed_type(vm, "UnityEngine.AnimationCurve")?;
+    let obj = vm.new_object(&ty)?;
+    let ptr = e.native_new(NativeValue::Curve(curve))?;
+    if let Err(err) = vm.set_field(obj, "m_Ptr", Value::NativeInt(ptr)) {
+        e.native_drop(ptr);
+        return Err(err);
+    }
+    Ok(Value::Object(obj))
+}
+
 fn curve(e: &Engine, vm: &mut Runtime, this: &Value) -> R<(isize, Curve)> {
     let p = ptr(vm, this)?;
     match e.native_get(p)? {
@@ -209,7 +220,7 @@ fn key_value(e: &Engine, vm: &mut Runtime, k: &Key) -> R<Value> {
 
 fn keys_from(e: &Engine, vm: &mut Runtime, v: &Value) -> R<Vec<Key>> {
     let mut keys = Vec::new();
-    for item in crate::native::serial::array_items(vm, v)? {
+    for item in super::renamed6000::elements(vm, v)? {
         keys.push(key_from(e, vm, &item)?);
     }
     keys.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -312,6 +323,26 @@ pub(crate) fn restore_native(e: &Engine, vm: &mut Runtime, class: &str, obj: Obj
     }
 }
 
+/// A managed `AnimationCurve` or `Gradient` owning a new native slot.
+pub(crate) fn native_object(e: &Engine, vm: &mut Runtime, class: &str, f: &Fields) -> R<Value> {
+    let ty = e.managed_type(vm, class)?;
+    let obj = vm.new_object(&ty)?;
+    // No constructor ran, so the object has no native slot yet.
+    let slot = e.native_new(NativeValue::Style(Fields::default()))?;
+    let restored = vm.set_field(obj, "m_Ptr", Value::NativeInt(slot)).map_err(Into::into).and_then(|()| restore_native(e, vm, class, obj, f));
+    if let Err(err) = restored {
+        e.native_drop(slot);
+        return Err(err);
+    }
+    // From 2023 the finalizer releases only slots marked as owned.
+    for field in vm.instance_fields(&ty)? {
+        if vm.assembly(field.assembly)?.field(field.token)?.name == "m_RequiresNativeCleanup" {
+            vm.set_field(obj, "m_RequiresNativeCleanup", Value::I32(1))?;
+        }
+    }
+    Ok(Value::Object(obj))
+}
+
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     const AC: &str = "UnityEngine.AnimationCurve";
     on(vm, e, AC, &["Internal_Create"], 1, true, |e, vm, a| {
@@ -319,6 +350,13 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         let p = e.native_new(NativeValue::Curve(Curve { keys, ..Curve::default() }))?;
         Ok(Some(Value::NativeInt(p)))
     });
+    if e.unity_version.starts_with("2.") {
+        on(vm, e, AC, &[".ctor"], 0, false, |e, vm, a| {
+            let p = e.native_new(NativeValue::Curve(Curve::default()))?;
+            vm.set_field(a[0].as_object()?, "m_Ptr", Value::NativeInt(p))?;
+            Ok(None)
+        });
+    }
     // 2017.4: Init(Keyframe[]) stores m_Ptr itself.
     on(vm, e, AC, &["Init"], 1, false, |e, vm, a| {
         let keys = keys_from(e, vm, &a[1])?;
@@ -355,6 +393,21 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         let (p, mut c) = curve(e, vm, &a[0])?;
         c.keys = keys_from(e, vm, &a[1])?;
         e.native_set(p, NativeValue::Curve(c))?;
+        Ok(None)
+    });
+    on(vm, e, AC, &["ClearKeys"], 0, false, |e, vm, a| {
+        let (p, mut c) = curve(e, vm, &a[0])?;
+        c.keys.clear();
+        e.native_set(p, NativeValue::Curve(c))?;
+        Ok(None)
+    });
+    on(vm, e, AC, &["Internal_CopyFrom"], 1, false, |e, vm, a| {
+        let p = ptr(vm, &a[0])?;
+        let source = e.native_get(a[1].as_native_int()?)?;
+        if !matches!(source, NativeValue::Curve(_)) {
+            return Err(host("the copied value is not an AnimationCurve"));
+        }
+        e.native_set(p, source)?;
         Ok(None)
     });
     curve_keys::install(vm, e);

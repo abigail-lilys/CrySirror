@@ -1,7 +1,6 @@
 # ADR 0089: Shared OPNA synthesis and bounded PMD sources
 
-Date: 2026-10-27
-Status: implemented bounded register-score/PMD profile; full chip/driver coverage remains partial
+Status: accepted.
 
 ## Decision
 
@@ -34,12 +33,7 @@ The model covers six FM channels, SSG and procedural rhythm; its rhythm is not a
 Yamaha ROM recording. No ROM, external sample bank or proprietary music is shipped.
 Silicon-accurate synthesis, every PMD dialect/command and UK2 VM integration are
 not claimed. Further native engines must only translate their music requests to
-these shared source resources.
-
-## Verification
-
-Implementation, release compilation and behavior evidence are recorded separately
-in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). Independent tests exercise register timing, partition invariance,
+these shared source resources. Independent tests exercise register timing, partition invariance,
 seek replay, PMD output/end, malformed streams and shared Audio resource ownership.
 The self-authored `crysirror-audio/examples/chiptune.rs` writes a register score and
 renders 96000 stereo frames through the existing worker mix path to WAV; its input

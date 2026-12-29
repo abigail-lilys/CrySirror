@@ -1,5 +1,6 @@
 use crate::native_vm::platform_time::{Duration, Instant};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use crysirror_tasks::{Task, TaskPool};
 #[cfg(any(feature="nfs", feature="smb"))]
 use game_network::fs;
 #[cfg(not(any(feature="nfs", feature="smb")))]
@@ -108,8 +109,7 @@ fn decode_koe_no_for_project(project_dir: &Path, koe_no: i64) -> Result<Vec<u8>>
 
 /// Best-effort WAV duration parsing for bring-up.
 ///
-/// We use this only to implement WAIT-style commands without relying on
-/// backend handle state APIs (which differ across Kira versions).
+/// Used for duration reporting and the fallback clock without a mixer handle.
 pub(crate) fn wav_duration_ms(wav: &[u8]) -> Option<u64> {
     // Minimal RIFF/WAVE parser.
     if wav.len() < 44 {
@@ -294,8 +294,27 @@ impl Slot {
         self.resume_fade_ms = 0;
     }
 
+    // A pulled PCM block may advance faster or slower than the wall clock.
+    // Static sounds publish their exact completion through Kira. Streaming
+    // clips keep the native measured-length policy in streamed_ogg_duration_ms.
+    fn host_sound(&self) -> Option<&StaticSoundHandle> {
+        #[cfg(not(any(target_os = "horizon", target_os = "vita")))]
+        if let Some(SlotHandle::Static(handle)) = &self.handle {
+            return Some(handle);
+        }
+        None
+    }
+
     fn tick(&mut self) {
         let now = Instant::now();
+        if let Some(sound) = self.host_sound() {
+            if sound.state() == kira::sound::PlaybackState::Stopped {
+                self.clear();
+            } else if self.resume_at.is_some_and(|at| now >= at) {
+                self.resume_now(self.resume_fade_ms);
+            }
+            return;
+        }
         if self.fade_until.is_some_and(|at| now >= at) {
             self.clear();
             return;
@@ -339,6 +358,9 @@ impl Slot {
         };
         if self.ready_only || !self.has_source() {
             return 0;
+        }
+        if let Some(sound) = self.host_sound() {
+            return ((sound.position() * 1000.0) as u64).min(duration);
         }
         let now = self.paused_at.unwrap_or_else(Instant::now);
         if let Some(until) = self.until {
@@ -1187,11 +1209,14 @@ fn load_koe_mouth_volume_table(
         .collect()
 }
 
-type PendingKoeDecode = (
-    (i64, u16),
-    String,
-    std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
-);
+struct PendingKoeDecode {
+    key: (i64, u16),
+    append_dir: String,
+    task: Option<Task<Vec<u8>>>,
+}
+
+const KOE_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const KOE_CACHE_ENTRIES: usize = 24;
 
 pub struct KoeEngine {
     inner: SfxEngine,
@@ -1203,15 +1228,18 @@ pub struct KoeEngine {
     /// Asynchronous decode in flight: the voice is decoded on a worker thread
     /// so a 300ms Vorbis decode never freezes the frame loop.
     pending_decode: Option<PendingKoeDecode>,
+    // Drop the request before joining its worker. Only the most recent
+    // request waits for admission while a cancelled decode winds down.
+    decode_pool: Option<TaskPool>,
     /// Decoded/JITAN-converted voice cache keyed by (koe_no, jitan_rate).
     /// The original re-runs JITAN when the configured rate changes.
-    decode_cache: HashMap<(i64, u16), std::sync::Arc<Vec<u8>>>,
+    decode_cache: VecDeque<((i64, u16), Vec<u8>)>,
 }
 
 impl KoeEngine {
     /// HUD-only accounting for decoded voice data retained by the KOE cache.
     pub fn debug_cache_memory(&self) -> (usize, usize) {
-        let bytes = self.decode_cache.values().map(|wav| wav.len()).sum();
+        let bytes = self.decode_cache.iter().map(|(_, wav)| wav.capacity()).sum();
         (bytes, self.decode_cache.len())
     }
 
@@ -1223,7 +1251,8 @@ impl KoeEngine {
             current_koe_no: -1,
             mouth_volume_table: Vec::new(),
             pending_decode: None,
-            decode_cache: HashMap::new(),
+            decode_pool: None,
+            decode_cache: VecDeque::new(),
         }
     }
 
@@ -1258,25 +1287,55 @@ impl KoeEngine {
         // the converter clamp also matches loaded/legacy config values.
         let jitan_rate = jitan_rate.clamp(100, 400);
         let cache_key = (koe_no, jitan_rate);
-        if let Some(wav) = self.decode_cache.get(&cache_key).cloned() {
-            self.finish_koe_start(audio, koe_no, current_append_dir, (*wav).clone())?;
-            return Ok(());
+        if let Some(pos) = self.decode_cache.iter().position(|(key, _)| *key == cache_key) {
+            let entry = self.decode_cache.remove(pos).unwrap();
+            let wav = entry.1.clone();
+            self.decode_cache.push_back(entry);
+            return self.finish_koe_start(audio, koe_no, current_append_dir, wav);
         }
 
-        // Decode and perform the original on-memory JITAN conversion on the
-        // worker.  This mirrors elm_sound_player.cpp: decode KOE first, then
-        // construct a mono time-compressed memory sound before playback.
-        let project_dir = self.inner.project_dir.clone();
-        let append_dir = current_append_dir.to_string();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let result = decode_koe_no_for_project(&project_dir, koe_no)
-                .and_then(|wav| crate::native_vm::audio::jitan::convert_koe_wav(wav, jitan_rate))
-                .map_err(|err| format!("{err:#}"));
-            let _ = tx.send(result);
-        });
-        self.pending_decode = Some((cache_key, append_dir, rx));
+        if self.decode_pool.is_none() {
+            self.decode_pool = Some(TaskPool::new("siglus-voice", 1, 1)?);
+        }
+        let mut pending = PendingKoeDecode {
+            key: cache_key,
+            append_dir: current_append_dir.to_owned(),
+            task: None,
+        };
+        self.submit_decode(&mut pending)?;
+        self.pending_decode = Some(pending);
         Ok(())
+    }
+
+    fn submit_decode(&self, pending: &mut PendingKoeDecode) -> Result<()> {
+        let pool = self.decode_pool.as_ref().context("missing KOE worker")?;
+        if pending.task.is_some() || pool.stats().outstanding != 0 {
+            return Ok(());
+        }
+        let project_dir = self.inner.project_dir.clone();
+        let scope = crate::host_scope::asset_scope();
+        let (koe_no, jitan_rate) = pending.key;
+        pending.task = Some(pool.spawn(move |cancel| {
+            cancel.check()?;
+            let wav = crate::host_scope::with_scope(scope, || {
+                decode_koe_no_for_project(&project_dir, koe_no)
+            })?;
+            cancel.check()?;
+            crate::native_vm::audio::jitan::convert_koe_wav(wav, jitan_rate)
+        })?);
+        Ok(())
+    }
+
+    fn cache_voice(&mut self, key: (i64, u16), wav: &[u8]) {
+        if wav.len() > KOE_CACHE_BYTES {
+            return;
+        }
+        while self.decode_cache.len() >= KOE_CACHE_ENTRIES
+            || self.debug_cache_memory().0 + wav.len() > KOE_CACHE_BYTES
+        {
+            self.decode_cache.pop_front();
+        }
+        self.decode_cache.push_back((key, wav.to_vec()));
     }
 
     fn finish_koe_start(
@@ -1302,37 +1361,31 @@ impl KoeEngine {
     }
 
     pub fn tick(&mut self, audio: &mut AudioHub) {
-        let Some((cache_key, append_dir, rx)) = self.pending_decode.take() else {
+        let Some(mut pending) = self.pending_decode.take() else {
             return;
         };
-        let koe_no = cache_key.0;
-        // Virtual-clock replays wait for the decode, so the frame a voice
-        // starts on does not depend on the worker thread's speed.
+        let koe_no = pending.key.0;
+        if let Err(err) = self.submit_decode(&mut pending) {
+            log::warn!("koe submission failed koe_no={koe_no}: {err:#}");
+            return;
+        }
+        let Some(task) = pending.task.as_mut() else {
+            self.pending_decode = Some(pending);
+            return;
+        };
         #[cfg(feature = "virtual-clock")]
-        let received = rx
-            .recv()
-            .map_err(|_| std::sync::mpsc::TryRecvError::Disconnected);
+        let received = pending.task.take().unwrap().wait().map(Some);
         #[cfg(not(feature = "virtual-clock"))]
-        let received = rx.try_recv();
+        let received = task.try_take();
         match received {
-            Ok(Ok(wav)) => {
-                if self.decode_cache.len() < 24 {
-                    self.decode_cache
-                        .insert(cache_key, std::sync::Arc::new(wav.clone()));
-                }
-                if let Err(err) = self.finish_koe_start(audio, koe_no, &append_dir, wav) {
+            Ok(Some(wav)) => {
+                self.cache_voice(pending.key, &wav);
+                if let Err(err) = self.finish_koe_start(audio, koe_no, &pending.append_dir, wav) {
                     log::warn!("koe async start failed koe_no={koe_no}: {err:#}");
                 }
             }
-            Ok(Err(err)) => {
-                log::warn!("koe async decode failed koe_no={koe_no}: {err}");
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                self.pending_decode = Some((cache_key, append_dir, rx));
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                log::warn!("koe async decode worker died koe_no={koe_no}");
-            }
+            Ok(None) => self.pending_decode = Some(pending),
+            Err(err) => log::warn!("koe async decode failed koe_no={koe_no}: {err:#}"),
         }
     }
 

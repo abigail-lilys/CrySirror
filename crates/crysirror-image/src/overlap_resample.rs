@@ -116,6 +116,30 @@ pub fn stepped_nearest(source: &ImageSurface, destination: [u32; 2]) -> Result<I
     Ok(ImageSurface { width: destination[0], height: destination[1], rgba })
 }
 
+/// Nearest-neighbour view of a normalized source rectangle (left, top,
+/// width, height). Areas beyond the source are transparent.
+pub fn sample_view(source: &ImageSurface, destination: [u32; 2], rect: [f64; 4]) -> Result<ImageSurface> {
+    admit(source, destination)?;
+    let [left, top, width, height] = rect;
+    ensure!(rect.iter().all(|v| v.is_finite()) && width > 0. && height > 0., "invalid source rectangle");
+    let [w, h] = destination;
+    let mut rgba = vec![0; crate::rgba_len(w,h)?];
+    for y in 0..h {
+        let v = top + (y as f64 + 0.5) * height / h as f64;
+        if !(0.0..1.0).contains(&v) { continue; }
+        let sy = (v * source.height as f64) as usize;
+        for x in 0..w {
+            let u = left + (x as f64 + 0.5) * width / w as f64;
+            if !(0.0..1.0).contains(&u) { continue; }
+            let sx = (u * source.width as f64) as usize;
+            let src = (sy * source.width as usize + sx) * 4;
+            let dst = (y as usize * w as usize + x as usize) * 4;
+            rgba[dst..dst+4].copy_from_slice(&source.rgba[src..src+4]);
+        }
+    }
+    Ok(ImageSurface { width:w, height:h, rgba })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,15 +1,6 @@
 # ADR 0076: shared audio transport and original Siglus BGM
 
-Date: 2026-10-27. Status: implemented bounded BGM profile.
-Follows ADR 0050, 0067–0075. Actual validation is recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-## Follow-up implementation (updated 2026-11-03)
-
-Retained replay, PCM/SE/KOE/PCMCH, worker DSP/output, geometry instances, direct Doppler and a bounded KAG3 audio facade followed this BGM checkpoint. Full native audio/save fidelity remains per-profile work.
-
-Follow-ups: [ADR 0077](0077-prepared-audio-resources-and-native-replay.md), [ADR 0078](0078-mix-groups-and-siglus-pcm-se.md), [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md), [ADR 0081](0081-prepared-voice-compression-and-siglus-koe.md), [ADR 0082](0082-acoustic-instance-snapshots.md), [ADR 0083](0083-shared-transport-and-siglus-pcmch.md), [ADR 0084](0084-kinematic-doppler-and-motion-capture.md), [ADR 0088](0088-kag3-semantic-adapter-and-shared-prerequisites.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Source and ownership
 
@@ -23,7 +14,7 @@ Reviewed siglus_rs at the existing immutable pin
 5f358ef1360b0439e92aed2b749e8f25d8721954: complete BGM engine/form/table/container
 files, audio module/hub, and selected complete resource/wait/VM argument/save call
 paths. Exact immutable Git hashes and review scopes are in
-[siglus-bgm-source-audit.json](../siglus-bgm-source-audit.json). The source tree
+[siglus-bgm-source-audit.json](../../crates/crysirror-audio/audit/siglus-bgm-source-audit.json). The source tree
 contains 2519 tracked files; that inventory is not whole-engine semantic coverage.
 The existing reference hub has earlier opt-in-device port changes, explicitly
 separate from the original source hashes. No source file is copied for this hook.

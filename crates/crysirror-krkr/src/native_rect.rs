@@ -69,6 +69,17 @@ fn union(a: Edges, b: Edges) -> Edges {
     ]
 }
 
+/// The edges of a Rect object.
+pub(crate) fn edges_of(rt: &Rt, object: ObjectHandle) -> Result<Edges> {
+    edges(rt, object)
+}
+/// Replaces the edges of a Rect object.
+pub(crate) fn set_edges(rt: &mut Rt, object: ObjectHandle, bounds: Edges) -> Result<()> {
+    edges(rt, object)?;
+    put(rt, object, bounds);
+    Ok(())
+}
+
 pub(crate) fn from_bounds(rt: &mut Rt, bounds: Edges) -> Result<Variant> {
     let class = rt
         .global_member(CLASS)

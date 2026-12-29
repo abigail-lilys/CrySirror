@@ -11,12 +11,20 @@ fn ptr(v: &Value) -> R<usize> {
     usize::try_from(v.as_native_int()?).map_err(|_| host("negative Baselib pointer"))
 }
 
-fn read_state(vm: &mut Runtime, state: usize) -> R<bool> {
+fn read_state(e: &super::Engine, vm: &mut Runtime, state: usize) -> R<bool> {
+    if e.build_target == Some(24) && e.since(2020, 1) {
+        return super::pages_2019::ErrorSlot::new(e, vm, &Value::NativeInt(state as isize))?
+            .failed(vm);
+    }
     vm.check_owned_guest_range(state, 40)?;
     Ok(vm.read_native(state, 4)? != [0; 4])
 }
 
-fn error(vm: &mut Runtime, state: usize, code: u32) -> R<()> {
+fn error(e: &super::Engine, vm: &mut Runtime, state: usize, code: u32) -> R<()> {
+    if e.build_target == Some(24) && e.since(2020, 1) {
+        return super::pages_2019::ErrorSlot::new(e, vm, &Value::NativeInt(state as isize))?
+            .fail(vm, code as i32);
+    }
     vm.write_native(state, &code.to_le_bytes())?;
     vm.write_native(state + 4, &[0])?;
     vm.write_native(state + 8, &[0; 28])?;
@@ -111,9 +119,27 @@ fn v6_text(b: &[u8]) -> String {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2019, 1) {
         return;
     }
+    let len = if e.build_target == Some(24) && e.since(2020, 1) {
+        let ty = vm
+            .assemblies()
+            .find(|(_, a)| a.name == "UnityEngine.CoreModule")
+            .and_then(|(asm, _)| {
+                vm.find_type(asm, "Unity.Baselib.LowLevel.Binding+Baselib_NetworkAddress")
+                    .ok()
+            });
+        let Some(len) = ty
+            .and_then(|ty| vm.unmanaged_size(&ty).ok().flatten())
+            .filter(|n| matches!(n, 20 | 24))
+        else {
+            return;
+        };
+        len
+    } else {
+        20
+    };
     on(
         vm,
         e,
@@ -121,7 +147,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         &["Baselib_NetworkAddress_Encode"],
         5,
         true,
-        |_, vm, a| {
+        move |e, vm, a| {
             // Retail RVA e83290; x64 layout is 16 address bytes, 2 network-order
             // port bytes, one family byte and one zero padding byte.
             let dst = ptr(&a[0])?;
@@ -129,15 +155,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             let ip = ptr(&a[2])?;
             let port = a[3].as_i32()? as u16;
             let state = ptr(&a[4])?;
-            if read_state(vm, state)? {
+            if read_state(e, vm, state)? {
                 return Ok(None);
             }
             if dst == 0 {
-                error(vm, state, INVALID)?;
+                error(e, vm, state, INVALID)?;
                 return Ok(None);
             }
-            vm.check_owned_guest_range(dst, 20)?;
-            let mut data = [0u8; 20];
+            vm.check_owned_guest_range(dst, len)?;
+            let mut data = [0u8; 24];
             let ip = if ip == 0 || !matches!(family, 1 | 2) {
                 Vec::new()
             } else {
@@ -158,9 +184,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                 data[16..18].copy_from_slice(&port.to_be_bytes());
                 data[18] = family as u8;
             }
-            vm.write_native(dst, &data)?;
+            vm.write_native(dst, &data[..len])?;
             if !valid {
-                error(vm, state, INVALID)?;
+                error(e, vm, state, INVALID)?;
             }
             Ok(None)
         },
@@ -172,7 +198,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         &["Baselib_NetworkAddress_Decode"],
         6,
         true,
-        |_, vm, a| {
+        move |e, vm, a| {
             // Retail RVA e831a0. Port and family remain useful after string
             // output errors; a null or zero-length output skips formatting.
             let src = ptr(&a[0])?;
@@ -181,11 +207,11 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             let cap = a[3].as_i32()? as u32 as usize;
             let port_out = ptr(&a[4])?;
             let state = ptr(&a[5])?;
-            if read_state(vm, state)? {
+            if read_state(e, vm, state)? {
                 return Ok(None);
             }
             if src == 0 {
-                error(vm, state, INVALID)?;
+                error(e, vm, state, INVALID)?;
                 return Ok(None);
             }
             for (ptr, size) in [(out, cap), (port_out, 2), (family_out, 4)] {
@@ -193,7 +219,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     vm.check_owned_guest_range(ptr, size)?;
                 }
             }
-            vm.check_owned_guest_range(src, 20)?;
+            vm.check_owned_guest_range(src, len)?;
             let data = vm.read_native(src, 20)?;
             let family = data[18] as u32;
             if out != 0 && cap > 0 {
@@ -224,7 +250,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     vm.write_native(out, text.as_bytes())?;
                 }
                 if code != 0 {
-                    error(vm, state, code)?;
+                    error(e, vm, state, code)?;
                 }
             }
             if port_out != 0 {

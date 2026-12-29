@@ -8,6 +8,7 @@ description = "Direct3D shader bytecode (DXBC SM4/SM5) decoding and translation 
 
 [dependencies]
 anyhow.workspace = true
+half = "=2.7.1"
 
 [dev-dependencies]
 naga = { version = "=30.0.1", features = ["wgsl-in"] }

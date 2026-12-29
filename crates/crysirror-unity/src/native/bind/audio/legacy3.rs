@@ -88,7 +88,7 @@ impl Inline {
 }
 
 pub(super) fn inline(e: &Engine, id: i32) -> Result<Option<Inline>> {
-    if !exact_release(&e.unity_version) && !win64_release(&e.unity_version) {
+    if !exact_release(&e.unity_version) && !audio::stream_before_payload(&e.unity_version) {
         return Ok(None);
     }
     let source = {
@@ -158,7 +158,7 @@ pub(super) fn inline(e: &Engine, id: i32) -> Result<Option<Inline>> {
 // Newer source templates continue to follow their existing length/frequency
 // or resident PCM paths.
 pub(super) fn samples(e: &Engine, id: i32) -> super::R<Option<i32>> {
-    if !exact_release(&e.unity_version) && !win64_release(&e.unity_version) {
+    if !exact_release(&e.unity_version) && !audio::stream_before_payload(&e.unity_version) {
         return Ok(None);
     }
     props::with_fields(e, id, |f, _| {

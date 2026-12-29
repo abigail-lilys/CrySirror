@@ -9,7 +9,7 @@
 //! amplitude (when positive) and period (unless -1).
 //!
 //! The shift is applied through the shared layer wave distortion, which
-//! offsets continuous rows rather than whole bands (SATD-exhibit-rld).
+//! offsets continuous rows rather than whole bands.
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 

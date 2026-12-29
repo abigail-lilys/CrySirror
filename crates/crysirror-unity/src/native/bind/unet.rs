@@ -86,6 +86,7 @@ fn write(vm: &mut Runtime, array: &Value, cap: i32, bytes: &[u8]) -> R<bool> {
 
 #[derive(Default)]
 struct Domain {
+    last_io_us: i32,
     configs: Configs,
     net: Switch,
     event: Option<Arc<RootedObject>>,
@@ -93,20 +94,22 @@ struct Domain {
 }
 
 pub(super) fn install(vm: &mut Runtime, version: &str) {
-    let mask = if version.starts_with("2017.4.") {
-        1
-    } else if version.starts_with("2018.2.") {
-        2
-    } else if version.starts_with("2019.4.") {
-        4
-    } else {
-        return;
+    let mask = match super::generated_wrappers::release(version) {
+        5 => 1 | 8,
+        2017 => 1,
+        2018 => 2,
+        2019..=2021 => 4,
+        _ => return,
     };
     let domain = Arc::new(Mutex::new(Domain::default()));
     for &(bits, kind, name, arity, static_call) in abi::CALLS {
         if mask & bits == 0 {
             continue;
         }
+        // Send and StartBroadcastDiscovery became managed wrappers.
+        if (name == "Send" && !version.starts_with("5.1.")) ||
+           (name == "StartBroadcastDiscovery" && !version.starts_with("5.1.") && !version.starts_with("5.2.")) ||
+           (name == "InitIsAcksLong" && version.starts_with("5.6.")) {continue;}
         let domain = domain.clone();
         vm.bind_named(
             &format!("UnityEngine.Networking.{kind:?}"),
@@ -123,7 +126,12 @@ pub(super) fn install(vm: &mut Runtime, version: &str) {
                 if kind != NetworkTransport {
                     return state.configs.call(vm, kind, name, a);
                 }
+                let start = Instant::now();
                 let reply = state.call(vm, name, a);
+                // Exclude user callbacks and statistic reads from transport time.
+                if !name.starts_with("Get") {
+                    state.last_io_us = start.elapsed().as_micros().min(i32::MAX as u128) as i32;
+                }
                 // Callback code can immediately call Receive or enqueue another message.
                 let notices = std::mem::take(&mut state.net.notices);
                 let (event, ready) = (state.event.clone(), state.ready.clone());

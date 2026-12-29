@@ -107,6 +107,7 @@ struct Block {
     uncompressed: u32,
     compressed: u32,
     compression: Compression,
+    flags: u16,
     /// Offset of the compressed bytes in the bundle file.
     file_offset: u64,
     /// Offset of the decompressed bytes in the data stream.
@@ -244,7 +245,7 @@ impl Bundle {
             // their whole data in one block).
             ensure!(c == Compression::None || (uncompressed <= MAX_BLOCK && compressed <= MAX_BLOCK), "UnityFS block size");
             ensure!(c != Compression::None || uncompressed == compressed, "UnityFS stored block sizes differ");
-            blocks.push(Block { uncompressed, compressed, compression: c, file_offset, data_offset });
+            blocks.push(Block { uncompressed, compressed, compression: c, flags: bflags, file_offset, data_offset });
             data_offset += u64::from(uncompressed);
         }
         let node_count = t.u32()? as usize;
@@ -277,6 +278,45 @@ impl Bundle {
             crc.update(&buffer[..n]);
             pos += n as u64;
         }
+    }
+
+    /// ArchiveHandle queries describe payload blocks, not the compression
+    /// used for the directory. Incompressible chunks can be stored verbatim.
+    #[cfg(feature = "player")]
+    pub(crate) fn archive_compression(&self) -> Result<i32> {
+        let mut codec = 0;
+        for block in &self.inner.blocks {
+            let kind = i32::from(block.flags & 0x3f);
+            if kind != 0 {
+                ensure!(codec == 0 || codec == kind, "multiple UnityFS payload codecs");
+                codec = kind;
+            }
+        }
+        Ok(codec)
+    }
+
+    #[cfg(feature = "player")]
+    pub(crate) fn is_streamed(&self) -> bool {
+        self.inner.blocks.iter().any(|b| b.flags & 0x40 != 0)
+    }
+
+    /// A VFS range must be directly readable from one contiguous range in
+    /// the backing file. Format 9 permits gaps even between stored blocks.
+    #[cfg(feature = "player")]
+    pub(crate) fn stored_offset(&self, node: &Node) -> Option<u64> {
+        let end = node.offset.checked_add(node.size)?;
+        let mut at = node.offset;
+        let mut start = None;
+        for b in &self.inner.blocks {
+            let limit = b.data_offset + u64::from(b.uncompressed);
+            if limit <= at && !(node.size == 0 && limit == at) { continue; }
+            if b.compression != Compression::None { return None; }
+            let pos = b.file_offset.checked_add(at.checked_sub(b.data_offset)?)?;
+            if *start.get_or_insert(pos) + (at - node.offset) != pos { return None; }
+            at = limit.min(end);
+            if at == end { return start; }
+        }
+        None
     }
 
     pub fn node(&self, path: &str) -> Option<&Node> {

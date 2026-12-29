@@ -161,6 +161,8 @@ fn world(root: &Path, version: &str, state: &StateDir) -> Result<TestWorld> {
     let session = Session::start(
         &mut vm,
         Setup {
+            host_font: None,
+            script_aliases: Default::default(),
             catalog: Default::default(),
             storage,
             registry,

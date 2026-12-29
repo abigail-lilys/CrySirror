@@ -1,6 +1,6 @@
 # 0015: Engine material data and transparent PBR rendering
 
-Date: 2026-10-25. Status: implemented and locally validated (first slice).
+Status: accepted.
 
 The local castle trial exposed an engine gap: glTF BLEND surfaces were treated
 as alpha masks, the PBR fragment output forced alpha to one, and transparent
@@ -86,40 +86,6 @@ entity data path. MCP still starts fresh processes, not an in-process live edit
 transport. `examples/materials/project.json` demonstrates the feature entirely
 as data, without a script or compatibility frontend.
 
-## Compilation validation
-
-On macOS arm64 / Apple M5 / Rust 1.98.1:
-
-- Workspace/all-target check, desktop no-default check and release desktop build
-  passed. The no-default configuration retains an existing `unused_mut` warning;
-  Cargo reports the existing `block 0.1.6` future-incompatibility warning.
-- The external CUE4Parse bridge build passed, with upstream compiler/NuGet warnings.
-  It remains developer-only; no .NET dependency was added to the player.
-
-## Behavior validation
-
-- Workspace: **162 passed / 0 failed / 11 ignored**. Ignored = nine GPU tests,
-  one caller-font test and one RFVP-game test; these are not passes here.
-- Explicit GPU suite: **9 passed** on actual Metal. New pixel checks exercise
-  blend ordering, premultiplication, additive, opacity channels, opaque occlusion,
-  soft intersection, transparent removal without opaque TAA ghosts, mask shadow
-  discard and two clients resolving the same opacity filename independently.
-- CPU tests cover glTF alpha/unlit preservation, engine-envelope validation and
-  linear opacity decoding, API rollback, snapshots and TS bindings/save/load.
-- Python 3.11: **109 passed**, including material/path validation, capability-root
-  inventory and explicit transparent import profiles. Fixtures are self-authored.
-- Actual MCP stdio `project_validate`, `engine_trace` (66 scoped material entities,
-  all five modes) and `scene_capture` succeeded; metadata is in
-  `docs/engine-materials-mcp.json`. `dist/engine-materials.png` is the native demo.
-- Native castle capture retained all 42 fog-sheet instances: **7,709 nodes /
-  13,426,500 submitted triangles / 31 base maps + one self-authored opacity map**.
-  Source color/max-opacity/depth-fade parameters feed an explicitly approximate
-  unlit material. Only the original sky sphere is omitted. The original UE
-  noise/projection/panning graph was not evaluated. All user content stays external.
-
-Logs: `docs/engine-materials-{cargo-check,no-default,release,rust-tests,gpu-tests,python-tests}.txt`.
-Metadata: `docs/engine-materials-results.json`.
-
 ## Limits
 
 Center sorting does not solve intersecting/self-overlapping transparent triangles;
@@ -131,8 +97,7 @@ independent texture coordinate sets. Source UE shaders remain approximations.
 No hardware RT, upscaler, GoW mesh decoding, Windows/Linux execution, GPU frame
 time or full-game/original-image equivalence is established by this work.
 
-
-## Addendum (2026-10-25): two-channel normals and specular strength
+## Two-channel normals and specular strength
 
 `Material.normal_encoding` (`rgb` default, `rg` for BC5-style maps, `ag` for
 DXT5nm with X in alpha) reconstructs Z in the shader. It applies only when a

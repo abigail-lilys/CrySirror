@@ -80,14 +80,14 @@ impl Runtime {
         }
         for (&object, methods) in &self.managed_loading.exception_metadata {
             if self.heap.is_live(object) {
-                graph.objects.entry(object).or_default().extend(methods.iter().cloned().map(Value::MethodPtr));
+                graph.objects.entry(object).or_default().extend(methods.iter().map(|m| Value::MethodPtr(m.clone().into())));
             }
         }
         // Resolved AssemblyRefs are owned by the requesting loader. This
         // preserves dependency islands and permits an unreachable cycle to die.
         for ((context, _), binding) in &self.managed_loading.references {
             let Some(assembly) = binding.assembly_id() else { continue; };
-            let value = Value::Token(RuntimeToken::Type(TypeHandle::new(assembly, 0)));
+            let value = Value::Token(RuntimeToken::Type(TypeHandle::new(assembly, 0).into()));
             match self.managed_loading.loader_owners.get(context) {
                 Some(owner) if self.heap.is_live(*owner) => graph.objects.entry(*owner).or_default().push(value),
                 None => roots.push(value),
@@ -102,14 +102,14 @@ impl Runtime {
             } else {
                 let owners = graph.field_owners(field);
                 add_owned(&mut graph, roots, owners,
-                    &[Value::Token(RuntimeToken::Field(field.clone())), value.clone()]);
+                    &[Value::Token(RuntimeToken::Field(field.clone().into())), value.clone()]);
             }
         }
         for fields in self.thread_statics.values().chain(std::iter::once(&self.thread_static_defaults)) {
             for (field, value) in fields {
                 let owners = graph.field_owners(field);
                 add_owned(&mut graph, roots, owners,
-                    &[Value::Token(RuntimeToken::Field(field.clone())), value.clone()]);
+                    &[Value::Token(RuntimeToken::Field(field.clone().into())), value.clone()]);
             }
         }
         for (ty, &object) in &self.reflection_types {
@@ -119,7 +119,7 @@ impl Runtime {
             }
         }
         for (ty, state) in &self.type_init {
-            let mut values = vec![Value::Token(RuntimeToken::Type(ty.clone()))];
+            let mut values = vec![Value::Token(RuntimeToken::Type(ty.clone().into()))];
             if let TypeInit::Failed(Trap::Exception(object)) = state { values.push(Value::Object(*object)); }
             if matches!(state, TypeInit::Running(_)) { roots.extend(values); }
             else {
@@ -128,10 +128,10 @@ impl Runtime {
             }
         }
         for (ty, _) in self.type_init_waits.values() {
-            roots.push(Value::Token(RuntimeToken::Type(ty.clone())));
+            roots.push(Value::Token(RuntimeToken::Type(ty.clone().into())));
         }
         if let Some(assembly) = self.entry_assembly() {
-            roots.push(Value::Token(RuntimeToken::Type(TypeHandle::new(assembly, 0))));
+            roots.push(Value::Token(RuntimeToken::Type(TypeHandle::new(assembly, 0).into())));
         }
         Ok(graph)
     }
@@ -173,6 +173,7 @@ impl Runtime {
         domain.empty_dictionary_templates.clear();
         domain.reflection_types.retain(|ty, _| !dead_type(ty));
         domain.memory_view_layouts.retain(|ty, _| !dead_type(ty));
+        domain.native_fields.retain(|field, (_, _, ty)| !dead_type(&field.owner) && !dead_type(ty));
         domain.cil_layouts.retain(|ty, _| !dead_type(ty));
         domain.span_covariant_elements.retain(|(a, b)| !dead_type(a) && !dead_type(b));
         #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "android")))]

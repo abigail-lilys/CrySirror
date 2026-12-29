@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Exact recent Unity Mono persistent NativeArray allocation and ownership.
+//! Exact recent Unity Mono NativeArray allocation and ownership.
 use super::*;
 use crate::native::bind::props::mono6;
 use crysirror_dotnet::clr::{metadata::TypeSig, runtime::MethodKey};
 
 const OWNER: &str = "Unity.Collections.LowLevel.Unsafe.UnsafeUtility";
 const LABEL: &str = "Unity.Collections.Allocator";
-// Model the ordinary Persistent allocator, not profiler stack capture,
+// Model frame, job and persistent storage, not profiler stack capture,
 // custom labels or background worker allocation domains.
 const TRACKED_ALLOCATION: &str = "MallocTracked";
 const TRACKED_RELEASE: &str = "FreeTracked";
@@ -78,15 +78,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) -> bool {
         MethodKey::new(OWNER, TRACKED_ALLOCATION, &alloc_key, true),
         move |vm, a| {
             let [
-                size,
-                alignment,
-                Value::I32(PERSISTENT),
+                _,
+                _,
+                Value::I32(TEMP | TEMP_JOB | PERSISTENT),
                 Value::I32(depth),
                 label @ ..,
             ] = a
             else {
                 return Err(host(
-                    "tracked allocation requires the verified Persistent label",
+                    "tracked allocation requires Temp, TempJob or Persistent",
                 ));
             };
             if *depth < 0
@@ -97,38 +97,24 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) -> bool {
             {
                 return Err(host("unverified tracked memory label"));
             }
-            let size = count(size)?.max(1);
-            let align = usize::try_from(alignment.as_i32()?)
-                .map_err(|_| host("negative tracked allocation alignment"))?
-                .max(16);
-            let mut allocations = lock(&e1.collection_memory, "Unity tracked allocations")?;
-            allocations
-                .labels
-                .try_reserve(1)
-                .map_err(|_| host("Unity allocation table exhausted"))?;
-            allocations
-                .tracked_persistent
-                .try_reserve(1)
-                .map_err(|_| host("Unity tracked allocation table exhausted"))?;
-            let address = vm.allocate_domain_storage(size, align)?;
-            allocations.labels.insert(address, PERSISTENT);
-            allocations.tracked_persistent.insert(address);
-            Ok(Some(Value::NativeInt(address as isize)))
+            let result = malloc(&e1, vm, &a[..3])?;
+            if let Some(Value::NativeInt(address)) = result {
+                track(&e1, address as usize)?;
+            }
+            Ok(result)
         },
     );
     let e = e.clone();
     vm.bind(
         MethodKey::new(OWNER, TRACKED_RELEASE, &["System.Void*", LABEL], true),
         move |vm, a| {
-            let [p, Value::I32(PERSISTENT)] = a else {
-                return Err(host(
-                    "tracked release requires the verified Persistent label",
-                ));
+            let [p, Value::I32(allocator @ (TEMP | TEMP_JOB | PERSISTENT))] = a else {
+                return Err(host("tracked release requires Temp, TempJob or Persistent"));
             };
             let p = p.as_native_int()? as usize;
             if p != 0 {
                 let mut a = lock(&e.collection_memory, "Unity tracked allocations")?;
-                if a.labels.get(&p) != Some(&PERSISTENT) || !a.tracked_persistent.contains(&p) {
+                if a.labels.get(&p) != Some(allocator) || !a.tracked.contains(&p) {
                     return Err(host("tracked release has no live owned allocation"));
                 }
                 vm.release_domain_storage(p)?;
@@ -151,7 +137,7 @@ pub(in crate::native::bind) fn read_mesh_source(
 ) -> R<Vec<u8>> {
     let base = source.as_native_int()? as usize;
     if !lock(&e.collection_memory, "Unity tracked allocations")?
-        .tracked_persistent
+        .tracked
         .contains(&base)
     {
         return Err(host(
@@ -166,4 +152,23 @@ pub(in crate::native::bind) fn read_mesh_source(
         .ok_or_else(|| host("Mesh NativeArray offset overflow"))?;
     vm.check_owned_guest_range(base, extent)?;
     Ok(vm.read_native(address, length)?)
+}
+
+/// Mesh.SetLods(NativeArray, start, ...) passes an already offset pointer.
+/// Prove the entire prefix and requested slice belong to one tracked block.
+pub(in crate::native::bind) fn read_mesh_slice(
+    e: &Engine,
+    vm: &mut Runtime,
+    source: &Value,
+    length: usize,
+) -> R<Vec<u8>> {
+    let at = source.as_native_int()? as usize;
+    let base = lock(&e.collection_memory, "Unity tracked allocations")?
+        .tracked
+        .iter()
+        .copied()
+        .filter(|&base| base <= at)
+        .max()
+        .ok_or_else(|| host("Mesh NativeArray slice has no live tracked owner"))?;
+    read_mesh_source(e, vm, &Value::NativeInt(base as isize), at - base, length)
 }

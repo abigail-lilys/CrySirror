@@ -72,7 +72,7 @@ pub fn start_daily(game: &mut Game, opener: &mut Opener) -> Result<StartDaily> {
     game.fade_to(1., 0.);
     game.adv_ui(AdvUi::Window(false), opener)?;
     game.light = ([50., 0., 0.], 0.95);
-    // SATD-cm3d2-rendering: MainCamera.Vignett (Assembly-UnityScript effect).
+    // TODO: MainCamera.Vignett (Assembly-UnityScript effect).
     game.camera_offset = 0.;
     let (target, distance, angle, bg) = START_VIEWS[pick];
     game.camera = (target, distance, angle);
@@ -322,7 +322,7 @@ pub fn start_daily_scene(game: &mut Game, opener: &mut Opener) -> Result<Daily> 
             }
         }
         DailyKind::ResultWork(day) => {
-            // ResultWorkAPI.SceneStart (SATD-cm3d2-rendering: MainCamera.Blur).
+            // ResultWorkAPI.SceneStart (rendering: MainCamera.Blur).
             game.camera = ([0.08306749, 1.299064, 0.0249091], 2.2, [177.9044, 2.546583]);
             game.sound_ops.push(SoundOp::Play { kind: Kind::Bgm, file: "BGM015.ogg".into(), fade_s: 1., looping: true });
             game.adv_ui(AdvUi::SetBg(if day { "Shitsumu" } else { "Shitsumu_Night" }.into()), opener)?;
@@ -386,7 +386,7 @@ fn open_panel(game: &mut Game, d: &mut Daily) -> Result<()> {
             set_click(game, &format!("{root}/Ok"), "ResultWorkMgr.CloseResultWorkPanel")?;
             let _ = set_active(game, &format!("{root}/ResultDaytimeViewer"), day);
             let _ = set_active(game, &format!("{root}/ResultNightViewer"), !day);
-            // SATD-cm3d2-game-logic: the per-maid result rows of
+            // TODO: the per-maid result rows of
             // ResultDaytimeCtrl/ResultNightCtrl.
         }
         DailyKind::ResultIncome => {
@@ -529,7 +529,7 @@ pub fn update_daily_scene(game: &mut Game, opener: &mut Opener, d: &mut Daily) -
                         game.set_main_active("__GameMain__/SystemUI Root/SystemDialog", false)?;
                         close(d, "label");
                     }
-                    other => game.log.push(format!("SceneDaily event {other} not ported (SATD-cm3d2-game-logic)")),
+                    other => game.log.push(format!("SceneDaily event {other} not ported")),
                 }
             }
         }

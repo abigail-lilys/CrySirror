@@ -99,13 +99,13 @@ fn padding_payload_admission_precedes_array_and_pinned_native_writes() {
     let mut limits = vm.heap.resource_limits().clone();
     limits.max_live_payload_bytes = Some(usage.live_payload_bytes);
     vm.heap.set_resource_limits(limits).unwrap();
-    let address = ManagedByRef::MemoryView {
+    let address = ManagedByRef::from(MemoryView {
         owner: array,
         source_element: ty,
         target_element: TypeHandle::builtin(5),
         byte_offset: 0,
         read_only: false,
-    };
+    });
     assert!(matches!(
         vm.address_write_bytes(&address, &[0x77; 12]),
         Err(Error::ResourceLimit(_))

@@ -14,6 +14,7 @@ pub(super) enum Layout {
     Pointer,
     Split,
     Nested {
+        field: &'static str,
         id: FieldHandle,
         cache: FieldHandle,
         narrow: bool,
@@ -66,7 +67,10 @@ impl Layout {
                 let reference = vm.find_type(module, "UnityEngine.ReferenceData").ok()?;
                 if header.owner != object.token
                     || (header.flags | id.flags) & 0x10 != 0
-                    || header.name != "m_UnityRuntimeReferenceData"
+                    || !matches!(
+                        header.name.as_str(),
+                        "m_UnityRuntimeReferenceData" | "reference"
+                    )
                     || header.ty != TypeSig::ValueType(reference.token)
                     || id.owner != reference.token
                     || id.name != "instanceID"
@@ -87,6 +91,11 @@ impl Layout {
                     _ => return None,
                 };
                 Some(Self::Nested {
+                    field: if header.name == "reference" {
+                        "UnityEngine.Object::reference"
+                    } else {
+                        HEADER
+                    },
                     id: FieldHandle::new(module, id.token, reference.clone()),
                     cache: FieldHandle::new(module, cache.token, reference),
                     narrow,
@@ -98,8 +107,13 @@ impl Layout {
 
     fn write(&self, vm: &mut Runtime, obj: ObjectRef, live_id: i32) -> R<()> {
         match self {
-            Self::Nested { id, cache, narrow } => {
-                let Value::Struct(mut header) = vm.get_field(obj, HEADER)? else {
+            Self::Nested {
+                field,
+                id,
+                cache,
+                narrow,
+            } => {
+                let Value::Struct(mut header) = vm.get_field(obj, field)? else {
                     return Err(host("expected UnityEngine.ReferenceData"));
                 };
                 if live_id != 0 {
@@ -111,7 +125,7 @@ impl Layout {
                     Value::NativeInt(live_id as isize)
                 };
                 header.fields.insert(cache.clone(), pointer);
-                vm.set_field(obj, HEADER, Value::Struct(header))
+                vm.set_field(obj, field, Value::Struct(header))
             }
             Self::Split | Self::Pointer => {
                 if matches!(self, Self::Split) && live_id != 0 {
@@ -136,12 +150,19 @@ impl World {
     }
 }
 
+const FIRST_BUNDLE_ID: i32 = 1_000_000;
+
+#[cfg(feature = "il2cpp-guest")]
+pub(crate) fn bundle_index(id: i32) -> Option<usize> {
+    usize::try_from(id.checked_sub(FIRST_BUNDLE_ID)?).ok()
+}
+
 /// Bundles keep their own registry, separate from the scene world.
 pub(crate) fn store_bundle(vm: &mut Runtime, obj: ObjectRef, index: Option<usize>) -> R<()> {
     let live_id = match index {
         Some(index) => i32::try_from(index)
             .ok()
-            .and_then(|i| i.checked_add(1_000_000))
+            .and_then(|i| i.checked_add(FIRST_BUNDLE_ID))
             .ok_or_else(|| host("bundle instance ID overflow"))?,
         None => 0,
     };

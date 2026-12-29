@@ -32,6 +32,8 @@ use crysirror_tjs2::{
 };
 use std::collections::{BTreeMap, VecDeque};
 
+pub(crate) mod xhr;
+
 const UNINITIALIZED: i64 = 0;
 const OPEN: i64 = 1;
 const SENT: i64 = 2;
@@ -60,6 +62,8 @@ impl Http {
 
 #[derive(Default)]
 struct Request {
+    xhr_async: Option<bool>,
+    pending_callbacks: usize,
     ready_state: i64,
     method: Option<HttpMethod>,
     url: String,
@@ -97,6 +101,12 @@ fn request(rt: &mut Rt, h: ObjectHandle) -> &mut Request {
 
 fn set_state(rt: &mut Rt, h: ObjectHandle, state: i64) {
     request(rt, h).ready_state = state;
+    if let Some(asynchronous) = request(rt, h).xhr_async {
+        if asynchronous && rt.object_member(h, "onreadystatechange").object_handle().is_some() {
+            request(rt, h).pending_callbacks += 1;
+        }
+        return;
+    }
     rt.host_mut().http.events.push_back((h, "onReadyStateChange", vec![Variant::Integer(state)]));
 }
 
@@ -133,14 +143,8 @@ fn members(rt: &mut Rt, h: ObjectHandle) {
         if request(rt, h).busy() {
             return Err(TjsError::runtime("already running"));
         }
-        let method = match a[0].to_tjs_string()?.to_ascii_uppercase().as_str() {
-            "GET" => HttpMethod::Get,
-            "POST" => HttpMethod::Post,
-            "PUT" => HttpMethod::Put,
-            "DELETE" => HttpMethod::Delete,
-            "HEAD" => HttpMethod::Head,
-            other => return Err(TjsError::runtime(format!("unsupported HTTP method {other}"))),
-        };
+        let method = a[0].to_tjs_string()?.to_ascii_uppercase().parse::<HttpMethod>()
+            .map_err(|e| TjsError::runtime(e.to_string()))?;
         let url = a[1].to_tjs_string()?;
         let scheme = url.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
         if !matches!(scheme.as_deref(), Some("http" | "https")) {
@@ -294,7 +298,7 @@ pub(crate) fn poll(rt: &mut Rt, h: &mut dyn HostServices, client: ClientId) -> a
             let upload = !body.is_empty();
             let job = h.begin_http(client, HttpRequest {
                 url: r.url.clone(),
-                method: r.method.unwrap_or(HttpMethod::Get),
+                method: r.method.clone().unwrap_or(HttpMethod::Get),
                 headers,
                 body,
                 response_limit: RESPONSE_LIMIT,
@@ -303,7 +307,7 @@ pub(crate) fn poll(rt: &mut Rt, h: &mut dyn HostServices, client: ClientId) -> a
             match job {
                 Ok(job) => {
                     request(rt, object).job = Some(job);
-                    if upload {
+                    if upload && request(rt, object).xhr_async.is_none() {
                         rt.host_mut().http.events.push_back((object, "onProgress", vec![Variant::Integer(1), Variant::Integer(100)]));
                     }
                 }
@@ -336,7 +340,9 @@ pub(crate) fn poll(rt: &mut Rt, h: &mut dyn HostServices, client: ClientId) -> a
                         .unwrap_or_default();
                     r.response_headers = response.headers;
                     r.output = response.body;
-                    rt.host_mut().http.events.push_back((object, "onProgress", vec![Variant::Integer(0), Variant::Integer(100)]));
+                    if request(rt, object).xhr_async.is_none() {
+                        rt.host_mut().http.events.push_back((object, "onProgress", vec![Variant::Integer(0), Variant::Integer(100)]));
+                    }
                     set_state(rt, object, RECEIVING);
                     if let Some(name) = request(rt, object).save_storage.clone() {
                         let data: std::sync::Arc<[u8]> = request(rt, object).output.clone().into();

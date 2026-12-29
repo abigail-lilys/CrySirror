@@ -30,7 +30,7 @@ The gate, masonry, creek, climbing plants, broadleaf geometry, palm crowns and l
 
 Sandstone and masonry each use native 4096 × 4096 diffuse and OpenGL normal maps. Packed occlusion/roughness/metallic maps are 1024² and 2048² respectively. The raster importer builds 13 mip levels for the 4K images. The player uses a demo-local 1200 MiB prepared CPU asset budget. Disk formats are JPEG/PNG/HDR. The current PBR path uploads uncompressed texels.
 
-The renderer uses native-resolution temporal AA, a shadowed sun, rainforest HDR illumination, ambient occlusion and screen-space reflections. Six authored canopy openings carry finite mist volumes. The leaves respond to the fixed sun, bank stones darken and smooth near the waterline, and a moving ripple mesh breaks up the creek reflection. The bounds and completion criteria for this lighting model are in [SATD.md](SATD.md).
+The renderer uses native-resolution temporal AA, a shadowed sun, rainforest HDR illumination, ambient occlusion and screen-space reflections. Six authored canopy openings carry finite mist volumes. The leaves respond to the fixed sun, bank stones darken and smooth near the waterline, and a moving ripple mesh breaks up the creek reflection. The bounds and completion criteria for this lighting model are in [SATD.md].
 
 Scan and lighting sources include Poly Haven's Mossy Sandstone, Mossy Stone Wall, Forest Ground 04, Palm Bark, Rainforest Trail, Fern 02, Shrub 03, Island Tree 01, Root Cluster 01, Namaqualand Boulder 03, Namaqualand Cliff 02 and Lion Head. The guardian reuses the recolored lion scan. The manifest records every download with its source URL, byte count and published MD5. Downloaded and cooked assets are kept in the ignored `assets/` directory. [Source manifest](sources.json) · [Poly Haven CC0 license](https://polyhaven.com/license)
 
@@ -52,7 +52,7 @@ The input track walks from the approach, switches to the brook at frame 60, side
 
 ## Current movement and lighting results
 
-The current scene prepares nearby cells before they enter view. The default illumination uses baked masonry sky visibility and geometry-clipped mist shafts. Press 4 to enable local raster irradiance probes. On the M4 Max the original walk boundary improved from 101.70 to 19.44 ms in the fenced 1080p run. The final walk P95 was 14.11 ms and its worst frame after startup was 24.86 ms. Window presentation remains unmeasured. [Matched routes, A/B image measurements and reproduction](../../docs/validation/raincourt-streaming-lighting.md)
+The current scene prepares nearby cells before they enter view. The default illumination uses baked masonry sky visibility and geometry-clipped mist shafts. Press 4 to enable local raster irradiance probes. On the M4 Max the original walk boundary improved from 101.70 to 19.44 ms in the fenced 1080p run. The final walk P95 was 14.11 ms and its worst frame after startup was 24.86 ms. Window presentation remains unmeasured. Matched routes, A/B image measurements and reproduction
 
 ## Initial 2026-11-23 baseline
 
@@ -67,7 +67,7 @@ Apple M4 Max, Metal raster, 1920 × 1080, release build, 180 sequential offscree
 | Setup before frame 0 | 97.68 ms |
 | Final prepared CPU assets | 842.69 MiB |
 
-All three player renders passed the camera, image and residency assertions. A prior run before the extra groundcover had a 12.60 ms P95 and 96.40 ms worst traversal frame. Both tests were run once on this machine. The desktop session was locked, so display presentation latency remains unmeasured. The local output directory holds `hero.png`, `shot2.png`, `shot3.png`, the three player state reports and `timings.json`. The 200 m route, GPU compressed mip streaming and dynamic light transport remain tracked in [SATD.md](SATD.md).
+All three player renders passed the camera, image and residency assertions. A prior run before the extra groundcover had a 12.60 ms P95 and 96.40 ms worst traversal frame. Both tests were run once on this machine. The desktop session was locked, so display presentation latency remains unmeasured. The local output directory holds `hero.png`, `shot2.png`, `shot3.png`, the three player state reports and `timings.json`. The 200 m route, GPU compressed mip streaming and dynamic light transport remain tracked in [SATD.md].
 
 ## Ravine route validation
 

@@ -1,0 +1,20 @@
+{
+  "research": [
+    {
+      "repository": "https://github.com/CommitteeOfZero/impacto",
+      "commit": "827b57b3d9a6417bfbf62de3972b9ba5d8f51261",
+      "license": "ISC",
+      "scope": "SC3 instruction behavior and Memories Off 6 T-Wave profile tables. See LICENSE-impacto."
+    },
+    {
+      "repository": "https://github.com/CommitteeOfZero/compendium",
+      "commit": "b87b68be2982016d35b3bb845e4902ec99d40c88",
+      "license": "NOASSERTION",
+      "scope": "Operand reference only."
+    }
+  ],
+  "local": {
+    "implementation": "Rust SC3 interpreter and native title profile over CrySirror host services",
+    "license": "MPL-2.0"
+  }
+}

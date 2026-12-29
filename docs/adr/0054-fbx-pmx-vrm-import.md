@@ -1,7 +1,6 @@
 # 0054: FBX, PMX and VRM model import through the glTF pipeline
 
-Date: 2026-10-26. Status: implemented bounded converters, including the morph-target extension
-below. Remaining format losses and validation scope are recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Context
 
@@ -66,13 +65,3 @@ character assets. Both extend the existing glTF 2.0/GLB pipeline (ADR 0007).
   bones/constraints/humanoid mapping, PMX IK, toon/sphere maps, physics.
 - VMD motions, FBX cubic tangents, extra animation layers, ASCII FBX,
   FBX normal/specular maps, cameras and lights from FBX.
-
-## Evidence
-
-- `crates/crysirror-asset/tests/interchange.rs`: a self-authored Blender
-  FBX fixture (skin, 1 s bend animation, embedded texture), ASCII/truncated
-  FBX rejection, a synthetic PMX (units, winding, BDEF2 skin, alpha cutout,
-  reported morphs/toon) and PMX index validation.
-- Local, not in the repository: Khronos Fox glTF → Blender 5.2.2 FBX →
-  CrySirror matches the glTF in three clips (relative bounds error
-  ≤ 2·10⁻⁴); rendered running in the engine; VRM 1.0 Seed-san renders.

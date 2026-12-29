@@ -4,6 +4,7 @@ use super::*;
 mod api;
 mod enumeration;
 mod set_ops;
+mod sorted_list;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -28,6 +29,7 @@ const PARENT: u32 = 0xf960_0024;
 const HEIGHT: u32 = 0xf960_0025;
 const SET: &str = "System.Collections.Generic.SortedSet`1";
 const DICT: &str = "System.Collections.Generic.SortedDictionary`2";
+const LIST: &str = "System.Collections.Generic.SortedList`2";
 const PAIR: &str = "System.Collections.Generic.KeyValuePair`2";
 const ENTRY: &str = "System.Collections.DictionaryEntry";
 
@@ -41,7 +43,9 @@ enum Kind {
 fn kind(name: &str) -> Option<Kind> {
     match name {
         SET => Some(Kind::Set),
-        DICT => Some(Kind::Dictionary),
+        DICT | LIST => Some(Kind::Dictionary),
+        "System.Collections.Generic.SortedList`2+KeyList" => Some(Kind::Keys),
+        "System.Collections.Generic.SortedList`2+ValueList" => Some(Kind::Values),
         "System.Collections.Generic.SortedDictionary`2+KeyCollection" => Some(Kind::Keys),
         "System.Collections.Generic.SortedDictionary`2+ValueCollection" => Some(Kind::Values),
         _ => None,
@@ -223,7 +227,7 @@ impl Runtime {
                 "System.Collections.IEnumerable" | "System.Collections.Generic.IEnumerable`1"
             ) {
             TypeHandle::builtin(28)
-        } else if e.owner == *ty {
+        } else if e.owner == *ty && !self.base_type_name(ty).unwrap_or_default().starts_with(LIST) {
             self.ordered_generic(
                 &(self.base_type_name(ty).unwrap_or_default() + "+Enumerator"),
                 &ty.generic_args,

@@ -250,8 +250,11 @@ fn stop_and_pause_deadlines_advance_on_starvation_while_source_and_initial_fade_
                 },
             )
             .unwrap();
+        assert_eq!(m.fade_in_frames(1, h).unwrap(), 8);
+        assert!(m.fade_in_frames(2, h).is_err());
         if mode == 1 {
             m.stop(1, h, 1.).unwrap();
+            assert_eq!(m.fade_in_frames(1, h).unwrap(), 0);
         }
         if mode == 2 {
             m.pause_fade(1, h, true, 1.).unwrap();
@@ -269,6 +272,7 @@ fn stop_and_pause_deadlines_advance_on_starvation_while_source_and_initial_fade_
         assert_eq!(info.age_frames, 8);
         assert_eq!(info.transport_frames, 8);
         assert_eq!(info.position_frames, 0);
+        assert_eq!(m.fade_in_frames(1, h).unwrap(), if mode == 0 { 8 } else { 0 });
         if mode == 2 {
             assert!(info.paused);
             assert_eq!(info.fade_out_frames, 0);
@@ -276,6 +280,7 @@ fn stop_and_pause_deadlines_advance_on_starvation_while_source_and_initial_fade_
         }
         ready.store(true, Ordering::Release);
         let out = render(&mut m, 8);
+        assert_eq!(m.fade_in_frames(1, h).unwrap(), 0);
         if mode == 0 {
             for (i, s) in out.iter().enumerate() {
                 near(s[0], i as f32 / 8.);

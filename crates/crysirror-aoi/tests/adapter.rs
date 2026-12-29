@@ -791,7 +791,7 @@ fn aoi_real_se_names_resolve_to_their_archive() {
 /// boot: the native startup chains the `Title` task without running a script,
 /// so the adapter's boot script only has to run off its code section. The
 /// title chain then paints the first of the `Title` task's literal pool
-/// (`0x469b4`). Recorded dimensions: `docs/validation/aoi.md` — `tit_a00.iph`,
+/// (`0x469b4`). Recorded dimensions: `tit_a00.iph`,
 /// 640x1440.
 #[test]
 fn aoi_native_title_after_real_entry_halt() {

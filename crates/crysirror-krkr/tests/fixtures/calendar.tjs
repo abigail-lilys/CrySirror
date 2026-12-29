@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("win32dialog.dll");
+class DateForm extends WIN32Dialog {
+ function DateForm(){
+  super.WIN32Dialog(null);
+  var head=new WIN32Dialog.Header();head.store(%["cx"=>200,"cy"=>140]);
+  var a=new WIN32Dialog.Items();a.store(%["windowClass"=>global.picker?"SysDateTimePick32":"SysMonthCal32","id"=>8,"style"=>0,"cx"=>140,"cy"=>global.picker?12:98]);
+  makeTemplate(head,a);
+ }
+ function onInit(*) {
+  var d=new WIN32Dialog.Blob(16);d.setWord(0,2024);d.setWord(2,1);d.setWord(6,31);d.setWord(8,13);
+  if(!sendItemMessage(8,4098,0,d.pointer))throw "initial date";
+  Debug.message("calendar-ready");
+ }
+ function onNotify(id,n){
+  var p=global.picker?16:12;
+  if(id!=8 || n.code!=(global.picker?4294966537:4294966547))throw "date notice";
+  if(n.getWord(p)!=2024||n.getWord(p+2)!=2||n.getWord(p+6)!=29||n.getWord(p+8)!=13)throw "date payload";
+  var d=new WIN32Dialog.Blob(16);
+  if(sendItemMessage(8,4097,0,d.pointer)!=(global.picker?0:1)||d.getWord(6)!=29)throw "selection";
+  close(75);
+ }
+}
+var dlg=new DateForm();
+if(dlg.open()!=75)throw "calendar result";
+Debug.message("calendar-ok");

@@ -16,13 +16,17 @@ pub mod sact;
 
 pub mod assets;
 pub mod bootstrap;
+pub mod code_page;
 #[cfg(feature = "runtime")]
 pub mod factory;
 pub mod sprites;
+pub mod survey;
 
 pub mod input;
 
 mod buffered_input;
+mod format;
+mod library;
 mod math;
 mod math_random;
 mod native_async;

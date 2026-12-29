@@ -27,7 +27,7 @@ fn index(v: Option<usize>) -> Option<Value> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2017.4.24f1" {
+    if e.unity_version == "2017.4.24f1" || e.unity_version.starts_with("4.") || e.unity_version.starts_with("5.") {
         // Retail 805960 maps Mono bone numbers through 7C4AE0 before
         // 7C6900: non-body bones and absent/empty human skeletons are
         // false. m_ColliderIndex then uses -1 as its no-collider sentinel.

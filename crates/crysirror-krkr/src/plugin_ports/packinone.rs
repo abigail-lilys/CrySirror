@@ -6,12 +6,12 @@
 // captures layer thumbnails before the bookmark body is written.
 //! PackinOne `tjsDataPack`: Scripts.loadDataPack / saveDataPack /
 //! makeDataPackThumb / makeDataPackDigest and Storages.saveOctet / loadOctet.
-use std::sync::atomic::{AtomicBool, Ordering};
+use blake2::{Blake2sMac, digest::{Mac, consts::U8}};
 
 use crate::host::KrkrHost;
 use crysirror_tjs2::{
     Result, TjsError, TjsErrorKind,
-    runtime::{ObjectHandle, Runtime, TjsHost, Variant, tjs_ns0 as ns0},
+    runtime::{ObjectHandle, Runtime, Variant, tjs_ns0 as ns0},
 };
 
 fn ensure_global_object(runtime: &mut Runtime<KrkrHost>, name: &'static str) -> ObjectHandle {
@@ -438,14 +438,12 @@ fn make_data_pack_thumb(
 /// `XXH32(data, seed)` — the value a real-engine probe pinned
 /// (`makeDataPackDigest(data, 7, "probe") = 882327524` for the `%["id" => ...]`
 /// dictionary the M142 harness used). `flag = 1` selects the DLL's Blake2s
-/// hasher (`FUN_10048910`, parameter block `[8, 4, 1, 1, 0, ...]`); this port
-/// answers the XXH32 value either way and logs the substitution once.
+/// hasher (`FUN_10048910`, parameter block `[8, 4, 1, 1, 0, ...]`).
 fn make_data_pack_digest(
     runtime: &mut Runtime<KrkrHost>,
     _this_obj: Option<ObjectHandle>,
     args: Vec<Variant>,
 ) -> Result<Variant> {
-    static BLAKE2S_WARNED: AtomicBool = AtomicBool::new(false);
     let mut preimage = Vec::new();
     if let Some(subject) = args.first() {
         preimage.extend_from_slice(&digest_serialization(runtime, subject)?);
@@ -460,13 +458,24 @@ fn make_data_pack_digest(
         .get(3)
         .and_then(|value| value.to_integer().ok())
         .unwrap_or(0);
-    if flag != 0 && !BLAKE2S_WARNED.swap(true, Ordering::Relaxed) {
-        runtime.host_mut().log(
-            "PackinOne.dll: makeDataPackDigest(flag=1) asks for Blake2s upstream; \
-             this port answers XXH32 instead",
-        );
+    match flag {
+        0 => Ok(Variant::Integer(i64::from(xxh32(&preimage, seed)))),
+        1 => Ok(Variant::Integer(pack_digest64(&preimage, seed))),
+        _ => Err(TjsError::runtime("unknown PackinOne digest flag")),
     }
-    Ok(Variant::Integer(i64::from(xxh32(&preimage, seed))))
+}
+
+// The native block requests an eight-byte digest with a four-byte key.
+// Use the same little-endian seed and integer layout as the x86 plug-in.
+fn pack_digest64(bytes: &[u8], seed: u32) -> i64 {
+    let mut mac = Blake2sMac::<U8>::new_from_slice(&seed.to_le_bytes()).expect("four-byte key");
+    mac.update(bytes);
+    i64::from_le_bytes(mac.finalize().into_bytes().into())
+}
+
+#[test]
+fn pack_digest_matches_a_keyed_eight_byte_blake2s_vector() {
+    assert_eq!(pack_digest64(b"pack", 7), -291634772748866806);
 }
 
 /// One digest operand: the `TJS/ns0` big-endian serialization with the zero

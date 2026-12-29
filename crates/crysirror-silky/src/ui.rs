@@ -220,15 +220,16 @@ fn zoom_flash_sample(step: u8) -> ([f32; 4], u8) {
     ([edge, edge, 1.0 - edge, 1.0 - edge], alpha)
 }
 
-struct View(BTreeMap<u32, Value>);
+#[derive(Default)]
+pub(crate) struct View(pub(crate) BTreeMap<u32, Value>);
 impl View {
-    fn layer(&mut self, id: u32, r: Rect, paint: Value, uv: Option<[f32; 4]>) -> &mut Value {
+    pub(crate) fn layer(&mut self, id: u32, r: Rect, paint: Value, uv: Option<[f32; 4]>) -> &mut Value {
         self.0.entry(id).or_insert_with(|| put(id, r, paint, uv))
     }
-    fn pic(&mut self, id: u32, r: Rect, asset: &str) {
+    pub(crate) fn pic(&mut self, id: u32, r: Rect, asset: &str) {
         self.layer(id, r, json!({"kind":"image","asset":asset}), None);
     }
-    fn screen_shift(&mut self, asset: &str, x: i32, y: i32) {
+    pub(crate) fn screen_shift(&mut self, asset: &str, x: i32, y: i32) {
         // 0x431572 / 0x43158f assign both captured alpha planes 0x80.
         // Surface 100 moves. Surface 101 halves its own previous offset,
         // which is zero throughout the installed script.
@@ -419,7 +420,7 @@ impl View {
         let op = self.layer(21, r, json!({"kind":"image","asset":asset}), None);
         op["layer"]["blend"] = json!({"stored_byte":{"mode":"alpha_over255"}});
     }
-    fn atlas(
+    pub(crate) fn atlas(
         &mut self,
         id: u32,
         asset: &str,
@@ -452,7 +453,7 @@ impl View {
                     self.text(row + 1, [640 - w / 2, rect[1] + 23, w + 8, 40], 28, WHITE, caption);
                 }
     }
-    fn text(&mut self, id: u32, r: Rect, size: u32, color: [u8; 4], s: &str) {
+    pub(crate) fn text(&mut self, id: u32, r: Rect, size: u32, color: [u8; 4], s: &str) {
         self.layer(
             id,
             r,
@@ -460,7 +461,7 @@ impl View {
             None,
         );
     }
-    fn panel(&mut self, id: u32, r: Rect, c: [u8; 4]) {
+    pub(crate) fn panel(&mut self, id: u32, r: Rect, c: [u8; 4]) {
         self.layer(id, r, json!({"kind":"solid","color":c}), None);
     }
     fn slots(&mut self, p: &Play, title: &Title) {

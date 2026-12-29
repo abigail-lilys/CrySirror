@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
-//! ExHibit GYU stored and LZSS bitmap profiles. See docs/validation/exhibit-gyu.md.
+//! ExHibit GYU stored and LZSS bitmap profiles.
+//!
+//! Layout reference: GARbro b09ee457 `ArcFormats/ExHibit/ImageGYU.cs` and its
+//! palette reader (BGRX entries); this decoder is written independently.
+//! Detection is by the four-byte GYU signature, not the filename. The colour
+//! plane holds bottom-up rows padded to four bytes: indexed 8-bit, BGR24 or
+//! opaque BGRX32. Indexed and BGR24 images may carry a separate alpha plane
+//! with its own four-byte row alignment; flag 3 stores byte alpha, other flags
+//! store a sample multiplied by 16 and saturated at 255. Modes seen in
+//! installed copies: 0x0100 (key 0xffffffff), 0x0200, 0x0400 (inline shuffle
+//! seed) and 0x0800 (literals and backward references under MSB-first control
+//! bits). Unresolved: external seed tables, other compression tags and BGRX
+//! with a separate alpha plane.
 use crate::{ImageDecodeContext, ImageFormat, ImageSurface, rgba_len};
 use anyhow::{Context, Result, ensure};
 

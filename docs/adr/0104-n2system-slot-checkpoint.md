@@ -1,6 +1,6 @@
 # ADR 0104: N2System slot checkpoints use a CrySirror save version
 
-Status: accepted 2026-11-17; stage 1 (capture/write) and stage 2 (restore) implemented for path-addressable scenes.
+Status: accepted.
 
 ## Context
 
@@ -10,7 +10,7 @@ Original N2System slots are five NPF files per slot (`script`, `frames`, `bklg`,
 `sub_44DC20` copy process-memory structures verbatim, including host pointer
 values and per-object heap layouts. Those bytes cannot be reproduced or
 validated by this adopted VM, and the adopter must not serialize process memory
-or pointers (ADR 0099, native-save skill).
+or pointers ([ADR 0099](0099-staged-original-save-restore.md)).
 
 `Save(0)` (common variables, NPSF encoding and read history) remains native-
 compatible and unchanged. Only slots 1..9999 are affected.
@@ -34,7 +34,7 @@ effect output, movies) have no path-addressable source. Stage 1 refuses to
 write a checkpoint containing them and names the entity; it never writes a
 checkpoint that silently loses them.
 
-## Restore (stage 2)
+## Restore
 
 `Load(n)` reads and validates the checkpoint and prepares every module it names
 that the live VM lacks on a shared worker, with no VM mutation. The owner then
@@ -47,14 +47,6 @@ lazily from their catalog paths; sounds that were playing restart at the saved
 position. Choice widgets are registered again by the normal refresh. Any
 preflight failure leaves the live game untouched. The calling thread never
 resumes: its script continues from the checkpoint's `Save` successor.
-
-Validated 2026-11-17 against Kimi to Kanojo (headless): a quick-save written
-mid-dialogue was applied in a fresh process at the title stage (4 modules
-loaded by the worker) and reproduced the saved scene.
-
-Not restored: in-flight reveal/fade progress (pages show fully), motion tracks
-mid-flight, the Mt19937 state, thumbnails, and scenes with runtime-generated
-bitmaps (still refused at save).
 
 ## Consequences
 - The CrySirror schema is versioned independently of the VM ABI and of the

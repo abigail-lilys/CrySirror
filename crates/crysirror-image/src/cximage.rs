@@ -22,7 +22,7 @@ const RGBMAX: u32 = 255;
 const HSLUNDEFINED: u8 = (HSLMAX * 2 / 3) as u8;
 
 /// CxImage RGBtoHSL on bytes; returns (h, s, l).
-fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
+pub(crate) fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
     let (r32, g32, b32) = (u32::from(r), u32::from(g), u32::from(b));
     let cmax = r32.max(g32).max(b32);
     let cmin = r32.min(g32).min(b32);
@@ -72,7 +72,7 @@ fn hue_to_rgb(n1: f32, n2: f32, mut hue: f32) -> f32 {
     }
 }
 
-fn hsl_to_rgb(h: u8, s: u8, l: u8) -> (u8, u8, u8) {
+pub(crate) fn hsl_to_rgb(h: u8, s: u8, l: u8) -> (u8, u8, u8) {
     let h = f32::from(h) * 360.0 / 255.0;
     let s = f32::from(s) / 255.0;
     let l = f32::from(l) / 255.0;

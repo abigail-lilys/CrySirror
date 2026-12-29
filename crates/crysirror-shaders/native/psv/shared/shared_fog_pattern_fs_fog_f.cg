@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: MPL-2.0
+// Generated from canonical WGSL by crysirror-shader-tools.
+int min(int a,int b){return a<b?a:b;}
+int max(int a,int b){return a>b?a:b;}
+int clamp(int a,int lo,int hi){return min(max(a,lo),hi);}
+int2 min(int2 a,int2 b){return a<b?a:b;}
+int2 max(int2 a,int2 b){return a>b?a:b;}
+int2 clamp(int2 a,int2 lo,int2 hi){return min(max(a,lo),hi);}
+int3 min(int3 a,int3 b){return a<b?a:b;}
+int3 max(int3 a,int3 b){return a>b?a:b;}
+int3 clamp(int3 a,int3 lo,int3 hi){return min(max(a,lo),hi);}
+int4 min(int4 a,int4 b){return a<b?a:b;}
+int4 max(int4 a,int4 b){return a>b?a:b;}
+int4 clamp(int4 a,int4 lo,int4 hi){return min(max(a,lo),hi);}
+
+
+// SGX has no general integer divide. Bias a full-width float estimate
+// below the quotient, refine its small remainder, then correct in integers.
+// The 2^-20 bias dominates f32 conversion/division error (all inputs normal).
+// The refinement quotient is below 2048, so three corrections are sufficient.
+int cg_div_positive(int a,int b){
+ if(b==1)return a;
+ bool negative=a<0;
+ int n=negative?-(a+1):a;
+ float estimate=float(n)/float(b);
+ int q=int(max(floor(estimate-max(estimate*0.00000095367431640625,2.0)),0.0));
+ int r=n-q*b;
+ int correction=max(int(floor(float(r)/float(b)))-2,0);
+ q+=correction;r-=correction*b;
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(negative)return -q-int(r==b-1);
+ return q;
+}
+int cg_div(int a,int b){
+ if(b==0)return a;
+ if(b==(-2147483647-1))return a==b?1:0;
+ if(a==(-2147483647-1)&&b==-1)return a;
+ return b<0?-cg_div_positive(a,-b):cg_div_positive(a,b);
+}
+int2 cg_div(int2 a,int2 b){return int2(cg_div(a.x,b.x),cg_div(a.y,b.y));}
+int3 cg_div(int3 a,int3 b){return int3(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z));}
+int4 cg_div(int4 a,int4 b){return int4(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z),cg_div(a.w,b.w));}
+float4 cg_load(sampler2D tex,int3 p,float4 size){
+ if(any(p.xy<0)||any(p.xy>=int2(size.xy))||p.z!=0)return float4(0,0,0,0);
+ return tex2Dlod(tex,float4((float2(p.xy)+0.5)*size.zw,0,0));
+}
+// Naga uses these for signed/unsigned integer wrapping, never float bitcasts.
+int asint(int v){return int(v);} int2 asint(int2 v){return int2(v);}
+int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
+int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
+int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
+
+struct FsOut {
+    float4 clip_ : WPOS;
+    float2 uv : TEXCOORD0;
+};
+
+struct FogPattern {
+    row_major float4x4 inverse_vp;
+    row_major float4x4 view;
+    float4 eye;
+    float4 far_scale;
+    float4 near_scale;
+    float4 far_offset;
+    float4 near_offset;
+};
+
+static const float PI = 3.1415927;
+
+uniform FogPattern fog;
+uniform sampler2D surface_depth : TEXUNIT0;
+uniform float4 cg_size_surface_depth;
+uniform sampler2D pattern : TEXUNIT1;
+uniform float4 cg_size_pattern;
+
+struct FragmentInput_fs_fog {
+    float2 uv : TEXCOORD0;
+    float4 clip_ : WPOS;
+};
+
+float triple(float3 p)
+{
+    float4 _e4 = tex2D(pattern,p.zx);
+    float4 _e9 = tex2D(pattern,p.xy);
+    float4 _e15 = tex2D(pattern,p.yz);
+    return ((_e4.x * _e9.x) * _e15.x);
+}
+
+int2 naga_f2i32(float2 value) {
+    return int2(clamp(value, -2147483600.0, 2147483500.0));
+}
+
+
+float4 main(FragmentInput_fs_fog fragmentinput_fs_fog) : COLOR
+{
+    FsOut i = { fragmentinput_fs_fog.clip_, fragmentinput_fs_fog.uv };
+    float3 fpos = (float3)0;
+    float sum = 0.0;
+    int j = int(0);
+
+    int2 _e2 = int2(cg_size_surface_depth.xy);
+    float4 _e16 = cg_load(surface_depth,int3(clamp(naga_f2i32((i.uv * float2(_e2))), (int(0)).xx, asint(asuint(int2(_e2)) - asuint((int(1)).xx))), int(0)),cg_size_surface_depth);
+    float4x4 _e20 = fog.inverse_vp;
+    float4 _e32 = mul(float4(((i.uv * float2(2.0, -2.0)) + float2(-1.0, 1.0)), _e16.x, 1.0), _e20);
+    float3 _e36 = (_e32.xyz / (_e32.w).xxx);
+    float4x4 _e39 = fog.view;
+    float _e46 = max(-(mul(float4(_e36, 1.0), _e39).z), 1e-5);
+    float4 _e49 = fog.eye;
+    float4 _e56 = fog.far_scale;
+    float4 _e61 = fog.far_scale;
+    float4 _e66 = fog.far_offset;
+    fpos = ((_e36 * _e61.xyz) + _e66.xyz);
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e85 = j;
+            j = asint(asuint(_e85) + asuint(int(1)));
+        }
+        loop_init = false;
+        int _e74 = j;
+        if ((_e74 < int(10))) {
+        } else {
+            break;
+        }
+        {
+            float _e77 = sum;
+            float3 _e78 = fpos;
+            const float _e79 = triple(_e78);
+            sum = (_e77 + _e79);
+            float3 _e81 = fpos;
+            fpos = (_e81 - (0.1 * (((_e36 - _e49.xyz) / (_e46).xxx) * _e56.xyz)));
+        }
+    }
+    float4 _e90 = fog.near_scale;
+    float4 _e95 = fog.near_offset;
+    const float _e98 = triple(((_e36 * _e90.xyz) + _e95.xyz));
+    float _e102 = fog.eye.w;
+    float _e111 = sum;
+    return float4(lerp(_e98, (_e111 * 0.1), (0.3 + (0.5 * clamp((_e46 / _e102), 0.0, 1.0)))), 0.0, 0.0, 1.0);
+}

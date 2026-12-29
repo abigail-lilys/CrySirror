@@ -4,14 +4,20 @@ use crate::{
     native::{DeviceEvent, Driver},
 };
 use anyhow::{Result, anyhow};
+use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
+
+// One replaceable frame. Never hold this lock while polling or touching gilrs.
+type Feedback = Arc<Mutex<Option<(Instant, BTreeMap<u32, [u16; 2]>)>>>;
 
 /// Native discovery and polling run on one device owner. The frame loop only
 /// consumes completed batches. Dropping the frontend cancels further polls
 /// without waiting for an OS device call.
 pub struct Backend {
+    feedback: Feedback,
     next: SyncSender<()>,
     batches: Receiver<Result<Vec<DeviceEvent>>>,
     controls_since: Option<SystemTime>,
@@ -22,14 +28,30 @@ pub struct Backend {
 impl Backend {
     pub fn start() -> Result<Self> {
         let (send, identities) = sync_channel(1);
+        let feedback = Feedback::default();
+        let inbox = feedback.clone();
         let mut backend = Self::spawn(move || {
             let mut driver = Driver::new()?;
             Ok(move || {
                 let events = driver.poll()?;
+                let request = inbox.lock().ok().and_then(|mut slot| slot.take());
+                if let Some((when, mut levels)) = request {
+                    if when.elapsed().as_millis() >= 500 {
+                        levels.clear();
+                    }
+                    // A recycled OS slot cannot inherit the old pad's request.
+                    for (_, event) in &events {
+                        if let GamepadEvent::Disconnected { id } = event {
+                            levels.remove(id);
+                        }
+                    }
+                    driver.set_rumble(levels);
+                }
                 let _ = send.try_send(driver.devices());
                 Ok(events)
             })
         })?;
+        backend.feedback = feedback;
         backend.identities = identities;
         Ok(backend)
     }
@@ -61,6 +83,7 @@ impl Backend {
             })?;
         let _ = next.try_send(());
         Ok(Self {
+            feedback: Feedback::default(),
             next,
             batches,
             controls_since: None,
@@ -69,22 +92,39 @@ impl Backend {
         })
     }
 
+    /// Submit the latest complete motor snapshot. Omitted devices stop.
+    pub fn set_rumble(&self, mut levels: BTreeMap<u32, [u16; 2]>) {
+        if levels.len() > crate::MAX_GAMEPADS {
+            levels.clear();
+        }
+        if let Ok(mut slot) = self.feedback.lock() {
+            *slot = Some((Instant::now(), levels));
+        }
+    }
+
     /// After a window focus or suspend transition, keep device lifecycle
     /// events but reject control edges captured before the transition.
     pub fn reset_controls(&mut self) {
+        self.set_rumble(BTreeMap::new());
         self.controls_since = Some(SystemTime::now());
     }
 
     /// None means the previous request is still outstanding. An empty batch
     /// indicates a ready backend with no new device events.
-    pub fn devices(&self) -> &[crate::DeviceInfo] { &self.devices }
+    pub fn devices(&self) -> &[crate::DeviceInfo] {
+        &self.devices
+    }
 
     pub fn poll(&mut self) -> Result<Option<Vec<GamepadEvent>>> {
-        if let Ok(devices) = self.identities.try_recv() { self.devices = devices; }
+        if let Ok(devices) = self.identities.try_recv() {
+            self.devices = devices;
+        }
         match self.batches.try_recv() {
             Ok(result) => {
                 let events = result?;
-                if let Ok(devices) = self.identities.try_recv() { self.devices = devices; }
+                if let Ok(devices) = self.identities.try_recv() {
+                    self.devices = devices;
+                }
                 let _ = self.next.try_send(());
                 Ok(Some(
                     events

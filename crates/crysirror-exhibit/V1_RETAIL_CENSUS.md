@@ -176,7 +176,7 @@ runtime support. The full 57,255-record snapshot has 281 signatures:
 83 all-admitted, 10 mixed and 188 rejected. At opcode level 29 IDs admit
 all records, 16 are mixed and 46 admit none. Total is 11,303 admitted and
 45,952 rejected, with zero trailing bytes in the same 357 files.
-No gameplay was run. See [DLT validation](../../docs/validation/exhibit-dlt.md)
+No gameplay was run. See DLT validation
 for the independent ordinary asset and remaining profile limits.
 
 ### Numbered v1 DLT clips
@@ -195,7 +195,7 @@ return semantics when that channel is unused. Ten channel-zero records
 request a completion wait, including one retained-layer exit. These decode,
 but a live completion wait remains unsupported. No v1 script contains
 `0x78`; IDA shows it calls the same exit function. See
-[the 1180 asset and chapter call sites](../../docs/validation/exhibit-dlt.md).
+the 1180 asset and chapter call sites.
 
 ## Static follow-up: v1 opening printer preflight
 
@@ -244,9 +244,7 @@ mixed and 40 admit none. The four view definitions (29/2a/2b/2e hex)
 each occur twice. Native commands 30/36/40/41 (decimal) account for
 4/2/144/4 records. V1 has 23 native command selectors, 12 with a
 scoped implementation; 11 of the 18 sampled selectors admit records
-(220 of 426). Counts describe parsing. The independent parent-pixel,
-state and hit-target tests are documented in the
-[validation note](../../docs/validation/exhibit-native-services-2026-11-26.md).
+(220 of 426). Counts describe parsing. The parent-pixel, state and hit-target checks are separate tests.
 
 ## 2026-11-27 dialog definitions, entry reloads, cache hints and gallery media
 
@@ -315,7 +313,7 @@ the system register bank again. This installation supplies no native slot
 to compare. The adapter writes this save family on the fresh-start route.
 Original slot-to-scene restore remains open. The following ordinary dialogue
 path accepts the installed `0x1c` encoding and has been exercised through
-three lines. See [the updated dispatch and replay counts](../../docs/validation/exhibit-dispatch-2026-11-27.md).
+three lines. See the updated dispatch and replay counts.
 
 ## Famisupi printer clear and frame close
 

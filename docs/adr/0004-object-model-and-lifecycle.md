@@ -1,6 +1,6 @@
 # ADR 0004: engine object model, lifecycle and plugins
 
-Status: implemented (partial) on 2026-10-24 in `crates/crysirror-engine`.
+Status: accepted.
 
 ## Requirement
 
@@ -48,15 +48,3 @@ can export its OOP API to scripts.
 - *Per-entity component objects that own state (Unity MonoBehaviour on a
   GameObject).* This is deferred. Behaviours are App-level for now. A
   component/query ECS needs its own ADR together with save/schema migration.
-
-## Evidence
-
-- Implementation: `crates/crysirror-engine/src/{object,context,lifecycle,builtin}.rs`.
-- Behavior: `crates/crysirror-engine/tests/app.rs`. The tests cover hook
-  order, fixed-step carry, pause, reverse shutdown, Faulted state, stale and
-  cascaded handles, read-only/unknown/invalid rejection, plugin rules, a Rust
-  behaviour driving world extraction, capability FS, a Siglus VM visible as a
-  `Client`, and TypeScript declarations.
-- Not done: component model, events/signals between objects, object
-  persistence in snapshots (object ids are session-local; world state is
-  saved by the runtime), MCP live inspection over this registry.

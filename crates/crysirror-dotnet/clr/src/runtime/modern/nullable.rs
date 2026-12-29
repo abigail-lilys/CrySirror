@@ -60,7 +60,7 @@ impl Runtime {
                 }
                 return Ok(Some(match self.nullable_inner(&reflected)? {
                     Some(inner) => {
-                        Value::Object(self.reflection_object(RuntimeToken::Type(inner))?)
+                        Value::Object(self.reflection_object(RuntimeToken::Type(inner.into()))?)
                     }
                     None => Value::Null,
                 }));

@@ -210,7 +210,7 @@ impl Runtime {
         let Value::Token(RuntimeToken::Type(returned)) = self.emit_get(method, RETURNED)? else {
             return Err(invalid("dynamic return type").into());
         };
-        Ok((parameters, returned))
+        Ok((parameters, std::sync::Arc::unwrap_or_clone(returned)))
     }
     fn emit_is_method(&self, value: &Value) -> bool {
         value
@@ -357,14 +357,14 @@ impl Runtime {
         let mut values = Vec::new();
         for ty in types {
             values.push(Value::Object(
-                self.reflection_object(RuntimeToken::Type(ty))?,
+                self.reflection_object(RuntimeToken::Type(ty.into()))?,
             ));
         }
         let parameters = self.emit_array("System.Type", values)?;
         self.transient_roots.push(parameters.clone());
         let mut fields = vec![
             (NAME, args[1].clone()),
-            (RETURNED, Value::Token(RuntimeToken::Type(returned))),
+            (RETURNED, Value::Token(RuntimeToken::Type(returned.into()))),
             (PARAMETERS, parameters),
             (OWNER, owner),
             (SKIP, Value::I32(i32::from(skip))),
@@ -479,7 +479,7 @@ impl Runtime {
             if let Some(object) = self.heap.managed_weak_target(weak.as_object()?)? {
                 let value = Value::Object(object);
                 if self.emit_get(&value, DELEGATE_TYPE)?
-                    == Value::Token(RuntimeToken::Type(delegate.clone()))
+                    == Value::Token(RuntimeToken::Type(delegate.clone().into()))
                     && self.emit_get(&value, FIRST)? == first
                     && (self.emit_get(&value, CLOSED)?.as_i32()? != 0) == closed
                 {
@@ -494,7 +494,7 @@ impl Runtime {
                 (METHOD, method.clone()),
                 (
                     DELEGATE_TYPE,
-                    Value::Token(RuntimeToken::Type(delegate.clone())),
+                    Value::Token(RuntimeToken::Type(delegate.clone().into())),
                 ),
                 (FIRST, first),
                 (CLOSED, Value::I32(i32::from(closed))),
@@ -816,7 +816,7 @@ impl Runtime {
             ("get_ReturnType", [], "System.Type") => {
                 let (_, ty) = self.emit_signature(method)?;
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(ty))?,
+                    self.reflection_object(RuntimeToken::Type(ty.into()))?,
                 )))
             }
             ("get_DeclaringType" | "get_ReflectedType", [], "System.Type") => Ok(Some(Value::Null)),
@@ -866,7 +866,7 @@ impl Runtime {
                     vec![
                         (METHOD, method.clone()),
                         (INDEX, Value::I32(-1)),
-                        (LOCAL_TYPE_FIELD, Value::Token(RuntimeToken::Type(ty))),
+                        (LOCAL_TYPE_FIELD, Value::Token(RuntimeToken::Type(ty.into()))),
                         (NAME, Value::Null),
                         (FLAGS, Value::I32(0)),
                     ],
@@ -920,7 +920,7 @@ impl Runtime {
                     vec![
                         (METHOD, method.clone()),
                         (INDEX, Value::I32(index as i32)),
-                        (LOCAL_TYPE_FIELD, Value::Token(RuntimeToken::Type(ty))),
+                        (LOCAL_TYPE_FIELD, Value::Token(RuntimeToken::Type(ty.into()))),
                         (NAME, Value::Null),
                         (FLAGS, Value::I32(0)),
                     ],
@@ -1046,7 +1046,7 @@ impl Runtime {
                     vec![
                         (METHOD, method.clone()),
                         (INDEX, Value::I32(index as i32)),
-                        (LOCAL_TYPE_FIELD, Value::Token(RuntimeToken::Type(ty))),
+                        (LOCAL_TYPE_FIELD, Value::Token(RuntimeToken::Type(ty.into()))),
                         (FLAGS, Value::I32(i32::from(pinned))),
                     ],
                 )?;

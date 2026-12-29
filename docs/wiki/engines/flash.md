@@ -7,7 +7,7 @@
 No named game has a verified playback result on this page. The catalog below lists releases to check.
 
 The shared launcher registers this path outside the Vita and Switch builds.
-The registration is in BGI's Flash module; it is not a general Flash compatibility claim.
+The shared Flash crate supplies standalone playback and embedded movie sessions.
 
 <!-- vndb:begin -->
 
@@ -26,6 +26,6 @@ At least one release uses the listed engine. **Unverified** means this page has 
 
 ## Implementation and references
 
-- [Flash adapter implementation](../../../crates/crysirror-bgi-integrated/src/flash.rs)
-- [Implementation](../../../crates/crysirror-bgi-integrated/src)
+- [Flash adapter implementation](../../../crates/crysirror-flash/src/lib.rs)
+- [Implementation](../../../crates/crysirror-flash/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/flash.rs)

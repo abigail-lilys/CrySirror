@@ -4,6 +4,7 @@
 use super::*;
 
 mod join;
+mod mono;
 mod utf16_ptr;
 
 pub(super) fn call(
@@ -12,6 +13,9 @@ pub(super) fn call(
     args: &[Value],
     key: &MethodKey,
 ) -> VmResult<Option<Value>> {
+    if matches!(e.name.as_str(), "FastAllocateString" | "wstrcpy" | "CompareOrdinalHelper") {
+        return mono::call(vm, e, args);
+    }
     if e.name == "op_Implicit" {
         let valid = e.owner == TypeHandle::builtin(14)
             && !e.signature.has_this
@@ -279,30 +283,65 @@ pub(super) fn call(
                 vm.string_utf16(text[start..end].to_vec())?,
             )))
         }
-        "ToCharArray"
-            if offset == 1 && (p.is_empty() || p == &["System.Int32", "System.Int32"]) =>
-        {
-            let text = vm.string_value(&args[0])?;
-            let (start, count) = if p.is_empty() {
-                (0, text.len())
-            } else {
-                (index(&parameters[0])?, index(&parameters[1])?)
-            };
-            let end = start
-                .checked_add(count)
-                .filter(|end| *end <= text.len())
-                .ok_or_else(|| range("character range is outside the string"))?;
-            let values = text[start..end]
-                .iter()
-                .map(|c| Value::I32(*c as i32))
-                .collect();
-            Ok(Some(Value::Object(
-                vm.make_array(TypeHandle::builtin(3), values)?,
-            )))
+        "Copy" | "Clone" | "ToCharArray" | "CompareOrdinal" | "nativeCompareOrdinalEx" => {
+            let sig = &e.signature;
+            if e.owner != TypeHandle::builtin(14)
+                || sig.explicit_this || sig.calling_convention != 0
+                || sig.sentinel.is_some() || sig.generic_arity != 0
+                || !e.method_args.is_empty() || parameters.len() != sig.params.len()
+            {
+                return Err(unsupported(e));
+            }
+            use TypeSig::{Char, I4, Object, String, SzArray};
+            match (e.name.as_str(), sig.has_this, sig.params.as_slice(), &sig.return_type) {
+                ("Clone", true, [], Object) => {
+                    vm.text_units(args[0].as_object()?)?;
+                    Ok(Some(args[0].clone()))
+                }
+                ("Copy", false, [String], String) => {
+                    if args[0].is_null() {
+                        return Err(vm.completion_parameter_error("System.ArgumentNullException", "str"));
+                    }
+                    let units = vm.text_units(args[0].as_object()?)?;
+                    vm.heap.check_string_allocation(units.len())?;
+                    Ok(Some(Value::Object(vm.string_utf16(units.to_vec())?)))
+                }
+                ("ToCharArray", true, [] | [I4, I4], SzArray(t)) if **t == Char => {
+                    let text = vm.text_units(args[0].as_object()?)?;
+                    let (start, len) = if parameters.is_empty() {
+                        (0, text.len())
+                    } else {
+                        let (start, len) = (parameters[0].as_i32()?, parameters[1].as_i32()?);
+                        // The managed check uses unchecked Int32 subtraction,
+                        // then validates a negative length separately.
+                        if start < 0 || start as usize > text.len() || start > (text.len() as i32).wrapping_sub(len) {
+                            return Err(vm.completion_parameter_error("System.ArgumentOutOfRangeException", "startIndex"));
+                        }
+                        if len < 0 {
+                            return Err(vm.completion_parameter_error("System.ArgumentOutOfRangeException", "length"));
+                        }
+                        (start as usize, len as usize)
+                    };
+                    let values = text[start..start + len].iter().map(|&c| Value::I32(i32::from(c))).collect();
+                    Ok(Some(Value::Object(vm.make_array(TypeHandle::builtin(3), values)?)))
+                }
+                ("CompareOrdinal", false, [String, String], I4) => {
+                    Ok(Some(Value::I32(vm.ordinal_compare(&args[0], &args[1])?)))
+                }
+                ("CompareOrdinal", false, [String, I4, String, I4, I4], I4) => {
+                    Ok(Some(Value::I32(vm.ordinal_compare_range(args, true)?)))
+                }
+                // The original Mono public wrapper has already handled null
+                // operands when it calls this private, non-null helper.
+                ("nativeCompareOrdinalEx", false, [String, I4, String, I4, I4], I4)
+                    if vm.corlib_il == Some(e.assembly) && vm.has_legacy_ordinal_helper()?
+                        && !args[0].is_null() && !args[2].is_null() =>
+                {
+                    Ok(Some(Value::I32(vm.ordinal_compare_range(args, true)?)))
+                }
+                _ => Err(unsupported(e)),
+            }
         }
-        "CompareOrdinal" if offset == 0 && p == &["System.String", "System.String"] => Ok(Some(
-            Value::I32(vm.ordinal_compare(&parameters[0], &parameters[1])?),
-        )),
         "Compare"
             if offset == 0
                 && p == &["System.String", "System.String", "System.StringComparison"] =>

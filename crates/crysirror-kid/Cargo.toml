@@ -1,0 +1,22 @@
+[package]
+name = "crysirror-kid"
+description = "KID engine formats, scenario VM and playback over CrySirror services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["runtime"]
+runtime = ["dep:crysirror-runtime"]
+
+[dependencies]
+anyhow.workspace = true
+encoding_rs = "0.8"
+log = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+crysirror-core.workspace = true
+crysirror-image.workspace = true
+crysirror-runtime = { workspace = true, optional = true }

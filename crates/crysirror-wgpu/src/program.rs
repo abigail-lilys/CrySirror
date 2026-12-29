@@ -179,6 +179,11 @@ pub(crate) struct ProgramRenderer {
     images: HashMap<String, wgpu::TextureView>,
     cubes: HashMap<String, wgpu::TextureView>,
     fallbacks: HashMap<String, wgpu::TextureView>,
+    /// This frame's shared data and its buffers by (client, block, bytes).
+    blocks: std::collections::BTreeMap<(u32, u32), Arc<Vec<u32>>>,
+    block_buffers: HashMap<(u32, u32, u64), (wgpu::Buffer, Arc<Vec<u32>>)>,
+    /// Buffers of zeros by size, for constants no draw sets.
+    zeros: HashMap<u64, wgpu::Buffer>,
     /// This frame's draws: (queue, instance key).
     frame: Vec<(u16, u64)>,
     depth_copy: Option<DepthCopy>,
@@ -680,6 +685,7 @@ impl ProgramRenderer {
         self.frame.clear();
         self.native_sun_frame = None;
         self.staged_texture_bytes = 0;
+        self.update_blocks(gpu, &scene.program_blocks);
         let mut live = std::collections::HashSet::new();
         let mut sources = billboards::sources(scene)?;
         for inst in &scene.instances {
@@ -708,6 +714,40 @@ impl ProgramRenderer {
         Ok(errors)
     }
 
+    /// Bring the buffers of shared data to this frame's words.
+    fn update_blocks(&mut self, gpu: &Gpu, blocks: &std::collections::BTreeMap<(u32, u32), Arc<Vec<u32>>>) {
+        self.block_buffers.retain(|&(client, block, bytes), (buffer, old)| {
+            let Some(words) = blocks.get(&(client, block)) else { return false };
+            if !Arc::ptr_eq(old, words) {
+                if old != words {
+                    let count = words.len().min(bytes as usize / 4);
+                    gpu.queue.write_buffer(buffer, 0, bytemuck::cast_slice(&words[..count]));
+                }
+                *old = words.clone();
+            }
+            true
+        });
+        self.blocks.clone_from(blocks);
+    }
+
+    /// The buffer of a shared block, `bytes` long and zero past its words.
+    fn block_buffer(&mut self, gpu: &Gpu, client: u32, block: u32, bytes: u64) -> Result<wgpu::Buffer> {
+        if let Some((buffer, _)) = self.block_buffers.get(&(client, block, bytes)) {
+            return Ok(buffer.clone());
+        }
+        use wgpu::util::DeviceExt;
+        let words = self.blocks.get(&(client, block)).with_context(|| format!("shared program block {block}"))?.clone();
+        let mut data = words[..words.len().min(bytes as usize / 4)].to_vec();
+        data.resize(bytes as usize / 4, 0);
+        let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("shared program data"),
+            contents: bytemuck::cast_slice(&data),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        self.block_buffers.insert((client, block, bytes), (buffer.clone(), words));
+        Ok(buffer)
+    }
+
     // A changing render target may upload a different image every frame.
     // Match by actual GPU view, including shared textures and old revisions.
     // In-flight command buffers retain their own references.
@@ -724,7 +764,7 @@ impl ProgramRenderer {
                 return Ok(());
             }
             // Same resources: write the constants in place.
-            let same = i.spec.package == spec.package && i.spec.textures == spec.textures && i.spec.samplers == spec.samplers && i.spec.state == spec.state && i.spec.queue == spec.queue;
+            let same = i.spec.package == spec.package && i.spec.textures == spec.textures && i.spec.samplers == spec.samplers && i.spec.state == spec.state && i.spec.queue == spec.queue && i.spec.shared == spec.shared;
             if same && spec.uniforms.len() == i.spec.uniforms.len()
                 && spec.uniforms.iter().zip(&i.spec.uniforms).all(|(u, old)|
                     (u.group, u.binding, u.words.len()) == (old.group, old.binding, old.words.len()))
@@ -749,13 +789,35 @@ impl ProgramRenderer {
                 "a sky target can only read material textures and write opaque background color");
         }
         let d = &gpu.device;
+        let limit = u64::from(d.limits().max_uniform_buffer_binding_size);
+        for b in &package.bindings {
+            if let BindingLayout::Uniform { size, .. } = b {
+                ensure!(u64::from(*size) * 16 <= limit, "program constants of {} bytes; this device binds {limit}", u64::from(*size) * 16);
+            }
+        }
         use wgpu::util::DeviceExt;
         let mut buffers = Vec::new();
         let mut views: HashMap<(u32, u32), wgpu::TextureView> = HashMap::new();
         let mut samplers: HashMap<(u32, u32), wgpu::Sampler> = HashMap::new();
         let mut scene = Vec::new();
         for b in package.bindings.clone() {
+            let shared = spec.shared.iter().find(|s| (s.group, s.binding) == b.slot()).map(|s| s.block);
             match b {
+                BindingLayout::Uniform { group, binding, size } if let Some(block) = shared => {
+                    buffers.push(((group, binding), self.block_buffer(gpu, client, block, u64::from(size) * 16)?));
+                }
+                BindingLayout::Storage { group, binding } if let Some(block) = shared => {
+                    let bytes = self.blocks.get(&(client, block)).map_or(0, |w| w.len() as u64 * 4).max(16);
+                    ensure!(bytes <= u64::from(d.limits().max_storage_buffer_binding_size), "shared program block of {bytes} bytes");
+                    buffers.push(((group, binding), self.block_buffer(gpu, client, block, bytes)?));
+                }
+                BindingLayout::Uniform { group, binding, size } if !spec.uniforms.iter().any(|u| u.group == group && u.binding == binding) => {
+                    let bytes = u64::from(size) * 16;
+                    let zeros = self.zeros.entry(bytes).or_insert_with(|| d.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("program zeros"), size: bytes, usage: wgpu::BufferUsages::UNIFORM, mapped_at_creation: false,
+                    }));
+                    buffers.push(((group, binding), zeros.clone()));
+                }
                 BindingLayout::Uniform { group, binding, size } => {
                     let mut words = spec.uniforms.iter().find(|u| u.group == group && u.binding == binding).map_or_else(Vec::new, |u| u.words.clone());
                     words.resize(size as usize * 4, 0);
@@ -1271,7 +1333,7 @@ mod tests {
         let path = "__crysirror/test/surface.glb";
         assets.register_generated(client, path, program::encode_package(&package,&[0;48])?)?;
         let mut spec = ProgramSpec {
-            package:path.into(),uniforms:vec![],samplers:vec![],skin:None,queue:2000,
+            package:path.into(),uniforms:vec![],samplers:vec![],shared: Vec::new(), skin:None,queue:2000,
             textures:vec![program::TextureData { group:1,binding:0,image:None,srgb:false,fallback:[0.;4],scene:None,bottom_up:true }],
             state:program::ProgramState {blend:None,write_mask:15,depth_compare:Compare::LessEqual,depth_write:true,cull:Cull::None,depth_bias:0,depth_bias_slope:0.},
         };
@@ -1345,7 +1407,7 @@ mod tests {
             samplers: Vec::new(),
             state: program::ProgramState { blend: None, write_mask: 15, depth_compare: Compare::LessEqual, depth_write: true, cull: Cull::None, depth_bias: 0, depth_bias_slope: 0. },
             queue: 2000,
-            skin: Some(program::SkinPose {
+            shared: Vec::new(), skin: Some(program::SkinPose {
                 palette: vec![Mat4::from_translation(Vec3::new(10., 0., 0.)).to_cols_array(), Mat4::from_scale(Vec3::splat(2.)).to_cols_array()],
                 morphs: vec![(0, 0.5)],
             }),

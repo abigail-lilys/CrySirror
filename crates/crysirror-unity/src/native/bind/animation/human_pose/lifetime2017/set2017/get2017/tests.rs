@@ -134,7 +134,7 @@ fn installed_ec_2017_get_pose_matches_stock_and_preserves_rejected_outputs() -> 
             let _root = vm.root(obj)?;
             let field = |name: &str| ManagedByRef::StructField {
                 parent: Box::new(ManagedByRef::Boxed(obj)),
-                field: fields[name].clone(),
+                field: (fields[name].clone()).into(),
             };
             let body = Value::ByRef(field("bodyPosition"));
             let orientation = Value::ByRef(field("bodyRotation"));

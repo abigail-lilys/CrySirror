@@ -1,15 +1,6 @@
 # ADR 0072: worker-prepared media PCM and bounded decoder lifetimes
 
-Date: 2026-10-27. Status: implemented bounded profile; validation in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-Follows ADR 0050 and 0069–0071.
-
-## Follow-up implementation (updated 2026-11-03)
-
-Final DSP and device output subsequently acquired worker ownership. Full-track movie PCM and independent device-clock/teardown limitations remain separate concerns.
-
-Follow-ups: [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Decision and ownership
 
@@ -63,31 +54,16 @@ Dedicated streaming video threads retain their existing queue backpressure;
 they do not consume TaskPool jobs that would wait while sending full queues.
 Inspection reports `decoder_worker_reservations`, not measured CPU utilization.
 
-Media retains its full-track audio decode and 16,777,216 interleaved input-sample
-limit. It is **not streaming movie audio**. The 128 MiB sample reservation budget
-counts staging samples and an additional final allocation during Arc conversion.
-The final receipt lives in PCM itself, surviving queued updates, resource Stop
-and live mixer references. Receipts release only when their actual consumers
-release them. Allocator spare capacity, decoder chunks/provider storage and
-transient overhead are not comprehensive process-memory accounting. Some long
-tracks can therefore fail the combined staging/final budget before the nominal
-frame maximum. Longer movies need a separate bounded streaming design.
+Media decodes a full track with separate bounds of 33,554,432 interleaved
+input samples and 16,777,216 stereo output frames. This permits both channels
+of a stereo track up to the PCM frame limit. The shared 128 MiB reservation
+counts the builder's stereo samples. PCM takes ownership of the boxed sample
+buffer and its receipt. Cloning the Arc shares both across queued updates,
+resource Stop and live mixer references. The last consumer releases the lease.
+Allocator spare capacity, temporary reallocations, decoder chunks and provider
+storage are outside this sample accounting. Concurrent tracks can exhaust the
+shared budget before the frame limit. Longer movies need bounded streaming.
 
 PTS alignment, late-start frame skipping, pause, EOF and loop clocks retain their
 existing policy. `audio_started` denotes an emitted playback update, not measured
 audio-device latency. Existing media snapshots remain unsupported.
-
-## Validation and initial checkpoint boundaries (follow-ups above)
-
-Standalone PCM tests validate conversion, rejection without partial mutation,
-long-track seek, sample-level controls, client Stop isolation and lease lifetime.
-Authored MPEG fixtures exercise Media → PlayPcm → shared offline mixer. Blocked
-provider probes verify owner progress, shared capability opening, cancellation,
-admission limits and transactional replacement. No game assets or audio device
-are necessary for these tests; actual results are recorded separately.
-
-Final mixing, owner scratch/control allocation, last-reference disposal, device
-output and final pool destruction remain synchronous. No hard realtime, complete
-engine async migration, original-game completion or platform/hardware result is
-implied. Native discovery/boot/image preparation and acoustic reflections/reverb
-remain separate work.

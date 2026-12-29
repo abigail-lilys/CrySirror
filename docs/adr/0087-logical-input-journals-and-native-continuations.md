@@ -1,7 +1,6 @@
 # ADR 0087: Logical input journals and native audio continuations
 
-Date: 2026-10-27
-Status: implemented framed digital/pointer profile; raw OS/IME/analog coverage remains separate
+Status: accepted.
 
 ## Problem and source review
 
@@ -96,22 +95,3 @@ Original file codecs remain unchanged and do not gain a journal. Successful
 original import discards pre-load queued intents while retaining the observed held
 baseline, so old clicks do not leak into the loaded scene or synthesize a new
 press for a key already held. Runtime snapshots instead preserve logical backlog.
-
-## Verification and remaining scope
-
-Independent Core tests exercise inferred edges, quick pulses, immutable leases,
-motion coalescing, capacity/errors, timestamps, discard and portable replay.
-Public engine/real JS cases exercise client/epoch isolation, exact high mask bits,
-restore, binding independence and atomic multi-client ingress. Native Scene.pck
-fixtures hold real worker capacity, deliver clicks during ordinary audio and event
-passes, and snapshot/replay that backlog against original WAIT_KEY behavior.
-Actual results and failed attempts are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-This is a framed digital/pointer journal. Raw OS/text/IME, wheel and analog-pad
-events, multiple sub-frame transitions lost before InputFrame, historical world
-hit testing, hardware device restoration and additional native key mappings are
-not supplied. An enabled journal can backpressure/fail its owner on overflow;
-there is no unbounded queue or silent drop policy. Other native adapters have not
-been migrated by this phase. Exact original frame-action/audio-pass ordering from
-ADR 0086 remains open; no callback compatibility, whole-game, hardware or complete-
-engine claim follows from these tests. The continuing goal retains those gaps.

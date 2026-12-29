@@ -27,7 +27,12 @@ impl AssetReader for Reader {
             .map_err(|e| crysirror_core::Error::Io(e.to_string()))
     }
 }
-pub(super) fn detect(dir: &SourcePath, names: &[String], name: &str) -> Result<Option<Plan>> {
+pub(super) fn detect(
+    dir: &SourcePath,
+    names: &[String],
+    name: &str,
+    explicit_exe: Option<&str>,
+) -> Result<Option<Plan>> {
     let prefix = find(names, "GameData").map(String::as_str).unwrap_or("");
     let capability = dir.canonicalize()?;
     let root = dir.join(prefix).canonicalize()?;
@@ -75,7 +80,7 @@ pub(super) fn detect(dir: &SourcePath, names: &[String], name: &str) -> Result<O
     // Key companions remain scoped resources, not bytes serialized into the
     // launch plan. The same profile is retained by every runtime mount.
     let mut parameters = json!({});
-    let executable = qlie_main_exe(dir, names);
+    let executable = selected_executable(dir, names, explicit_exe)?;
     let lane_feedback_only = executable
         .as_deref()
         .is_some_and(|e| is_qlie_lane_feedback_only(dir, &capability, e));
@@ -683,6 +688,23 @@ fn is_evb_exe(dir: &SourcePath, capability: &SourcePath, name: &str) -> bool {
         .is_ok_and(|probe| probe.confidence > 0)
 }
 
+fn selected_executable(
+    dir: &SourcePath,
+    names: &[String],
+    explicit_exe: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(selected) = explicit_exe else {
+        return Ok(qlie_main_exe(dir, names));
+    };
+    let actual = find(names, selected).context("QLIE executable missing")?;
+    let file = dir.join(actual).canonicalize()?;
+    ensure!(
+        file.starts_with(&dir.canonicalize()?) && file.metadata()?.is_file(),
+        "invalid QLIE executable"
+    );
+    Ok(Some(actual.clone()))
+}
+
 fn qlie_main_exe(dir: &SourcePath, names: &[String]) -> Option<String> {
     let exes: Vec<&String> = with_ext(names, "exe")
         .filter(|n| !is_tool_exe(n))
@@ -854,6 +876,20 @@ mod tests {
             storage.metadata(Mount::Asset, "script/nonexistent.txt").unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn explicit_executable_uses_installed_spelling_and_never_silently_falls_back() {
+        let game = tempfile::tempdir().unwrap();
+        std::fs::write(game.path().join("Other.exe"), [1; 16]).unwrap();
+        std::fs::write(game.path().join("Game.EXE"), [2; 8]).unwrap();
+        let dir = SourcePath::local(game.path());
+        let names = listing(&dir).unwrap();
+        assert_eq!(
+            selected_executable(&dir, &names, Some("game.exe")).unwrap().as_deref(),
+            Some("Game.EXE")
+        );
+        assert!(selected_executable(&dir, &names, Some("missing.exe")).is_err());
     }
 
     #[test]

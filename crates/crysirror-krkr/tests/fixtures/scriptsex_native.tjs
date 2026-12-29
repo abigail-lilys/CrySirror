@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("scriptsEx.dll");
+if(Scripts.pfMemberEnsure!=512||Scripts.pfMemberMustExist!=1024||Scripts.pfIgnoreProp!=2048||Scripts.pfHiddenMember!=4096||Scripts.pfStaticMember!=65536)throw "flags";
+var obj=%[],a=[],failed=0;
+try{Scripts.propGet(obj,"absent");}catch(e){failed++;}
+try{Scripts.propSet(obj,"absent",7,Scripts.pfMemberMustExist);}catch(e){failed++;}
+try{Scripts.propGet(a,3);}catch(e){failed++;}
+if(failed!=3||Scripts.propGet(obj,"absent",0)!==void)throw "missing "+failed;
+Scripts.propSet(obj,"x",12);
+Scripts.propSet(obj,"y",19,Scripts.pfMemberEnsure|Scripts.pfHiddenMember);
+Scripts.rehash();
+if(Scripts.propGet(obj,"y")!=19||Scripts.getObjectKeys(obj).join("|")!="x"||Scripts.getObjectCount(obj)!=2)throw "hidden";
+Scripts.propSet(a,3,"last");
+if(a.count!=4||Scripts.propGet(a,-1)!="last")throw "numeric property";
+class Receiver {
+ var n=0;
+ property test {getter(){return n+1;} setter(value){n=value*2;}}
+}
+var r=new Receiver();
+Scripts.propSet(r,"test",8);
+if(Scripts.propGet(r,"test")!=17||r.n!=16)throw "accessor";
+if(typeof Scripts.propGet(r,"test",Scripts.pfIgnoreProp)!="Object")throw "raw accessor";
+Scripts.propSet(r,"test",71,Scripts.pfIgnoreProp);
+if(r.test!=71||r.n!=16)throw "ignore setter";
+Scripts.propSet(Receiver,"onlyClass",40,Scripts.pfMemberEnsure|Scripts.pfStaticMember);
+if(Receiver.onlyClass!=40 || typeof (new Receiver()).onlyClass!="undefined")throw "static";
+var value=Scripts.safeEvalStorage("values.tjs","",r);
+if(value.answer!=42||value.nested[1]!="text"||value.nested[0]!=-7)throw "constants";
+global.danger=0;
+try{Scripts.safeEvalStorage("invalid.tjs");}catch(e){failed++;}
+try{Scripts.safeEvalStorage("call.tjs");}catch(e){failed++;}
+if(failed!=5||global.danger!=0)throw "expression executed";
+Debug.message("scriptsex-ok");

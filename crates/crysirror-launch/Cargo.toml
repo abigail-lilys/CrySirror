@@ -15,7 +15,12 @@ smb = ["crysirror-network/smb", "crysirror-siglus-integrated/smb", "crysirror-bg
 crysirror-translation.workspace = true
 crysirror-unity = {workspace=true, optional=true, features=["player"]}
 crysirror-malie.workspace = true
+crysirror-luca.workspace = true
+crysirror-mages.workspace = true
+crysirror-kid.workspace = true
+crysirror-leaf.workspace = true
 crysirror-cm3d2 = { workspace = true, features = ["runtime"] }
+crysirror-illusion.workspace = true
 crysirror-cocos2d.workspace = true
 crysirror-tyrano.workspace = true
 crysirror-exhibit.workspace = true
@@ -28,6 +33,7 @@ crysirror-cmvs-integrated.workspace = true
 crysirror-vita-io.workspace = true
 crysirror-qlie = {workspace=true,features=["runtime"]}
 crysirror-minori.workspace = true
+crysirror-entisgls = {workspace=true,features=["runtime"]}
 crysirror-sugarpot = {workspace=true,features=["runtime"]}
 crysirror-nsystem = {workspace=true,features=["runtime"]}
 crysirror-rscript = {workspace=true,features=["runtime"]}
@@ -36,12 +42,13 @@ crysirror-reallive.workspace = true
 crysirror-avg32.workspace = true
 crysirror-aoi.workspace = true
 crysirror-livemaker.workspace = true
-crysirror-krkr.workspace = true
+crysirror-krkr = { workspace = true, features = ["flash"] }
 crysirror-rfvp.workspace = true
 crysirror-rfvp-integrated = {path="../crysirror-rfvp-integrated"}
 crysirror-rfvp-vm.workspace = true
 crysirror-siglus-integrated.workspace = true
 crysirror-nscripter.workspace = true
+crysirror-yuris.workspace = true
 crysirror-bgi-integrated.workspace = true
 crysirror-softpal.workspace = true
 crysirror-circus = {workspace=true,features=["runtime"]}
@@ -50,6 +57,9 @@ crysirror-majiro = {workspace=true,features=["runtime"]}
 crysirror-silky.workspace = true
 crysirror-system-nnn = {workspace=true,features=["runtime"]}
 crysirror-system4 = {path="../crysirror-system4",features=["runtime"]}
+crysirror-ai5win = {path="../crysirror-ai5win"}
+crysirror-system3 = {path="../crysirror-system3"}
+crysirror-system35 = {path="../crysirror-system35"}
 crysirror-core.workspace = true
 crysirror-tasks.workspace = true
 crysirror-willplus.workspace = true
@@ -76,6 +86,10 @@ serde.workspace = true
 image.workspace = true
 log = "0.4"
 
+# Keep the x64 guest out of console, mobile and non-JIT host builds.
+[target.'cfg(all(any(target_os = "macos", target_os = "windows", target_os = "linux"), any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
+crysirror-unity = { workspace = true, optional = true, features = ["il2cpp-guest"] }
+
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 arboard = "3.6.1"
 tempfile = "3.12"
@@ -98,3 +112,6 @@ sha2 = "0.10"
 tempfile = "3.12"
 wgpu.workspace = true
 pollster.workspace = true
+
+[target.'cfg(not(any(target_os="vita",target_os="horizon")))'.dependencies.crysirror-flash]
+workspace = true

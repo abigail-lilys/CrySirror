@@ -6,7 +6,7 @@
 //! (`MovieManager.ClickMemory`/`PlayShortMove`), back to the title
 //! (`BackTitle`).
 //!
-//! SATD-amanatsu-port: the card list's sources/sorting/personal view, the
+//! TODO: the card list's sources/sorting/personal view, the
 //! scrollbar dragging/inertia, the title's `Localize` text and the play
 //! button's interactable text swap are not ported.
 use crate::{charaselect::Grid, level::Level, unity::Unity};

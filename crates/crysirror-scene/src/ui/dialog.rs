@@ -72,6 +72,8 @@ impl DialogSpec {
 struct Dialog {
     spec: DialogSpec,
     focus: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    help: Option<u32>,
 }
 /// Geometry of an open dialog on a canvas.
 struct Layout {
@@ -99,7 +101,16 @@ impl DialogSystem {
         self.clients.get(&owner).map(|d| &d.spec)
     }
     pub fn open(&mut self, owner: u32, spec: DialogSpec) -> Result<()> {
+        self.open_with_help(owner, spec, None)
+    }
+    pub(super) fn open_with_help(
+        &mut self,
+        owner: u32,
+        spec: DialogSpec,
+        help: Option<u32>,
+    ) -> Result<()> {
         spec.validate()?;
+        Self::validate_help(&spec, help)?;
         ensure!(
             !self.clients.contains_key(&owner),
             "a dialog is already open for this client"
@@ -109,7 +120,19 @@ impl DialogSystem {
             .iter()
             .position(|b| b.id == spec.default)
             .unwrap_or(0);
-        self.clients.insert(owner, Dialog { spec, focus });
+        self.clients.insert(owner, Dialog { spec, focus, help });
+        Ok(())
+    }
+    fn validate_help(spec: &DialogSpec, help: Option<u32>) -> Result<()> {
+        if let Some(id) = help {
+            ensure!(
+                spec.buttons.len() > 1
+                    && spec.buttons.iter().any(|b| b.id == id)
+                    && spec.cancel != Some(id)
+                    && id <= 0x00ff_ffff,
+                "invalid dialog help button"
+            );
+        }
         Ok(())
     }
     pub fn close(&mut self, owner: u32, id: u32) -> Result<()> {
@@ -124,6 +147,7 @@ impl DialogSystem {
     pub fn validate(&self) -> Result<()> {
         for d in self.clients.values() {
             d.spec.validate()?;
+            Self::validate_help(&d.spec, d.help)?;
             ensure!(d.focus < d.spec.buttons.len(), "dialog focus");
         }
         Ok(())
@@ -230,8 +254,15 @@ impl DialogSystem {
             }
         }
         let mut events = vec![];
+        // Help is non-terminal. Keep the same dialog and keyboard focus
+        // while its owner processes the event.
+        if chosen.is_none()
+            && p & buttons::F1 != 0
+            && let Some(id) = d.help
+        {
+            chosen = d.spec.buttons.iter().position(|b| b.id == id);
+        }
         if let Some(i) = chosen {
-            let d = self.clients.remove(&owner).context("dialog")?;
             self.pressed = None;
             events.push(UiEvent {
                 widget: WidgetId {
@@ -242,6 +273,9 @@ impl DialogSystem {
                 value: d.spec.buttons[i].id as f32,
                 menu_bar: None,
             });
+            if d.help != Some(d.spec.buttons[i].id) {
+                self.clients.remove(&owner);
+            }
         }
         Ok((events, true))
     }
@@ -353,7 +387,11 @@ impl DialogSystem {
                 text(
                     &b.label,
                     s,
-                    if focused { t.accent_text } else { t.control_text },
+                    if focused {
+                        t.accent_text
+                    } else {
+                        t.control_text
+                    },
                     UNWRAPPED_TEXT_LAYOUT,
                 ),
                 Some(*r),

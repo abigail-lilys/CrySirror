@@ -666,6 +666,17 @@ fn noa_raw_and_pe_resource_tree() {
     b.extend(b"filedata");
     b.extend(3u64.to_le_bytes());
     b.extend(b"ABC");
+    let mut small = cx();
+    small.limits.max_entry_size = 2;
+    let archive = crysirror_formats_arc::legacy_archive("entis/noa")
+        .unwrap()
+        .open(mem(b.clone()), &small)
+        .unwrap();
+    let stream = archive.open(0, &small).unwrap();
+    let mut part = [0; 2];
+    assert_eq!(stream.read_at(1, &mut part).unwrap(), 2);
+    assert_eq!(&part, b"BC");
+    assert_eq!(small.resident_bytes(), 0);
     assert_eq!(body("entis/noa", b), b"ABC");
     let mut b = vec![0; 1024];
     b[..2].copy_from_slice(b"MZ");

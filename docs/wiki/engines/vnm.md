@@ -6,10 +6,10 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| PIC | [Story](../../validation/vnm-2026-12-10.md) | New Game reached the first scene and message box. |
-| INFOHearts | [Title](../../validation/vnm-2026-12-10.md) | The title appeared without the missing Live2D libraries. |
-| The Trolley Problem | [Menu](../../validation/vnm-2026-12-10.md) | New Game reached name entry after language selection. |
-| HomeEater | [Blocked](../../validation/vnm-2026-12-10.md) | The incomplete project lacked data documents and produced a black frame. |
+| PIC | Story | New Game reached the first scene and message box. |
+| INFOHearts | Title | The title appeared without the missing Live2D libraries. |
+| The Trolley Problem | Menu | New Game reached name entry after language selection. |
+| HomeEater | Blocked | The incomplete project lacked data documents and produced a black frame. |
 
 <!-- vndb:begin -->
 
@@ -178,6 +178,12 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-vnm/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/vnm.rs)
 
-## Validation
+## Known gaps
 
-- [Vnm (2026-12-10)](../../validation/vnm-2026-12-10.md)
+| # | Item | Current behaviour | Done when |
+| --- | --- | --- | --- |
+| 1 | Viewport `lod_blur` (inference) | read through a mipmapped backdrop (`Paint::Backdrop { mip_canvas }`): levels are 2×2 averages of the stored colour over the power-of-two canvas, as `generateMipmap`; the original filters between texels in stored (gamma) values, here in linear light. Stale levels (a mipmapped min filter left from the texture's creation, read without a fresh `generateMipmap`) are not kept: such reads use level 0 | traced against the original renderer |
+| 2 | Live2D | through `crysirror-puppet-live2d` (see its README's known gaps; physics in the shared [`crysirror-puppet-physics`](../../../crates/crysirror-puppet-physics/README.md)); checked with Cubism sample models in synthetic pages, as no corpus game has a Live2D model. Inferences: Cubism 4 culling in ENGINE's render-texture path follows the GL state (ENGINE flips y there but sets `cullFace` only for 2.1); textures drawn from canvases are not implemented (fails by name) | a game with a Live2D model is run |
+| 3 | Inferences | blend 2 (SRC_ALPHA_SATURATE, ONE_MINUS_SRC_COLOR) drawn as screen; quads reaching past a texture are clipped (WebGL clamps to edge texels; equal for transparent edges); the wobble effect's per-corner texture offsets are not affine and follow the first three corners; rule-image transitions sample the mask with flipped v, as the original's bottom-up screen texture does; `drawScreenRect` draws with blending off, here with normal blending over the opaque frame (equal while the program keeps alpha 1) | traced against the original renderer |
+| 4 | Video | gs.Video's element plays on the host media service; its `currentTime` follows the page clock (inferred equal to the host media clock, both driven by frames); `playbackRate` scales both clocks, with the sound time-stretched (pitch kept) by default | traced against a browser |
+| 5 | Platforms | macOS desktop only | each host runs a scripted boot |

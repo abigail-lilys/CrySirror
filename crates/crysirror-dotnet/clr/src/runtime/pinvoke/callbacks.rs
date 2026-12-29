@@ -119,7 +119,7 @@ impl Scope {
             .map_err(|_| Error::Host("native callback registry is poisoned".into()))?
             .entries
             .iter()
-            .find(|entry| entry.object.heap_id == heap)
+            .find(|entry| u64::from(entry.object.heap_id) == heap)
             .map(|entry| entry.failures.clone());
         let sequence = external.as_ref().map_or(0, |counter| counter.load());
         let mut scope = Self {
@@ -798,7 +798,7 @@ impl Runtime {
                 if part.blittable {
                     Value::ByRef(ManagedByRef::Native {
                         address,
-                        element: part.ty.clone(),
+                        element: part.ty.clone().into(),
                         read_only: false,
                     })
                 } else {
@@ -1163,7 +1163,7 @@ impl Runtime {
             })
         };
         if let Some(binding) = binding {
-            if binding.object.heap_id != self.heap.id() || !self.heap.is_live(binding.object) {
+            if u64::from(binding.object.heap_id) != self.heap.id() || !self.heap.is_live(binding.object) {
                 return Err(Error::Host(
                     "native callback pointer refers to another domain or a collected delegate"
                         .into(),
@@ -1255,7 +1255,7 @@ unsafe fn dispatch(index: usize, frame: &mut Frame) { unsafe {
         binding.failures.increment();
         return;
     };
-    if (*context).heap != binding.object.heap_id {
+    if (*context).heap != u64::from(binding.object.heap_id) {
         binding.failures.increment();
         (*context).failure = Some(
             Error::Unsupported("native callback belongs to another runtime domain".into()).into(),

@@ -95,10 +95,7 @@ fn create(vm: &mut Runtime, graph: &Value, out: &Value, kind: &'static str, prop
 }
 
 fn set_inputs(h: isize, n: i32) -> R<()> {
-    if let Some(p) = tables()?.playables.get_mut(&h) {
-        p.inputs.resize(n.max(0) as usize, (0, 0.0));
-    }
-    Ok(())
+    tables()?.resize_ports(h, n, true)
 }
 
 /// The managed type of a typed playable.
@@ -213,6 +210,12 @@ fn animation(vm: &mut Runtime, e: &Shared) {
         Ok(boolean(true))
     });
 
+    // Weights are not normalized once the option is gone.
+    on(vm, e, MIXER, &["CreateHandleInternal_Injected"], 2, true, |_, vm, a| {
+        create(vm, &a[0], &a[1], MIXER, vec![("normalize", Prop::Bool(false))])?;
+        Ok(boolean(true))
+    });
+
     const LAYER: &str = "UnityEngine.Animations.AnimationLayerMixerPlayable";
     on(vm, e, LAYER, &["CreateHandleInternal_Injected"], 2, true, |_, vm, a| {
         create(vm, &a[0], &a[1], LAYER, Vec::new())?;
@@ -305,10 +308,12 @@ fn animation(vm: &mut Runtime, e: &Shared) {
 
 fn audio(vm: &mut Runtime, e: &Shared) {
     const CLIP: &str = "UnityEngine.Audio.AudioClipPlayable";
-    on(vm, e, CLIP, &["InternalCreateAudioClipPlayable"], 4, true, |_, vm, a| {
+    let domain = super::audio_clip::domain(vm, e);
+    on(vm, e, CLIP, &["InternalCreateAudioClipPlayable"], 4, true, move |_, vm, a| {
         let clip = root(vm, &a[1])?;
         let looped = bool_arg(&a[2])?;
-        create(vm, &a[0], &a[3], CLIP, vec![("clip", Prop::Obj(clip)), ("looped", Prop::Bool(looped))])?;
+        let h = create(vm, &a[0], &a[3], CLIP, vec![("clip", Prop::Obj(clip)), ("looped", Prop::Bool(looped))])?;
+        if let Some(p) = tables()?.playables.get_mut(&h) { p.audio = domain.clone(); }
         Ok(boolean(true))
     });
     validate(vm, e, CLIP);
@@ -319,11 +324,7 @@ fn audio(vm: &mut Runtime, e: &Shared) {
     float(vm, e, CLIP, "GetSpatialBlendInternal", "SetSpatialBlendInternal", "spatialBlend", 0.0);
     double(vm, e, CLIP, "GetStartDelayInternal", "SetStartDelayInternal", "startDelay");
     double(vm, e, CLIP, "GetPauseDelayInternal", "SetPauseDelayInternal", "pauseDelay");
-    // No sound channel is opened for the playable.
-    on(vm, e, CLIP, &["GetIsChannelPlayingInternal"], 1, true, |_, vm, a| {
-        with(vm, &a[0], |_| ())?;
-        Ok(boolean(false))
-    });
+    super::audio_clip::install(vm, e);
 
     const MIXER: &str = "UnityEngine.Audio.AudioMixerPlayable";
     on(vm, e, MIXER, &["CreateAudioMixerPlayableInternal"], 3, true, |_, vm, a| {

@@ -7,8 +7,8 @@
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
 | [Fami☆Spi!! ~Familiar Spirits!!~](https://vndb.org/v627) | [Story](../../../crates/crysirror-exhibit/README.md) | The v1 build reached dialogue 52 and wrote two autosaves. Playback stopped at the viewport command. |
-| [Endless Jade Sea -Midori no Umi-](https://vndb.org/v7238) | [Blocked](../../validation/exhibit-dispatch-2026-11-27.md) | The 2011 replay stopped before the title at settings action 250. Later parser checks did not replay this path. |
-| [Stray Sheep, Volumes 1 and 2](https://vndb.org/v61288) | [Blocked](../../validation/exhibit-dispatch-2026-11-27.md) | Each volume stopped in the prelude at action 288. Later static coverage does not confirm a title screen. |
+| [Endless Jade Sea -Midori no Umi-](https://vndb.org/v7238) | Blocked | The 2011 replay stopped before the title at settings action 250. Later parser checks did not replay this path. |
+| [Stray Sheep](https://vndb.org/v61288) (Volumes 1 and 2) | Blocked | Each volume stopped in the prelude at action 288. Later static coverage does not confirm a title screen. |
 
 ## How can I identify the build?
 
@@ -82,7 +82,7 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-exhibit/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/exhibit.rs)
 
-## Validation
+## Known gaps
 
-- [Exhibit ops (2026-12-02)](../../validation/exhibit-ops-2026-12-02.md)
-- [Exhibit v1 load (2026-12-01)](../../validation/exhibit-v1-load-2026-12-01.md)
+- **Rld.** The [ABI inventory](NATIVE_ABI.md) records original dispatch separately from implemented operand forms and static script usage. The v1 interpreter has 44 sample opcode IDs with no handler and additional unsupported forms in its handled IDs.
+- **Resources.** The shared [voice bank](../crysirror-resource/src/exhibit_voice.rs) indexes a single companion volume. The [loose voice decoder](../crysirror-resource/src/exhibit_pcm.rs) produces stereo WAV from admitted PCM and IMA pages.

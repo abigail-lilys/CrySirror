@@ -3,6 +3,8 @@
 //! scripting names. Managed wrappers use `UnityEngine.<name>` except where a
 //! class lives in another namespace.
 
+pub(crate) const RAY_TRACING_SHADER: i32 = 825902497;
+
 /// Native class name of a class id, as Unity's `ClassIDReference` names it.
 pub(crate) fn name(id: i32) -> Option<&'static str> {
     Some(match id {
@@ -120,7 +122,11 @@ pub(crate) fn name(id: i32) -> Option<&'static str> {
         157 => "LightmapSettings",
         158 => "WebCamTexture",
         159 => "EditorSettings",
+        // Unity 3.4.2 standalone GetClassID RVAs 9ced0, fb090, be060.
+        160 => "InteractiveCloth",
+        161 => "ClothRenderer",
         162 => "EditorUserSettings",
+        163 => "SkinnedCloth",
         164 => "AudioReverbFilter",
         165 => "AudioHighPassFilter",
         166 => "AudioChorusFilter",
@@ -153,6 +159,26 @@ pub(crate) fn name(id: i32) -> Option<&'static str> {
         210 => "SortingGroup",
         212 => "SpriteRenderer",
         1971053207 => "SpriteShapeRenderer",
+        19719996 => "TilemapCollider2D",
+        73398921 => "VFXRenderer",
+        156049354 => "Grid",
+        171741748 => "ArticulationBody",
+        483693784 => "TilemapRenderer",
+        687078895 => "SpriteAtlas",
+        RAY_TRACING_SHADER => "RayTracingShader",
+        850595691 => "LightingSettings",
+        893571522 => "CustomCollider2D",
+        895512359 => "AimConstraint",
+        1183024399 => "LookAtConstraint",
+        1542919678 => "StreamingController",
+        1773428102 => "ParentConstraint",
+        1818360608 => "PositionConstraint",
+        1818360609 => "RotationConstraint",
+        1818360610 => "ScaleConstraint",
+        1839735485 => "Tilemap",
+        1931382933 => "UIRenderer",
+        1931382934 => "PanelRenderer",
+        1953259897 => "TerrainLayer",
         213 => "Sprite",
         214 => "CachedSpriteAtlas",
         215 => "ReflectionProbe",
@@ -228,6 +254,11 @@ pub(crate) fn name(id: i32) -> Option<&'static str> {
     })
 }
 
+/// Classes numbered by hash rather than in sequence.
+pub(crate) const HASHED: &[i32] = &[
+    19719996, 73398921, 156049354, 171741748, 483693784, 687078895, 825902497, 850595691, 893571522, 895512359, 1183024399, 1542919678, 1773428102, 1818360608, 1818360609, 1818360610, 1839735485, 1931382933, 1931382934, 1953259897, 1971053207, 2058629509, 2083052967, 2083778819,
+];
+
 /// Managed scripting type name of a native class. Editor-side controller
 /// classes are exposed through their runtime base.
 pub(crate) fn managed(id: i32) -> Option<String> {
@@ -243,6 +274,14 @@ pub(crate) fn managed(id: i32) -> Option<String> {
         "PlayableDirector" => ("UnityEngine.Playables", name),
         "SortingGroup" | "GraphicsSettings" => ("UnityEngine.Rendering", name),
         "SpriteShapeRenderer" => ("UnityEngine.Experimental.U2D", name),
+        "SpriteAtlas" => ("UnityEngine.U2D", name),
+        "Tilemap" | "TilemapRenderer" | "TilemapCollider2D" => ("UnityEngine.Tilemaps", name),
+        "AimConstraint" | "LookAtConstraint" | "ParentConstraint" | "PositionConstraint" | "RotationConstraint" | "ScaleConstraint" => {
+            ("UnityEngine.Animations", name)
+        }
+        "VFXRenderer" => ("UnityEngine.VFX", name),
+        "RayTracingShader" => ("UnityEngine.Experimental.Rendering", name),
+        "UIRenderer" | "PanelRenderer" => ("UnityEngine.UIElements", name),
         "CachedSpriteAtlas" => ("UnityEngine.U2D", "SpriteAtlas"),
         other => ("UnityEngine", other),
     };
@@ -254,9 +293,42 @@ pub(crate) fn is_component(id: i32) -> bool {
     matches!(
         id,
         2 | 4 | 8 | 12 | 15 | 20 | 23 | 25 | 26 | 33 | 45 | 50 | 53..=61 | 64..=70 | 75 | 76 | 81 | 82 | 87 | 88 | 92 | 95
-            | 96 | 102 | 108 | 111 | 114 | 119..=125 | 131 | 132 | 135..=138 | 143..=146 | 148 | 154
-            | 164..=170 | 180..=183 | 191..=193 | 195 | 198 | 199 | 205 | 208 | 210 | 212
+            | 96 | 102 | 108 | 111 | 114 | 119..=125 | 131 | 132 | 135..=138 | 143..=146 | 148 | 153 | 154
+            | 160 | 161 | 163..=170 | 180..=183 | 191..=193 | 195 | 198 | 199 | 205 | 208 | 210 | 212
             | 215 | 218 | 220 | 222..=225 | 227 | 229..=235 | 246..=257 | 259 | 320 | 328
             | 330 | 331 | 1971053207 | 2083052967
+            | 19719996 | 73398921 | 156049354 | 171741748 | 483693784 | 893571522 | 895512359 | 1183024399
+            | 1542919678 | 1773428102 | 1818360608..=1818360610 | 1839735485 | 1931382933 | 1931382934
     )
+}
+
+// Format-5 sharedassets.assets type tree: class 150 has m_GameObject,
+// m_Enabled, m_Verts, lattice dimensions and spring parameters. Later
+// releases reuse the number for the non-component PreloadData.
+pub(crate) const LATTICE: &str = "UnityEngine.GooLattice";
+// 68 and 77 come from the 1.6.1 format-5 component trees. The
+// EulerRotationMotor class registration at 0x6ec2f uses id 0x8b.
+pub(crate) const EARLY_COMPONENTS: &[(i32, &str)] = &[
+    (68, "UnityEngine.ShaderLayer"),
+    (77, "UnityEngine.GooballCollider"),
+    (139, "UnityEngine.EulerRotationMotor"),
+    (150, LATTICE),
+];
+
+pub(crate) fn early_component(version: &str, id: i32) -> Option<&'static str> {
+    // DirectorPlayer::RegisterClass 5.2 bb790, 5.3 142920, 5.4 158d30,
+    // 5.5 d2c90. Later PlayableDirector reuses this class ID.
+    if id == 320 && ["5.2.", "5.3.", "5.4.", "5.5."].iter().any(|v| version.starts_with(v)) {
+        return Some("UnityEngine.Experimental.Director.DirectorPlayer");
+    }
+    if version.starts_with("2019.1.") || version.starts_with("2019.2.") {
+        return match id {
+            73398921 => Some("UnityEngine.Experimental.VFX.VFXRenderer"),
+            2058629509 => Some("UnityEngine.Experimental.VFX.VisualEffectAsset"),
+            2083052967 => Some("UnityEngine.Experimental.VFX.VisualEffect"),
+            _ => None,
+        };
+    }
+    if !version.starts_with("1.") { return None; }
+    EARLY_COMPONENTS.iter().find(|row| row.0 == id).map(|row| row.1)
 }

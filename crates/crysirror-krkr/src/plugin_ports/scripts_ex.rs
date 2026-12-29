@@ -5,6 +5,8 @@
 // adapter's link table.
 //! `scriptsEx.dll` — extra `Scripts` helpers.
 //!
+//! Property flags and constant loading follow krkr2 dec49af9
+//! scriptsEx/Main.cpp:658-769, in addition to the krkrz helpers below.
 //! Reference: krkrz `src/plugins/win32/scriptsEx/Main.cpp` (628 lines),
 //! `NCB_ATTACH_CLASS(ScriptsAdd, Scripts)` plus
 //! `NCB_ATTACH_FUNCTION(rehash, Scripts, TJSDoRehash)`. PARQUET links
@@ -15,13 +17,9 @@
 //!
 //! Behaviour carried over from the reference:
 //!
-//! - `getObjectKeys`/`getObjectCount` skip hidden members and require an
-//!   argument (`TJS_E_BADPARAMCOUNT`). A Dictionary key is *never* skipped:
-//!   this object model's dictionary instances carry only data members, so the
-//!   reference's `TJS_HIDDENMEMBER` rule has nothing to hide there and a key
-//!   named `count`/`save`/… stays data. Array instances do carry the built-in
-//!   Array methods and properties as ordinary members, so those are the ones
-//!   skipped by name (see [`is_hidden_member`]).
+//! - `getObjectKeys` skips hidden members. `getObjectCount` includes
+//!   hidden data members. Both require an object and exclude built-in
+//!   array methods and properties (see [`is_hidden_member`]).
 //! - `getObjectKeys`/`foreach` walk members in `EnumMembers` order: the
 //!   member table is the reference's hash store, so a key list comes out in
 //!   the reference's bucket order (`crysirror-tjs2`'s `runtime::symbol_table`).
@@ -67,7 +65,7 @@ use crysirror_tjs2::{
     runtime::{Closure, ObjectHandle, Runtime, Variant},
 };
 
-/// The ten members the reference attaches to `Scripts`. Shared with the
+/// The functions the reference attaches to `Scripts`. Shared with the
 /// module's surface test.
 #[cfg(test)]
 const SCRIPTS_MEMBERS: &[&str] = &[
@@ -81,9 +79,12 @@ const SCRIPTS_MEMBERS: &[&str] = &[
     "getMD5HashString",
     "clone",
     "rehash",
+    "propGet",
+    "propSet",
+    "safeEvalStorage",
 ];
 
-/// Installs the ten reference `Scripts` members. Shared with `PackinOne.dll`,
+/// Installs the reference `Scripts` members. Shared with `PackinOne.dll`,
 /// which compiles the same sub-plugin in: the bundle installs this one
 /// implementation, so both DLLs answer the shared members identically.
 pub fn install_scripts_ex(runtime: &mut Runtime<KrkrHost>) -> Result<()> {
@@ -117,12 +118,72 @@ pub fn install_scripts_ex(runtime: &mut Runtime<KrkrHost>) -> Result<()> {
         ("getMD5HashString", scripts_get_md5_hash_string),
         ("clone", scripts_clone),
         ("rehash", scripts_rehash),
+        ("propSet", |rt, _, a| {
+            if a.len() < 3 {
+                return Err(TjsError::bad_param_count());
+            }
+            let flags = a
+                .get(3)
+                .map(Variant::to_integer)
+                .transpose()?
+                .unwrap_or(0x200);
+            rt.native_prop_set(a[0].clone(), &a[1], a[2].clone(), flags as u32)?;
+            Ok(Variant::Void)
+        }),
+        ("propGet", |rt, _, a| {
+            if a.len() < 2 {
+                return Err(TjsError::bad_param_count());
+            }
+            let flags = a
+                .get(2)
+                .map(Variant::to_integer)
+                .transpose()?
+                .unwrap_or(0x400);
+            rt.native_prop_get(a[0].clone(), &a[1], flags as u32)
+        }),
+        ("safeEvalStorage", |rt, _, a| {
+            let path = a
+                .first()
+                .ok_or_else(TjsError::bad_param_count)?
+                .to_tjs_string()?;
+            let mode = a
+                .get(1)
+                .filter(|v| !matches!(v, Variant::Void))
+                .map(Variant::to_tjs_string)
+                .transpose()?
+                .unwrap_or_default();
+            if let Some(context) = a.get(2)
+                && !matches!(context, Variant::Null | Variant::Void)
+                && context.object_handle().is_none()
+            {
+                return Err(TjsError::invalid_type());
+            }
+            let source = rt.read_storage_text(&path, &mode)?;
+            let data = rt.read_constant(&format!("(const)[{source}]"))?;
+            let h = data.object_handle().ok_or_else(TjsError::invalid_type)?;
+            Ok(rt
+                .array_elements(h)
+                .and_then(|a| a.first())
+                .cloned()
+                .unwrap_or(Variant::Void))
+        }),
     ] {
         runtime.register_object_native(scripts, name, handler);
     }
+    for (key, value) in [
+        ("pfMemberEnsure", 0x200),
+        ("pfMemberMustExist", 0x400),
+        ("pfIgnoreProp", 0x800),
+        ("pfHiddenMember", 0x1000),
+        ("pfStaticMember", 0x10000),
+    ] {
+        runtime.set_object_member(scripts, key, Variant::Integer(value));
+    }
     // A callback can wait for a host resource. Its index and early-return
     // value must survive that wait, just like the callback's own TJS frame.
-    let file = runtime.compile_source("Scripts.foreach", r#"
+    let file = runtime.compile_source(
+        "Scripts.foreach",
+        r#"
         return function(callback, pairs, extra) {
             var length = pairs.count;
             for (var i = 0; i < length; i += 2) {
@@ -130,11 +191,16 @@ pub fn install_scripts_ex(runtime: &mut Runtime<KrkrHost>) -> Result<()> {
                 if (result !== void) return result;
             }
         };
-    "#)?;
+    "#,
+    )?;
     let iterator = runtime.execute_file(&file)?;
-    runtime.register_object_native(scripts, "foreach", move |rt: &mut Runtime<KrkrHost>, _: Option<ObjectHandle>, args: Vec<Variant>| {
-        scripts_foreach(rt, &iterator, args)
-    });
+    runtime.register_object_native(
+        scripts,
+        "foreach",
+        move |rt: &mut Runtime<KrkrHost>, _: Option<ObjectHandle>, args: Vec<Variant>| {
+            scripts_foreach(rt, &iterator, args)
+        },
+    );
     Ok(())
 }
 
@@ -192,6 +258,9 @@ pub(crate) fn is_hidden_member(
     object: ObjectHandle,
     key: &str,
 ) -> bool {
+    if runtime.native_member_attributes(object, key) & 0x1000 != 0 {
+        return true;
+    }
     if runtime.is_dictionary_instance(object) {
         return false;
     }
@@ -445,7 +514,10 @@ fn scripts_foreach(
             .map(|(key, value)| (Variant::String(key), value))
             .collect(),
     };
-    let pairs = entries.into_iter().flat_map(|(key, value)| [key, value]).collect();
+    let pairs = entries
+        .into_iter()
+        .flat_map(|(key, value)| [key, value])
+        .collect();
     let pairs = Variant::Object(runtime.alloc_array_object(pairs));
     let extra = Variant::Object(runtime.alloc_array_object(args.into_iter().skip(2).collect()));
     runtime.tail_call_function(iterator.clone(), vec![callback, pairs, extra])
@@ -687,4 +759,3 @@ fn scripts_rehash(
     runtime.tjs_do_rehash();
     Ok(Variant::Void)
 }
-

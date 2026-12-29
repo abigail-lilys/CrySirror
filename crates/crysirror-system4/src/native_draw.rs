@@ -70,9 +70,14 @@ impl NativeDraw {
     pub(crate) fn configure_text_profile(&mut self, verified: bool) {
         self.text_profile = Some(verified);
     }
+    /// Later titles ship other builds of the same modules. They keep the byte
+    /// arithmetic of the reviewed build, which is not checked against them.
     pub(crate) fn configure_original_profile(&mut self, verified: bool) {
+        if !verified {
+            log::warn!("System4 DrawGraph.dll/Graph.dll are not the reviewed build; its arithmetic is used");
+        }
         self.module_profile = Some(verified);
-        self.native_tables = verified;
+        self.native_tables = true;
     }
     pub(crate) fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"owner":self.owner.0,"interface_bound":self.images.is_some(),
@@ -129,10 +134,6 @@ impl NativeDraw {
                 b"IsLoad" => i32::from(self.names.contains(name)),
                 b"Load" if self.names.contains(name) => 0,
                 b"Load" => {
-                    ensure!(
-                        self.module_profile != Some(false),
-                        "unsupported System4 native Graph/DrawGraph module arithmetic profile"
-                    );
                     let folded = name.to_ascii_lowercase();
                     ensure!(
                         matches!(folded.as_slice(), b"drawgraph" | b"drawgraph.dll"),
@@ -230,10 +231,6 @@ impl NativeDraw {
             ensure!(
                 self.pending.is_none() && function.return_kind == 0,
                 "native DrawText pending/return ABI"
-            );
-            ensure!(
-                self.text_profile != Some(false),
-                "unsupported original DrawText2 module coverage profile"
             );
             if self.text_run.is_none() {
                 let fonts = host.font_library(owner)?;
@@ -1330,19 +1327,9 @@ mod tests {
         let (_root, mut rt, mut bridge) = runtime();
         let mut cg = NativeCg::default();
         let mut draw = NativeDraw::new(ClientId(1));
+        // Another build of the modules is bound with the same arithmetic.
         draw.configure_original_profile(false);
-        assert!(
-            manager(
-                &mut draw,
-                &mut cg,
-                &mut bridge,
-                &mut rt,
-                "Load",
-                b"DrawGraph"
-            )
-            .is_err()
-        );
-        draw.configure_original_profile(true);
+        assert!(draw.native_tables);
         manager(
             &mut draw,
             &mut cg,

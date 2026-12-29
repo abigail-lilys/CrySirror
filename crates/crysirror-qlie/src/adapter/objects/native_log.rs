@@ -12,12 +12,7 @@ fn integer(arguments: &[Value], index: usize) -> Result<i32> {
     Ok(arguments.get(index).map(Value::integer).transpose()?.unwrap_or(0))
 }
 pub(super) fn clear_results(machine: &mut Machine) {
-    //547EC0 calls5519FC for all three result banks before a query.
-    for index in 0..16 {
-        machine.result_text(index, "");
-        machine.result(index, Value::Int(0));
-        machine.thread_globals_mut().insert(format!("resultobj[{index}]"), Value::Int(0));
-    }
+    machine.clear_results();
 }
 fn entry(arguments: &[Value]) -> Result<Vec<Value>> {
     let mut body = text(arguments, 1);

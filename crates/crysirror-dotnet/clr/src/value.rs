@@ -6,6 +6,7 @@
 //! retain it without interpreting an integer as a pointer.
 
 use crate::fast_hash::HashMap;
+use std::sync::Arc;
 
 mod elements;
 pub use elements::{Elements, Packed, PackedKind, PackedLayout, PackedScalar};
@@ -26,7 +27,7 @@ pub struct TypeHandle {
 /// type query, so the arguments are shared (copy on write) and the common
 /// empty case holds no allocation. Reads and writes go through `Vec`.
 #[derive(Clone, Default)]
-pub struct TypeArgs(Option<std::sync::Arc<Vec<TypeHandle>>>);
+pub struct TypeArgs(Option<Arc<Vec<TypeHandle>>>);
 
 static NO_TYPE_ARGS: Vec<TypeHandle> = Vec::new();
 
@@ -39,13 +40,13 @@ impl std::ops::Deref for TypeArgs {
 }
 impl std::ops::DerefMut for TypeArgs {
     fn deref_mut(&mut self) -> &mut Vec<TypeHandle> {
-        std::sync::Arc::make_mut(self.0.get_or_insert_with(Default::default))
+        Arc::make_mut(self.0.get_or_insert_with(Default::default))
     }
 }
 impl From<Vec<TypeHandle>> for TypeArgs {
     #[inline]
     fn from(v: Vec<TypeHandle>) -> Self {
-        Self((!v.is_empty()).then(|| std::sync::Arc::new(v)))
+        Self((!v.is_empty()).then(|| Arc::new(v)))
     }
 }
 impl From<&[TypeHandle]> for TypeArgs {
@@ -62,7 +63,7 @@ impl IntoIterator for TypeArgs {
     type Item = TypeHandle;
     type IntoIter = std::vec::IntoIter<TypeHandle>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.map(std::sync::Arc::unwrap_or_clone).unwrap_or_default().into_iter()
+        self.0.map(Arc::unwrap_or_clone).unwrap_or_default().into_iter()
     }
 }
 impl<'a> IntoIterator for &'a TypeArgs {
@@ -76,7 +77,7 @@ impl PartialEq for TypeArgs {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a == b,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             (None, None) => true,
             // DerefMut can leave allocated storage empty after clear, pop or
             // retain. Type identity and hashing depend only on the arguments.
@@ -112,7 +113,7 @@ impl PartialEq<TypeArgs> for Vec<TypeHandle> {
 }
 impl From<TypeArgs> for Vec<TypeHandle> {
     fn from(v: TypeArgs) -> Self {
-        v.0.map(std::sync::Arc::unwrap_or_clone).unwrap_or_default()
+        v.0.map(Arc::unwrap_or_clone).unwrap_or_default()
     }
 }
 impl std::hash::Hash for TypeArgs {
@@ -193,16 +194,16 @@ impl FieldHandle {
 /// object across a collection must use [`crate::heap::RootedObject`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ObjectRef {
-    pub heap_id: u64,
+    pub heap_id: u32,
     pub slot: u32,
     pub generation: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RuntimeToken {
-    Type(TypeHandle),
-    Method(MethodHandle),
-    Field(FieldHandle),
+    Type(Arc<TypeHandle>),
+    Method(Arc<MethodHandle>),
+    Field(Arc<FieldHandle>),
 }
 
 /// An interior managed reference, separate from ordinary object references.
@@ -222,7 +223,7 @@ pub enum ManagedByRef {
     },
     Field {
         object: ObjectRef,
-        field: FieldHandle,
+        field: Arc<FieldHandle>,
     },
     ArrayElement {
         array: ObjectRef,
@@ -233,77 +234,111 @@ pub enum ManagedByRef {
         string: ObjectRef,
         index: usize,
     },
-    /// A typed, native-endian byte view into an existing reference-free array
-    /// (or immutable UTF-16 string). The runtime validates both cached layouts
-    /// and the owner's identity before every access; this is never a pointer
-    /// into Rust's `Value` representation or an independent backing copy.
-    MemoryView {
-        owner: ObjectRef,
-        source_element: TypeHandle,
-        target_element: TypeHandle,
-        byte_offset: usize,
-        read_only: bool,
-    },
-    /// A byte reinterpretation of a live local, field, box or other managed
-    /// location. The source address, not a copied value, owns its lifetime.
-    Reinterpreted {
-        base: Box<ManagedByRef>,
-        source_element: TypeHandle,
-        target_element: TypeHandle,
-        byte_offset: isize,
-        read_only: bool,
-    },
+    MemoryView(Box<MemoryView>),
+    Reinterpreted(Box<Reinterpreted>),
     /// A typed location in a checked native allocation or active pin mirror.
     /// Zero represents a null byref and may be compared without dereferencing.
     Native {
         address: usize,
-        element: TypeHandle,
+        element: Arc<TypeHandle>,
         read_only: bool,
     },
-    Static(FieldHandle),
+    Static(Arc<FieldHandle>),
     /// A thread-relative static address captures the originating managed thread.
     /// It must not silently retarget another thread after an execution handoff.
     ThreadStatic {
         thread_id: u64,
-        field: FieldHandle,
+        field: Arc<FieldHandle>,
     },
     Boxed(ObjectRef),
     StructField {
         parent: Box<ManagedByRef>,
-        field: FieldHandle,
+        field: Arc<FieldHandle>,
     },
 }
 
-type FieldPairs = Vec<(FieldHandle, Value)>;
-#[derive(Clone, Debug)]
-enum FieldEntries {
-    Owned(FieldPairs),
-    Frozen(std::sync::Arc<FieldPairs>),
+/// A typed, native-endian byte view into an existing reference-free array
+/// (or immutable UTF-16 string). The runtime validates both cached layouts
+/// and the owner's identity before every access; this is never a pointer
+/// into Rust's `Value` representation or an independent backing copy.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MemoryView {
+    pub owner: ObjectRef,
+    pub source_element: TypeHandle,
+    pub target_element: TypeHandle,
+    pub byte_offset: usize,
+    pub read_only: bool,
 }
-impl Default for FieldEntries {
+impl From<MemoryView> for ManagedByRef {
+    fn from(view: MemoryView) -> Self {
+        Self::MemoryView(Box::new(view))
+    }
+}
+
+/// A byte reinterpretation of a live local, field, box or other managed
+/// location. The source address, not a copied value, owns its lifetime.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Reinterpreted {
+    pub base: ManagedByRef,
+    pub source_element: TypeHandle,
+    pub target_element: TypeHandle,
+    pub byte_offset: isize,
+    pub read_only: bool,
+}
+impl ManagedByRef {
+    /// Declared element of a native address or byte view.
+    pub(crate) fn view_element(&self) -> Option<&TypeHandle> {
+        match self {
+            Self::Native { element, .. } => Some(element),
+            Self::MemoryView(view) => Some(&view.target_element),
+            Self::Reinterpreted(view) => Some(&view.target_element),
+            _ => None,
+        }
+    }
+}
+impl From<Reinterpreted> for ManagedByRef {
+    fn from(view: Reinterpreted) -> Self {
+        Self::Reinterpreted(Box::new(view))
+    }
+}
+
+// Evaluation stacks, locals, fields and reference arrays all store `Value`s,
+// so its size bounds both interpreter speed and managed memory. Addresses of
+// locals, arguments and array elements must also stay allocation-free.
+const _: () = assert!(size_of::<Value>() == 24 && size_of::<ManagedByRef>() == 24);
+
+/// Field values, or an immutable zero template shared until its first write.
+#[derive(Clone, Debug)]
+enum FieldValues {
+    Owned(Vec<Value>),
+    Frozen(Arc<Vec<Value>>),
+}
+impl Default for FieldValues {
     fn default() -> Self {
         Self::Owned(Vec::new())
     }
 }
-impl FieldEntries {
-    fn into_vec(self) -> FieldPairs {
+impl FieldValues {
+    fn into_vec(self) -> Vec<Value> {
         match self {
             Self::Owned(v) => v,
-            Self::Frozen(v) => std::sync::Arc::unwrap_or_clone(v),
+            Self::Frozen(v) => Arc::unwrap_or_clone(v),
         }
     }
 }
-impl std::ops::Deref for FieldEntries {
-    type Target = FieldPairs;
-    fn deref(&self) -> &FieldPairs {
+impl std::ops::Deref for FieldValues {
+    type Target = Vec<Value>;
+    #[inline]
+    fn deref(&self) -> &Vec<Value> {
         match self {
             Self::Owned(v) => v,
             Self::Frozen(v) => v,
         }
     }
 }
-impl std::ops::DerefMut for FieldEntries {
-    fn deref_mut(&mut self) -> &mut FieldPairs {
+impl std::ops::DerefMut for FieldValues {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Vec<Value> {
         if let Self::Frozen(v) = self {
             *self = Self::Owned(v.as_ref().clone());
         }
@@ -312,17 +347,50 @@ impl std::ops::DerefMut for FieldEntries {
     }
 }
 
+/// The field handles of a [`FieldMap`]. Instances cloned from one type
+/// template share a single table; adding or removing a field copies it.
+#[derive(Clone, Debug, Default)]
+struct FieldKeys(Option<Arc<Vec<FieldHandle>>>);
+impl FieldKeys {
+    fn new(keys: Vec<FieldHandle>) -> Self {
+        Self((!keys.is_empty()).then(|| Arc::new(keys)))
+    }
+    fn edit(&mut self) -> &mut Vec<FieldHandle> {
+        Arc::make_mut(self.0.get_or_insert_with(Default::default))
+    }
+    fn same(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+impl std::ops::Deref for FieldKeys {
+    type Target = [FieldHandle];
+    #[inline]
+    fn deref(&self) -> &[FieldHandle] {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Instance and value-type field storage. A type has few fields and their
 /// handles share an owner, so a token-first linear scan replaces hashing the
 /// whole handle (owner generic arguments included) on every access.
 /// Iteration is in insertion order; equality ignores order.
+///
+/// `keys` and `values` always have the same length.
 #[derive(Clone, Debug, Default)]
 pub struct FieldMap {
-    entries: FieldEntries,
+    keys: FieldKeys,
+    values: FieldValues,
 }
 
 impl PartialEq for FieldMap {
     fn eq(&self, other: &Self) -> bool {
+        if self.keys.same(&other.keys) {
+            return *self.values == *other.values;
+        }
         self.len() == other.len()
             && self
                 .iter()
@@ -334,20 +402,20 @@ impl FieldMap {
     // Freeze only validated immutable templates. A mutable borrow, including
     // an interior managed byref, always thaws a private copy first.
     pub(crate) fn freeze(&mut self) {
-        if self.is_empty() || matches!(self.entries, FieldEntries::Frozen(_)) {
+        if self.is_empty() || matches!(self.values, FieldValues::Frozen(_)) {
             return;
         }
-        for (_, v) in self.entries.iter_mut() {
+        for v in self.values.iter_mut() {
             if let Value::Struct(s) = v {
                 s.fields.freeze();
             }
         }
-        self.entries = FieldEntries::Frozen(std::sync::Arc::new(
-            std::mem::take(&mut self.entries).into_vec(),
+        self.values = FieldValues::Frozen(Arc::new(
+            std::mem::take(&mut self.values).into_vec(),
         ));
     }
     pub(crate) fn shares_template(&self, template: &Self) -> bool {
-        matches!((&self.entries,&template.entries),(FieldEntries::Frozen(a),FieldEntries::Frozen(b)) if std::sync::Arc::ptr_eq(a,b))
+        matches!((&self.values,&template.values),(FieldValues::Frozen(a),FieldValues::Frozen(b)) if Arc::ptr_eq(a,b))
     }
 
     pub fn new() -> Self {
@@ -355,8 +423,13 @@ impl FieldMap {
     }
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            entries: FieldEntries::Owned(Vec::with_capacity(capacity)),
+            keys: FieldKeys((capacity != 0).then(|| Arc::new(Vec::with_capacity(capacity)))),
+            values: FieldValues::Owned(Vec::with_capacity(capacity)),
         }
+    }
+    fn push(&mut self, key: FieldHandle, value: Value) {
+        self.keys.edit().push(key);
+        self.values.push(value);
     }
     #[inline]
     fn position(&self, key: &FieldHandle) -> Option<usize> {
@@ -367,44 +440,63 @@ impl FieldMap {
         // Synthetic dictionary fields and many managed layouts are dense.
         // Check the entire identity, even at the predicted offset.
         let matches = |f: &FieldHandle| f.token == token && f.assembly == assembly && &f.owner == owner;
-        let first = &self.entries.first()?.0;
+        let keys = &*self.keys;
+        let first = keys.first()?;
         let pos = token.wrapping_sub(first.token) as usize;
-        if self.entries.get(pos).is_some_and(|(f, _)| matches(f)) {
+        if keys.get(pos).is_some_and(matches) {
             return Some(pos);
         }
-        self.entries.iter().position(|(f, _)| matches(f))
+        keys.iter().position(matches)
     }
     #[inline]
     pub(crate) fn synthetic(&self, owner: &TypeHandle, token: u32) -> Option<&Value> {
-        self.position_parts(usize::MAX, token, owner).map(|i| &self.entries[i].1)
+        self.position_parts(usize::MAX, token, owner).map(|i| &self.values[i])
     }
     #[inline]
     pub(crate) fn set_synthetic(&mut self, owner: &TypeHandle, token: u32, value: Value) {
         if let Some(i) = self.position_parts(usize::MAX, token, owner) {
-            self.entries[i].1 = value;
+            self.values[i] = value;
         } else {
-            self.entries.push((FieldHandle::new(usize::MAX, token, owner.clone()), value));
+            self.push(FieldHandle::new(usize::MAX, token, owner.clone()), value);
         }
     }
     #[inline]
     pub fn get(&self, key: &FieldHandle) -> Option<&Value> {
-        self.position(key).map(|i| &self.entries[i].1)
+        self.position(key).map(|i| &self.values[i])
+    }
+    /// `get` that first tries a position seen before for this field, and
+    /// reports where the field is.
+    #[inline]
+    pub(crate) fn get_hinted(&self, hint: usize, key: &FieldHandle) -> Option<(usize, &Value)> {
+        let at = match self.keys.get(hint) {
+            Some(k) if k == key => hint,
+            _ => self.position(key)?,
+        };
+        Some((at, &self.values[at]))
+    }
+    #[inline]
+    pub(crate) fn get_hinted_mut(&mut self, hint: usize, key: &FieldHandle) -> Option<&mut Value> {
+        let at = self.get_hinted(hint, key)?.0;
+        Some(&mut self.values[at])
     }
     #[inline]
     pub fn get_mut(&mut self, key: &FieldHandle) -> Option<&mut Value> {
-        self.position(key).map(|i| &mut self.entries[i].1)
+        self.position(key).map(|i| &mut self.values[i])
     }
     pub fn insert(&mut self, key: FieldHandle, value: Value) -> Option<Value> {
         match self.position(&key) {
-            Some(i) => Some(std::mem::replace(&mut self.entries[i].1, value)),
+            Some(i) => Some(std::mem::replace(&mut self.values[i], value)),
             None => {
-                self.entries.push((key, value));
+                self.push(key, value);
                 None
             }
         }
     }
     pub fn remove(&mut self, key: &FieldHandle) -> Option<Value> {
-        self.position(key).map(|i| self.entries.remove(i).1)
+        self.position(key).map(|i| {
+            self.keys.edit().remove(i);
+            self.values.remove(i)
+        })
     }
     pub fn contains_key(&self, key: &FieldHandle) -> bool {
         self.position(key).is_some()
@@ -413,47 +505,60 @@ impl FieldMap {
         let i = match self.position(&key) {
             Some(i) => i,
             None => {
-                self.entries.push((key, value));
-                self.entries.len() - 1
+                self.push(key, value);
+                self.values.len() - 1
             }
         };
-        &mut self.entries[i].1
+        &mut self.values[i]
     }
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.values.len()
     }
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.values.is_empty()
     }
     pub fn clear(&mut self) {
-        self.entries.clear();
+        self.keys = FieldKeys::default();
+        self.values.clear();
     }
     pub fn capacity(&self) -> usize {
-        self.entries.capacity()
+        self.values.capacity()
     }
     pub fn try_reserve(
         &mut self,
         additional: usize,
     ) -> std::result::Result<(), std::collections::TryReserveError> {
-        self.entries.try_reserve(additional)
+        self.values.try_reserve(additional)?;
+        // A shared table is copied, at its new size, by the insertion itself.
+        match self.keys.0.as_mut().map(Arc::get_mut) {
+            Some(Some(keys)) => keys.try_reserve(additional),
+            _ => Ok(()),
+        }
     }
     pub fn iter(&self) -> impl Iterator<Item = (&FieldHandle, &Value)> + Clone {
-        self.entries.iter().map(|(k, v)| (k, v))
+        self.keys.iter().zip(self.values.iter())
     }
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&FieldHandle, &mut Value)> {
-        self.entries.iter_mut().map(|(k, v)| (&*k, v))
+        self.keys.iter().zip(self.values.iter_mut())
     }
     pub fn keys(&self) -> impl Iterator<Item = &FieldHandle> + Clone {
-        self.entries.iter().map(|(k, _)| k)
+        self.keys.iter()
     }
     pub fn values(&self) -> impl Iterator<Item = &Value> + Clone {
-        self.entries.iter().map(|(_, v)| v)
+        self.values.iter()
     }
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
-        self.entries.iter_mut().map(|(_, v)| v)
+        self.values.iter_mut()
     }
     pub fn retain(&mut self, mut keep: impl FnMut(&FieldHandle, &mut Value) -> bool) {
-        self.entries.retain_mut(|(k, v)| keep(k, v));
+        let kept: Vec<bool> = self.iter_mut().map(|(k, v)| keep(k, v)).collect();
+        if kept.iter().all(|k| *k) {
+            return;
+        }
+        let mut flags = kept.iter();
+        self.keys.edit().retain(|_| *flags.next().unwrap());
+        let mut flags = kept.iter();
+        self.values.retain(|_| *flags.next().unwrap());
     }
 }
 
@@ -466,31 +571,26 @@ impl std::ops::Index<&FieldHandle> for FieldMap {
 
 impl IntoIterator for FieldMap {
     type Item = (FieldHandle, Value);
-    type IntoIter = std::vec::IntoIter<(FieldHandle, Value)>;
+    type IntoIter = std::iter::Zip<std::vec::IntoIter<FieldHandle>, std::vec::IntoIter<Value>>;
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_vec().into_iter()
+        let keys = self.keys.0.map(Arc::unwrap_or_clone).unwrap_or_default();
+        keys.into_iter().zip(self.values.into_vec())
     }
 }
 
 impl<'a> IntoIterator for &'a FieldMap {
     type Item = (&'a FieldHandle, &'a Value);
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (FieldHandle, Value)>,
-        fn(&'a (FieldHandle, Value)) -> (&'a FieldHandle, &'a Value),
-    >;
+    type IntoIter = std::iter::Zip<std::slice::Iter<'a, FieldHandle>, std::slice::Iter<'a, Value>>;
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter().map(|(k, v)| (k, v))
+        self.keys.iter().zip(self.values.iter())
     }
 }
 
 impl<'a> IntoIterator for &'a mut FieldMap {
     type Item = (&'a FieldHandle, &'a mut Value);
-    type IntoIter = std::iter::Map<
-        std::slice::IterMut<'a, (FieldHandle, Value)>,
-        fn(&'a mut (FieldHandle, Value)) -> (&'a FieldHandle, &'a mut Value),
-    >;
+    type IntoIter = std::iter::Zip<std::slice::Iter<'a, FieldHandle>, std::slice::IterMut<'a, Value>>;
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter_mut().map(|(k, v)| (&*k, v))
+        self.keys.iter().zip(self.values.iter_mut())
     }
 }
 
@@ -516,7 +616,8 @@ impl From<HashMap<FieldHandle, Value>> for FieldMap {
         // spare (handle, Value) slots on every instance of the managed type.
         let mut entries: Vec<_> = map.into_iter().collect();
         entries.sort_unstable_by_key(|(field, _)| (field.assembly, field.token));
-        Self { entries: FieldEntries::Owned(entries) }
+        let (keys, values) = entries.into_iter().unzip();
+        Self { keys: FieldKeys::new(keys), values: FieldValues::Owned(values) }
     }
 }
 
@@ -546,7 +647,7 @@ pub enum Value {
     Object(ObjectRef),
     Struct(Box<StructValue>),
     ByRef(ManagedByRef),
-    MethodPtr(MethodHandle),
+    MethodPtr(Arc<MethodHandle>),
     Token(RuntimeToken),
 }
 
@@ -661,11 +762,13 @@ impl Value {
                 Part::ByRef(ManagedByRef::Field { object, .. }) => visitor(*object),
                 Part::ByRef(ManagedByRef::ArrayElement { array, .. }) => visitor(*array),
                 Part::ByRef(ManagedByRef::StringElement { string, .. }) => visitor(*string),
-                Part::ByRef(ManagedByRef::MemoryView { owner, .. }) => visitor(*owner),
+                Part::ByRef(ManagedByRef::MemoryView(view)) => visitor(view.owner),
                 Part::ByRef(ManagedByRef::Boxed(object)) => visitor(*object),
-                Part::ByRef(ManagedByRef::StructField { parent, .. })
-                | Part::ByRef(ManagedByRef::Reinterpreted { base: parent, .. }) => {
+                Part::ByRef(ManagedByRef::StructField { parent, .. }) => {
                     pending.push(Part::ByRef(parent));
+                }
+                Part::ByRef(ManagedByRef::Reinterpreted(view)) => {
+                    pending.push(Part::ByRef(&view.base));
                 }
                 _ => {}
             }
@@ -773,7 +876,7 @@ impl ObjectData {
 /// A shared type display name. `base_type_name` is queried on every
 /// intrinsic dispatch; sharing avoids an allocation per query.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TypeName(std::sync::Arc<str>);
+pub struct TypeName(Arc<str>);
 
 impl Default for TypeName {
     fn default() -> Self {
@@ -822,8 +925,8 @@ impl From<&str> for TypeName {
         Self(s.into())
     }
 }
-impl From<std::sync::Arc<str>> for TypeName {
-    fn from(s: std::sync::Arc<str>) -> Self {
+impl From<Arc<str>> for TypeName {
+    fn from(s: Arc<str>) -> Self {
         Self(s)
     }
 }
@@ -871,4 +974,23 @@ impl std::fmt::Debug for TypeName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(&*self.0, f)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn field_maps_share_keys_until_their_layout_changes() {
+    let key = |token| FieldHandle::new(1, token, TypeHandle::new(1, 2));
+    let mut template: FieldMap = (10..14).map(|t| (key(t), Value::I32(0))).collect();
+    template.freeze();
+    let mut a = template.clone();
+    *a.get_mut(&key(11)).unwrap() = Value::I32(5);
+    assert!(a.keys.same(&template.keys));
+    assert_eq!(template[&key(11)], Value::I32(0));
+    assert_ne!(a, template);
+    a.retain(|k, _| k.token != 10);
+    a.insert(key(20), Value::Null);
+    assert_eq!(a.keys().map(|k| k.token).collect::<Vec<_>>(), [11, 12, 13, 20]);
+    assert_eq!(a.remove(&key(11)), Some(Value::I32(5)));
+    assert_eq!((a.len(), template.len()), (3, 4));
+    assert_eq!(a.into_iter().map(|(k, _)| k.token).collect::<Vec<_>>(), [12, 13, 20]);
 }

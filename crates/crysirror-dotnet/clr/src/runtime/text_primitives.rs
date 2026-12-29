@@ -223,7 +223,7 @@ impl Runtime {
         }
         Ok((object, index as usize))
     }
-    fn text_units(&self, object: ObjectRef) -> Result<&[u16]> {
+    pub(in crate::runtime) fn text_units(&self, object: ObjectRef) -> Result<&[u16]> {
         match self.heap.get(object)? {
             ObjectData::String(text) => Ok(text),
             _ => Err(invalid("text primitive requires a string")),

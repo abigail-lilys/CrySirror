@@ -120,17 +120,8 @@ pub(super) struct Tier {
 
 impl Tier {
     pub fn open(game_host: bool) -> Option<Self> {
-        // Only game domains opt in automatically. Never fall back to the
-        // current directory, which may be a guest installation.
-        let root = match std::env::var_os("CRYSIRROR_CLR_LLVM_CACHE") {
-            Some(value) if value == "0" => return None,
-            Some(value) => std::path::PathBuf::from(value),
-            None if game_host => std::env::home_dir()?.join("Library/Caches/CrySirror/llvm-v1"),
-            None => return None,
-        };
-        if !root.is_absolute() {
-            return None;
-        }
+        // Opt-in for every domain.
+        let root = super::cache_root(Some(std::env::var_os("CRYSIRROR_CLR_LLVM_CACHE")?))?;
         let eager = game_host
             && std::env::var_os("CRYSIRROR_CLR_LLVM_EAGER").as_deref()
                 != Some(std::ffi::OsStr::new("0"));

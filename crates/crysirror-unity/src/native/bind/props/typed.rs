@@ -245,20 +245,25 @@ pub(in crate::native::bind) fn bind_property(
         }
     });
     let engine = e.clone();
+    let label = format!("{owner}.{prop}");
     vm.bind(set, move |vm, args| {
         let [arg, v] = args else {
             return Err(host("Unity property: mismatched injected setter"));
         };
         let obj = component_receiver(&engine, vm, &expected_ty, class, arg)?;
         let valid = match (&sig, v) {
-            (TypeSig::R4, Value::F32(_)) | (TypeSig::I4 | TypeSig::Bool, Value::I32(_)) => true,
+            (TypeSig::R4, Value::F32(_) | Value::F64(_)) | (TypeSig::I4 | TypeSig::Bool, Value::I32(_)) => true,
             (TypeSig::ByRef(_), _) => valid_reference(vm, v, value_type.as_ref())?,
             _ => false,
         };
         if !valid {
-            return Err(host("Unity property: wrong injected property type"));
+            return Err(host(format!("Unity property: wrong injected property type for {label}: {v:?}")));
         }
-        setter(&engine, vm, &[obj, v.clone()])
+        let v = match v {
+            Value::F64(wide) => Value::F32(*wide as f32),
+            other => other.clone(),
+        };
+        setter(&engine, vm, &[obj, v])
     });
 }
 

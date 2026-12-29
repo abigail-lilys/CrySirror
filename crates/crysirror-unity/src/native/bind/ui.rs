@@ -4,8 +4,10 @@
 //! the shipped UnityEngine.UI IL; this side keeps what it hands to the
 //! renderer and drives root canvas rects from the screen.
 mod canvas_group_native;
+pub(super) mod canvas_abi;
 mod canvas_renderer_native;
 mod canvas_sort_native;
+pub(super) use canvas_sort_native::notify_canvas_hierarchy;
 use super::{
     on,
     props::{self, P, table},
@@ -17,7 +19,7 @@ use crate::native::{
     math::{bool_arg, boolean, f32_arg},
     world::{Kind, RectData, World},
 };
-use crysirror_dotnet::clr::{Runtime, Value, value::StructValue};
+use crysirror_dotnet::clr::{Runtime, Value, value::{PackedKind, PackedLayout, StructValue}};
 use glam::{Vec2, Vec3};
 
 pub(crate) const CLASS_CANVAS_RENDERER: i32 = 222;
@@ -85,7 +87,7 @@ pub(crate) fn refresh_canvas_depths(e: &Engine) -> R<()> {
         }
         roots.push((canvas_sort_key(e, &c.fields), id));
         let mut absolute = 0i32;
-        let mut local = std::collections::HashMap::<i32, i32>::new();
+        let mut local = crysirror_dotnet::clr::fast_hash::HashMap::<i32, i32>::default();
         stack.push((c.go, id));
         while let Some((go, inherited)) = stack.pop() {
             if !w.go(go)?.active_self { continue; }
@@ -175,7 +177,13 @@ pub(crate) fn drive_root_canvases(e: &Engine, vm: &mut Runtime) -> R<()> {
             .iter()
             .copied()
             .filter(|&id| {
-                w.owner(id).is_ok_and(|g| canvases_above(&w, g).len() == 1)
+                // A disabled nested Canvas has only its parent in the enabled
+                // chain. Never resize it (or a prefab) as a screen root.
+                w.owner(id).is_ok_and(|g| {
+                    w.go(g).is_ok_and(|go| go.scene != crate::native::loader::ASSET_SCENE)
+                        && w.active_in_hierarchy(g)
+                        && canvases_above(&w, g).last() == Some(&id)
+                })
             })
             .collect()
     };
@@ -257,6 +265,48 @@ fn uivertex(e: &Engine, vm: &mut Runtime, v: &Value) -> R<Vec<(String, Value)>> 
     Ok(out)
 }
 
+/// The parts of a packed UIVertex: stream number, byte offset and layout.
+fn vertex_streams(vm: &Runtime, vertex: &PackedLayout) -> R<Vec<(usize, usize, std::sync::Arc<PackedLayout>)>> {
+    const STREAMS: [&str; 9] = ["position", "color", "uv0", "uv1", "uv2", "uv3", "normal", "tangent", "prevPosition"];
+    let PackedKind::Fields(fields) = &vertex.kind else { return Err(host("UIVertex layout")) };
+    let mut out = Vec::with_capacity(fields.len());
+    for (f, offset, layout) in fields {
+        let name = &vm.assembly(f.assembly)?.field(f.token)?.name;
+        if let Some(slot) = STREAMS.iter().position(|s| s == name) {
+            out.push((slot, *offset, layout.clone()));
+        }
+    }
+    Ok(out)
+}
+
+/// Screen point over a rectangle shrunk by `pad` (left, bottom, right, top).
+pub(super) fn contains(e: &Engine, vm: &mut Runtime, rect: &Value, point: &Value, cam: &Value, pad: [f32; 4]) -> R<bool> {
+    let p = e.layouts.vec2(vm, point)?;
+    let tr = e.world()?.id(rect)?;
+    let (m, r) = {
+        let w = e.world()?;
+        (w.world_matrix(tr)?, w.rect(tr))
+    };
+    let camera = e.world()?.try_id(cam);
+    let local = if let Some(c) = camera {
+        let v = super::camera::view(e, c)?;
+        // Intersect the screen ray with the rect's plane.
+        let near = v.screen_to_world(Vec3::new(p.x, p.y, 0.0));
+        let far = v.screen_to_world(Vec3::new(p.x, p.y, 1.0));
+        let inv = m.inverse();
+        let (a, b) = (inv.transform_point3(near), inv.transform_point3(far));
+        let d = b - a;
+        if d.z.abs() < 1e-9 {
+            return Ok(false);
+        }
+        let t = -a.z / d.z;
+        a + d * t
+    } else {
+        m.inverse().transform_point3(Vec3::new(p.x, p.y, 0.0))
+    };
+    Ok(local.x >= r[0] + pad[0] && local.y >= r[1] + pad[1] && local.x <= r[0] + r[2] - pad[2] && local.y <= r[1] + r[3] - pad[3])
+}
+
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     const CV: &str = "UnityEngine.Canvas";
     canvas_sort_native::install(vm, e);
@@ -268,6 +318,8 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("overridePixelPerfect", "m_OverridePixelPerfect", P::Bool(false)),
         ("overrideSorting", "m_OverrideSorting", P::Bool(false)),
         ("targetDisplay", "m_TargetDisplay", P::Int(0)),
+        ("vertexColorAlwaysGammaSpace", "m_VertexColorAlwaysGammaSpace", P::Bool(false)),
+        ("updateRectTransformForStandalone", "m_UpdateRectTransformForStandalone", P::Int(0)),
         ("normalizedSortingGridSize", "m_SortingBucketNormalizedSize", P::Float(0.1)),
         ("sortingGridNormalizedSize", "m_SortingBucketNormalizedSize", P::Float(0.1)),
         ("additionalShaderChannels", "m_AdditionalShaderChannelsFlag", P::Int(0)),
@@ -293,7 +345,14 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         let root = canvases_above(&w, w.owner(id)?).last().copied().unwrap_or(id);
         Ok(Some(Value::I32(e.gfx()?.canvas_render_order.get(&root).copied().unwrap_or(-1))))
     });
+    on(vm, e, CV, &["UpdateCanvasRectTransform"], 1, false, |e, vm, _| {
+        drive_root_canvases(e, vm)?;
+        Ok(None)
+    });
+    // Runtime UI Toolkit panels draw in their own pass, not between canvases.
+    on(vm, e, CV, &["SetExternalCanvasEnabled"], 1, true, |_, _, _| Ok(None));
     super::misc_core::bind_sorting(vm, e, CV);
+    canvas_sort_native::install_instance(vm, e);
     on(vm, e, CV, &["get_cachedSortingLayerValue"], 0, false, |e, _, a| {
         let id = e.world()?.id(&a[0])?;
         let layer = props::with_fields(e, id, |f, _| super::misc_core::sorting_key(e, f).0)?;
@@ -311,15 +370,69 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     });
     on(vm, e, CV, &["GetDefaultCanvasMaterial", "GetDefaultCanvasTextMaterial", "GetETC1SupportedCanvasMaterial"], 0, true, |e, vm, _| default_material(e, vm).map(Some));
 
+    // Driven properties only steer editor serialization and undo.
+    const DRIVEN: &str = "UnityEngine.DrivenPropertyManager";
+    for (names, arity) in [
+        (&["RegisterPropertyPartial", "TryRegisterPropertyPartial", "UnregisterPropertyPartial"][..], 3usize),
+        (&["UnregisterProperties"], 1),
+    ] {
+        on(vm, e, DRIVEN, names, arity, true, |_, _, _| Ok(None));
+    }
+
     const CR: &str = "UnityEngine.CanvasRenderer";
     canvas_renderer_native::install(vm, e);
-    on(vm, e, CR, &["SetMesh"], 1, false, |e, _, a| {
+    canvas_renderer_native::install_mesh(vm, e);
+    for (name, arity) in [("SetVerticesInternal", 1), ("SetVerticesInternalArray", 2)] {
+        on(vm, e, CR, &[name], arity, false, move |e, vm, a| {
+            use crate::native::gfx::{MeshData, SubMesh};
+            let id = e.world()?.id(&a[0])?;
+            let values = if arity == 1 {vm.list_values(a[1].as_object()?)?} else {vm.array_values(&a[1])?};
+            let count = if arity == 1 {values.len()} else {a[2].as_i32()? as usize};
+            if count > values.len() || count % 4 != 0 {
+                return Err(host("CanvasRenderer requires complete quads within the vertex array"));
+            }
+            let mut mesh = MeshData::default();
+            let mut indices = Vec::with_capacity(count / 4 * 6);
+            for (i, v) in values.iter().take(count).enumerate() {
+                let mut p = Vec3::ZERO;
+                let mut color = [1.;4];
+                let mut uv = [Vec2::ZERO; 2];
+                for (name, field) in uivertex(e, vm, v)? {
+                    if field.is_null() {continue;}
+                    match name.as_str() {
+                        "position" => p = e.layouts.vec3(vm, &field)?,
+                        "color" => {
+                            let c = e.layouts.read(vm, "UnityEngine.Color32", &field)?;
+                            color = std::array::from_fn(|k| c[k] / 255.);
+                        }
+                        "uv" | "uv0" => uv[0] = e.layouts.vec2(vm, &field)?,
+                        "uv1" => uv[1] = e.layouts.vec2(vm, &field)?,
+                        _ => {}
+                    }
+                }
+                mesh.positions.push(p);
+                mesh.colors.push(color);
+                for (channel, v) in uv.into_iter().enumerate() {
+                    mesh.uv[channel].push(v.extend(0.).extend(0.));
+                }
+                if i % 4 == 0 {
+                    let j = i as u32;
+                    indices.extend([j, j+1, j+2, j+2, j+3, j]);
+                }
+            }
+            mesh.submeshes.push(SubMesh { topology: 0, indices, base_vertex: 0 });
+            mesh.recalculate_bounds();
+            canvas_renderer_native::replace_mesh(e, vm, id, (count != 0).then(|| std::sync::Arc::new(mesh)))?;
+            Ok(None)
+        });
+    }
+    on(vm, e, CR, &["SetMesh"], 1, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         let m = match e.world()?.try_id(&a[1]) {
             Some(mid) => Some(mesh::mesh(e, mid)?),
             None => None,
         };
-        update(e, id, |r| r.mesh = m)?;
+        canvas_renderer_native::replace_mesh(e, vm, id, m)?;
         Ok(None)
     });
     on(vm, e, CR, &["SetMaterial"], 2, false, |e, _, a| {
@@ -383,6 +496,41 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, CR, &["SetAlphaTexture"], 1, false, |_, _, _| Ok(None));
+    on(vm, e, CR, &["SetSecondaryTextureCount"], 1, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        let n = a[1].as_i32()?.max(0) as usize;
+        update(e, id, |r| r.secondary.resize(n, Default::default()))?;
+        Ok(None)
+    });
+    on(vm, e, CR, &["GetSecondaryTextureCount"], 0, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        Ok(Some(Value::I32(renderer(e, id)?.secondary.len() as i32)))
+    });
+    on(vm, e, CR, &["SetSecondaryTexture"], 3, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let index = usize::try_from(a[1].as_i32()?).ok();
+        let name = if a[2].is_null() { String::new() } else { crate::native::text(vm, &a[2])? };
+        let texture = e.world()?.try_id(&a[3]);
+        update(e, id, |r| {
+            if let Some(slot) = index.and_then(|i| r.secondary.get_mut(i)) {
+                *slot = (name, texture);
+            }
+        })?;
+        Ok(None)
+    });
+    on(vm, e, CR, &["GetSecondaryTextureName"], 1, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let slot = usize::try_from(a[1].as_i32()?).ok().and_then(|i| renderer(e, id).ok()?.secondary.get(i).cloned());
+        e.string(vm, &slot.unwrap_or_default().0)
+    });
+    on(vm, e, CR, &["GetSecondaryTexture"], 1, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        let slot = usize::try_from(a[1].as_i32()?).ok().and_then(|i| renderer(e, id).ok()?.secondary.get(i).cloned());
+        Ok(Some(e.world()?.wrapper_opt(slot.and_then(|s| s.1))))
+    });
+    // Usage analytics of the UI package; never enabled in a player here.
+    on(vm, e, "UnityEngine.UI.Insights", &["Internal_Enabled"], 0, true, |_, _, _| Ok(Some(Value::I32(0))));
+    on(vm, e, "UnityEngine.UI.Insights", &["LogEventWithComponent"], 2, true, |_, _, _| Ok(None));
     let set_color = |e: &Engine, vm: &mut Runtime, this: &Value, c: &Value| -> R<Option<Value>> {
         let id = e.world()?.id(this)?;
         let c = e.layouts.color(vm, c)?;
@@ -420,6 +568,18 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         update(e, id, |s| s.clip = Some(r))?;
         Ok(None)
     };
+    on(vm, e, CR, &["get_clippingSoftness_Injected"], 1, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let softness = renderer(e, id)?.clip_softness;
+        e.layouts.put_vec2(vm, &a[1], softness.into())?;
+        Ok(None)
+    });
+    on(vm, e, CR, &["set_clippingSoftness_Injected"], 1, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let softness = e.layouts.vec2(vm, &a[1])?;
+        update(e, id, |r| r.clip_softness = softness.to_array())?;
+        Ok(None)
+    });
     on(vm, e, CR, &["EnableRectClipping_Injected"], 1, false, move |e, vm, a| clip(e, vm, &a[0], &a[1]));
     on(vm, e, CR, &["INTERNAL_CALL_EnableRectClipping"], 2, true, move |e, vm, a| clip(e, vm, &a[0], &a[1]));
     on(vm, e, CR, &["DisableRectClipping"], 0, false, |e, _, a| {
@@ -461,10 +621,10 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(Some(Value::I32(depth)))
         });
     }
-    on(vm, e, CR, &["Clear"], 0, false, |e, _, a| {
+    on(vm, e, CR, &["Clear"], 0, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
+        canvas_renderer_native::replace_mesh(e, vm, id, None)?;
         update(e, id, |r| {
-            r.mesh = None;
             r.materials.clear();
             r.texture = None;
         })?;
@@ -473,78 +633,45 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     // 2019.4 CanvasRenderer writes a new 0..vertexCount stream from slot zero,
     // replacing any old indices even when the input has no vertices.
     on(vm, e, CR, &["SplitIndicesStreamsInternal"], 2, true, |_, vm, a| {
-        let (_, count) = vm.list_backing(a[0].as_object()?)?;
+        let count = match &a[0] {
+            Value::Object(list) => vm.list_backing(*list)?.1,
+            span => vm.packed_items(span)?.map_or(0, |(layout, bytes)| bytes.len() / layout.size.max(1)),
+        };
         let count = i32::try_from(count).map_err(|_| host("UI vertex count exceeds Int32"))?;
         vm.list_assign(a[1].as_object()?, (0..count).map(Value::I32).collect())?;
         Ok(None)
     });
-    on(vm, e, CR, &["SplitUIVertexStreamsInternal"], 9, true, |e, vm, a| {
-        let verts = vm.list_values(a[0].as_object()?)?;
-        let mut lists: [Vec<Value>; 8] = Default::default();
-        for v in &verts {
-            for (name, val) in uivertex(e, vm, v)? {
-                let slot = match name.as_str() {
-                    "position" => 0,
-                    "color" => 1,
-                    "uv0" => 2,
-                    "uv1" => 3,
-                    "uv2" => 4,
-                    "uv3" => 5,
-                    "normal" => 6,
-                    "tangent" => 7,
-                    _ => continue,
-                };
-                lists[slot].push(val);
+    // Unity 6000.6 adds the previous positions of motion vectors.
+    for motion in [0, 1] {
+        on(vm, e, CR, &["SplitUIVertexStreamsInternal"], 9 + motion, true, move |e, vm, a| {
+            let Some((vertex, bytes)) = vm.packed_items(&a[0])? else { return Err(host("UIVertex layout")) };
+            for (slot, offset, part) in vertex_streams(vm, &vertex)? {
+                if slot >= 8 + motion { continue }
+                let Value::Object(list) = &a[slot + 1] else { continue };
+                let stream: Vec<u8> = bytes.chunks_exact(vertex.size).flat_map(|v| &v[offset..offset + part.size]).copied().collect();
+                vm.list_assign_packed(*list, &part, &stream)?;
             }
-        }
-        for (i, values) in lists.into_iter().enumerate() {
-            if let Value::Object(l) = &a[i + 1] {
-                vm.list_assign(*l, values)?;
-            }
-        }
-        Ok(None)
-    });
-    on(vm, e, CR, &["CreateUIVertexStreamInternal"], 10, true, |e, vm, a| {
-        let mut lists: [Vec<Value>; 8] = Default::default();
-        for (i, list) in lists.iter_mut().enumerate() {
-            if let Value::Object(l) = &a[i + 1] {
-                *list = vm.list_values(*l)?;
-            }
-        }
-        let indices: Vec<usize> = match &a[9] {
-            Value::Object(l) => vm.list_values(*l)?.iter().map(|v| v.as_i32().unwrap_or(0).max(0) as usize).collect(),
-            _ => Vec::new(),
-        };
-        let layout = e.layouts.get(vm, "UnityEngine.UIVertex")?;
-        let template = vm.default_value(&layout.ty)?;
-        let names: Vec<String> = layout.fields.iter().map(|f| vm.assembly(f.assembly).and_then(|a| a.field(f.token)).map(|d| d.name.clone()).unwrap_or_default()).collect();
-        let mut out = Vec::with_capacity(indices.len());
-        for i in indices {
-            let mut s = match &template {
-                Value::Struct(s) => s.clone(),
-                _ => Box::new(StructValue::new(layout.ty.clone())),
-            };
-            for (f, name) in layout.fields.iter().zip(&names) {
-                let slot = match name.as_str() {
-                    "position" => 0,
-                    "color" => 1,
-                    "uv0" => 2,
-                    "uv1" => 3,
-                    "uv2" => 4,
-                    "uv3" => 5,
-                    "normal" => 6,
-                    "tangent" => 7,
-                    _ => continue,
-                };
-                if let Some(v) = lists[slot].get(i) {
-                    s.fields.insert(f.clone(), v.clone());
+            Ok(None)
+        });
+        on(vm, e, CR, &["CreateUIVertexStreamInternal"], 10 + motion, true, move |e, vm, a| {
+            let indices = vm.packed_items(&a[9 + motion])?.filter(|(l, _)| l.size == 4).ok_or_else(|| host("UI indices"))?.1;
+            let ty = e.layouts.get(vm, "UnityEngine.UIVertex")?.ty.clone();
+            let vertex = vm.packed_layout(&ty)?.ok_or_else(|| host("UIVertex layout"))?;
+            let indices: Vec<usize> = indices.as_chunks::<4>().0.iter().map(|i| i32::from_le_bytes(*i).max(0) as usize).collect();
+            let mut out = vec![0; indices.len() * vertex.size];
+            for (slot, offset, part) in vertex_streams(vm, &vertex)? {
+                if slot >= 8 + motion { continue }
+                let Some((_, stream)) = vm.packed_items(&a[slot + 1])?.filter(|(l, _)| l.size == part.size) else { continue };
+                for (v, i) in out.chunks_exact_mut(vertex.size).zip(&indices) {
+                    if let Some(value) = stream.chunks_exact(part.size).nth(*i) {
+                        v[offset..offset + part.size].copy_from_slice(value);
+                    }
                 }
             }
-            out.push(Value::Struct(s));
-        }
-        vm.list_assign(a[0].as_object()?, out)?;
-        Ok(None)
-    });
+            vm.list_assign_packed(a[0].as_object()?, &vertex, &out)?;
+            Ok(None)
+        });
+    }
 
     const CG: &str = "UnityEngine.CanvasGroup";
     table(vm, e, CG, &[
@@ -554,36 +681,12 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("ignoreParentGroups", "m_IgnoreParentGroups", P::Bool(false)),
     ]);
 
+    canvas_group_native::install_instance_alpha(vm, e);
     canvas_group_native::install(vm, e);
 
     const RU: &str = "UnityEngine.RectTransformUtility";
-    let contains = |e: &Engine, vm: &mut Runtime, rect: &Value, point: &Value, cam: &Value| -> R<bool> {
-        let p = e.layouts.vec2(vm, point)?;
-        let tr = e.world()?.id(rect)?;
-        let (m, r) = {
-            let w = e.world()?;
-            (w.world_matrix(tr)?, w.rect(tr))
-        };
-        let local = if let Some(c) = e.world()?.try_id(cam) {
-            let v = super::camera::view(e, c)?;
-            // Intersect the screen ray with the rect's plane.
-            let near = v.screen_to_world(Vec3::new(p.x, p.y, 0.0));
-            let far = v.screen_to_world(Vec3::new(p.x, p.y, 1.0));
-            let inv = m.inverse();
-            let (a, b) = (inv.transform_point3(near), inv.transform_point3(far));
-            let d = b - a;
-            if d.z.abs() < 1e-9 {
-                return Ok(false);
-            }
-            let t = -a.z / d.z;
-            a + d * t
-        } else {
-            m.inverse().transform_point3(Vec3::new(p.x, p.y, 0.0))
-        };
-        Ok(local.x >= r[0] && local.y >= r[1] && local.x <= r[0] + r[2] && local.y <= r[1] + r[3])
-    };
-    on(vm, e, RU, &["INTERNAL_CALL_RectangleContainsScreenPoint"], 3, true, move |e, vm, a| Ok(boolean(contains(e, vm, &a[0], &a[1], &a[2])?)));
-    on(vm, e, RU, &["PointInRectangle_Injected"], 3, true, move |e, vm, a| Ok(boolean(contains(e, vm, &a[1], &a[0], &a[2])?)));
+    on(vm, e, RU, &["INTERNAL_CALL_RectangleContainsScreenPoint"], 3, true, move |e, vm, a| Ok(boolean(contains(e, vm, &a[0], &a[1], &a[2], [0.0; 4])?)));
+    on(vm, e, RU, &["PointInRectangle_Injected"], 3, true, move |e, vm, a| Ok(boolean(contains(e, vm, &a[1], &a[0], &a[2], [0.0; 4])?)));
     let adjust_point = |e: &Engine, vm: &mut Runtime, p: &Value, out: &Value| -> R<Option<Value>> {
         let v = e.layouts.vec2(vm, p)?;
         e.layouts.put_vec2(vm, out, v)?;

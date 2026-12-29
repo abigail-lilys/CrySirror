@@ -1,6 +1,6 @@
 # 0030: Shared SFX, spatial audio and streaming music
 
-Date: 2026-10-25. Status: implemented; CPU/offline behavior verified.
+Status: accepted.
 
 The shared audio crate and public Audio class provide SFX scheduling, spatial
 mixing and streaming music. Resource access uses host/VFS capabilities, keeping
@@ -125,34 +125,4 @@ gain behavior; pooled `playSfx` supplies the full stereo/occlusion path.
 ## Compilation
 
 The audio crate and the engine API tests compiled on macOS arm64. The optional
-rodio-output profile compiled without opening a device. Workspace, desktop and
-no-default compilation results are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md); they are
-not inferred from the crate unit tests.
-
-## Behavior validation
-
-- `cargo test -p crysirror-audio --features rodio-output`: **15 passed, 0 failed,
-  0 ignored** (3 prior scheduling tests, 3 device-queue tests without a device,
-  9 offline decoder/mixer tests).
-- The device endpoint clamps the final mixed sample to [-1,1] and substitutes
-  silence for non-finite samples. The offline mixer remains unclipped and reports
-  its peak. Restore epochs discard both queued and locally buffered old PCM.
-- `cargo test -p crysirror-engine --test audio_mixer --test systems`: **8 passed,
-  0 failed, 0 ignored** (4 new audio API tests, 4 existing systems regressions).
-- Offline assertions cover priority/admission/stale and cross-client handles,
-  client pool limits, all gain stages and mute, ducking/restoration, sample-exact
-  ramps/crossfade/loop points, pause, seek, resampling pitch/rate, pan/orientation,
-  attenuation, low-pass energy reduction and reproducible weighted variants.
-- Counted streaming input verifies only a bounded prefix is read for a long WAV.
-  Self-authored 0.75-second sine fixtures verify MP3/Vorbis/FLAC decoding, rewind,
-  mid-stream seek agreement and decoded duration. ffmpeg is not needed to run
-  the tests; fixture generation/provenance is documented beside the files.
-- Engine tests exercise two client asset roots and buses, path/unknown-option
-  rejection, pause/seek/partial updates, one output for canonical channels plus
-  pooled voices, retrigger/restore, music crossfade, random/pool API, camera/entity
-  tracking, actual physics occlusion and stale entity generations.
-- The previous systems test's `RIFF-placeholder` was replaced with a runtime-
-  authored valid PCM WAV: real decoding is exercised instead of bypassing errors.
-
-No font, game asset, proprietary music, external audio recording or SDK is
-included. This feature adds no GPU/window dependency to the CPU audio mixer.
+rodio-output profile compiled without opening a device.

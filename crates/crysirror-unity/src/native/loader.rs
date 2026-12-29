@@ -64,7 +64,7 @@ fn vec2(f: &Fields, name: &str, default: Vec2) -> Vec2 {
 }
 
 /// The managed script class of a MonoBehaviour's `m_Script`.
-fn script_type(
+pub(super) fn script_type(
     engine: &Engine,
     vm: &mut Runtime,
     file: usize,
@@ -89,7 +89,9 @@ fn script_type(
     };
     let class = fields.string("m_ClassName").unwrap_or_default();
     let ns = fields.string("m_Namespace").unwrap_or_default();
-    let assembly = fields.string("m_AssemblyName").unwrap_or_default();
+    let assembly = fields.string("m_AssemblyName").or_else(|| fields.string("m_AssemblyIdentifier")).unwrap_or_default();
+    let resolved = engine.files()?.script_aliases.get(assembly).cloned();
+    let assembly = resolved.as_deref().unwrap_or(assembly);
     let full = if ns.is_empty() { class.to_owned() } else { format!("{ns}.{class}") };
     let asm = assembly.strip_suffix(".dll").unwrap_or(assembly);
     let mut found = vm
@@ -106,6 +108,8 @@ fn script_type(
     }
     if let Some(ty) = &found {
         super::lifecycle::register_script_order(engine, vm, ty, fields.int("m_ExecutionOrder").unwrap_or_default() as i32)?;
+    } else if fields.string("m_AssemblyIdentifier").is_some() {
+        return Err(host(format!("legacy MonoScript {assembly}!{full} has no loaded type")));
     } else {
         engine.warn(format!("MonoScript {assembly}!{full} has no loaded type"));
     }
@@ -149,7 +153,11 @@ pub(crate) fn drain(engine: &Engine, vm: &mut Runtime) -> R<()> {
                 (o.wrapper.object(), o.ty.clone())
             };
             if let Some(ctor) = engine.message(vm, &ty, ".ctor")? {
-                vm.invoke(ctor, &[Value::Object(wrapper)])?;
+                vm.invoke(ctor, &[Value::Object(wrapper)]).map_err(|err| match err {
+                    crysirror_dotnet::clr::Error::TypeLoad(reason) =>
+                        crysirror_dotnet::clr::Error::TypeLoad(format!("{}.ctor: {reason}", vm.type_name(&ty).unwrap_or_default())),
+                    other => other,
+                })?;
             }
             match restore {
                 Restore::TypeTree { file, fields } => {
@@ -159,7 +167,7 @@ pub(crate) fn drain(engine: &Engine, vm: &mut Runtime) -> R<()> {
                 Restore::Historical(fields) => {
                     for (field, value) in fields {
                         let value = value.materialize(vm)?;
-                        vm.write_byref(&ManagedByRef::Field { object: wrapper, field }, value)?;
+                        vm.write_byref(&ManagedByRef::Field { object: wrapper, field: field.into() }, value)?;
                     }
                 }
             }
@@ -216,7 +224,19 @@ fn load_one(engine: &Engine, vm: &mut Runtime, src: Source) -> R<Option<i32>> {
         super::assets::release_decoded_payload(class, &mut fields);
     }
     // Wrapper type.
-    let ty = if class == world::CLASS_MONO_BEHAVIOUR {
+    let lod_filter = class == 33 && engine.unity_version.starts_with("1.")
+        && fields.pptr("m_Mesh").is_none() && fields.pptr("m_LodMesh").is_some();
+    let early = if lod_filter {
+        for (key, _) in &mut fields.0 {
+            if key == "m_LodMesh" { *key = "m_Mesh".into(); }
+        }
+        Some("UnityEngine.LodMeshFilter")
+    } else {
+        classes::early_component(&engine.unity_version, class)
+    };
+    let ty = if let Some(name) = early {
+        engine.managed_type(vm, name)?
+    } else if class == world::CLASS_MONO_BEHAVIOUR {
         match script_type(
             engine, vm, src.file, fields.pptr("m_Script").unwrap_or_default(), script_payload.is_some()
         )? {
@@ -224,6 +244,10 @@ fn load_one(engine: &Engine, vm: &mut Runtime, src: Source) -> R<Option<i32>> {
             None if script_payload.is_some() => return Err(host("Unity legacy scalar script type unresolved")),
             None => return Ok(None),
         }
+    } else if class == classes::RAY_TRACING_SHADER
+        && let Some(t) = engine.managed_type_if_loaded(vm, "UnityEngine.Rendering.RayTracingShader")?
+    {
+        t
     } else {
         let Some(managed) = classes::managed(class) else {
             engine.warn(format!("Unity class {class} has no scripting type"));
@@ -240,7 +264,11 @@ fn load_one(engine: &Engine, vm: &mut Runtime, src: Source) -> R<Option<i32>> {
     let script_fields = script_payload
         .map(|bytes| legacy3_scalars::read(engine, vm, &ty, &bytes))
         .transpose()?;
-    let wrapper = engine.new_wrapper(vm, &ty)?;
+    let wrapper = engine.new_wrapper(vm, &ty).map_err(|err| match err {
+        crysirror_dotnet::clr::Error::TypeLoad(reason) =>
+            crysirror_dotnet::clr::Error::TypeLoad(format!("wrapper {} ({}): {reason}", vm.type_name(&ty).unwrap_or_default(), src.path_id)),
+        other => other,
+    })?;
     let root = vm.root(wrapper)?;
     let kind = match class {
         world::CLASS_GAME_OBJECT => Kind::GameObject(GameObject {
@@ -277,7 +305,7 @@ fn load_one(engine: &Engine, vm: &mut Runtime, src: Source) -> R<Option<i32>> {
                 ..Script::default()
             })
         }
-        c if classes::is_component(c) => Kind::Component(Component {
+        c if early.is_some() || classes::is_component(c) => Kind::Component(Component {
             go: 0,
             enabled: fields.bool("m_Enabled").unwrap_or(true),
             fields: Fields::default(),
@@ -376,7 +404,7 @@ fn load_one(engine: &Engine, vm: &mut Runtime, src: Source) -> R<Option<i32>> {
             };
             engine.schedule()?.pending.restores.push((id, restore));
         }
-        c if classes::is_component(c) => {
+        c if early.is_some() || classes::is_component(c) => {
             let go = link(vm, fields.pptr("m_GameObject"))?;
             let mut w = engine.world()?;
             if let Kind::Component(k) = &mut w.obj_mut(id)?.kind {
@@ -529,6 +557,10 @@ pub(crate) fn instantiate(
             let source = w.obj(old)?.particle_source.clone();
             w.obj_mut(id)?.particle_source = source;
         }
+        drop(w);
+        if class == super::bind::tilemap::CLASS_TILEMAP {
+            engine.gfx()?.tilemaps.copy(old, id);
+        }
         map.insert(old, id);
     }
     // Phase 2: links.
@@ -642,7 +674,7 @@ pub(crate) fn instantiate(
     Ok((map[&root], map))
 }
 
-fn copy_fields(
+pub(crate) fn copy_fields(
     engine: &Engine,
     vm: &mut Runtime,
     src: crysirror_dotnet::clr::ObjectRef,
@@ -658,9 +690,20 @@ fn copy_fields(
     }
     // Instantiate serializes the source and deserializes the copy.
     super::session::trace_phase(engine, vm, "before_serialize", |vm| serial::before_serialize(engine, vm, src, ty))?;
-    let fields = crysirror_dotnet::clr::unity::serialized_field_handles(vm, ty)?;
+    #[cfg(feature = "il2cpp-guest")]
+    let restored = crate::player_il2cpp::restored_fields(engine, src);
+    #[cfg(not(feature = "il2cpp-guest"))]
+    let restored = None;
+    #[cfg(feature = "il2cpp-guest")]
+    let mut copied = restored.as_ref().map(|_| Vec::new());
+    let fields = match restored {
+        Some(fields) => fields,
+        None => crysirror_dotnet::clr::unity::serialized_field_handles(vm, ty)?,
+    };
     for f in fields {
-        let v = vm.read_byref(&ManagedByRef::Field { object: src, field: f.clone() })?;
+        #[cfg(feature = "il2cpp-guest")]
+        if let Some(handles) = &mut copied { handles.push(f.clone()); }
+        let v = vm.read_byref(&ManagedByRef::Field { object: src, field: f.clone().into() })?;
         if let Value::Object(source) = &v
             && let ObjectData::Instance { ty: actual, .. } = vm.heap.get(*source)?
             && !actual.is_builtin()
@@ -673,6 +716,8 @@ fn copy_fields(
                 && vm.assembly(target.assembly)?.type_def(target.token)?.flags & 0x20 != 0
                 && !vm.assembly(f.assembly)?.has_custom_attribute(f.token, "UnityEngine.SerializeReference")?
             {
+                #[cfg(feature = "il2cpp-guest")]
+                if let Some(handles) = &mut copied { handles.pop(); }
                 continue;
             }
             if depth < 12 && *source != src
@@ -684,7 +729,11 @@ fn copy_fields(
             }
         }
         let v = copy_value(engine, vm, v, map, depth + 1)?;
-        vm.write_byref(&ManagedByRef::Field { object: dst, field: f }, v)?;
+        vm.write_byref(&ManagedByRef::Field { object: dst, field: f.into() }, v)?;
+    }
+    #[cfg(feature = "il2cpp-guest")]
+    if let Some(fields) = copied {
+        crate::player_il2cpp::publish_restore(engine, vm, dst, &fields)?;
     }
     super::session::trace_phase(engine, vm, "after_deserialize", |vm| serial::after_deserialize(engine, vm, dst, ty))
 }
@@ -927,7 +976,7 @@ fn installed_inline_behavior_keeps_its_constructor_owner_across_restore_and_clon
         let ObjectData::Instance { ty, .. } = vm.heap.get(obj)? else { panic!() };
         let ty = ty.clone();
         let field = serial::field_map(vm, &ty)?[name].clone();
-        vm.read_byref(&ManagedByRef::Field { object: obj, field })?.as_object()
+        vm.read_byref(&ManagedByRef::Field { object: obj, field: field.into() })?.as_object()
     }
     let modules = std::path::PathBuf::from(std::env::var("UNITY_MODULES_2018")?);
     let mut vm = Runtime::with_game_config(Default::default());

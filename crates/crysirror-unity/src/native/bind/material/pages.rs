@@ -132,7 +132,7 @@ pub(crate) fn handle(e: &Engine, obj: &Value) -> R<Value> {
     let id = e.world()?.id(obj)?;
     Ok(Value::NativeInt(e.gfx()?.pages.handle(id)?))
 }
-pub(super) fn resolve(e: &Engine, id: i32) -> R<i32> {
+pub(crate) fn resolve(e: &Engine, id: i32) -> R<i32> {
     Ok(e.gfx()?.pages.resolve(id))
 }
 pub(super) fn sparse(e: &Engine, id: i32, mip: i32) -> R<Option<Pixels>> {
@@ -147,13 +147,23 @@ pub(super) fn sparse(e: &Engine, id: i32, mip: i32) -> R<Option<Pixels>> {
     }
     Ok(Some(p))
 }
+pub(super) fn source_for(e: &Engine, key: isize) -> R<i32> {
+    e.gfx()?.pages.handles.get(&key).copied()
+        .ok_or_else(|| host("unrecognized external texture token"))
+}
 fn external(e: &Engine, vm: &mut Runtime, id: i32, key: isize) -> R<()> {
-    let source = *e
-        .gfx()?
-        .pages
-        .handles
-        .get(&key)
-        .ok_or_else(|| host("unrecognized external texture token"))?;
+    let source = source_for(e, key)?;
+    let class = e.world()?.obj(id)?.class;
+    if class != e.world()?.obj(source)?.class {
+        return Err(host("external texture dimension mismatch"));
+    }
+    if class == volume::CLASS {
+        for key in ["m_Depth", "m_MipCount"] {
+            if props::get_num(e, id, key, -1.)? != props::get_num(e, source, key, -1.)? {
+                return Err(host(format!("incompatible external volume {key}")));
+            }
+        }
+    }
     if texture_size(e, id)? != texture_size(e, source)?
         || props::get_num(e, id, "m_TextureFormat", 4.)?
             != props::get_num(e, source, "m_TextureFormat", 4.)?
@@ -171,6 +181,13 @@ fn external(e: &Engine, vm: &mut Runtime, id: i32, key: isize) -> R<()> {
     g.textures.remove(&id);
     g.mip_chains.remove(&id);
     g.texture_edits.remove(&id);
+    // A wrapper no longer owns its former storage. Any other wrappers
+    // pointing to it follow the current storage, never a chain of aliases.
+    for backing in g.pages.aliases.values_mut() {
+        if *backing == id { *backing = source; }
+    }
+    g.pages.handles.retain(|_, backing| *backing != id);
+    g.volumes.remove(&id);
     g.pages.aliases.insert(id, source);
     Ok(())
 }
@@ -185,6 +202,25 @@ pub(super) fn mapped(e: &Engine, vm: &mut Runtime, id: i32) -> R<Option<Vec<u8>>
     let view = e.gfx()?.pages.mapped.get(&id).copied();
     view.map(|(p, len)| vm.read_native(p, len)).transpose()
 }
+/// Take what the guest wrote through a volume's mapped memory.
+pub(super) fn sync(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
+    if let Some(bytes) = mapped(e, vm, id)?
+        && let Some(v) = e.gfx()?.volumes.get_mut(&id)
+    {
+        v.set_raw(&bytes)?;
+    }
+    Ok(())
+}
+/// Show other writes to a volume through its mapped memory.
+pub(super) fn refresh(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
+    let (address, bytes) = {
+        let g = e.gfx()?;
+        let Some(&(address, _)) = g.pages.mapped.get(&id) else { return Ok(()) };
+        let Some(v) = g.volumes.get(&id) else { return Ok(()) };
+        (address, v.raw()?)
+    };
+    vm.write_native(address, &bytes)
+}
 pub(super) fn flush(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
     if let Some(bytes) = mapped(e, vm, id)? {
         if !mips::stage_raw(e, id, bytes)? {
@@ -193,6 +229,26 @@ pub(super) fn flush(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
         e.gfx()?.pages.unmap(vm, id)?;
     }
     Ok(())
+}
+/// The CPU copy of a readable texture in guest memory until the next Apply.
+fn map(e: &Engine, vm: &mut Runtime, id: i32) -> R<usize> {
+    require_readable(e, id)?;
+    let view = e.gfx()?.pages.mapped.get(&id).copied();
+    if let Some((address, _)) = view {
+        return Ok(address);
+    }
+    let volume = e.gfx()?.volumes.get(&id).map(|v| v.raw()).transpose()?;
+    let bytes = match volume {
+        Some(bytes) => bytes,
+        None => textures::raw_data(e, id)?,
+    };
+    let address = vm.allocate_domain_storage(bytes.len().max(1), 16)?;
+    if let Err(err) = vm.write_native(address, &bytes) {
+        vm.release_domain_storage(address)?;
+        return Err(err);
+    }
+    e.gfx()?.pages.mapped.insert(id, (address, bytes.len()));
+    Ok(address)
 }
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(
@@ -208,32 +264,49 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         },
     );
-    on(
-        vm,
-        e,
-        T2,
-        &["GetWritableImageData"],
-        1,
-        false,
-        |e, vm, a| {
-            if a[1].as_i32()? != 0 {
-                return Err(host("Texture2D frame index"));
+    on(vm, e, T2, &["GetWritableImageData"], 1, false, |e, vm, a| {
+        if a[1].as_i32()? != 0 {
+            return Err(host("Texture2D frame index"));
+        }
+        let id = e.world()?.id(&a[0])?;
+        Ok(Some(Value::NativeInt(map(e, vm, id)? as isize)))
+    });
+    // Volumes, arrays and cubemaps map their whole CPU copy.
+    for (owner, name, arity) in [
+        ("UnityEngine.Texture3D", "GetImageDataPointer", 0usize), ("UnityEngine.Texture3D", "GetImageData", 0),
+        ("UnityEngine.Texture2DArray", "GetImageDataPointer", 0), ("UnityEngine.Texture2DArray", "GetImageData", 0),
+        ("UnityEngine.CubemapArray", "GetImageDataPointer", 0), ("UnityEngine.CubemapArray", "GetImageData", 0),
+        ("UnityEngine.Cubemap", "GetWritableImageData", 1),
+    ] {
+        on(vm, e, owner, &[name], arity, false, |e, vm, a| {
+            let id = resolve(e, e.world()?.id(&a[0])?)?;
+            if !e.gfx()?.volumes.contains_key(&id) {
+                return Err(host("pixel data of a texture without a CPU pixel copy"));
             }
-            let id = e.world()?.id(&a[0])?;
-            require_readable(e, id)?;
-            if let Some(&(addr, _)) = e.gfx()?.pages.mapped.get(&id) {
-                return Ok(Some(Value::NativeInt(addr as isize)));
-            }
-            let bytes = textures::raw_data(e, id)?;
-            let addr = vm.allocate_domain_storage(bytes.len().max(1), 16)?;
-            if let Err(err) = vm.write_native(addr, &bytes) {
-                vm.release_domain_storage(addr)?;
-                return Err(err);
-            }
-            e.gfx()?.pages.mapped.insert(id, (addr, bytes.len()));
-            Ok(Some(Value::NativeInt(addr as isize)))
-        },
-    );
+            Ok(Some(Value::NativeInt(map(e, vm, id)? as isize)))
+        });
+    }
+    // 6000.4: (element, mip level, depth slice) of any texture.
+    on(vm, e, "UnityEngine.Texture", &["GetWritableImageDataImpl"], 3, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let offset = match e.gfx()?.volumes.get(&id) {
+            Some(v) => Some(v.raw_offset(a[1].as_i32()?, a[2].as_i32()?, a[3].as_i32()?)?),
+            None => None,
+        };
+        if let Some(offset) = offset {
+            return Ok(Some(Value::NativeInt((map(e, vm, id)? + offset) as isize)));
+        }
+        if a[1].as_i32()? != 0 || a[3].as_i32()? != 0 || e.world()?.obj(id)?.class != 28 {
+            return Err(host("writable image data of a texture that is not a Texture2D"));
+        }
+        let mut address = map(e, vm, id)?;
+        let format = props::get_num(e, id, "m_TextureFormat", 4.)? as i32;
+        for mip in 0..a[2].as_i32()? {
+            let (w, h) = mips::size(e, id, mip)?;
+            address += crate::unity6::encoded_size(format, w as u32, h as u32).map_err(anyhow_err)?;
+        }
+        Ok(Some(Value::NativeInt(address as isize)))
+    });
     fn create(e: &Engine, vm: &mut Runtime, mono: &Value, size: [i32; 2], format: i32, mips: i32, linear: bool) -> R<()> {
         let p = Pages::new(size[0], size[1], mips, format)?;
         let mut f = Fields::default();
@@ -263,12 +336,13 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         create(e, vm, &a[0], [a[1].as_i32()?, a[2].as_i32()?], format, a[4].as_i32()?, !srgb)?;
         Ok(None)
     });
-    // 2019.4 923A60: a live cubemap adopts an external handle like Texture2D.
-    on(vm, e, "UnityEngine.Cubemap", &["UpdateExternalTexture"], 1, false, |e, vm, a| {
-        let id = e.world()?.id(&a[0])?;
-        external(e, vm, id, a[1].as_native_int()?)?;
-        Ok(None)
-    });
+    for ty in ["UnityEngine.Cubemap", "UnityEngine.Texture3D"] {
+        on(vm, e, ty, &["UpdateExternalTexture"], 1, false, |e, vm, a| {
+            let id = e.world()?.id(&a[0])?;
+            external(e, vm, id, a[1].as_native_int()?)?;
+            Ok(None)
+        });
+    }
     on(vm, e, SPARSE, &["get_isCreated"], 0, false, |e, _, a| {
         let id = e.world()?.try_id(&a[0]);
         Ok(boolean(id.is_some_and(|id| {

@@ -247,7 +247,7 @@ impl Runtime {
         if flags & EXACT_BINDING == 0 && custom {
             let type_type = self.builtin_type("System.Type");
             let culture_type = self.builtin_type("System.Globalization.CultureInfo");
-            let reflected = Value::Object(self.reflection_object(RuntimeToken::Type(ty.clone()))?);
+            let reflected = Value::Object(self.reflection_object(RuntimeToken::Type(ty.clone().into()))?);
             self.transient_roots.push(reflected.clone());
             let converted = self.reflection_private_callback(
                 binder.clone(),
@@ -311,7 +311,7 @@ impl Runtime {
         let mark = self.transient_roots.len();
         self.transient_roots.extend_from_slice(parameters);
         self.transient_roots.extend([
-            Value::MethodPtr(method.clone()), binder.clone(), culture.clone(),
+            Value::MethodPtr(method.clone().into()), binder.clone(), culture.clone(),
         ]);
         if let Some(array) = parameter_array {
             self.transient_roots.push(Value::Object(array));

@@ -444,7 +444,7 @@ impl Runtime {
         }
     }
 
-    fn weak_create_default(&mut self, ty: &TypeHandle) -> VmResult<Value> {
+    pub(super) fn weak_create_default(&mut self, ty: &TypeHandle) -> VmResult<Value> {
         if ty.is_builtin() && *ty != TypeHandle::builtin(28) {
             let name = self.base_type_name(ty)?;
             // These selected builtins have public, parameterless constructors.
@@ -461,6 +461,7 @@ impl Runtime {
                     | "System.Collections.Generic.PriorityQueue`2"
                     | "System.Collections.Generic.SortedSet`1"
                     | "System.Collections.Generic.SortedDictionary`2"
+                    | "System.Collections.Generic.SortedList`2"
                     | "System.Collections.Concurrent.ConcurrentQueue`1"
                     | "System.Collections.Concurrent.ConcurrentStack`1"
                     | "System.Collections.Concurrent.ConcurrentBag`1"
@@ -470,6 +471,7 @@ impl Runtime {
                     | "System.Diagnostics.Stopwatch"
                     | "System.Threading.AsyncLocal`1"
                     | "System.Threading.ThreadLocal`1"
+                    | "System.Lazy`1"
                     | "System.Threading.CancellationTokenSource"
                     | "System.Threading.ManualResetEventSlim"
                     | "System.Threading.ReaderWriterLockSlim"

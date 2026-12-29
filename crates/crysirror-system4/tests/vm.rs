@@ -147,11 +147,19 @@ fn native_function_introspection_uses_original_frame_names_and_owned_lookup_stri
     op(&mut p.code, 0x63, &[0x13]);
     op(&mut p.code, 0x42, &[]);
     op(&mut p.code, 0x2f, &[]);
-    p.functions = vec![f("main", 0, 0, vec![])];
-    let mut m = Machine::new(Arc::new(p)).unwrap();
-    assert_eq!(run(&mut m).unwrap(), Step::Halted);
-    assert_eq!(m.stack, [1]);
-    assert_eq!(m.heap.live_slots(), 1);
+    // xsystem4 SYS_EXIST_FUNC requires an index strictly greater than zero.
+    for main in [0, 1] {
+        let mut program = p.clone();
+        program.functions = vec![f("main", 0, 0, vec![])];
+        if main == 1 {
+            program.functions.insert(0, f("reserved", 0, 0, vec![]));
+        }
+        program.main = main;
+        let mut m = Machine::new(Arc::new(program)).unwrap();
+        assert_eq!(run(&mut m).unwrap(), Step::Halted);
+        assert_eq!(m.stack, [main as i32]);
+        assert_eq!(m.heap.live_slots(), 1);
+    }
 }
 #[test]
 fn native_call_moves_arguments_and_return_values() {
@@ -512,12 +520,6 @@ fn original_zero_function_allocates_multidimensional_page_tree_before_main() {
     }
 }
 #[test]
-fn invalid_debug_dll_is_not_authorized_as_a_stub() {
-    assert!(
-        crysirror_system4::adapter::AbsentDebugLog::verify_native_library(&[0; 33280]).is_err()
-    );
-}
-#[test]
 fn adapter_boot_and_native_execution_use_shared_worker_before_owner_completion() {
     use crysirror_core::{
         path::{Mount, VfsPath},
@@ -812,34 +814,28 @@ fn native_s_mod_uses_shared_byte_format_and_exact_string_argument_release() {
     }
 }
 #[test]
-fn unsupported_native_s_mod_does_not_consume_stack_heap_or_pc() {
-    let mut p = Program {
-        version: 5,
-        ..Default::default()
-    };
-    p.strings.push(b"%D".to_vec());
-    op(&mut p.code, 0x41, &[0]);
-    op(&mut p.code, 0, &[7]);
-    op(&mut p.code, 0, &[2]);
-    let pc = op(&mut p.code, 0x94, &[]);
-    op(&mut p.code, 0x2f, &[]);
-    p.functions = vec![f("main", 0, 0, vec![])];
-    let mut m = Machine::new(Arc::new(p)).unwrap();
-    for _ in 0..100 {
-        if m.pc == pc {
-            break;
-        }
-        m.step().unwrap();
+fn s_mod_formats_the_other_kinds_of_values() {
+    for (template, value, kind, expected) in [
+        (&b"%D"[..], 7, 2, &b"\x82\x56"[..]),
+        (b"[%04d]", 7, 2, b"[0007]"),
+        (b"%.1f", 2.25f32.to_bits() as i32, 3, b"2.2"),
+        (b"%b", 1, 48, b"true"),
+    ] {
+        let mut p = Program {
+            version: 5,
+            ..Default::default()
+        };
+        p.strings.push(template.to_vec());
+        op(&mut p.code, 0x41, &[0]);
+        op(&mut p.code, 0, &[value]);
+        op(&mut p.code, 0, &[kind]);
+        op(&mut p.code, 0x94, &[]);
+        op(&mut p.code, 0x2f, &[]);
+        p.functions = vec![f("main", 0, 0, vec![])];
+        let mut m = Machine::new(Arc::new(p)).unwrap();
+        assert_eq!(run(&mut m).unwrap(), Step::Halted);
+        assert_eq!(m.heap.string(m.stack[0]).unwrap().as_slice(), expected);
     }
-    assert_eq!(m.pc, pc);
-    let stack = m.stack.clone();
-    let live = m.heap.live_slots();
-    let count = m.instructions;
-    assert!(format!("{:#}", m.step().unwrap_err()).contains("unsupported byte format conversion"));
-    assert_eq!(m.pc, pc);
-    assert_eq!(m.stack, stack);
-    assert_eq!(m.heap.live_slots(), live);
-    assert_eq!(m.instructions, count);
 }
 
 #[test]
@@ -1561,4 +1557,34 @@ fn native_array_fill_resumes_each_original_destructor_before_publishing_the_repl
             2
         );
     }
+}
+
+#[test]
+fn the_first_versions_create_local_structures_on_entry() {
+    let mut p = Program {
+        ..Default::default()
+    };
+    // Constants are messages, and 0x62 reads a member of the object.
+    p.messages.push(b"kept".to_vec());
+    let main = op(&mut p.code, 0x41, &[0]);
+    op(&mut p.code, 0x2f, &[]);
+    let constructor = op(&mut p.code, 0x5b, &[]);
+    op(&mut p.code, 0, &[0]);
+    op(&mut p.code, 0, &[5]);
+    op(&mut p.code, 0x19, &[]);
+    op(&mut p.code, 0x01, &[]);
+    op(&mut p.code, 0x62, &[0]);
+    op(&mut p.code, 0x2f, &[]);
+    p.structures = vec![Structure {
+        name: b"S".to_vec(),
+        constructor: 1,
+        destructor: -1,
+        members: vec![v(10, -1)],
+    }];
+    p.functions = vec![f("main", main, 0, vec![v(13, 0)]), f("S@0", constructor, 0, vec![])];
+    let mut m = Machine::new(Arc::new(p)).unwrap();
+    assert_eq!(run(&mut m).unwrap(), Step::Halted);
+    assert_eq!(m.stack.len(), 2);
+    assert_eq!(m.stack[0], 5);
+    assert_eq!(m.heap.string(m.stack[1]).unwrap().as_slice(), b"kept");
 }

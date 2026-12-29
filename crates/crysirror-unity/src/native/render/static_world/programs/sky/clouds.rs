@@ -111,10 +111,10 @@ pub(super) fn draw(
         &m,
         QUAD.get_or_init(fullscreen),
         i32::MIN + 1,
-        0,
+        (0, 0),
         false,
         false,
-        Some(0),
+        PassChoice::Sky(0),
         Default::default(),
     )?
     else {
@@ -159,6 +159,6 @@ pub(super) fn draw(
         samplers: r.samplers,
         state,
         queue,
-        skin: None,
+        shared: Vec::new(), skin: None,
     }))
 }

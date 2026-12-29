@@ -4,20 +4,35 @@
 //! value give Unity's result for a recorded command (true for validation,
 //! a fence handle, 0 bytes). Executing a buffer applies the commands that
 //! change engine state: global shader properties, keywords and blits.
-//! Draw, compute and readback commands need a GPU pipeline and are skipped
-//! on execution.
+//! Async readback captures CPU-visible texture and buffer data in command
+//! order. Buffer-only compute dispatches share the direct CPU execution path.
 use super::on;
 use crate::native::{Engine, R, Shared, host, math::f32_arg};
 use crysirror_dotnet::clr::{Runtime, Value, heap::RootedObject, metadata::TypeSig};
 use std::collections::HashMap;
 
 mod fences;
+/// Commands without a visible effect on this renderer.
+const SILENT: &[&str] = &[
+    "BeginSample", "BeginSample_CustomSampler", "BeginSample_ProfilerMarker", "EndSample", "EndSample_CustomSampler", "EndSample_ProfilerMarker",
+    "SetGlobalDepthBias", "SetExecutionFlags", "ValidateAgainstExecutionFlags",
+    "SetInstanceMultiplier", "ClearRandomWriteTargets", "SetShadowSamplingMode_Impl", "IncrementUpdateCount",
+    "Internal_SetSinglePassStereo", "ConfigureFoveatedRendering", "ResetShadingRate_Impl", "SetShadingRateFragmentSize_Impl", "SetShadingRateCombiner_Impl",
+    "Internal_SwitchIntoFastMemory", "Internal_SwitchOutOfFastMemory", "SetLateLatchProjectionMatrices", "MarkLateLatchMatrixShaderPropertyID", "UnmarkLateLatchMatrix", "SetFoveatedRenderingMode", "SetSinglePassStereo", "SetWireframe",
+];
 const CB: &str = "UnityEngine.Rendering.CommandBuffer";
 
 #[derive(Clone)]
 pub(crate) struct Command {
     pub name: String,
     pub args: Vec<Value>,
+    /// The numbers of an array argument, which the caller may reuse.
+    numbers: Vec<f32>,
+    /// The structs of each array or span argument naming render targets.
+    elements: Vec<Vec<Value>>,
+    /// The property block of a draw, whose owner may reuse it.
+    block: Option<Box<crate::native::gfx::MaterialData>>,
+    readback: Option<super::readback::Recorded>,
     _roots: Vec<RootedObject>,
 }
 
@@ -67,21 +82,54 @@ fn record(e: &Engine, vm: &mut Runtime, buffer: &Value, name: &str, args: &[Valu
         }
         values.push(v);
     }
-    if let Some((_, list)) = e.buffers()?.lists.get_mut(&p) {
-        list.push(Command { name: name.to_owned(), args: values, _roots: roots });
-    }
-    Ok(())
-}
-
-/// Texture instance id named by a RenderTargetIdentifier argument.
-fn target_texture(vm: &mut Runtime, v: &Value) -> R<Option<i32>> {
-    let Value::Struct(s) = v else { return Ok(None) };
-    for (f, value) in s.fields.iter() {
-        if vm.assembly(f.assembly)?.field(f.token)?.name == "m_InstanceID" {
-            return Ok(Some(value.as_i32()?).filter(|&id| id != 0));
+    let numbers = if name.starts_with("SetGlobal") && name.contains("Array") && let Some(array @ Value::Object(_)) = values.get(1) {
+        let array = match vm.list_values(array.as_object()?) {
+            Ok(items) if vm.array_values(array).is_err() => {
+                let ty = match name {
+                    n if n.contains("Float") => "System.Single",
+                    n if n.contains("Vector") => "UnityEngine.Vector4",
+                    _ => "UnityEngine.Matrix4x4",
+                };
+                let ty = e.managed_type(vm, ty)?;
+                Value::Object(vm.new_array(ty, items)?)
+            }
+            _ => array.clone(),
+        };
+        super::mesh::elements(e, vm, &array, None)?.1.concat()
+    } else {
+        Vec::new()
+    };
+    let mut elements = Vec::new();
+    if name.strip_suffix("_Injected").unwrap_or(name) == "Internal_DrawMeshInstanced" {
+        // The caller can overwrite its matrices as soon as recording returns.
+        let mut matrices = super::renamed6000::elements(vm, &values[4])?;
+        let count = usize::try_from(values[5].as_i32()?).map_err(|_| host("negative instance count"))?;
+        if count > matrices.len() || count > 1023 {
+            return Err(host("invalid DrawMeshInstanced count"));
+        }
+        matrices.truncate(count);
+        elements.push(matrices);
+    } else if name.starts_with("SetRenderTarget") || name.starts_with("BeginRenderPass") {
+        for v in &values {
+            let rows = match v {
+                Value::Object(_) => true,
+                Value::Struct(s) => s.ty.generic_args.len() == 1,
+                _ => false,
+            };
+            if rows {
+                elements.push(super::renamed6000::elements(vm, v)?);
+            }
         }
     }
-    Ok(None)
+    let block = match values.last() {
+        Some(block @ Value::Object(_)) if name.starts_with("Internal_Draw") => super::renderer::block(e, vm, block).ok().map(|(_, b)| Box::new(b)),
+        _ => None,
+    };
+    let readback = super::readback::Recorded::parse(e, vm, name, &values)?;
+    if let Some((_, list)) = e.buffers()?.lists.get_mut(&p) {
+        list.push(Command { name: name.to_owned(), args: values, numbers, elements, block, readback, _roots: roots });
+    }
+    Ok(())
 }
 
 impl Buffers {
@@ -202,9 +250,44 @@ pub(super) fn snapshot(e: &Engine, vm: &mut Runtime, buffer: &Value) -> R<Vec<Co
 }
 
 pub(super) fn execute_snapshot(e: &Engine, vm: &mut Runtime, commands: Vec<Command>) -> R<()> {
-    for Command { name, args, _roots } in commands {
+    for Command { name, args, numbers, elements, block, readback, _roots } in commands {
+        if let Some(op) = readback {
+            op.execute(e, vm, &args)?;
+            continue;
+        }
         let prop = |e: &Engine, v: &Value| -> R<String> { Ok(e.gfx()?.property_name(v.as_i32()?)) };
-        match name.as_str() {
+        // Generated wrappers record under their public name.
+        match name.strip_suffix("_Injected").unwrap_or(&name) {
+            "SetComputeIntParam" | "SetComputeFloatParam" if args.len()==3 => {
+                let value=if name.starts_with("SetComputeInt") {
+                    crate::managed::Value::Int(i64::from(args[2].as_i32()?))
+                } else {
+                    crate::managed::Value::Float(f64::from(f32_arg(&args[2])?))
+                };
+                super::compute::param(e,&args[0],args[1].as_i32()?.to_string(),value)?;
+            }
+            "SetComputeVectorParam" | "SetComputeMatrixParam" if args.len()==3 => {
+                let values=if name.starts_with("SetComputeVector") {
+                    e.layouts.vec4(vm,&args[2])?.to_array().to_vec()
+                } else {
+                    e.layouts.mat4(vm,&args[2])?.to_cols_array().to_vec()
+                };
+                super::compute::param(e,&args[0],args[1].as_i32()?.to_string(),crate::managed::Value::Floats(values))?;
+            }
+            "Internal_SetComputeTextureParam" if matches!(args.len(), 5 | 6) => {
+                let target = super::srp::targets::global_texture(e, vm, &args[3])?;
+                super::compute::textures::set(e, &args, target)?;
+            }
+            "Internal_SetComputeBufferParam" | "Internal_SetComputeGraphicsBufferParam" if args.len()==4 => {
+                super::compute::bind_buffer(e,vm,&args)?;
+            }
+            "Internal_SetComputeConstantComputeBufferParam" | "Internal_SetComputeConstantGraphicsBufferParam" if args.len()==5 => {
+                super::compute::bind_constant(e,vm,&args)?;
+            }
+            "Internal_DispatchCompute" if args.len()==5 => { super::compute::dispatch(e,vm,&args)?; }
+            "Internal_DispatchComputeIndirect" | "Internal_DispatchComputeIndirectGraphicsBuffer" if args.len()==4 => {
+                super::compute::dispatch(e,vm,&args)?;
+            }
             "SignalGPUFence" => e.buffers()?.fences.signal(args[0].as_native_int()?)?,
             "WaitOnGPUFence_Internal" => e.buffers()?.fences.wait(args[0].as_native_int()?)?,
             "SetGlobalFloat" | "SetGlobalInt" if args.len() == 2 => {
@@ -215,7 +298,7 @@ pub(super) fn execute_snapshot(e: &Engine, vm: &mut Runtime, commands: Vec<Comma
                 };
                 e.gfx()?.global_floats.insert(key, v);
             }
-            "SetGlobalVector_Injected" | "SetGlobalColor_Injected" | "INTERNAL_CALL_SetGlobalVector" | "INTERNAL_CALL_SetGlobalColor" => {
+            "SetGlobalVector" | "SetGlobalColor" | "INTERNAL_CALL_SetGlobalVector" | "INTERNAL_CALL_SetGlobalColor" => {
                 let (k, v) = if name.starts_with("INTERNAL") { (&args[1], &args[2]) } else { (&args[0], &args[1]) };
                 let key = prop(e, k)?;
                 let value = if name.contains("Color") { glam::Vec4::from_array(e.layouts.color(vm, v)?) } else { e.layouts.vec4(vm, v)? };
@@ -223,20 +306,104 @@ pub(super) fn execute_snapshot(e: &Engine, vm: &mut Runtime, commands: Vec<Comma
             }
             "SetGlobalTexture_Impl" => {
                 let key = prop(e, &args[0])?;
-                if let Some(t) = target_texture(vm, &args[1])? {
+                if let Some(t) = super::srp::targets::global_texture(e, vm, &args[1])? {
                     e.gfx()?.global_textures.insert(key, t);
                 }
             }
-            "EnableShaderKeyword" | "DisableShaderKeyword" => {
-                let k = crate::native::text(vm, &args[0])?;
+            "SetGlobalBuffer" | "SetGlobalBufferInternal" | "SetGlobalGraphicsBufferInternal" => {
+                let key = prop(e, &args[0])?;
+                let buffer = super::compute::binding_id(e, vm, &args[1])?;
+                e.gfx()?.global_buffers.insert(key, buffer);
+            }
+            "SetGlobalConstantBuffer" | "SetGlobalConstantBufferInternal" | "SetGlobalConstantGraphicsBufferInternal" => {
+                let key = prop(e, &args[1])?;
+                let range = super::compute::constant_range(e, vm, &args[0], &args[2], &args[3])?;
+                e.gfx()?.global_constants.insert(key, range);
+            }
+            "SetGlobalInteger" => {
+                let key = prop(e, &args[0])?;
+                let v = args[1].as_i32()?;
+                e.gfx()?.global_integers.insert(key, v);
+            }
+            "SetGlobalMatrix" => {
+                let key = prop(e, &args[0])?;
+                let v = e.layouts.mat4(vm, &args[1])?;
+                e.gfx()?.global_matrices.insert(key, v);
+            }
+            n if n.starts_with("SetGlobal") && n.contains("Array") => {
+                let key = prop(e, &args[0])?;
+                e.gfx()?.global_arrays.insert(key, numbers);
+            }
+            "EnableShaderKeyword" | "DisableShaderKeyword" | "EnableKeywordFast" | "DisableKeywordFast" | "SetKeywordFast"
+            | "EnableGlobalKeyword" | "DisableGlobalKeyword" | "SetGlobalKeyword" => {
+                let k = match &args[0] {
+                    v @ Value::Struct(_) => super::modern_calls::keyword_name(e, vm, v)?,
+                    v => crate::native::text(vm, v)?,
+                };
+                let enable = if name.starts_with("Set") { super::super::math::bool_arg(&args[1])? } else { name.starts_with("Enable") };
                 let mut g = e.gfx()?;
+                g.record_global_keyword(&k);
                 g.global_keywords.retain(|x| x != &k);
-                if name.starts_with("Enable") {
+                if enable {
                     g.global_keywords.push(k);
                 }
             }
-            _ => {}
+            "EnableMaterialKeyword" | "DisableMaterialKeyword" | "SetMaterialKeyword" => {
+                let k = super::modern_calls::keyword_name(e, vm, &args[1])?;
+                let enable = if name.starts_with("Set") { super::super::math::bool_arg(&args[2])? } else { name.starts_with("Enable") };
+                super::modern_calls::set_material_keyword(e, vm, &args[0], k, enable)?;
+            }
+            "Internal_DrawRendererList" | "DrawRendererList" => super::srp::draw_list(e, vm, &args[0])?,
+            command => {
+                if !super::srp::targets::execute(e, vm, command, &args, &elements, block.as_deref())? && !SILENT.contains(&command) {
+                    e.warn(format!("CommandBuffer.{command} is recorded but not executed"));
+                }
+            }
         }
+    }
+    Ok(())
+}
+
+/// Record the generated methods of 2023.2 and later with their managed
+/// operands; their InternalCalls only see pointers to temporary spans.
+fn record_generated(vm: &mut Runtime, e: &Shared, ty: &crysirror_dotnet::clr::TypeHandle) -> R<()> {
+    use super::generated_wrappers as wrappers;
+    let mut calls = Vec::new();
+    {
+        let asm = vm.assembly(ty.assembly)?;
+        let def = asm.type_def(ty.token)?;
+        for m in def.methods.iter().filter_map(|t| asm.method(*t).ok()) {
+            if m.signature.has_this && m.signature.generic_arity == 0 && wrappers::injected(asm, &def.methods, m).is_some() {
+                calls.push((m.name.clone(), m.signature.params.clone(), m.signature.return_type.clone()));
+            }
+        }
+    }
+    for (name, params, ret) in calls {
+        let arity = params.len();
+        if wrappers::is_planned(e, CB, &name, arity, false) || vm.has_any_binding(CB, &format!("{name}_Injected"), arity + 1, true) {
+            continue;
+        }
+        let mut types = Vec::with_capacity(arity);
+        for p in &params {
+            let t = vm.signature_type(ty.assembly, p, &[], &[])?;
+            types.push(vm.type_name(&t)?);
+        }
+        let key = crysirror_dotnet::clr::runtime::MethodKey { type_name: CB.into(), name: name.clone(), parameter_types: types, is_static: false };
+        if vm.has_exact_binding(&key) {
+            continue;
+        }
+        let result = if ret == TypeSig::Void { None } else { Some(vm.signature_type(ty.assembly, &ret, &[], &[])?) };
+        let engine = std::sync::Arc::downgrade(e);
+        vm.bind(key, move |vm, a| {
+            let e = engine.upgrade().ok_or_else(|| host("the engine is gone"))?;
+            record(&e, vm, &a[0], &name, &a[1..])?;
+            Ok(match (&ret, &result) {
+                (TypeSig::Bool, _) => Some(Value::I32(1)),
+                (TypeSig::I, _) => Some(Value::NativeInt(1)),
+                (_, Some(t)) => Some(vm.default_value(t)?),
+                (_, None) => None,
+            })
+        });
     }
     Ok(())
 }
@@ -308,8 +475,17 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         }
     }
     let asm_id = ty.assembly;
+    if super::generated_wrappers::applies(&e.unity_version) && record_generated(vm, e, &ty).is_err() {
+        return;
+    }
     for (name, arity, is_static, ret) in members {
         if vm.has_named_binding(CB, &name, arity, is_static) {
+            continue;
+        }
+        // Reached only through a generated method bound above.
+        if let (Some(base), Some(arity)) = (name.strip_suffix("_Injected"), arity.checked_sub(1))
+            && super::generated_wrappers::is_planned(e, CB, base, arity, false)
+        {
             continue;
         }
         let label: &'static str = Box::leak(name.into_boxed_str());

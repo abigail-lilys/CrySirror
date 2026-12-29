@@ -66,19 +66,20 @@ impl QlieVm {
         let int = |m: &mut Machine, i: usize| -> Result<i32> {
             a.get(i).map(|v| m.eval(v)?.integer()).transpose().map(|v| v.unwrap_or(0))
         };
-        let text = |m: &mut Machine, i: usize| -> Result<String> {
-            a.get(i).map(|v| m.eval(v).map(|v| v.text())).transpose().map(|v| v.unwrap_or_default())
+        let label_arg = |m: &mut Machine, i: usize| -> Result<String> {
+            a.get(i).map(|v| m.eval_label(v)).transpose().map(|v| v.unwrap_or_default())
         };
         let now = h.now_ms();
         match op {
             "time" => {
-                m.result(0, Value::Int(0));
                 if a.is_empty() {
+                    m.result(0, Value::Int(0));
                     let slot = self.clock_slot();
                     self.script_clock[slot] = now;
                 } else {
                     let target = int(m, 0)?;
-                    let label = text(m, 1)?;
+                    let label = label_arg(m, 1)?;
+                    m.result(0, Value::Int(0));
                     let origin = self.script_clock[self.clock_slot()];
                     self.wait = Some(Wait::Time {
                         deadline: origin.saturating_add(target.max(0) as u64),
@@ -87,10 +88,10 @@ impl QlieVm {
                 }
             }
             "sndt" => {
-                m.result(0, Value::Int(0));
                 let channel = int(m, 0)?.clamp(0, 63);
                 let until = int(m, 1)?;
-                let label = text(m, 2)?;
+                let label = label_arg(m, 2)?;
+                m.result(0, Value::Int(0));
                 self.wait = Some(Wait::Sound { channel, until, label });
             }
             "wav" => {
@@ -135,6 +136,7 @@ impl QlieVm {
                 if now >= deadline {
                     None
                 } else if pressed {
+                    m.clear_results();
                     m.result(0, Value::Int(self.script_clock(now).min(i32::MAX as i64) as i32));
                     if label.is_empty() {
                         Some(Wait::Time { deadline, label })
@@ -151,6 +153,7 @@ impl QlieVm {
                 if !playing || position >= i64::from(until) {
                     None
                 } else if pressed {
+                    m.clear_results();
                     m.result(0, Value::Int(position.min(i32::MAX as i64) as i32));
                     if label.is_empty() {
                         Some(Wait::Sound { channel, until, label })
@@ -186,16 +189,15 @@ impl QlieVm {
                     let o = &self.objects[&id];
                     let ints = o.properties.get("ui").cloned().unwrap_or_default();
                     let strings = o.properties.get("us").cloned().unwrap_or_default();
-                    m.thread_globals_mut().insert("resultobj[0]".into(), Value::Text(id.clone()));
+                    m.clear_results();
+                    m.result_obj(0, Value::Text(id.clone()));
                     for i in 0..4 {
                         m.result(i, ints.get(i).cloned().unwrap_or(Value::Int(0)));
                         m.result_text(i, strings.get(i).map(Value::text).unwrap_or_default());
                     }
                     None
                 } else if deadline.is_some_and(|t| now >= t) {
-                    m.thread_globals_mut().insert("resultobj[0]".into(), Value::Int(0));
-                    m.result(0, Value::Int(0));
-                    m.result_text(0, "");
+                    m.clear_results();
                     None
                 } else {
                     Some(Wait::Button { deadline })

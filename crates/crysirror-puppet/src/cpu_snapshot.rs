@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Device-free captures of immutable engine mesh declarations and RGBA resources.
-//! This is a bounded CPU reference for the ordinary PuppetFrame blend contract,
-//! independent of native VMs. No legacy rasterizer is embedded here.
+//! This is a bounded CPU reference for the ordinary PuppetFrame blend contract
+//! (including clipping masks), independent of native VMs. No legacy rasterizer is embedded here.
 use crate::{PartBlend, PuppetFrame};
 use anyhow::{Result, ensure};
 use crysirror_image::{ImageSurface, rgba_len};
 use std::sync::Arc;
 mod quad;
+mod mosaic;
 
 #[derive(Clone)]
 pub struct SnapshotTexture {
@@ -29,12 +30,13 @@ impl SnapshotTexture {
 pub struct MeshSnapshot {
     frame: Arc<PuppetFrame>,
     textures: Arc<[SnapshotTexture]>,
+    mosaic: Option<mosaic::Mosaic>,
     cached: Option<([u32; 2], Arc<ImageSurface>)>,
 }
 impl MeshSnapshot {
     pub fn new(frame: PuppetFrame, textures: Vec<SnapshotTexture>) -> Result<Self> {
         frame.validate()?;
-        ensure!(frame.layers.is_empty(), "CPU mesh captures do not support offscreen layers");
+
         ensure!(
             frame.textures.len() == textures.len(),
             "snapshot texture table mismatch"
@@ -49,8 +51,8 @@ impl MeshSnapshot {
         ensure!(bytes <= 256 * 1024 * 1024, "snapshot texture budget");
         for part in &frame.parts {
             ensure!(
-                part.masks.is_empty() && !part.invert_mask,
-                "CPU mesh captures do not support stencil masks"
+                part.masks.iter().all(|m| *m < frame.parts.len()) && (!part.invert_mask || !part.masks.is_empty()),
+                "malformed snapshot clipping masks"
             );
             ensure!(
                 part.colors
@@ -63,8 +65,22 @@ impl MeshSnapshot {
         Ok(Self {
             frame: Arc::new(frame),
             textures: textures.into(),
+            mosaic: None,
             cached: None,
         })
+    }
+    /// Sample the preceding stored-colour framebuffer for tagged geometry.
+    pub fn with_mosaic(mut self, ids: Arc<std::collections::BTreeSet<String>>, cell:[f32;2]) -> Result<Self> {
+        ensure!(self.frame.stored_rgb && cell.iter().all(|v|v.is_finite() && *v>=1. && *v<=1e8), "invalid stored-colour mosaic");
+        self.mosaic=Some(mosaic::Mosaic{ids,cell});
+        self.cached=None;
+        Ok(self)
+    }
+    /// The background contains premultiplied RGBA8 in draw order. Only
+    /// destination-sampling meshes consume it. The returned image excludes it.
+    pub fn render_over(&self,size:[u32;2], background:&[u8], check:&dyn Fn()->Result<()>) -> Result<ImageSurface> {
+        ensure!(background.len()==rgba_len(size[0],size[1])?, "snapshot background size");
+        self.render_target(size,check,true,Some(background))
     }
     /// Blocking offline convenience. Live hosts should execute `render` on a
     /// bounded worker and publish that product at their dependency boundary.
@@ -89,11 +105,43 @@ impl MeshSnapshot {
         check: &dyn Fn() -> Result<()>,
         rectangles: bool,
     ) -> Result<ImageSurface> {
+        self.render_target(size, check, rectangles, None)
+    }
+    fn render_target(&self, size:[u32;2], check:&dyn Fn()->Result<()>, rectangles:bool, background:Option<&[u8]>) -> Result<ImageSurface> {
         let bytes = rgba_len(size[0], size[1])?;
         ensure!(
             bytes <= 48 * 1024 * 1024,
             "snapshot target working-memory budget"
         );
+        if !self.frame.layers.is_empty() {
+            // Resolve offscreen dependencies in postorder on the same worker.
+            // Count the whole tree before allocating any flattened surfaces.
+            fn count_layers(f:&PuppetFrame)->usize {
+                f.layers.len()+f.layers.iter().map(count_layers).sum::<usize>()
+            }
+            ensure!(count_layers(&self.frame)<=128 && count_layers(&self.frame)<=128*1024*1024/bytes,
+                "snapshot offscreen layer budget");
+            let mut flat=(*self.frame).clone();
+            let mut textures=self.textures.to_vec();
+            for (i,layer) in std::mem::take(&mut flat.layers).into_iter().enumerate(){
+                check()?;
+                let mut child=Self::new(layer,self.textures.to_vec())?;
+                child.mosaic=self.mosaic.clone();
+                let image=child.render_inner(size,check,rectangles)?;
+                textures.push(SnapshotTexture{size,rgba:image.rgba.into()});
+                flat.textures.push(format!("offscreen-{i}"));
+            }
+            for p in &mut flat.parts {
+                if p.texture as usize>=self.textures.len(){
+                    for (uv,point) in p.uvs.iter_mut().zip(&p.positions){
+                        *uv=[point[0]/flat.size[0],point[1]/flat.size[1]];
+                    }
+                }
+            }
+            let mut snapshot=Self::new(flat,textures)?;
+            snapshot.mosaic=self.mosaic.clone();
+            return snapshot.render_target(size,check,rectangles,background);
+        }
         let mut target = vec![[0f32; 4]; bytes / 4];
         let transfer = crysirror_image::color::srgb8_transfer();
         let table: [f32; 256] = std::array::from_fn(|i| {
@@ -104,12 +152,33 @@ impl MeshSnapshot {
             size[1] as f32 / self.frame.size[1],
         ];
         let mut work = 0u64;
+        // Clipping-mask coverage by mask set: the union of the masks' drawn
+        // alpha, cut at 0.5 like the stencil unless `coverage_masks`.
+        let mut masks: std::collections::HashMap<Vec<usize>, Arc<Vec<f32>>> = std::collections::HashMap::new();
         for part in &self.frame.parts {
             check()?;
-            if !part.visible || part.colors.iter().all(|c| c[3] == 0.) {
+            if !part.visible || (part.sample_alpha(0.) == 0. && part.colors.iter().all(|c| c[3] == 0.)) {
                 continue;
             }
+            let mask = if part.masks.is_empty() {
+                None
+            } else {
+                let cached = masks.get(&part.masks).cloned();
+                let m = match cached {
+                    Some(m) => m,
+                    None => {
+                        let m = Arc::new(self.mask_coverage(&part.masks, size, scale, &table, &mut work, check)?);
+                        masks.insert(part.masks.clone(), m.clone());
+                        m
+                    }
+                };
+                Some((m, part.invert_mask))
+            };
             let texture = &self.textures[part.texture as usize];
+            let mosaic = if let Some(m)=self.mosaic.as_ref().filter(|m|m.ids.contains(&part.id)) {
+                let Some(region)=crate::BackdropRegion::clipped(&part.positions,scale,[0.;2],size,1,false) else {continue};
+                Some(mosaic::Grid::capture(&target,background,size,region,m.cell,&mut work,check)?)
+            } else {None};
             let grid = match part.blend.pixel_cell(size[0]) {
                 Some(1) => continue,
                 Some(cell) => {
@@ -121,7 +190,7 @@ impl MeshSnapshot {
                 }
                 None => None,
             };
-            if rectangles && grid.is_none()
+            if rectangles && mosaic.is_none() && part.alpha_transfer.is_none() && grid.is_none() && mask.is_none()
                 && quad::render(
                     part,
                     texture,
@@ -212,6 +281,14 @@ impl MeshSnapshot {
                             continue;
                         }
                         let w = e.map(|e| e / area);
+                        if let Some(grid)=&mosaic {
+                            let index=(y*size[0]+x) as usize;
+                            let coverage=mask.as_ref().map_or(1.,|(m,invert)|if *invert {1.-m[index]} else {m[index]});
+                            let opacity:f32=(0..3).map(|i|part.colors[ids[i]][3]*w[i]).sum();
+                            let [r,g,b]=grid.get(x,y).map(|c|c*opacity*coverage);
+                            blend(&mut target[index],[r,g,b,coverage],PartBlend::Normal,true);
+                            continue;
+                        }
                         let uv = std::array::from_fn(|k| {
                             (0..3).map(|i| part.uvs[ids[i]][k] * w[i]).sum()
                         });
@@ -219,7 +296,7 @@ impl MeshSnapshot {
                             (0..3).map(|i| part.colors[ids[i]][k] * w[i]).sum()
                         });
                         let sample = sample(texture, uv, &table);
-                        let alpha = (sample[3] * color[3]).clamp(0., 1.);
+                        let alpha = part.sample_alpha(sample[3] * color[3]);
                         let mut rgb: [f32; 3] = std::array::from_fn(|k| sample[k] * color[k]);
                         if !part.screen.is_empty() {
                             let screen: [f32; 3] = std::array::from_fn(|k| (0..3).map(|i| part.screen[ids[i]][k] * w[i]).sum());
@@ -227,6 +304,13 @@ impl MeshSnapshot {
                             let unscaled = if matches!(part.blend, PartBlend::Cubism { .. }) { sample[3].max(1e-5).recip() } else { 1. };
                             rgb = std::array::from_fn(|k| rgb[k] + screen[k] * unscaled - rgb[k] * screen[k]);
                         }
+                        let alpha = match &mask {
+                            Some((m, invert)) => {
+                                let c = m[(y * size[0] + x) as usize];
+                                alpha * if *invert { 1. - c } else { c }
+                            }
+                            None => alpha,
+                        };
                         let mut src = [rgb[0] * alpha, rgb[1] * alpha, rgb[2] * alpha, alpha];
                         if let Some(grid) = &grid {
                             let Some(sampled) = grid.get(x, y) else { continue };
@@ -262,6 +346,64 @@ impl MeshSnapshot {
             height: size[1],
             rgba,
         })
+    }
+}
+impl MeshSnapshot {
+    /// Per-pixel coverage of the union of clipping-mask parts.
+    fn mask_coverage(
+        &self,
+        parts: &[usize],
+        size: [u32; 2],
+        scale: [f32; 2],
+        table: &[f32; 256],
+        work: &mut u64,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Vec<f32>> {
+        let mut out = vec![0f32; (size[0] * size[1]) as usize];
+        for &index in parts {
+            let part = &self.frame.parts[index];
+            let texture = &self.textures[part.texture as usize];
+            for triangle in part.indices.chunks_exact(3) {
+                let mut ids = [triangle[0] as usize, triangle[1] as usize, triangle[2] as usize];
+                let mut p = ids.map(|i| [part.positions[i][0] * scale[0], part.positions[i][1] * scale[1]]);
+                let mut area = edge(p[0], p[1], p[2]);
+                ensure!(p.iter().flatten().all(|v| v.is_finite()) && area.is_finite(), "snapshot mask coordinate range");
+                if area.abs() < 1e-8 {
+                    continue;
+                }
+                if area < 0. {
+                    ids.swap(1, 2);
+                    p.swap(1, 2);
+                    area = -area;
+                }
+                let bound = |axis: usize, f: fn(f32, f32) -> f32, init: f32, round: fn(f32) -> f32| {
+                    round(p.iter().map(|p| p[axis]).fold(init, f)).max(0.).min(size[axis] as f32) as u32
+                };
+                let lo = [bound(0, f32::min, f32::INFINITY, f32::floor), bound(1, f32::min, f32::INFINITY, f32::floor)];
+                let hi = [bound(0, f32::max, f32::NEG_INFINITY, f32::ceil), bound(1, f32::max, f32::NEG_INFINITY, f32::ceil)];
+                *work = work.saturating_add(u64::from(hi[0] - lo[0]) * u64::from(hi[1] - lo[1]));
+                ensure!(*work <= 128 * 1024 * 1024, "snapshot triangle coverage budget");
+                let include = [top_left(p[1], p[2]), top_left(p[2], p[0]), top_left(p[0], p[1])];
+                for y in lo[1]..hi[1] {
+                    check()?;
+                    for x in lo[0]..hi[0] {
+                        let point = [x as f32 + 0.5, y as f32 + 0.5];
+                        let e = [edge(p[1], p[2], point), edge(p[2], p[0], point), edge(p[0], p[1], point)];
+                        if (0..3).any(|i| e[i] < 0. || (e[i] == 0. && !include[i])) {
+                            continue;
+                        }
+                        let w = e.map(|e| e / area);
+                        let uv = std::array::from_fn(|k| (0..3).map(|i| part.uvs[ids[i]][k] * w[i]).sum());
+                        let opacity: f32 = (0..3).map(|i| part.colors[ids[i]][3] * w[i]).sum();
+                        let alpha = part.sample_alpha(sample(texture, uv, table)[3] * opacity);
+                        let c = if self.frame.coverage_masks { alpha } else if alpha > 0.5 { 1. } else { 0. };
+                        let slot = &mut out[(y * size[0] + x) as usize];
+                        *slot = slot.max(c);
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 }
 fn edge(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
@@ -470,6 +612,7 @@ mod tests {
             blend: PartBlend::Normal,
             masks: vec![],
             screen: Vec::new(),
+            alpha_transfer: None,
             invert_mask: false,
             visible: true,
         }
@@ -490,6 +633,26 @@ mod tests {
             }],
         )
         .unwrap()
+    }
+    #[test]
+    fn mosaic_reads_previous_draws_with_rectangular_cells_and_inverted_masks() {
+        let mut mask=quad([1.;4]);
+        mask.visible=false;
+        for p in &mut mask.positions { p[0]*=0.5; }
+        let mut effect=quad([0.,0.,0.,1.]);
+        effect.masks=vec![0];
+        effect.invert_mask=true;
+        let mut source=snapshot(vec![mask,effect]);
+        Arc::make_mut(&mut source.frame).stored_rgb=true;
+        let source=source.with_mosaic(Arc::new(["quad".to_owned()].into()),[2.,1.]).unwrap();
+        let backdrop:Vec<u8>=(0..16u8).flat_map(|i|[i*10,0,0,255]).collect();
+        let output=source.render_over([4,4],&backdrop,&||Ok(())).unwrap();
+        for (y,row) in output.rgba.chunks_exact(16).enumerate() {
+            assert_eq!(&row[..8],&[0;8]);
+            let red=40*y as u8+25;
+            assert_eq!(&row[8..],&[red,0,0,255,red,0,0,255]);
+        }
+        assert!(source.render_over([4,4],&[],&||Ok(())).is_err());
     }
     #[test]
     fn screen_colours_follow_the_multiply_on_the_triangle_path() {
@@ -519,6 +682,41 @@ mod tests {
             .render([4, 4], &|| Ok(()))
             .unwrap();
         assert!(result.rgba.chunks_exact(4).all(|p| p == [188, 188, 0, 255]));
+    }
+    #[test]
+    fn clipping_masks_limit_coverage() {
+        // A hidden mask covering the left half clips the drawn quad.
+        let mut mask = quad([1.; 4]);
+        mask.visible = false;
+        for p in &mut mask.positions {
+            p[0] = p[0].min(2.);
+        }
+        let mut drawn = quad([1., 0., 0., 1.]);
+        drawn.masks = vec![0];
+        let image = snapshot(vec![mask.clone(), drawn.clone()]).render([4, 4], &|| Ok(())).unwrap();
+        let alpha: Vec<u8> = image.rgba.chunks_exact(4).map(|p| p[3]).collect();
+        assert_eq!(&alpha[..4], [255, 255, 0, 0]);
+        drawn.invert_mask = true;
+        let image = snapshot(vec![mask, drawn]).render([4, 4], &|| Ok(())).unwrap();
+        let alpha: Vec<u8> = image.rgba.chunks_exact(4).map(|p| p[3]).collect();
+        assert_eq!(&alpha[..4], [0, 0, 255, 255]);
+    }
+    #[test]
+    fn mixed_inside_and_outside_mask_scopes_intersect() {
+        let mut inside=quad([1.;4]);
+        inside.visible=false;
+        for v in &mut inside.positions {v[0]=v[0].min(2.);}
+        let mut outside=quad([1.;4]);
+        outside.visible=false;
+        for v in &mut outside.positions {v[1]=v[1].min(2.);}
+        let original=snapshot(vec![inside,outside,quad([1.;4])]);
+        let frame=(*original.frame).clone().with_mask_stacks(vec![
+            vec![],vec![],vec![(false,vec![0]),(true,vec![1])]
+        ]).unwrap();
+        let snap=MeshSnapshot::new(frame,original.textures.to_vec()).unwrap();
+        let image=snap.render([4,4],&||Ok(())).unwrap();
+        let alpha:Vec<_>=image.rgba.chunks_exact(4).map(|p|p[3]).collect();
+        assert_eq!(alpha,[0,0,0,0,0,0,0,0,255,255,0,0,255,255,0,0]);
     }
     #[test]
     fn malformed_masks_limits_and_cancellation_are_explicit() {

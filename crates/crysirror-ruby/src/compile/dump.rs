@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! RITE 0400 writer, the inverse of [`crate::rite::parse`] (mruby `src/dump.c`): one IREP
 //! section holding the record tree, then LVAR (local names) and DBG (flat line maps).
 

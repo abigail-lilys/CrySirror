@@ -104,6 +104,39 @@ impl Emitter<'_> {
         self.body.depth = self.body.depth.max(1);
         d.tag_pointer(0, Pointer::Vector { local, element })
     }
+    // AMD64 cmp r32,[vector+18h] (or its inverse). Read the managed
+    // array length once, leaving both registers intact for either path.
+    pub(super) fn compare_vector_length(&mut self, d: &mut Decoder<'_>) -> Result<bool> {
+        let bytes = &d.input[d.pc..];
+        let rex = bytes.first().copied().filter(|n| (0x40..=0x47).contains(n));
+        let prefix = usize::from(rex.is_some());
+        let [op @ (0x39 | 0x3b), mode, 0x18, ..] = bytes[prefix..] else {
+            return Ok(false);
+        };
+        if mode >> 6 != 1 || mode & 7 == 4 {
+            return Ok(false);
+        }
+        let rex = rex.unwrap_or(0);
+        let base = usize::from(mode & 7) + usize::from(rex & 1) * 8;
+        let Some(Pointer::Vector { local, element }) = d.pointers[base] else {
+            return Ok(false);
+        };
+        let reg = usize::from((mode >> 3) & 7) + usize::from(rex & 4) * 2;
+        let index = d.read(reg)?;
+        let length = self.resolver.vector_method(element, VectorOp::Length)?;
+        self.body.depth = self.body.depth.max(2).max(index.depth + u16::from(op == 0x39));
+        if op == 0x3b {
+            self.body.code.extend_from_slice(&index.il);
+        }
+        self.body.code.extend([0x11, local]);
+        self.emit_method(&length);
+        if op == 0x39 {
+            self.body.code.extend(index.il);
+        }
+        d.pc += prefix + 3;
+        Ok(true)
+    }
+
     pub(super) fn vector_access(&mut self, d: &mut Decoder<'_>) -> Result<bool> {
         let start = d.pc;
         let b = &d.input[start..];
@@ -289,5 +322,48 @@ impl Emitter<'_> {
         self.body.depth = self.body.depth.max(3);
         d.pc += pos;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{lift_typed, Architecture, CallTarget, InstanceArgument, Primitive, Resolver, StaticSignature};
+    use super::*;
+    use crate::clr::Value;
+    use std::sync::Arc;
+
+    #[test]
+    fn comparison_reads_only_a_registered_length_and_preserves_operand_order() -> Result<()> {
+        struct Length(MethodHandle);
+        impl Resolver for Length {
+            fn call(&mut self, _: u64, _: Option<u64>) -> Result<CallTarget> {
+                anyhow::bail!("unexpected direct call")
+            }
+            fn vector_method(&mut self, element: u32, op: VectorOp) -> Result<MethodHandle> {
+                ensure!(element == 123 && matches!(op, VectorOp::Length), "unexpected array method");
+                Ok(self.0.clone())
+            }
+        }
+        let mut vm = super::super::ImageRuntime::new(Default::default());
+        let length = vm.shared_runtime().lock()?.define_scalar_callback(1, true, Arc::new(|_, args| {
+            assert_eq!(args, &[Value::I32(42)]);
+            Ok(Some(Value::I32(3)))
+        }))?;
+        let mut resolver = Length(length);
+        let sig = StaticSignature { parameters: vec![Primitive::I32; 2], result: Primitive::I32 };
+        let tags = [InstanceArgument::Scalar, InstanceArgument::Vector(123)];
+        for (op, condition, expected) in [(0x3b, 0x7d, [0, 0, 1, 1]), (0x3b, 0x73, [1, 0, 1, 1]), (0x39, 0x7d, [1, 1, 1, 0])] {
+            // cmp ecx,[rdx+18h] or inverse, then jge / jae.
+            let mut code = [op, 0x4a, 0x18, condition, 6, 0xb8,0,0,0,0,0xc3,0xb8,1,0,0,0,0xc3];
+            let body = lift_typed(Architecture::Amd64, &code, 0, 0, &sig, &mut resolver, &tags, None)?;
+            let method = vm.install(&sig, body, |_,_| anyhow::bail!("unexpected image access"))?;
+            for (i, value) in [-1,2,3,4].into_iter().zip(expected) {
+                assert_eq!(vm.invoke(method.clone(), &[Value::I32(i),Value::I32(42)])?,Some(Value::I32(value)));
+            }
+            assert!(lift_typed(Architecture::Amd64,&code,0,0,&sig,&mut resolver,&[],None).is_err());
+            code[2] = 0x10;
+            assert!(lift_typed(Architecture::Amd64,&code,0,0,&sig,&mut resolver,&tags,None).is_err());
+        }
+        Ok(())
     }
 }

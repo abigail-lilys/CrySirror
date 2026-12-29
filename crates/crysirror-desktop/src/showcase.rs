@@ -484,6 +484,7 @@ pub fn run(options: Options) -> Result<()> {
         if std::env::var_os("CRYSIRROR_CPU_FRAME_HISTORY").is_none() {
             core.rt().host.mesh_frame_history = Some(renderer.mesh_frame_history_provider());
         }
+        core.rt().host.program_device = Some(renderer.program_device_provider());
         core.rt().set_canvas_image_presenter(true);
         app::settle_vm_preparations(core.rt())?;
         let _ = &mut renderer;

@@ -224,7 +224,7 @@ impl Runtime {
                         Some("exceptionType"),
                     ));
                 }
-                Value::Token(RuntimeToken::Type(self.reflected_type(&args[1])?))
+                Value::Token(RuntimeToken::Type(self.reflected_type(&args[1])?.into()))
             } else {
                 Value::Null
             };
@@ -303,7 +303,7 @@ impl Runtime {
                 let filter = self.emit_get(&handler, FILTER_START)?.as_i32()?;
                 let catch_type = match self.emit_get(&handler, CATCH_TYPE)? {
                     Value::Null => None,
-                    Value::Token(RuntimeToken::Type(ty)) => Some(ty),
+                    Value::Token(RuntimeToken::Type(ty)) => Some(Arc::unwrap_or_clone(ty)),
                     _ => return Err(invalid_il().into()),
                 };
                 let clause = Clause {

@@ -1,7 +1,6 @@
 # 0057: Ray-traced point/spot light shadows
 
-Date: 2026-10-26. Status: implemented (Metal validated). Builds on ADR
-0055/0056.
+Status: accepted.
 
 ## Context
 
@@ -34,10 +33,3 @@ visibility target (RGBA16F) used R for AO and G for the sun.
 Two traced local lights per frame (binding budget); rect lights keep their
 unshadowed behaviour; transparent surfaces read the opaque pixel's
 visibility, as for the sun.
-
-## Evidence (Apple M5, Metal)
-
-`pbr_hardware_point_light_shadows_hard_and_soft`: a traced point-light
-shadow darkens 1389 floor pixels; a 0.35 m emitter reduces sharp floor
-shadow edges 119 → 79. Whole `crysirror-wgpu` ignored GPU suite,
-`--test-threads=1`: 41 passed.

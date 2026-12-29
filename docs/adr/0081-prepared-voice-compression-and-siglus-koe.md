@@ -1,8 +1,6 @@
 # ADR 0081: prepared PCM voice compression and original global Siglus KOE
 
-Date: 2026-10-27
-
-Status: bounded implementation; validation results are recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Context
 
@@ -14,7 +12,7 @@ short-cue zero-buffer behavior. Multiplying a voice's playback rate is different
 
 Reference: siglus_rs `5f358ef1360b0439e92aed2b749e8f25d8721954`.
 The exact blobs, review scope and remaining native gaps are in
-[siglus-koe-source-audit.json](../siglus-koe-source-audit.json). The complete
+[siglus-koe-source-audit.json](../../crates/crysirror-audio/audit/siglus-koe-source-audit.json). The complete
 original numeric implementation and KOE/SFX source were inspected. Relevant
 global/config/context/wait/save functions retain their separately stated scope.
 
@@ -105,21 +103,3 @@ derived source/voice resources on restore. Active cues restart at their logical
 cue start; decoder/DSP history and source availability are not serialized.
 Original Siglus file layouts/codecs stay unchanged: local load stops KOE and
 restores its volume, without restoring a live voice.
-
-## Validation and remaining work
-
-Independent tests use authored PCM/WAVE, resource worker gates, cancellation,
-scope/lease oracles and the public Audio class with the data VM. A temporary
-standalone harness compared complete PCM samples against the pinned original
-numeric converter for 784 cases; permanent length/hash vectors retain those
-results. It caught an exclusive search-window mismatch before the final pass.
-Native tests execute authored original Scene.pck bytes and inspect shared sound,
-PCM, waits, metadata, retry and both save paths. No game/font data is bundled.
-The release `voice_compression` example exports authored original/compressed
-WAVE without a VM or device. Exact commands/results are in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-Native archive/path/append-directory discovery, MWND/KOE_ST, backlog/menu replay,
-mouth-volume tables/emote mapping and full per-character/system/BGM duck routing
-remain open. Saving replay switches does not implement those consumers.
-The complete Siglus engine/game integration and engine-wide ADR 0050 migration
-remain incomplete. No listening, GPU, hardware or cross-platform result is implied.

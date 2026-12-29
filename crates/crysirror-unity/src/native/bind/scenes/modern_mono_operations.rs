@@ -320,7 +320,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     install_load(vm, e, a);
 }
 
-fn allocate_operation(e: &Engine, vm: &Runtime, scene_load: bool, enqueue: impl FnOnce(isize) -> R<()>) -> R<isize> {
+pub(super) fn allocate_operation(e: &Engine, vm: &Runtime, scene_load: bool, enqueue: impl FnOnce(isize) -> R<()>) -> R<isize> {
     let id = {
         let mut table = e.ops.lock().map_err(|_| host("operation lock"))?;
         let id = table

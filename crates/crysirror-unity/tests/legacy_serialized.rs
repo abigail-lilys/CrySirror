@@ -279,7 +279,7 @@ fn unity_2_and_3_installer_assets() -> anyhow::Result<()> {
 }
 
 #[test]
-#[ignore = "requires the original Unity 1.x samples named in the validation note"]
+#[ignore = "requires the original Unity 1.x samples"]
 fn unity_1x_installed_assets() -> anyhow::Result<()> {
     let demo = std::path::PathBuf::from(std::env::var_os("UNITY_1X_SAMPLE_DIR").unwrap());
     for (name, count) in [
@@ -330,7 +330,7 @@ fn unity_1x_installed_assets() -> anyhow::Result<()> {
 
 #[cfg(feature = "legacy-web")]
 #[test]
-#[ignore = "requires the original Unity 1.x web packages named in the validation note"]
+#[ignore = "requires the original Unity 1.x web packages"]
 fn unity_1x_web_packages_import_static_scenes() -> anyhow::Result<()> {
     use crysirror_unity::{legacy_scene, legacy_web::WebPlayer, world6::GlbOptions};
     let directory = std::path::PathBuf::from(std::env::var_os("UNITY_1X_SAMPLE_DIR").unwrap());

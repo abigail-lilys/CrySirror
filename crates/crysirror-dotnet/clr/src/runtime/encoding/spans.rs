@@ -46,7 +46,7 @@ impl Runtime {
         self.memory_view_layout(&element_type)?;
         let ty = self.enc_span_type(element, writable);
         let span = self.span_view(&ty, Value::ByRef(ManagedByRef::Native {
-            address, element: element_type, read_only: !writable,
+            address, element: element_type.into(), read_only: !writable,
         }), 0, count);
         // Native addresses are restricted to this domain's live allocations,
         // stack storage and pin mirrors by the shared memory-view validator.

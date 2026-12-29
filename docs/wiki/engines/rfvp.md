@@ -2,11 +2,13 @@
 
 [Engine Wiki](../README.md) · Adapter ID: `rfvp`
 
+The desktop selects the upstream host session before boot. An ANI file or an HCB declaration for movies, cursor control or audio state selects the workspace extension port.
+
 ## Game status
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| Win95 Painter demo | [Harness](../../validation/integrated-network-2026-11-09.md) | The authored example produced a frame after four native ticks. |
+| Win95 Painter demo | Harness | The authored example produced a frame after four native ticks. |
 
 <!-- vndb:begin -->
 
@@ -39,6 +41,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Technical reference](../../INTEGRATED_ENGINES.md)
 - [Implementation](../../../crates/crysirror-rfvp-integrated/src)
 
-## Validation
-
-- [Integrated upstream sync (2026-12-10)](../../validation/integrated-upstream-sync-2026-12-10.md)

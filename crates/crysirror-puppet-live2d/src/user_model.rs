@@ -124,9 +124,20 @@ impl UserModel {
     }
     /// [`Self::update`] with `hook` applied after breath, before physics.
     pub fn update_with(&mut self, dt: f64, hook: impl FnOnce(&mut FrameworkModel)) {
+        self.update_tracks(dt, std::iter::empty(), std::iter::empty(), hook)
+    }
+
+    /// Advance independent tracks once per model step. Absolute tracks write
+    /// the persistent pose. Relative contributions stay local to this step.
+    pub fn update_tracks<'a>(&mut self, dt:f64,
+        absolute:impl IntoIterator<Item=&'a mut MotionManager>,
+        relative:impl IntoIterator<Item=&'a mut MotionManager>,
+        hook:impl FnOnce(&mut FrameworkModel)){
         self.model.load_parameters();
-        let updated = !self.motion_manager.finished() && self.motion_manager.update(&mut self.model, dt);
+        let mut updated = !self.motion_manager.finished() && self.motion_manager.update(&mut self.model, dt);
+        for m in absolute { updated |= m.update(&mut self.model,dt); }
         self.model.save_parameters();
+        for m in relative { updated |= m.update_layer(&mut self.model,dt,true); }
         if !updated && let Some(e) = self.eye_blink.as_mut().filter(|e| e.enabled) {
             e.update(&mut self.model, dt);
         }

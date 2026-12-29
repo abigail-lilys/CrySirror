@@ -6,7 +6,7 @@
 use crate::ImageSurface;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-/// Whole-image copy profile. Unlike sampling distortion, uncovered destination
+/// Sine row displacement. Unlike sampling distortion, uncovered destination
 /// pixels retain their old values. Displacement truncates toward zero; the phase
 /// advances per row from -omega*time/cycle*(image_height/2), with integer height/2.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -24,13 +24,32 @@ impl ImageSurface {
         spec: &SineRowCopy,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Self> {
+        self.sine_copy_region(Some(source), spec, [0, 0, self.width, self.height], check)
+    }
+
+    /// Copy inside [left, top, width, height]. With no external source the
+    /// worker reads its own writes in increasing x order, as in copyRaster.
+    pub fn sine_copy_region(
+        &self,
+        source: Option<&Self>,
+        spec: &SineRowCopy,
+        [left, top, w, h]: [u32; 4],
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Self> {
         self.validate()?;
-        source.validate()?;
+        if let Some(src) = source {
+            src.validate()?;
+        }
+        ensure!(
+            left.checked_add(w).is_some_and(|v| v <= self.width)
+                && top.checked_add(h).is_some_and(|v| v <= self.height),
+            "row-copy clip"
+        );
         ensure!(
             u64::from(self.width) * u64::from(self.height) <= crate::effects::MAX_EFFECT_PIXELS,
             "row-copy pixel budget"
         );
-        if [self.width, self.height] != [source.width, source.height]
+        if source.is_some_and(|src| [self.width, self.height] != [src.width, src.height])
             || spec.lines == 0
             || spec.cycle == 0
         {
@@ -41,20 +60,32 @@ impl ImageSurface {
             -omega * spec.time as f64 / f64::from(spec.cycle) * f64::from(self.height / 2);
         let mut out = self.clone();
         let width = self.width as usize;
-        for y in 0..self.height as usize {
+        phase += omega * f64::from(top);
+        for y in top as usize..(top + h) as usize {
             check()?;
             let shift = (phase.sin() * f64::from(spec.amplitude)) as i32;
             phase += omega;
-            let count = i64::from(self.width) - i64::from(shift).abs();
+            let count = i64::from(w) - i64::from(shift).abs();
             if count <= 0 {
                 continue;
             }
             let sx = (-i64::from(shift)).max(0) as usize;
             let dx = i64::from(shift).max(0) as usize;
-            let from = (y * width + sx) * 4;
-            let to = (y * width + dx) * 4;
+            let from = (y * width + left as usize + sx) * 4;
+            let to = (y * width + left as usize + dx) * 4;
             let len = count as usize * 4;
-            out.rgba[to..to + len].copy_from_slice(&source.rgba[from..from + len]);
+            if let Some(src) = source {
+                out.rgba[to..to + len].copy_from_slice(&src.rgba[from..from + len]);
+            } else if to > from {
+                // A right shift repeats the leading pixels. A whole-row
+                // memmove would incorrectly read a snapshot of the overlap.
+                for offset in (0..len).step_by(4) {
+                    out.rgba
+                        .copy_within(from + offset..from + offset + 4, to + offset);
+                }
+            } else if to < from {
+                out.rgba.copy_within(from..from + len, to);
+            }
         }
         Ok(out)
     }

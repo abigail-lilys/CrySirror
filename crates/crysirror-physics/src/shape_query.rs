@@ -144,6 +144,28 @@ impl ShapeQuery {
         })
     }
 
+    /// World-space surface witnesses, outward normal on the target, and
+    /// signed separation for each point of a primitive contact patch.
+    pub fn contact_patch(&self, target: &Self, distance: f32,
+        mut visit: impl FnMut(Vec3, Vec3, Vec3, f32)) -> Result<()> {
+        use rapier3d::parry::query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
+        ensure!(distance.is_finite() && distance >= 0.0, "invalid prediction distance");
+        ensure!(self.shape.is_convex() && target.shape.is_convex(), "expected convex shapes");
+        let mut patches: Vec<ContactManifold<(), ()>> = Vec::new();
+        DefaultQueryDispatcher.contact_manifolds(
+            &self.pose.inv_mul(&target.pose), self.shape.as_ref(), target.shape.as_ref(),
+            distance, &mut patches, &mut None,
+        ).map_err(|_| anyhow::anyhow!("unsupported contact manifold"))?;
+        for patch in patches {
+            let normal = vec3(target.pose.rotation * patch.local_n2);
+            for point in patch.points.iter().filter(|p| p.dist < distance) {
+                visit(vec3((self.pose * point.local_p1).coords),
+                      vec3((target.pose * point.local_p2).coords), normal, point.dist);
+            }
+        }
+        Ok(())
+    }
+
     /// Minimum translation of this collider out of an overlapping target.
     pub fn separation(&self, target: &Self) -> Result<Option<(Vec3, f32)>> {
         let contact = rapier3d::parry::query::contact(

@@ -158,6 +158,9 @@ impl Machine {
                 1
             };
             match arg {
+                // The first versions did not copy an array for the call.
+                Argument::Page { kind, .. }
+                    if self.program.version <= 1 && heap::is_array(kind) => {}
                 Argument::String { slot, .. } | Argument::Page { slot, .. } => {
                     releases.push(Action::ExitRelease(slot))
                 }

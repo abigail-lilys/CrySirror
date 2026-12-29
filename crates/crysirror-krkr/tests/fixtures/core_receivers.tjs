@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MPL-2.0
+// krkrz fd5c4baa TJS_BEGIN_NATIVE declarations, krkr2 dec49af9 KAGParser profiles.
+var win=new Window(),layer=new Layer(win,null),missing="",count=0;
+function surface(c,o,methods,props) {
+ var names=[].split(" ",methods);
+ for(var j=0;j<names.count;j++){
+    var key=names[j];if(key=="")continue;
+    count++;
+    try{ if(typeof o[key]!="Object")missing+=" "+c+"."+key; }catch(e){missing+=" !"+c+"."+key;}
+ }
+ names.split(" ",props);
+ for(var j=0;j<names.count;j++){
+    var key=names[j];if(key=="")continue;
+    count++;
+    try{var v=o[key];}catch(e){missing+=" !"+c+"."+key;}
+ }
+}
+surface("Array",[],"load loadStruct save saveStruct split join sort reverse assign assignStruct clear erase remove insert add push pop shift unshift find pack","count length");
+surface("Dictionary",Dictionary,"load loadStruct save saveStruct assign assignStruct clear","");
+surface("Math",Math,"abs acos asin atan atan2 ceil exp floor log pow max min random round sin cos sqrt tan","E LOG2E LOG10E LN10 LN2 PI SQRT1_2 SQRT2");
+surface("Date",new Date(0),"setYear setMonth setDate setHours setMinutes setSeconds setTime getDate getDay getHours getMinutes getMonth getSeconds getTime getTimezoneOffset getYear parse","");
+surface("RegExp",new RegExp("x"),"compile _compile test match exec replace split","matches start index lastIndex input lastMatch lastParen leftContext rightContext");
+surface("RandomGenerator",new Math.RandomGenerator(123),"randomize random random32 random63 random64 serialize","");
+surface("KAGParser",new KAGParser(),"loadScenario goToLabel callLabel getNextTag assign clear store restore clearCallStack popMacroArgs interrupt resetInterrupt","curLine curPos curLineStr processSpecialTags ignoreCR debugLevel macros macroParams mp callStackDepth curStorage curLabel");
+surface("System",System,"terminate exit addContinuousHandler removeContinuousHandler toActualColor clearGraphicCache touchImages createUUID assignMessage doCompact","versionString versionInformation eventDisabled graphicCacheLimit platformName osName exitOnWindowClose drawThreadNum processorNum exeBits osBits exitOnNoWindowStartup");
+surface("Scripts",Scripts,"execStorage evalStorage compileStorage exec eval dump getTraceString dumpStringHeap setCallMissing getClassNames","textEncoding");
+surface("Debug",Debug,"message notice startLogToFile logAsError addLoggingHandler removeLoggingHandler getLastLog","logLocation logToFileOnError clearLogFileOnError");
+surface("Window",win,"close beginMove bringToFront update showModal setMaskRegion removeMaskRegion add remove setSize setMinSize setMaxSize setPos setLayerPos setInnerSize setZoom hideMouseCursor postInputEvent onResize onMouseEnter onMouseLeave onClick onDoubleClick onMouseDown onMouseUp onMouseMove onMouseWheel onTouchDown onTouchUp onTouchMove onTouchScaling onTouchRotate onMultiTouch onKeyDown onKeyUp onKeyPress onFileDrop onCloseQuery onPopupHide onActivate onDeactivate onDisplayRotate","visible caption width height minWidth minHeight maxWidth maxHeight left top focusable layerLeft layerTop innerSunken innerWidth innerHeight zoomNumer zoomDenom borderStyle stayOnTop showScrollBars useMouseKey trapKey imeMode mouseCursorState fullScreen mainWindow focusedLayer primaryLayer waitVSync layerTreeOwnerInterface");
+surface("Layer",layer,"moveBefore moveBehind bringToBack bringToFront saveLayerImage loadImages loadProvinceImage getMainPixel setMainPixel getMaskPixel setMaskPixel getProvincePixel setProvincePixel getLayerAt setPos setSize setSizeToImageSize setImagePos setImageSize independMainImage independProvinceImage setClip fillRect colorRect drawText drawGlyph piledCopy copyRect copy9Patch operateRect stretchCopy operateStretch affineCopy operateAffine doBoxBlur adjustGamma doGrayScale flipLR flipUD convertType update setCursorPos releaseCapture releaseTouchCapture focus focusPrev focusNext setMode removeMode setAttentionPos beginTransition stopTransition assignImages dump copyToBitmapFromMainImage copyFromBitmapToMainImage onHitTest onClick onDoubleClick onMouseDown onMouseUp onMouseMove onMouseEnter onMouseLeave onTouchDown onTouchUp onTouchMove onTouchScaling onTouchRotate onMultiTouch onBlur onFocus onNodeEnabled onNodeDisabled onKeyDown onKeyUp onKeyPress onMouseWheel onSearchPrevFocusable onSearchNextFocusable onBeforeFocus onPaint onTransitionCompleted","parent children order absolute absoluteOrderMode visible cached nodeVisible opacity window isPrimary left top width height imageLeft imageTop imageWidth imageHeight type face holdAlpha clipLeft clipTop clipWidth clipHeight imageModified hitType hitThreshold cursor cursorX cursorY hint showParentHint ignoreHintSensing focusable prevFocusable nextFocusable joinFocusChain nodeFocusable focused enabled nodeEnabled attentionLeft attentionTop useAttention imeMode callOnPaint font name neutralColor hasImage mainImageBuffer mainImageBufferForWrite mainImageBufferPitch provinceImageBuffer provinceImageBufferForWrite provinceImageBufferPitch");
+surface("Font",layer.font,"getTextWidth getTextHeight getEscWidthX getEscWidthY getEscHeightX getEscHeightY getGlyphDrawRect getList mapPrerenderedFont unmapPrerenderedFont","face height bold italic strikeout underline angle faceIsFileName");
+surface("RegExpClass",RegExp,"","last");
+surface("FontClass",Font,"","rasterizer");
+Plugins.link("kagparserex.dll");
+surface("KAGParserEx",new KAGParser(),"loadScenario goToLabel callLabel getNextTag assign clear store restore clearCallStack popMacroArgs interrupt resetInterrupt","curLine curPos curLineStr processSpecialTags ignoreCR debugLevel macros paramMacros macroParams mp callStackDepth curStorage curLabel multiLineTagEnabled");
+Debug.message("inventory-check "+count+" missing:"+missing);
+if(count!=422)throw "inventory size";if(missing!="")throw missing;Debug.message("classic-ok");

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Exact modern Linux Mono CanvasGroup payloads and setter notification.
+//! CanvasGroup instance setters and modern Linux Mono static payloads.
 //! Original setters compare the input before the alpha clamp, store one
 //! property, then broadcast OnCanvasGroupChanged from the enabled owner.
 use super::{CLASS_CANVAS_GROUP, props};
@@ -15,7 +15,6 @@ use crate::{
 };
 use crysirror_dotnet::clr::{Runtime, TypeHandle, Value, metadata::TypeSig, runtime::MethodKey};
 
-const MODULE: &str = "UnityEngine.UIModule";
 const OWNER: &str = "UnityEngine.CanvasGroup";
 const MESSAGE: &str = "OnCanvasGroupChanged";
 
@@ -53,45 +52,23 @@ impl Property {
 }
 
 fn profile(vm: &Runtime, version: &str) -> Option<(TypeHandle, Vec<(MethodKey, Property, bool)>)> {
-    let (ui_mvid, core_mvid, first) = match version {
-        "2023.2.22f1" => (
-            0x02e147e720ea7ca54611f4e9fa52009c,
-            0xc5c09f0e1d1bdf9f4c555dd4bccdd72c,
-            12,
-        ),
-        "6000.0.85f2" => (
-            0x86617efe660045864a59ea7506b36279,
-            0x87c5c6478850618f431bae44afc2c449,
-            12,
-        ),
-        "6000.7.0f1" => (
-            0xe1f82c2360b8ccad4b595319daa42801,
-            0x11e8b35fc869ae884484aa3113cf12a7,
-            24,
-        ),
-        _ => return None,
-    };
-    if !vm.assemblies().any(|(_, a)| {
-        a.name == "UnityEngine.CoreModule" && u128::from_le_bytes(a.module_version_id) == core_mvid
-    }) {
-        return None;
-    }
-    let (asm, module) = vm
-        .assemblies()
-        .find(|(_, a)| a.name == MODULE && u128::from_le_bytes(a.module_version_id) == ui_mvid)?;
+    let (asm, _) = super::canvas_abi::modules(vm, version)?;
+    let module = vm.assembly(asm).ok()?;
     let owner = vm.find_type(asm, OWNER).ok()?;
     if owner.assembly != asm {
         return None;
     }
     let mut calls = Vec::with_capacity(8);
-    for (i, (property, op)) in PROPERTIES.into_iter().enumerate() {
+    for (property, op) in PROPERTIES {
         let (kind, name) = op.scalar();
-        for (j, write) in [false, true].into_iter().enumerate() {
+        for write in [false, true] {
             let prefix = if write { "set" } else { "get" };
             let target = format!("{prefix}_{property}_Injected");
-            let method = module
-                .method(0x0600_0000 + first + (i * 2 + j) as u32)
-                .ok()?;
+            let token = vm
+                .find_method(asm, OWNER, &target, 1 + usize::from(write))
+                .ok()?
+                .token;
+            let method = module.method(token).ok()?;
             let (params, keys, ret) = if write {
                 (
                     vec![TypeSig::I, kind.clone()],
@@ -147,7 +124,10 @@ fn set(e: &Engine, vm: &mut Runtime, group: i32, property: Property, input: &Val
     let old = props::get_num(e, group, key, default)?;
     let value = if matches!(property, Property::Alpha) {
         let raw = input.as_f32()?;
-        if old as f32 == raw {
+        // A fade may overshoot to infinity. Clamp before inheritance, since
+        // even a transparent descendant would otherwise get 0 * inf = NaN.
+        // An unordered sample has no endpoint, so retain the last valid value.
+        if raw.is_nan() || old as f32 == raw {
             return Ok(());
         }
         FieldValue::Float(f64::from(raw.clamp(0.0, 1.0)))
@@ -173,6 +153,14 @@ fn set(e: &Engine, vm: &mut Runtime, group: i32, property: Property, input: &Val
         notify(e, vm, go)?;
     }
     Ok(())
+}
+
+pub(super) fn install_instance_alpha(vm: &mut Runtime, e: &Shared) {
+    super::on(vm, e, OWNER, &["set_alpha"], 1, false, |e, vm, args| {
+        let id = e.world()?.id(&args[0])?;
+        set(e, vm, id, Property::Alpha, &args[1])?;
+        Ok(None)
+    });
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) -> bool {

@@ -19,7 +19,7 @@
 //!
 //! The tokenizer behind 0x1e47e0 also reads other operator tokens, but their
 //! identities and precedence are not established, so they fail visibly by
-//! token instead of being guessed (`SATD-artemis-estimate-expression`).
+//! token instead of being guessed.
 //!
 //! `estimate` is consumed with C `atoi` semantics: the leading integer of the
 //! substituted text decides the branch, zero is false. A bare name evaluates
@@ -75,7 +75,7 @@ pub fn eval(text: &str, variables: &BTreeMap<String, Vec<u8>>) -> Result<String>
             "expression operator `{operator}` is Open: only `!=`, `==`, `>=`, and `+` \
              are established by the retail corpus; the dispatcher tokenizer \
              (RVA 0x1e47e0) reads more operators but their set and precedence are not \
-             established (SATD-artemis-estimate-expression)"
+             established (estimate expression)"
         );
     }
     let right = parser.additive()?;
@@ -84,7 +84,7 @@ pub fn eval(text: &str, variables: &BTreeMap<String, Vec<u8>>) -> Result<String>
         parser.at == parser.text.len(),
         "expression has trailing tokens after `{}` {operator} `{}`: `{}` \
          (the established language is at most one comparison over `+` expressions, \
-         SATD-artemis-estimate-expression)",
+         estimate expression)",
         left.text,
         right.text,
         String::from_utf8_lossy(&parser.text[parser.at..])
@@ -240,7 +240,7 @@ impl Parser<'_> {
         }
         bail!(
             "expression token `{}` is Open: the established operands are numbers, quoted \
-             strings and variable names (SATD-artemis-estimate-expression)",
+             strings and variable names (estimate expression)",
             String::from_utf8_lossy(&self.text[self.at..])
         )
     }
@@ -359,7 +359,7 @@ impl VariableResult for Result<String, std::string::FromUtf8Error> {
         self.map_err(|_| {
             anyhow::anyhow!(
                 "variable `{name}` does not hold UTF-8 text; the expression surface is \
-                 text-only (SATD-artemis-estimate-expression)"
+                 text-only"
             )
         })
     }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: MPL-2.0
 use unity_clr::{Runtime, RuntimeConfig, Value};
 
 fn run(method: &'static str) -> unity_clr::Result<()> {

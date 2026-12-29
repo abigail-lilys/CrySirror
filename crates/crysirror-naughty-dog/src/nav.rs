@@ -7,7 +7,7 @@
 //! Frames: `LEVEL_OFFSET_1` (level +0x20) is added to nav-mesh origins,
 //! spline points, feature-database points and the level collision; the
 //! callers here keep every level in its stored frame (zero offset on the
-//! train-wreck and menu levels; SATD-nd-retail-runtime).
+//! train-wreck and menu levels).
 //!
 //! Nav mesh header (0x50 bytes): origin (+0), samples (+0x10, count
 //! +0x14), name (+0x1c), half extent (+0x20), `u16` polygon count (+0x30),

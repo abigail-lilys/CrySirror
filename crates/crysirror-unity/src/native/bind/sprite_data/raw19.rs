@@ -263,6 +263,15 @@ impl Raw {
         )
     }
 
+    // 2019.1 Win64 RVA 72be50 accepts exactly the Position mask in
+    // stream zero. Later players also allow other primary attributes.
+    pub(super) fn position_only(&self) -> bool {
+        let (position, stream) = self.layout.field(0);
+        position.stream == 0 && position.offset == 0 && position.format == 0
+            && position.dimension == 3 && stream.pitch == 12
+            && !self.layout.descriptors[1..].iter().any(|d| d.active() && d.stream == 0)
+    }
+
     pub(super) fn deformable_positions_size(&self) -> R<Option<usize>> {
         // The mask in original 7004a0 applies only to primary stream 0,
         // not to the global attributes. UVs in stream 1 are valid.
@@ -385,4 +394,50 @@ fn write(layout: &Layout, bytes: &mut [u8], k: usize, data: &[u8]) -> R<()> {
         bytes[pos..pos + width].copy_from_slice(value);
     }
     Ok(())
+}
+
+impl Raw {
+    /// A skin can use separate streams for weights and bone indices.
+    /// Attribute slots 12 and 13 are not the editable index/pose slices.
+    pub(super) fn skin(
+        &self,
+        vm: &mut Runtime,
+        matrices: &[glam::Mat4],
+        vertices: &mut [(Vec3, Vec2, Vec4)],
+    ) -> R<()> {
+        if !self.has(12) && !self.has(13) {
+            return Ok(());
+        }
+        let (w, ws) = self.layout.field(12);
+        let (b, bs) = self.layout.field(13);
+        let n = usize::from(w.dimension & 15);
+        if n == 0
+            || usize::from(b.dimension & 15) != n
+            || w.format != 0
+            || !matches!(b.format, 6 | 8 | 10 | 11)
+            || vertices.len() != self.count()
+        {
+            return Err(host("unsupported sprite bone weight/index layout"));
+        }
+        let width = FORMAT_SIZE[b.format as usize];
+        let data = self.snapshot(vm)?;
+        for (i, (p, _, _)) in vertices.iter_mut().enumerate() {
+            let mut pos = Vec3::ZERO;
+            for j in 0..n {
+                let weight = scalar(&data[ws.base + i * ws.pitch + w.offset as usize + j * 4..]);
+                if weight == 0. {
+                    continue;
+                }
+                let at = bs.base + i * bs.pitch + b.offset as usize + j * width;
+                let mut index = [0u8; 4];
+                index[..width].copy_from_slice(&data[at..at + width]);
+                let joint = matrices
+                    .get(u32::from_le_bytes(index) as usize)
+                    .ok_or_else(|| host("SpriteRenderer bone index outside palette"))?;
+                pos += joint.transform_point3(*p) * weight;
+            }
+            *p = pos;
+        }
+        Ok(())
+    }
 }

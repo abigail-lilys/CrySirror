@@ -1,0 +1,28 @@
+[package]
+name = "crysirror-mages"
+description = "MAGES. (SC3) engine VM, text and presentation over CrySirror services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["runtime"]
+runtime = ["dep:crysirror-runtime"]
+
+[dependencies]
+anyhow.workspace = true
+log = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+crysirror-audio.workspace = true
+crysirror-core.workspace = true
+crysirror-scene.workspace = true
+crysirror-formats-arc.workspace = true
+crysirror-image.workspace = true
+crysirror-resource.workspace = true
+crysirror-runtime = { workspace = true, optional = true }
+
+[dev-dependencies]
+crysirror-shaders.workspace = true

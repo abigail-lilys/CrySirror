@@ -26,7 +26,31 @@ pub struct EmoteDrawVariables {
 #[derive(Clone, Copy)]
 enum DrawSample { Value(f32), Restart }
 
+/// Persistent caller overrides to the evaluated local pose, in model units.
+/// Do not bake these into the decoder's type-0 HOLD history.
+#[derive(Debug, Clone, Default)]
+pub struct EmoteLayerEdit {
+    pub position: [Option<f32>; 2],
+    pub zoom: [Option<f32>; 2],
+    pub flip: [Option<bool>; 2],
+    pub shear: [Option<f32>; 2],
+    pub angle_degrees: Option<f32>,
+    pub opacity: Option<f32>,
+    pub visible: Option<bool>,
+    pub branch_visible: Option<bool>,
+}
+
+struct EditedPose<'a> {
+    parameters: &'a BTreeMap<String, f32>,
+    edits: &'a BTreeMap<String, EmoteLayerEdit>,
+}
+impl PoseVariables for EditedPose<'_> {
+    fn sample(&self, name: &str) -> Option<DrawSample> { self.parameters.sample(name) }
+    fn edit(&self, index: &str) -> Option<&EmoteLayerEdit> { self.edits.get(index) }
+}
+
 trait PoseVariables {
+    fn edit(&self, _label: &str) -> Option<&EmoteLayerEdit> { None }
     fn sample(&self, name: &str) -> Option<DrawSample>;
 }
 impl PoseVariables for BTreeMap<String, f32> {
@@ -308,6 +332,51 @@ pub struct EmoteStaticScene {
 }
 
 impl EmoteStaticScene {
+    /// Build a one-shot join seed. Only decoded joinTarget values travel
+    /// between models. Child players carry only scalar state and clip names.
+    /// Rebind those names when the destination emitter is visited.
+    pub fn join_seed(&self, destination: &PsbFile) -> Self {
+        let mut seed = Self::empty(String::new());
+        for layer in &self.layer_states {
+            let info = &layer.draw_frame_info;
+            if !info.join_target || !native_join_target_type(info.layer_type) {
+                continue;
+            }
+            let mut state = layer.clone();
+            state.path = format!("\0join/{}", seed.layer_states.len());
+            if let Some(frame) = &mut state.specialized_frame {
+                // A first-key HOLD in the new clip must see the held channels
+                // even when the old clip had progressed to a later key.
+                frame.frame_index = Some(0);
+                let compatible =
+                    frame
+                        .src
+                        .as_deref()
+                        .zip(frame.icon.as_deref())
+                        .is_some_and(|(src, icon)| {
+                            destination
+                                .root
+                                .field("source")
+                                .and_then(|table| table.field(src))
+                                .and_then(|item| item.field("icon"))
+                                .and_then(|icons| icons.field(icon))
+                                .is_some()
+                        });
+                if !compatible {
+                    frame.src = None;
+                    frame.icon = None;
+                }
+            }
+            if info.layer_type == 4
+                && let Some(emitter) = self.particle_emitters.get(&layer.path)
+            {
+                seed.particle_emitters.insert(state.path.clone(), emitter.clone());
+            }
+            seed.layer_states.push(state);
+        }
+        seed
+    }
+
     /// Keeps only sprites that belong to one motion name and recomputes bounds.
     ///
     /// This is a preview helper. The original runtime motion selection still
@@ -319,11 +388,17 @@ impl EmoteStaticScene {
         self
     }
 
-
     #[cfg(test)]
     pub(crate) fn empty_for_tests() -> Self {
+        Self::empty(String::new())
+    }
+
+    /// A scene with no drawable layers: the initial pose of a control
+    /// runtime whose geometry is sampled elsewhere (timeline, variable and
+    /// physics state before its first published step).
+    pub fn empty(base_object: impl Into<String>) -> Self {
         Self {
-            base_object: String::new(),
+            base_object: base_object.into(),
             sprites: Vec::new(),
             bounds: None,
             draw_frame_info: Vec::new(),
@@ -689,13 +764,65 @@ impl ParticleEmitterRuntime {
 struct JoinReusePool {
     frames: BTreeMap<i64, Vec<DynamicFrameState>>,
     frame_cursor: BTreeMap<i64, usize>,
-    emitters: BTreeMap<i64, Vec<ParticleEmitterRuntime>>,
-    emitter_cursor: BTreeMap<i64, usize>,
+    emitters: std::collections::VecDeque<Option<JoinedEmitter>>,
     bound_emitters: BTreeMap<String, ParticleEmitterRuntime>,
 }
 
 fn native_join_target_type(layer_type: i64) -> bool {
     matches!(layer_type, 0 | 2 | 3 | 4 | 7 | 8 | 11 | 12)
+}
+
+impl EmoteStepFrameLayerState {
+    /// Structural preorder identity inside the current motion.
+    pub fn layer_index_path(&self) -> &str { &self.scope_index_path }
+    /// Source image and origin actually selected by the evaluated frame.
+    pub fn source_and_origin(&self) -> (&str, [f32; 2]) {
+        let src = self.specialized_frame.as_ref().and_then(|f| f.src.as_deref());
+        (src.unwrap_or_default(), self.frame_offset)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct JoinedEmitter {
+    runtime: ParticleEmitterRuntime,
+    source_slots: Option<Vec<ParticleMotionRef>>,
+}
+
+impl JoinedEmitter {
+    fn rebind(&mut self, objects: &PsbValue, slots: &[ParticleMotionRef]) {
+        let Some(source) = self.source_slots.take() else {
+            return;
+        };
+        // Prefer a matching child player. Renamed models often retain the
+        // emitter slot order. Never use a clip outside the destination list.
+        let valid = |clip: &&ParticleMotionRef| {
+            objects
+                .field(&clip.object_name)
+                .and_then(|o| o.field("motion"))
+                .and_then(|m| m.field(&clip.motion_name))
+                .is_some()
+        };
+        self.runtime.particles.retain_mut(|particle| {
+            let exact = |clip: &ParticleMotionRef| {
+                clip.object_name == particle.object_name && clip.motion_name == particle.motion_name
+            };
+            let target = slots
+                .iter()
+                .filter(valid)
+                .find(|clip| exact(clip))
+                .or_else(|| {
+                    slots
+                        .iter()
+                        .filter(valid)
+                        .find(|clip| clip.motion_name == particle.motion_name)
+                })
+                .or_else(|| slots.get(source.iter().position(exact)?).filter(valid));
+            let Some(clip) = target else { return false };
+            particle.object_name.clone_from(&clip.object_name);
+            particle.motion_name.clone_from(&clip.motion_name);
+            true
+        });
+    }
 }
 
 impl JoinReusePool {
@@ -713,9 +840,20 @@ impl JoinReusePool {
                 pool.frames.entry(info.layer_type).or_default().push(frame);
             }
             if info.layer_type == 4 {
-                if let Some(emitter) = scene.particle_emitters.get(&layer.path).cloned() {
-                    pool.emitters.entry(4).or_default().push(emitter);
-                }
+                // An inactive emitter still occupies a join slot.
+                pool.emitters
+                    .push_back(scene.particle_emitters.get(&layer.path).map(|runtime| {
+                        JoinedEmitter {
+                            runtime: runtime.clone(),
+                            source_slots: scene.base_object.is_empty().then(|| {
+                                layer
+                                    .particle_static
+                                    .as_ref()
+                                    .map(|c| c.motion_list.clone())
+                                    .unwrap_or_default()
+                            }),
+                        }
+                    }));
             }
         }
         pool
@@ -733,12 +871,12 @@ impl JoinReusePool {
         result
     }
 
-    fn bind_particle_emitter(&mut self, path: &str) {
-        let cursor = self.emitter_cursor.entry(4).or_default();
-        let emitter = self.emitters.get(&4).and_then(|items| items.get(*cursor)).cloned();
-        if let Some(emitter) = emitter {
-            *cursor += 1;
-            self.bound_emitters.insert(path.to_owned(), emitter);
+    fn bind_particle_emitter(&mut self, path: &str, layer: &PsbValue, objects: &PsbValue) {
+        if let Some(Some(mut emitter)) = self.emitters.pop_front() {
+            if emitter.source_slots.is_some() {
+                emitter.rebind(objects, &parse_particle_motion_list(layer));
+            }
+            self.bound_emitters.insert(path.to_owned(), emitter.runtime);
         }
     }
 }
@@ -1096,6 +1234,19 @@ impl EmoteModelSchema {
         self.build_motion_scene_internal(psb, None, motion_name, time_ticks, variables, None, None, None, None)
     }
 
+    /// Evaluate user-supplied layer channels before accumulating child transforms.
+    pub fn build_edited_pose(
+        &self, psb: &PsbFile, data: &[u8], motion: &str, tick: f32,
+        parameters: &BTreeMap<String, f32>, edits: &BTreeMap<String, EmoteLayerEdit>,
+        previous: Option<&EmoteStaticScene>,
+    ) -> Result<EmoteStaticScene, EmoteSchemaError> {
+        let pose = EditedPose { parameters, edits };
+        match previous {
+            Some(scene) => self.build_previous_pose(psb, data, motion, tick, &pose, scene, None),
+            None => self.build_motion_scene_internal(psb, Some(data), motion, tick, &pose, None, None, None, None),
+        }
+    }
+
     pub fn build_motion_scene_at_with_resources_and_variables(
         &self,
         psb: &PsbFile,
@@ -1248,16 +1399,14 @@ impl EmoteModelSchema {
         let mut pending_nested = Vec::new();
         let mut pending_anchors = Vec::new();
         let mut join_reuse = JoinReusePool::from_previous(previous_scene);
-        let mut particle_emitters = if previous_scene
-            .map_or(false, |scene| time_ticks + f32::EPSILON >= scene.scene_time_ticks)
-        {
-            previous_scene
-                .map(|scene| scene.particle_emitters.clone())
-                .unwrap_or_default()
-        } else {
-            BTreeMap::new()
-        };
-        let particle_delta_ticks = previous_scene
+        // Join seeds have no local timeline. Do not age transferred particles
+        // by the destination seek time or copy synthetic paths into its cache.
+        let history = previous_scene.filter(|s| !s.base_object.is_empty());
+        let mut particle_emitters = history
+            .filter(|scene| time_ticks + f32::EPSILON >= scene.scene_time_ticks)
+            .map(|scene| scene.particle_emitters.clone())
+            .unwrap_or_default();
+        let particle_delta_ticks = history
             .map(|scene| (time_ticks - scene.scene_time_ticks).max(0.0))
             .unwrap_or(0.0);
         for (index, layer) in layers.iter().enumerate() {
@@ -3758,6 +3907,22 @@ impl Default for DynamicFrameState {
 // An entire nested motion can be indexed by a parameter (for example an
 // eyelid drawing at successive blink positions). Its ordinary child layers
 // and draw priority table all sample that same motion time.
+/// Map an authored parameterized motion onto the same tick domain used by
+/// pose sampling. This lets event dispatch follow range reversal, clamping
+/// and discrete steps without re-evaluating an entire sprite hierarchy.
+pub fn parameterized_motion_tick(
+    motion: &PsbValue,
+    root: &PsbValue,
+    values: &BTreeMap<String, f32>,
+) -> Option<f32> {
+    let table = motion
+        .field("parameter")
+        .and_then(PsbValue::as_list)
+        .or_else(|| root.field("parameter").and_then(PsbValue::as_list));
+    resolve_parameterize(motion.field("parameterize")?, table)?;
+    layer_parameter_eval(motion, table, values, &[], 0.).map(|sample| sample.local_time_ticks)
+}
+
 fn sampled_motion_time(
     motion: &PsbValue, time_ticks: f32, parameters: Option<&[PsbValue]>, variables: &dyn PoseVariables,
 ) -> f32 {
@@ -5018,7 +5183,7 @@ fn travel_layer_at(
     let join_seed = if ctx.join_target && native_join_target_type(ctx.layer_type) {
         let seed = join_reuse.take_frame(ctx.layer_type);
         if ctx.layer_type == 4 {
-            join_reuse.bind_particle_emitter(&ctx.path);
+            join_reuse.bind_particle_emitter(&ctx.path, layer, object_table);
         }
         seed
     } else {
@@ -5129,6 +5294,25 @@ fn travel_layer_at(
         frame_runtime_states.insert(frame_runtime_key, state.clone());
         if let Some(sync) = draw_ctx.inherit_source.mesh_sync {
             apply_mesh_sync_child_state(&mut state, sync, draw_ctx.inherit_mask.unwrap_or(0));
+        }
+        // Sibling-index paths are stable for duplicate labels. Nested motions
+        // restart that numbering in a separate scope.
+        if ctx.scope_local_path == ctx.path
+            && let Some(edit) = variables.edit(&ctx.scope_index_path)
+        {
+            for (axis, value) in edit.position.iter().enumerate() {
+                if let Some(v) = value { state.coord.get_or_insert([0.; 3])[axis] = *v; }
+            }
+            state.flip_x = edit.flip[0].unwrap_or(state.flip_x);
+            state.flip_y = edit.flip[1].unwrap_or(state.flip_y);
+            state.scale_x = edit.zoom[0].unwrap_or(state.scale_x);
+            state.scale_y = edit.zoom[1].unwrap_or(state.scale_y);
+            state.shear_x = edit.shear[0].unwrap_or(state.shear_x);
+            state.shear_y = edit.shear[1].unwrap_or(state.shear_y);
+            state.rotation_degrees = edit.angle_degrees.unwrap_or(state.rotation_degrees);
+            state.opa = edit.opacity.unwrap_or(state.opa);
+            if let Some(v) = edit.visible { draw_ctx.base_visible = v; }
+            if let Some(v) = edit.branch_visible { child_ctx.base_visible = v; }
         }
         // Specialized passes consume the same composite decoded frame that
         // StepFrame leaves on the layer. Keep it attached until those passes
@@ -9025,6 +9209,74 @@ mod tests {
         assert!((particle_transform_scale([1.0, 3.0, 0.0, 1.0, 0.0, 0.0]) - 1.0).abs() < 1.0e-6);
         // Native fabs makes reflections use the magnitude of the determinant.
         assert!((particle_transform_scale([-2.0, 0.0, 0.0, 3.0, 0.0, 0.0]) - 6.0f32.sqrt()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn particle_join_rebinds_by_name_then_slot_without_resetting_state() {
+        let clip = |object: &str, motion: &str| ParticleMotionRef {
+            object_name: object.into(),
+            motion_name: motion.into(),
+        };
+        let objects = PsbValue::Object(vec![(
+            "new".into(),
+            PsbValue::Object(vec![(
+                "motion".into(),
+                PsbValue::Object(
+                    ["spark", "fire"]
+                        .map(|name| {
+                            (
+                                name.into(),
+                                PsbValue::Object(vec![("lastTime".into(), PsbValue::Int(8))]),
+                            )
+                        })
+                        .into(),
+                ),
+            )]),
+        )]);
+        let mut runtime = ParticleEmitterRuntime::new("old", [0.; 3], [0.; 6], 0.);
+        let old = ["spark", "flame", "missing"].map(|name| clip("old", name));
+        runtime.particles = old
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| ParticleInstanceRuntime {
+                serial: i as u64,
+                object_name: slot.object_name.clone(),
+                motion_name: slot.motion_name.clone(),
+                age_ticks: 6.,
+                position: [1., 2., 3.],
+                velocity: [4., 5., 6.],
+                angle_degrees: 42.,
+                zoom: 1.,
+                opacity: 0.5,
+                accel_ratio: 1.,
+                has_entered_screen: true,
+            })
+            .collect();
+        let mut joined = JoinedEmitter {
+            runtime: runtime.clone(),
+            source_slots: Some(old.into()),
+        };
+        joined.rebind(
+            &objects,
+            &[
+                clip("absent", "spark"),
+                clip("new", "fire"),
+                clip("new", "spark"),
+            ],
+        );
+        // The third slot is a valid positional fallback for the renamed clip.
+        runtime.particles[1].motion_name = "fire".into();
+        runtime.particles[2].motion_name = "spark".into();
+        for particle in &mut runtime.particles {
+            particle.object_name = "new".into();
+        }
+        assert_eq!(joined.runtime, runtime);
+        assert!(!particle_instance_finished(&objects, &runtime.particles[0]));
+        runtime.particles[0].age_ticks = 8.;
+        assert!(particle_instance_finished(&objects, &runtime.particles[0]));
+        joined.source_slots = Some(Vec::new());
+        joined.rebind(&objects, &[clip("absent", "spark")]);
+        assert!(joined.runtime.particles.is_empty());
     }
 
     #[test]

@@ -23,6 +23,10 @@ fn slot(owner: &str, name: &str) -> bool {
                 | "CopyTo"
                 | "GetEnumerator"
         ),
+        "System.Collections.Generic.IList`1" => matches!(
+            name,
+            "get_Item" | "set_Item" | "IndexOf" | "Insert" | "RemoveAt"
+        ),
         "System.Collections.Generic.ISet`1" => matches!(
             name,
             "get_Count"
@@ -120,6 +124,10 @@ impl Runtime {
         let ngdict = owner == "System.Collections.IDictionary";
         let ngcollection = owner == "System.Collections.ICollection" || ngdict;
         let pair_collection = dict && owner == "System.Collections.Generic.ICollection`1";
+        let list = self.base_type_name(ty)?.starts_with(LIST);
+        if list && let Some(result) = self.sorted_list_call(e, args, ty, which)? {
+            return Ok(result);
+        }
         let key = ty.generic_args[0].clone();
         let value = ty
             .generic_args
@@ -157,7 +165,7 @@ impl Runtime {
         };
         let valid = match e.name.as_str() {
             ".ctor" if own && view => {
-                let source = self.ordered_generic(DICT, &ty.generic_args);
+                let source = self.ordered_generic(if list { LIST } else { DICT }, &ty.generic_args);
                 self.ordered_signature(e, args, &[source], &void)
             }
             ".ctor" if own => {
@@ -262,7 +270,10 @@ impl Runtime {
                 &void,
             ),
             "get_Keys" | "get_Values" if dict => {
-                let result = if own {
+                let result = if own && list {
+                    let item = if e.name == "get_Keys" { &key } else { &value };
+                    self.ordered_generic("System.Collections.Generic.IList`1", std::slice::from_ref(item))
+                } else if own {
                     self.ordered_generic(
                         &(String::from(DICT)
                             + if e.name == "get_Keys" {
@@ -410,12 +421,16 @@ impl Runtime {
                     return Ok(Some(existing));
                 }
                 let ty = self.ordered_generic(
-                    &(String::from(DICT)
+                    &(if list {
+                        String::from(LIST) + if token == KEYS { "+KeyList" } else { "+ValueList" }
+                    } else {
+                        String::from(DICT)
                         + if token == KEYS {
                             "+KeyCollection"
                         } else {
                             "+ValueCollection"
-                        }),
+                        }
+                    }),
                     &ty.generic_args,
                 );
                 let object = self.ordered_instance(ty, vec![(OWNER, Value::Object(collection))])?;

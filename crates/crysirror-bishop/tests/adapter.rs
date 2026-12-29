@@ -5,8 +5,7 @@
 //! Every fixture is synthetic and no game byte is read: the session tests stop
 //! at the configuration gate, and the first step is driven against a host that
 //! holds no assets, so the machine's own boot failure is the only thing that
-//! runs. Behaviour over a retail copy belongs to
-//! `docs/validation/bishop.md`, not to this file.
+//! runs.
 
 use crysirror_bishop::adapter::{Config, Factory, ENGINE_ID, SNAPSHOT_SCHEMA, register};
 use crysirror_bishop::vm::{BOOT_ARCHIVE, CANVAS, DIALECT, SCRIPT_PACK};
@@ -149,14 +148,12 @@ fn bishop_invalid_config_is_rejected() {
         .contains("empty"),
         "an empty archive list is refused"
     );
-    assert!(
-        message(Config {
-            archives: vec![SCRIPT_PACK.to_owned()],
-            canvas: CANVAS,
-        })
-        .contains(BOOT_ARCHIVE),
-        "the boot volume must be listed"
-    );
+    Config {
+        archives: vec!["data/bgm.bsa".to_owned()],
+        canvas: CANVAS,
+    }
+    .validate()
+    .expect("programs without Lua list no boot volume");
     assert!(
         message(Config {
             archives: vec!["../embed.bsa".to_owned()],
@@ -246,7 +243,7 @@ fn bishop_factory_create_is_repeatable() {
         "{:?}",
         second.snapshot().expect_err("no snapshot is produced")
     );
-    assert!(unsupported.contains("SATD-bishop-snapshot"), "{unsupported}");
+    assert!(unsupported.contains("snapshot"), "{unsupported}");
 }
 
 /// The platform matrix is four-state per cell, and no platform is dropped.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Terrain meshing, heightmap decoding and color-map baking (ADR 0014).
+//! Terrain meshing, heightmap decoding and color-map baking.
 use crate::pbr::{mip_chain, MipImage, PbrMaterial, PbrPrimitive, PbrVertex};
 use anyhow::{ensure, Context, Result};
 use crysirror_scene::terrain::{procedural, TerrainSpec};

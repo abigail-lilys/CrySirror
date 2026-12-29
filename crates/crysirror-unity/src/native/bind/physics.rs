@@ -5,8 +5,10 @@ mod batch;
 mod bounds;
 pub(crate) mod body;
 mod planes;
-mod geometry;
+pub(super) mod geometry;
 mod primitive_mono;
+mod holder;
+mod immediate;
 
 /// A local post-processing volume uses the closest enabled 3D collider
 /// on its owner, including trigger shapes. Distances are in world units.
@@ -61,7 +63,15 @@ pub(crate) fn named(e: &Engine, vm: &mut Runtime, ty: &str, values: &[(&str, Val
                     .is_ok_and(|d| d.name == *name)
             })
             .ok_or_else(|| host(format!("{ty}.{name} missing")))?;
-        s.fields.insert(field.clone(), value.clone());
+        let mut value = value.clone();
+        if let (Value::I32(id), Some(Value::Struct(blank))) = (&value, s.fields.get(field)) {
+            // An object id may be declared as an id struct.
+            let (id, ty) = (*id, blank.ty.clone());
+            if super::entity_ids::is_id_type(&vm.type_name(&ty)?) {
+                value = super::entity_ids::encode(vm, &ty, id)?;
+            }
+        }
+        s.fields.insert(field.clone(), value);
     }
     Ok(Value::Struct(s))
 }
@@ -76,6 +86,17 @@ pub(crate) fn member(vm: &Runtime, value: &Value, name: &str) -> R<Value> {
         }
     }
     Err(host(format!("missing {name}")))
+}
+
+/// The index of a `PhysicsScene`: one handle, or index and version in Unity 6.
+fn scene_index(vm: &Runtime, scene: &Value) -> R<i32> {
+    member(vm, scene, "m_Handle").or_else(|_| member(vm, scene, "m_index"))?.as_i32()
+}
+
+/// The one physics world; both layouts are all zero for it.
+fn default_scene(e: &Engine, vm: &mut Runtime) -> R<Value> {
+    let ty = e.managed_type(vm, SCENE)?;
+    vm.default_value(&ty)
 }
 
 pub(super) fn ray(e: &Engine, vm: &mut Runtime, value: &Value) -> R<(Vec3, Vec3)> {
@@ -104,7 +125,7 @@ fn hit_value(e: &Engine, vm: &mut Runtime, hit: Option<(i32, &SurfaceHit)>) -> R
         })
         .ok_or_else(|| host("RaycastHit.m_Collider missing"))?;
     let collider = match field.ty {
-        TypeSig::I4 => Value::I32(id),
+        TypeSig::I4 | TypeSig::ValueType(_) => Value::I32(id),
         TypeSig::Class(_) => e.world()?.wrapper_opt(Some(id)),
         _ => return Err(host("unknown RaycastHit collider representation")),
     };
@@ -184,6 +205,8 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     }
     bounds::install(vm, e);
     primitive_mono::install(vm, e);
+    holder::install(vm, e);
+    immediate::install(vm, e);
     body::install(vm, e);
     planes::install(vm, e);
     batch::install(vm,e);
@@ -229,7 +252,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         &["IsValid_Internal_Injected"],
         1,
         true,
-        |_, vm, a| Ok(boolean(member(vm, &a[0], "m_Handle")?.as_i32()? == 0)),
+        |_, vm, a| Ok(boolean(scene_index(vm, &a[0])? == 0)),
     );
     on(
         vm,
@@ -288,14 +311,14 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         1,
         true,
         |e, vm, a| {
-            let scene = named(e, vm, SCENE, &[("m_Handle", Value::I32(0))])?;
+            let scene = default_scene(e, vm)?;
             put(vm, &a[0], scene)?;
             Ok(None)
         },
     );
     // Every loaded scene shares the one physics world (handle 0).
     on(vm, e, "UnityEngine.PhysicsSceneExtensions", &["GetPhysicsScene_Internal_Injected"], 2, true, |e, vm, a| {
-        let scene = named(e, vm, SCENE, &[("m_Handle", Value::I32(0))])?;
+        let scene = default_scene(e, vm)?;
         put(vm, &a[1], scene)?;
         Ok(None)
     });
@@ -303,13 +326,9 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     // Meshes are cooked when a collider first uses them, and the backend's
     // broadphase needs no region subdivision.
     on(vm, e, PHYS, &["BakeMesh"], 2, true, |_, _, _| Ok(None));
+    on(vm, e, PHYS, &["BakeMesh"], 3, true, |_, _, _| Ok(None));
+    on(vm, e, PHYS, &["InterpolateBodies_Injected", "ResetInterpolationPoses_Injected"], 1, true, |_, _, _| Ok(None));
     on(vm, e, PHYS, &["Internal_RebuildBroadphaseRegions_Injected", "INTERNAL_CALL_RebuildBroadphaseRegions"], 2, true, |_, _, _| Ok(None));
-    // Joints are serialized state, not simulated: they apply no force.
-    on(vm, e, "UnityEngine.Joint", &["GetCurrentForces"], 2, false, |e, vm, a| {
-        e.layouts.put_vec3(vm, &a[1], glam::Vec3::ZERO)?;
-        e.layouts.put_vec3(vm, &a[2], glam::Vec3::ZERO)?;
-        Ok(None)
-    });
     on(
         vm,
         e,

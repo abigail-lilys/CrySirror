@@ -251,19 +251,22 @@ fn addref_validates_byte_view_outputs_before_acquiring_a_reference() {
             },
         };
         let mut readonly = address.clone();
-        let ManagedByRef::MemoryView { read_only, .. } = &mut readonly else {
+        let ManagedByRef::MemoryView(view) = &mut readonly else {
             panic!("expected a Boolean byte alias");
         };
+        let MemoryView { read_only, .. } = &mut **view;
         *read_only = true;
         let mut wrong_type = address.clone();
-        let ManagedByRef::MemoryView { target_element, .. } = &mut wrong_type else {
+        let ManagedByRef::MemoryView(view) = &mut wrong_type else {
             unreachable!();
         };
+        let MemoryView { target_element, .. } = &mut **view;
         *target_element = byte.clone();
         let mut outside_owner = address.clone();
-        let ManagedByRef::MemoryView { byte_offset, .. } = &mut outside_owner else {
+        let ManagedByRef::MemoryView(view) = &mut outside_owner else {
             unreachable!();
         };
+        let MemoryView { byte_offset, .. } = &mut **view;
         *byte_offset = usize::MAX;
         let nested_readonly = ManagedByRef::StructField {
             parent: Box::new(readonly.clone()),

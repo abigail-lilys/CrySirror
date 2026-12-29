@@ -87,14 +87,26 @@ pub(super) fn callbacks(main: &SerializedFile) -> Result<Vec<crate::player_init:
 }
 
 pub(super) fn build_scenes(main: &SerializedFile) -> Result<Vec<String>> {
-    use legacy3::{align, bytes, end, manager, rows, string, strings};
-    let bytes_in = manager(main, class_id::BUILD_SETTINGS)?;
-    let mut r = Reader::new(&bytes_in);
+    Ok(build_settings(&legacy3::manager(main, class_id::BUILD_SETTINGS)?, &main.unity_version)?.0)
+}
+
+// Display_CUSTOM_MultiDisplayLicenseImpl in the 5.0/5.1/5.2 Win64 players
+// (328e10 / 33b110 / 349220) reads GetBuildSettings()+0xe6. The transfer
+// order is d8,d9,dc..e3,da,db,e4..e7. Read only validated player data.
+pub(crate) fn multi_display(main: &SerializedFile, version: &str) -> Result<bool> {
+    ensure!(matches_main_data(main, version), "incompatible Unity 5 BuildSettings");
+    Ok(build_settings(&legacy3::manager(main, class_id::BUILD_SETTINGS)?, version)?.1)
+}
+
+fn build_settings(bytes_in: &[u8], version: &str) -> Result<(Vec<String>, bool)> {
+    use legacy3::{align, bytes, end, rows, string, strings};
+    let mut r = Reader::new(bytes_in);
     let scenes = strings(&mut r, "BuildSettings.scenes")?;
     ensure!(!scenes.is_empty() && scenes.iter().all(|path| !path.trim().is_empty()),
         "empty Unity 5 build scene path");
     strings(&mut r, "BuildSettings.preloadedPlugins")?;
-    ensure!(r.take(16)?.iter().all(|&value| value <= 1), "invalid Unity 5 BuildSettings flag");
+    let flags = r.take(16)?;
+    ensure!(flags.iter().all(|&value| value <= 1), "invalid Unity 5 BuildSettings flag");
     align(&mut r)?;
     string(&mut r)?; // m_Version
     bytes(&mut r)?; // opaque build metadata
@@ -102,12 +114,29 @@ pub(super) fn build_scenes(main: &SerializedFile) -> Result<Vec<String>> {
     r.take(classes * 20)?;
     let scripts = rows(&mut r, 32, "BuildSettings.scriptHashes")?;
     r.take(scripts * 32)?;
-    if matches!(main.unity_version.as_str(), UNITY_51 | UNITY_52) {
+    if matches!(version, UNITY_51 | UNITY_52) {
         let apis = rows(&mut r, 4, "BuildSettings.m_GraphicsAPIs")?;
         r.take(apis * 4)?;
     }
     end(&r, "Unity 5 BuildSettings")?;
-    Ok(scenes)
+    Ok((scenes, flags[14] != 0))
+}
+
+#[test]
+fn original_build_settings_flag_order_and_validation() {
+    for version in [UNITY_50, UNITY_51, UNITY_52] {
+        let mut data = [1u32.to_le_bytes(), 4u32.to_le_bytes(), *b"test", 0u32.to_le_bytes()].concat();
+        let offset = data.len();
+        data.resize(offset + 16 + if version == UNITY_50 { 16 } else { 20 }, 0);
+        data[offset + 13] = 1;
+        data[offset + 15] = 1;
+        assert_eq!(build_settings(&data, version).unwrap(), (vec!["test".to_string()], false));
+        data[offset + 14] = 1;
+        assert!(build_settings(&data, version).unwrap().1);
+        assert!(build_settings(&data[..data.len()-1], version).is_err());
+        data[offset + 14] = 2;
+        assert!(build_settings(&data, version).is_err());
+    }
 }
 
 pub(super) fn identity(main: &SerializedFile, canvas: Option<[u32; 2]>) -> Result<(PlayerIdentity, [u32; 2])> {

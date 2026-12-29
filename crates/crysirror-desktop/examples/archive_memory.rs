@@ -2,7 +2,7 @@
 //! Developer tool: live heap bytes of opened and mounted archive indexes.
 //! Reads the user's local installation only; prints per-archive entry counts
 //! and resident index bytes (archive entries, plans and the mount's path and
-//! directory maps). Used for console memory budgets (docs/validation).
+//! directory maps). Used for console memory budgets.
 //!
 //! cargo run --release -p crysirror-desktop --example archive_memory -- FORMAT ARCHIVE...
 use anyhow::{Context, Result};

@@ -366,10 +366,10 @@ fn bishop_audio_commands_reach_the_shared_channels() {
         host.plays(),
         vec![
             (BGM_CHANNEL, "bgm04.ogg".to_owned(), true),
-            (SE_CHANNEL, "se09232.ogg".to_owned(), false),
-            (VOICE_CHANNEL, "03999/03_03999_008.ogg".to_owned(), false),
+            (SE_CHANNEL, "se09232.ogg".to_owned(), true),
+            (VOICE_CHANNEL, "03999/03_03999_008.ogg".to_owned(), true),
         ],
-        "BGM loops, SE and voice are one-shot, and every path resolves through the mount"
+        "0x2C, 0x2E and 0x30 all loop, and every path resolves through the mount"
     );
     assert_eq!(
         host.scene.voices().len(),
@@ -406,8 +406,46 @@ fn bishop_audio_commands_reach_the_shared_channels() {
         machine
             .execution_notes()
             .iter()
-            .any(|note| note.contains("SATD-bishop-audio")),
+            .any(|note| note.contains("audio")),
         "the executed audio sites record their channels"
+    );
+}
+
+/// A BGM name with a leading `*` plays once, and a `0x2E` whose effect already
+/// loops starts nothing until a stop.
+#[test]
+fn bishop_audio_start_forms_follow_the_engine() {
+    let mut code = marker(0);
+    code.extend(mov18(4, 1, 0, 0));
+    code.extend(mov18(4, 2, 1, 0));
+    code.push(0x2C);
+    let mut effect = |stop: bool| {
+        code.extend(mov18(4, 1, 1, 1));
+        code.push(0x2E);
+        if stop {
+            code.extend(mov18(4, 1, 0, 0xFFFF_FFFF));
+            code.push(0x2F);
+        }
+    };
+    effect(false);
+    effect(true);
+    effect(false);
+    let mut assets = audio_assets();
+    assets[1].1 = build_program(&code, &[("boot", 0)], &["*bgm04", "se09232"]);
+    let mut machine = Machine::new(CLIENT, config()).expect("synthetic config validates");
+    let mut host = AudioHost::new(&assets);
+    for _ in 0..2 {
+        machine
+            .step(&mut host, InputFrame::default(), 100_000)
+            .expect("the program runs");
+    }
+    assert_eq!(
+        host.plays(),
+        vec![
+            (BGM_CHANNEL, "bgm04.ogg".to_owned(), false),
+            (SE_CHANNEL, "se09232.ogg".to_owned(), true),
+            (SE_CHANNEL, "se09232.ogg".to_owned(), true),
+        ]
     );
 }
 
@@ -443,7 +481,7 @@ fn bishop_audio_missing_entry_is_a_visible_miss() {
     let misses = machine.audio().misses();
     assert_eq!(misses.len(), 1, "{misses:?}");
     assert!(misses[0].contains("missing"), "{misses:?}");
-    assert!(misses[0].contains("SATD-bishop-audio"), "{misses:?}");
+    assert!(misses[0].contains("audio"), "{misses:?}");
     assert!(
         machine
             .execution_notes()
@@ -518,8 +556,8 @@ fn bishop_adapter_emits_audio_and_reports_it() {
         host.plays(),
         vec![
             (BGM_CHANNEL, "bgm04.ogg".to_owned(), true),
-            (SE_CHANNEL, "se09232.ogg".to_owned(), false),
-            (VOICE_CHANNEL, "03999/03_03999_008.ogg".to_owned(), false),
+            (SE_CHANNEL, "se09232.ogg".to_owned(), true),
+            (VOICE_CHANNEL, "03999/03_03999_008.ogg".to_owned(), true),
         ]
     );
     let diagnostics: serde_json::Value =

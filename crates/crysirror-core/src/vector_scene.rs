@@ -36,6 +36,43 @@ pub struct VectorGradientStop {
     pub offset: f32,
     pub color: [u8; 4],
 }
+/// GDI+-style wrap of a texture or tiled gradient. Flip modes mirror every
+/// other tile on the named axis; `Clamp` leaves outside the tile transparent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorWrap {
+    Tile,
+    TileFlipX,
+    TileFlipY,
+    TileFlipXy,
+    Clamp,
+}
+/// Two-colour 8x8 hatch patterns aligned to the destination pixel grid.
+/// Rows are stored MSB-first (bit 7 is the leftmost column).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorHatch {
+    Horizontal,
+    Vertical,
+    ForwardDiagonal,
+    BackwardDiagonal,
+    Cross,
+    DiagonalCross,
+    Pattern([u8; 8]),
+}
+impl VectorHatch {
+    pub const fn rows(self) -> [u8; 8] {
+        match self {
+            Self::Pattern(rows) => rows,
+            Self::Horizontal => [0, 0, 0, 0, 0, 0, 0, 0xff],
+            Self::Vertical => [0x80; 8],
+            Self::ForwardDiagonal => [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80],
+            Self::BackwardDiagonal => [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01],
+            Self::Cross => [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xff],
+            Self::DiagonalCross => [0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81],
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VectorBrush {
@@ -63,6 +100,44 @@ pub enum VectorBrush {
         spread: VectorSpread,
         smoothing: bool,
     },
+    /// Device-aligned two-colour hatch.
+    Hatch {
+        style: VectorHatch,
+        fore: [u8; 4],
+        back: [u8; 4],
+    },
+    /// A sub-rectangle `source` (x, y, w, h in bitmap pixels) of a bitmap,
+    /// tiled per `wrap`; `transform` maps tile space to path space.
+    Texture {
+        id: u32,
+        source: [f32; 4],
+        wrap: VectorWrap,
+        transform: [f32; 6],
+        smoothing: bool,
+    },
+    /// Fan gradient from `center` to a closed boundary polygon. Each boundary
+    /// vertex has a surround colour (the last is repeated). `t` is 0 on the
+    /// boundary and 1 at the centre. `blend` (position, factor) pairs remap `t`
+    /// before mixing surround→centre colours; `preset` stops replace both
+    /// colours. `focus` scales the solid-centre region (0 = a single point).
+    PathGradient {
+        points: Vec<[f32; 2]>,
+        center: [f32; 2],
+        center_color: [u8; 4],
+        surround: Vec<[u8; 4]>,
+        focus: f32,
+        /// Vertical scale of the inner boundary, defaulting to the horizontal one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        focus_y: Option<f32>,
+        #[serde(default)]
+        gamma: bool,
+        #[serde(default)]
+        blend: Vec<[f32; 2]>,
+        #[serde(default)]
+        preset: Vec<VectorGradientStop>,
+        wrap: VectorWrap,
+        transform: [f32; 6],
+    },
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,22 +145,79 @@ pub enum VectorLineCap {
     Butt,
     Round,
     Square,
+    /// Isosceles triangle reaching half the width beyond the end point.
+    Triangle,
+}
+/// Line-end decoration. Plain caps extend the stroke; anchors are shapes
+/// centred on (or, for arrows, pointing at) the end point, sized from the
+/// stroke width: square/diamond reach `width` from the centre, the round
+/// anchor has radius `width`, and the arrow anchor's sides are
+/// `4·width/√3` long at ±30°.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VectorEndCap {
+    Flat,
+    Square,
+    Round,
+    Triangle,
+    SquareAnchor,
+    RoundAnchor,
+    DiamondAnchor,
+    ArrowAnchor,
+    /// Adjustable arrow: tip at the end point, base `height` back and
+    /// `width` wide (both in path units); `middle_inset` pulls the base
+    /// centre towards the tip. Unfilled arrows are stroked with the pen.
+    Arrow {
+        width: f32,
+        height: f32,
+        middle_inset: f32,
+        filled: bool,
+    },
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VectorLineJoin {
+    /// Sharp corner, bevelled when the miter limit is exceeded.
     Miter,
     Round,
     Bevel,
+    /// Sharp corner, cut at the miter limit when it is exceeded.
+    MiterClip,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VectorStroke {
     pub brush: VectorBrush,
     pub width: f32,
+    /// Cap of every dash end, and of figure ends without explicit caps.
     pub cap: VectorLineCap,
     pub join: VectorLineJoin,
     pub miter_limit: f32,
+    /// Alternating on/off lengths in path units (empty for solid lines).
+    #[serde(default)]
+    pub dash: Vec<f32>,
+    #[serde(default)]
+    pub dash_offset: f32,
+    #[serde(default)]
+    pub start_cap: Option<VectorEndCap>,
+    #[serde(default)]
+    pub end_cap: Option<VectorEndCap>,
+    /// Draw closed figures entirely inside their fill (GDI+ inset pens).
+    #[serde(default)]
+    pub inset: bool,
+    /// Place the full width outside a closed figure.
+    #[serde(default)]
+    pub outset: bool,
+    /// Signed alignment in path coordinates. -1 selects the left side,
+    /// 1 the right side and 0 uses the ordinary centre/inset/outset rule.
+    #[serde(default)]
+    pub side: i8,
+    /// Normalized start/end pairs across the pen, from outside to inside.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compound: Vec<f32>,
+    /// Device-pixel minimum: thinner strokes are drawn one pixel wide.
+    #[serde(default)]
+    pub min_device_width: f32,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -103,6 +235,10 @@ pub enum VectorBlend {
     Erase,
     Overlay,
     HardLight,
+    /// Porter-Duff exclusive union.
+    Xor,
+    /// Bitwise three-input raster operation over pattern, source and destination.
+    RasterOp { table: u8, pattern: [u8; 3] },
 }
 /// Straight, normalized RGBA. Additions are normalized units, not byte values.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -151,6 +287,9 @@ pub enum VectorNode {
         fill: Option<VectorBrush>,
         stroke: Option<VectorStroke>,
         even_odd: bool,
+        /// False rasterizes coverage without antialiasing.
+        #[serde(default = "antialias_default")]
+        anti_alias: bool,
     },
     Bitmap {
         id: u32,
@@ -184,6 +323,9 @@ pub struct VectorSceneBudget {
     pub path_commands: usize,
     pub depth: usize,
     pub bitmap_bytes: usize,
+}
+fn antialias_default() -> bool {
+    true
 }
 fn finite(values: &[f32]) -> bool {
     values
@@ -219,7 +361,31 @@ impl VectorSceneSpec {
                 .checked_add(bytes as usize)
                 .ok_or(Error::Limit("vector bitmap budget"))?;
         }
-        fn brush(b: &VectorBrush, scene: &VectorSceneSpec) -> Result<()> {
+        let sizes = self
+            .bitmaps
+            .iter()
+            .map(|(id, image)| (*id, image.size()))
+            .collect();
+        validate_nodes_into(&self.nodes, &sizes, &mut budget)?;
+        Ok(budget)
+    }
+}
+/// Validate nodes against bitmap ids and their sizes, without resources.
+/// Shared by scenes and by single-image draw effects.
+pub fn validate_nodes(
+    nodes: &[VectorNode],
+    bitmaps: &BTreeMap<u32, [u32; 2]>,
+) -> Result<VectorSceneBudget> {
+    let mut budget = VectorSceneBudget::default();
+    validate_nodes_into(nodes, bitmaps, &mut budget)?;
+    Ok(budget)
+}
+fn validate_nodes_into(
+    nodes: &[VectorNode],
+    bitmaps: &BTreeMap<u32, [u32; 2]>,
+    budget: &mut VectorSceneBudget,
+) -> Result<()> {
+        fn brush(b: &VectorBrush, scene: &BTreeMap<u32, [u32; 2]>) -> Result<()> {
             let gradient = |stops: &[VectorGradientStop]| -> Result<()> {
                 if !(2..=64).contains(&stops.len())
                     || stops.iter().any(|s| !opacity(s.offset))
@@ -232,7 +398,7 @@ impl VectorSceneSpec {
             match b {
                 VectorBrush::Solid { .. } => {}
                 VectorBrush::Bitmap { id, transform, .. } => {
-                    if !scene.bitmaps.contains_key(id) || !invertible(transform) {
+                    if !scene.contains_key(id) || !invertible(transform) {
                         return Err(bad());
                     }
                 }
@@ -247,6 +413,57 @@ impl VectorSceneSpec {
                         return Err(bad());
                     }
                     gradient(stops)?;
+                }
+                VectorBrush::Hatch { .. } => {}
+                VectorBrush::Texture {
+                    id,
+                    source,
+                    transform,
+                    ..
+                } => {
+                    let Some(size) = scene.get(id) else {
+                        return Err(bad());
+                    };
+                    let [w, h] = *size;
+                    if !invertible(transform)
+                        || !finite(source)
+                        || source[0] < 0.0
+                        || source[1] < 0.0
+                        || source[2] < 1.0
+                        || source[3] < 1.0
+                        || source[0] + source[2] > w as f32 + 0.001
+                        || source[1] + source[3] > h as f32 + 0.001
+                    {
+                        return Err(bad());
+                    }
+                }
+                VectorBrush::PathGradient {
+                    points,
+                    center,
+                    surround,
+                    focus,
+                    focus_y,
+                    blend,
+                    preset,
+                    transform,
+                    ..
+                } => {
+                    if !(2..=4096).contains(&points.len())
+                        || points.iter().any(|p| !finite(p))
+                        || !finite(center)
+                        || surround.is_empty()
+                        || surround.len() > points.len()
+                        || !opacity(*focus) || focus_y.is_some_and(|y| !opacity(y))
+                        || blend.len() > 256
+                        || blend.iter().any(|b| !opacity(b[0]) || !opacity(b[1]))
+                        || blend.windows(2).any(|v| v[0][0] > v[1][0])
+                        || !invertible(transform)
+                    {
+                        return Err(bad());
+                    }
+                    if !preset.is_empty() {
+                        gradient(preset)?;
+                    }
                 }
                 VectorBrush::RadialGradient {
                     center,
@@ -272,7 +489,7 @@ impl VectorSceneSpec {
         fn visit(
             nodes: &[VectorNode],
             depth: usize,
-            scene: &VectorSceneSpec,
+            scene: &BTreeMap<u32, [u32; 2]>,
             budget: &mut VectorSceneBudget,
         ) -> Result<()> {
             if depth > 32 {
@@ -323,10 +540,39 @@ impl VectorSceneSpec {
                             brush(fill, scene)?;
                         }
                         if let Some(s) = stroke {
+                            let cap_ok = |c: &Option<VectorEndCap>| match c {
+                                Some(VectorEndCap::Arrow {
+                                    width,
+                                    height,
+                                    middle_inset,
+                                    ..
+                                }) => {
+                                    finite(&[*width, *height, *middle_inset])
+                                        && *width >= 0.0
+                                        && *height >= 0.0
+                                }
+                                _ => true,
+                            };
                             if !s.width.is_finite()
                                 || !(0.0..=1024.0).contains(&s.width)
                                 || !s.miter_limit.is_finite()
                                 || !(1.0..=1024.0).contains(&s.miter_limit)
+                                || (s.inset && s.outset)
+                                || !(-1..=1).contains(&s.side)
+                                || (s.side != 0 && (s.inset || s.outset))
+                                || s.compound.len() > 64
+                                || s.compound.len() % 2 != 0
+                                || s.compound.iter().any(|x| !opacity(*x))
+                                || s.compound.windows(2).any(|v| v[0] > v[1])
+                                || s.compound.chunks_exact(2).any(|v| v[0] == v[1])
+                                || s.dash.len() > 64
+                                || s.dash.len() % 2 != 0
+                                || s.dash.iter().any(|d| !d.is_finite() || *d <= 0.0 || *d > 1_000_000.0)
+                                || !s.dash_offset.is_finite()
+                                || !s.min_device_width.is_finite()
+                                || !(0.0..=16.0).contains(&s.min_device_width)
+                                || !cap_ok(&s.start_cap)
+                                || !cap_ok(&s.end_cap)
                             {
                                 return Err(bad());
                             }
@@ -339,7 +585,7 @@ impl VectorSceneSpec {
                         opacity: a,
                         ..
                     } => {
-                        if !scene.bitmaps.contains_key(id) || !finite(transform) || !opacity(*a) {
+                        if !scene.contains_key(id) || !finite(transform) || !opacity(*a) {
                             return Err(bad());
                         }
                     }
@@ -406,7 +652,5 @@ impl VectorSceneSpec {
             }
             Ok(())
         }
-        visit(&self.nodes, 0, self, &mut budget)?;
-        Ok(budget)
-    }
+    visit(nodes, 0, bitmaps, budget)
 }

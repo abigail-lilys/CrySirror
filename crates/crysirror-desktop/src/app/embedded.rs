@@ -605,6 +605,7 @@ fn attach_surface(
         // hosts keep the default through the console player path.
         next.set_texture_budget(6144 * 1024 * 1024);
         core.rt().host.mesh_frame_history = Some(next.mesh_frame_history_provider());
+        core.rt().host.program_device = Some(next.program_device_provider());
         *renderer = Some((next, config.format));
     }
     core.rt().set_canvas_image_presenter(true);

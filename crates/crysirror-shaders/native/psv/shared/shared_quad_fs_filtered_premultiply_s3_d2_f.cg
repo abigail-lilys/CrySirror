@@ -287,6 +287,12 @@ float source_mask_texel(int2 point_1, int channel_2)
     }
     int2 _e48 = mask_point;
     const float _e53 = selected_mask_alpha(_e48, channel_2, selected_filter.g.y, selected_filter.h.x);
+    if ((selected_filter.g.z > 2.5)) {
+        return max((_e15.w - _e53), 0.0);
+    }
+    if ((selected_filter.g.z > 1.5)) {
+        return min(_e15.w, _e53);
+    }
     if ((selected_filter.g.z > 0.5)) {
         return (floor((round((_e15.w * 255.0)) * _e53)) / 255.0);
     }
@@ -320,17 +326,22 @@ float ordered_source_alpha(float alpha, Out in_2)
     return (float((asint(asuint(naga_f2i32(round((clamp(alpha, 0.0, 1.0) * 255.0)))) * asuint((asint(asuint(naga_f2i32(round((_e24.z * 255.0)))) + asuint(int(1))) >> 1))) >> 7)) / 255.0);
 }
 
+int naga_div(int lhs,int rhs){return cg_div(lhs,rhs);}
+
 float4 filtered(Out in_3)
 {
     float4 sampled = (float4)0;
     float4 color = (float4)0;
     bool local_6 = (bool)0;
     bool local_7 = (bool)0;
-    int alpha_1 = (int)0;
     bool local_8 = (bool)0;
-    float3 g = (float3)0;
+    int alpha_1 = (int)0;
+    int alpha_2 = (int)0;
     bool local_9 = (bool)0;
+    float3 g = (float3)0;
     bool local_10 = (bool)0;
+    bool local_11 = (bool)0;
+    bool local_12 = (bool)0;
 
     const bool _e1 = outside_clip(in_3);
     if (_e1) {
@@ -352,144 +363,166 @@ float4 filtered(Out in_3)
     float4 _e32 = sampled;
     color = (_e32 * _e13);
     if ((selected_filter.i.x > 0.5)) {
-        float4 _e39 = sampled;
-        int4 _e48 = naga_f2i32(round((clamp(_e39, (0.0).xxxx, (1.0).xxxx) * 255.0)));
-        int4 _e57 = naga_f2i32(round((clamp(_e13, (0.0).xxxx, (1.0).xxxx) * 255.0)));
-        color = (float4((asint(asuint(_e48) * asuint(asint(asuint((_e57 >> (1).xxxx)) + asuint((_e57 >> (7).xxxx))))) >> (7).xxxx)) / (255.0).xxxx);
+        local_6 = (naga_f2i32(selected_filter.i.x) != int(21));
+    } else {
+        local_6 = false;
+    }
+    bool _e47 = local_6;
+    if (_e47) {
+        float4 _e48 = sampled;
+        int4 _e57 = naga_f2i32(round((clamp(_e48, (0.0).xxxx, (1.0).xxxx) * 255.0)));
+        int4 _e66 = naga_f2i32(round((clamp(_e13, (0.0).xxxx, (1.0).xxxx) * 255.0)));
+        color = (float4((asint(asuint(_e57) * asuint(asint(asuint((_e66 >> (1).xxxx)) + asuint((_e66 >> (7).xxxx))))) >> (7).xxxx)) / (255.0).xxxx);
         if (!((naga_f2i32(selected_filter.i.x) == int(15)))) {
-            local_6 = (naga_f2i32(selected_filter.i.x) == int(19));
-        } else {
-            local_6 = true;
-        }
-        bool _e87 = local_6;
-        if (!(_e87)) {
-            local_7 = (naga_f2i32(selected_filter.i.x) == int(20));
+            local_7 = (naga_f2i32(selected_filter.i.x) == int(19));
         } else {
             local_7 = true;
         }
-        bool _e97 = local_7;
-        if (_e97) {
-            alpha_1 = _e48.w;
-            if ((_e57.w < int(255))) {
-                int _e103 = alpha_1;
-                alpha_1 = (asint(asuint(_e103) * asuint(_e57.w)) >> 8);
+        bool _e96 = local_7;
+        if (!(_e96)) {
+            local_8 = (naga_f2i32(selected_filter.i.x) == int(20));
+        } else {
+            local_8 = true;
+        }
+        bool _e106 = local_8;
+        if (_e106) {
+            alpha_1 = _e57.w;
+            if ((_e66.w < int(255))) {
+                int _e112 = alpha_1;
+                alpha_1 = (asint(asuint(_e112) * asuint(_e66.w)) >> 8);
             }
-            int _e109 = alpha_1;
-            color.w = (float(_e109) / 255.0);
+            int _e118 = alpha_1;
+            color.w = (float(_e118) / 255.0);
         } else {
             if ((naga_f2i32(selected_filter.i.x) == int(16))) {
-                color.w = (float(_e57.w) / 255.0);
+                color.w = (float(_e66.w) / 255.0);
             } else {
-                if (!((naga_f2i32(selected_filter.i.x) == int(17)))) {
-                    local_8 = (naga_f2i32(selected_filter.i.x) == int(18));
+                if ((naga_f2i32(selected_filter.i.x) == int(22))) {
+                    alpha_2 = _e57.w;
+                    if ((_e66.w < int(255))) {
+                        int _e142 = alpha_2;
+                        alpha_2 = naga_div(asint(asuint(asint(asuint(_e142) * asuint(_e66.w))) + asuint(int(127))), int(255));
+                    }
+                    int _e150 = alpha_2;
+                    color.w = (float(_e150) / 255.0);
                 } else {
-                    local_8 = true;
-                }
-                bool _e137 = local_8;
-                if (_e137) {
-                    color.w = (float(((naga_f2u32(selected_filter.i.w) >> 8) & 255)) / 255.0);
+                    if (!((naga_f2i32(selected_filter.i.x) == int(17)))) {
+                        local_9 = (naga_f2i32(selected_filter.i.x) == int(18));
+                    } else {
+                        local_9 = true;
+                    }
+                    bool _e168 = local_9;
+                    if (_e168) {
+                        color.w = (float(((naga_f2u32(selected_filter.i.w) >> 8) & 255)) / 255.0);
+                    }
                 }
             }
         }
     }
-    float4 _e149 = color;
-    float _e155 = color.w;
-    color = float4((_e149.xyz * selected_filter.h.yzw), _e155);
-    float _e158 = color.w;
-    float4 _e159 = color;
-    float _e163 = dot(_e159.xyz, selected_filter.f.xyz);
-    const bool _e165 = flag(1);
-    if (_e165) {
-        float4 _e166 = color;
-        g = lerp(_e166.xyz, (_e163).xxx, selected_filter.d.y);
-        float3 _e173 = g;
-        g = clamp(_e173, (0.0).xxx, (1.0).xxx);
-        float _e184 = g.x;
-        float4 _e187 = tex2Dlod(curve_image,float4(float2(_e184, selected_filter.d.x),0,0.0));
-        const float3 _e189 = to_gamma(_e187.xyz);
-        float _e194 = g.y;
-        float4 _e197 = tex2Dlod(curve_image,float4(float2(_e194, selected_filter.d.x),0,0.0));
-        const float3 _e199 = to_gamma(_e197.xyz);
-        float _e204 = g.z;
-        float4 _e207 = tex2Dlod(curve_image,float4(float2(_e204, selected_filter.d.x),0,0.0));
-        const float3 _e209 = to_gamma(_e207.xyz);
-        float _e212 = color.w;
-        color = float4(_e189.x, _e199.y, _e209.z, _e212);
+    float4 _e180 = color;
+    float _e186 = color.w;
+    color = float4((_e180.xyz * selected_filter.h.yzw), _e186);
+    float _e189 = color.w;
+    float4 _e190 = color;
+    float _e194 = dot(_e190.xyz, selected_filter.f.xyz);
+    const bool _e196 = flag(1);
+    if (_e196) {
+        float4 _e197 = color;
+        g = lerp(_e197.xyz, (_e194).xxx, selected_filter.d.y);
+        float3 _e204 = g;
+        g = clamp(_e204, (0.0).xxx, (1.0).xxx);
+        float _e215 = g.x;
+        float4 _e218 = tex2Dlod(curve_image,float4(float2(_e215, selected_filter.d.x),0,0.0));
+        const float3 _e220 = to_gamma(_e218.xyz);
+        float _e225 = g.y;
+        float4 _e228 = tex2Dlod(curve_image,float4(float2(_e225, selected_filter.d.x),0,0.0));
+        const float3 _e230 = to_gamma(_e228.xyz);
+        float _e235 = g.z;
+        float4 _e238 = tex2Dlod(curve_image,float4(float2(_e235, selected_filter.d.x),0,0.0));
+        const float3 _e240 = to_gamma(_e238.xyz);
+        float _e243 = color.w;
+        color = float4(_e220.x, _e230.y, _e240.z, _e243);
     }
-    float4 _e214 = color;
-    float4 _e218 = color;
-    float _e225 = color.w;
-    color = float4(lerp(_e214.xyz, ((1.0).xxx - _e218.xyz), selected_filter.a.y), _e225);
-    float4 _e227 = color;
-    float _e234 = color.w;
-    color = float4(lerp(_e227.xyz, (_e163).xxx, selected_filter.a.x), _e234);
-    float4 _e236 = color;
-    float _e247 = color.w;
-    color = float4(((_e236.xyz + (selected_filter.a.z).xxx) - (selected_filter.a.w).xxx), _e247);
+    float4 _e245 = color;
     float4 _e249 = color;
-    float _e257 = color.w;
-    color = float4(lerp(_e249.xyz, selected_filter.b.yzw, selected_filter.b.x), _e257);
-    float4 _e259 = color;
-    color = float4((_e259.xyz + selected_filter.c.xyz), _e158);
-    float4 _e265 = color;
-    const bool _e273 = flag(2);
-    if (_e273) {
-        float4 _e278 = tex2Dlod(mask_image,float4(in_3.uv,0,0.0));
-        const float3 _e280 = to_gamma(_e278.xyz);
+    float _e256 = color.w;
+    color = float4(lerp(_e245.xyz, ((1.0).xxx - _e249.xyz), selected_filter.a.y), _e256);
+    float4 _e258 = color;
+    float _e265 = color.w;
+    color = float4(lerp(_e258.xyz, (_e194).xxx, selected_filter.a.x), _e265);
+    float4 _e267 = color;
+    float _e278 = color.w;
+    color = float4(((_e267.xyz + (selected_filter.a.z).xxx) - (selected_filter.a.w).xxx), _e278);
+    float4 _e280 = color;
+    float _e288 = color.w;
+    color = float4(lerp(_e280.xyz, selected_filter.b.yzw, selected_filter.b.x), _e288);
+    float4 _e290 = color;
+    color = float4((_e290.xyz + selected_filter.c.xyz), _e189);
+    float4 _e296 = color;
+    const bool _e304 = flag(2);
+    if (_e304) {
+        float4 _e309 = tex2Dlod(mask_image,float4(in_3.uv,0,0.0));
+        const float3 _e311 = to_gamma(_e309.xyz);
         if ((selected_filter.g.x < 0.5)) {
-            float4 _e287 = color;
-            color = (_e287 * float4(_e280, _e278.w));
+            float4 _e318 = color;
+            color = (_e318 * float4(_e311, _e309.w));
         } else {
-            int _e293 = (naga_f2u32(selected_filter.g.x) - 1);
+            int _e324 = (naga_f2u32(selected_filter.g.x) - 1);
             if (!((selected_filter.g.z > 0.5))) {
-                local_9 = (selected_filter.g.w > 0.5);
+                local_10 = (selected_filter.g.w > 0.5);
             } else {
-                local_9 = true;
+                local_10 = true;
             }
-            bool _e306 = local_9;
-            if (_e306) {
-                const float2 _e309 = bounded_uv(in_3.uv, in_3.sample_bounds);
-                const float _e310 = source_mask_alpha(_e309, _e293);
-                const float _e311 = ordered_source_alpha(_e310, in_3);
+            bool _e337 = local_10;
+            if (_e337) {
+                const float2 _e340 = bounded_uv(in_3.uv, in_3.sample_bounds);
+                const float _e341 = source_mask_alpha(_e340, _e324);
+                const float _e342 = ordered_source_alpha(_e341, in_3);
                 if ((selected_filter.i.x > 0.5)) {
-                    int _e320 = naga_f2i32(round((_e13.w * 255.0)));
-                    color.w = (float((asint(asuint(naga_f2i32(round((_e311 * 255.0)))) * asuint(asint(asuint((_e320 >> 1)) + asuint((_e320 >> 7))))) >> 7)) / 255.0);
+                    local_11 = (naga_f2i32(selected_filter.i.x) != int(21));
                 } else {
-                    color.w = (_e311 * _e13.w);
+                    local_11 = false;
+                }
+                bool _e355 = local_11;
+                if (_e355) {
+                    int _e360 = naga_f2i32(round((_e13.w * 255.0)));
+                    color.w = (float((asint(asuint(naga_f2i32(round((_e342 * 255.0)))) * asuint(asint(asuint((_e360 >> 1)) + asuint((_e360 >> 7))))) >> 7)) / 255.0);
+                } else {
+                    color.w = (_e342 * _e13.w);
                 }
             } else {
-                const float _e346 = mask_alpha(in_3.uv, _e293, selected_filter.g.y, selected_filter.h.x);
-                const float _e347 = ordered_source_alpha(_e346, in_3);
-                color.w = _e347;
+                const float _e386 = mask_alpha(in_3.uv, _e324, selected_filter.g.y, selected_filter.h.x);
+                const float _e387 = ordered_source_alpha(_e386, in_3);
+                color.w = _e387;
             }
         }
     }
-    const bool _e349 = flag(4);
-    if (_e349) {
-        const float _e351 = ordered_source_alpha(dot(_e265.xyz, float3(0.2989, 0.5886, 0.1145)), in_3);
-        color.w = _e351;
+    const bool _e389 = flag(4);
+    if (_e389) {
+        const float _e391 = ordered_source_alpha(dot(_e296.xyz, float3(0.2989, 0.5886, 0.1145)), in_3);
+        color.w = _e391;
     }
-    const bool _e353 = flag(8);
-    if (_e353) {
-        float _e357 = color.w;
-        local_10 = (_e357 < 0.003921569);
+    const bool _e393 = flag(8);
+    if (_e393) {
+        float _e397 = color.w;
+        local_12 = (_e397 < 0.003921569);
     } else {
-        local_10 = false;
+        local_12 = false;
     }
-    bool _e361 = local_10;
-    if (_e361) {
+    bool _e401 = local_12;
+    if (_e401) {
         discard;
     }
     if ((selected_filter.f.w > 0.0)) {
-        float4 _e366 = color;
-        float _e369 = color.w;
-        float _e378 = color.w;
-        color = float4((_e366.xyz * pow(clamp(_e369, 0.0, 1.0), selected_filter.f.w)), _e378);
+        float4 _e406 = color;
+        float _e409 = color.w;
+        float _e418 = color.w;
+        color = float4((_e406.xyz * pow(clamp(_e409, 0.0, 1.0), selected_filter.f.w)), _e418);
     }
-    float4 _e380 = color;
-    const float3 _e382 = to_linear(_e380.xyz);
-    float _e384 = color.w;
-    return float4(_e382, clamp(_e384, 0.0, 1.0));
+    float4 _e420 = color;
+    const float3 _e422 = to_linear(_e420.xyz);
+    float _e424 = color.w;
+    return float4(_e422, clamp(_e424, 0.0, 1.0));
 }
 
 float4 main(FragmentInput_fs_filtered_premultiply fragmentinput_fs_filtered_premultiply) : COLOR

@@ -99,3 +99,31 @@ fn malformed_probe_is_retained_failure_and_does_not_poison_later_admission() {
     }
     assert!(!rt.host.media.has_resources());
 }
+
+#[test]
+fn vp9_probe_reports_the_decoder_and_visible_mvt_size() {
+    let (root, mut rt) = runtime();
+    let clip = include_bytes!("../../crysirror-video/tests/fixtures/matte_vp9.webm");
+    let mut mvt = b"MVT\0".to_vec();
+    for word in [32u16, 32, 1920, 1080, 0, 0, 0, 0, 15, 257, 0, 0, 0] {
+        mvt.extend(word.to_le_bytes());
+    }
+    mvt.extend((clip.len() as u32).to_le_bytes());
+    mvt.extend(clip);
+    for (kind, bytes, size) in [
+        ("webm", clip.as_slice(), [64, 32]),
+        ("mvt", mvt.as_slice(), [32, 32]),
+    ] {
+        std::fs::write(root.path().join("assets").join(kind), bytes).unwrap();
+        let path = VfsPath::new(Mount::Asset, kind).unwrap();
+        let mut job = rt.host.begin_media_probe(ClientId(1), &path).unwrap();
+        let info = finish(&mut job);
+        assert_eq!(info.video_decoder, "vp9");
+        assert_eq!(info.container, kind);
+        assert_eq!(info.size, size);
+        assert_eq!(info.has_audio, Some(false));
+        assert_eq!(info.duration_ms, Some(500));
+        assert_eq!(info.frame_ms, Some(100.));
+    }
+    assert!(!rt.host.media.has_resources());
+}

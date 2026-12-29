@@ -27,10 +27,35 @@ struct NumericLayout {
     packed: Option<FieldHandle>,
 }
 
-enum Component { Float, Double, Long, Int }
+enum Component {
+    Float,
+    Double,
+    Long,
+    Int,
+    /// A nested numeric struct (`Bounds.m_Center`) and its component count.
+    Nested(String, usize),
+}
 
 pub(crate) fn host(message: impl Into<String>) -> Error {
     Error::Host(message.into())
+}
+
+/// Structs of plain numbers that other Unity structs embed.
+const NUMERIC_STRUCTS: [&str; 8] = [
+    "UnityEngine.RefreshRate",
+    "UnityEngine.Vector2",
+    "UnityEngine.Vector3",
+    "UnityEngine.Vector4",
+    "UnityEngine.Quaternion",
+    "UnityEngine.Color",
+    "UnityEngine.Vector2Int",
+    "UnityEngine.Vector3Int",
+];
+
+impl NumericLayout {
+    fn width(&self) -> usize {
+        self.components.iter().map(|c| if let Component::Nested(_, n) = c { *n } else { 1 }).sum()
+    }
 }
 
 impl Layouts {
@@ -44,7 +69,26 @@ impl Layouts {
         }
         let ty = crate::player_resources::managed_type(vm, name, None)
             .map_err(|e| host(format!("{e:#}")))?;
-        let mut fields = vm.instance_fields(&ty)?;
+        let mut fields = match vm.instance_fields(&ty) {
+            Ok(fields) => fields,
+            Err(err) => {
+                // Some older Mono reference sets omit mscorlib. ValueType
+                // contributes no payload fields, so the TypeDef suffices for
+                // non-generic structs that extend it directly.
+                let a = vm.assembly(ty.assembly)?;
+                let def = a.type_def(ty.token)?;
+                if !ty.generic_args.is_empty() || def.extends.and_then(|t| a.type_name(t).ok()).as_deref() != Some("System.ValueType") {
+                    return Err(err);
+                }
+                let mut fields = Vec::new();
+                for &token in &def.fields {
+                    if a.field(token)?.flags & 0x10 == 0 {
+                        fields.push(FieldHandle::new(ty.assembly, token, ty.clone()));
+                    }
+                }
+                fields
+            }
+        };
         let mut packed = None;
         // Color32's explicit layout overlays `rgba` on r, g, b, a.
         if name == "UnityEngine.Color32" {
@@ -61,11 +105,20 @@ impl Layouts {
         let mut components = Vec::with_capacity(fields.len());
         for f in &fields {
             use crysirror_dotnet::clr::metadata::TypeSig;
-            components.push(match &vm.assembly(f.assembly)?.field(f.token)?.ty {
-                TypeSig::R4 => Component::Float,
-                TypeSig::R8 => Component::Double,
-                TypeSig::I8 | TypeSig::U8 => Component::Long,
-                _ => Component::Int,
+            let nested = match &vm.assembly(f.assembly)?.field(f.token)?.ty {
+                TypeSig::R4 => Err(Component::Float),
+                TypeSig::R8 => Err(Component::Double),
+                TypeSig::I8 | TypeSig::U8 => Err(Component::Long),
+                TypeSig::ValueType(token) => Ok(vm.assembly(f.assembly)?.type_name(*token)?),
+                _ => Err(Component::Int),
+            };
+            components.push(match nested {
+                Err(plain) => plain,
+                Ok(inner) if NUMERIC_STRUCTS.contains(&inner.as_str()) => {
+                    let width = self.shared(vm, &inner)?.width();
+                    Component::Nested(inner, width)
+                }
+                Ok(_) => Component::Int,
             });
         }
         let layout = Arc::new(NumericLayout { layout: Layout { ty, fields }, components, packed });
@@ -93,18 +146,26 @@ impl Layouts {
             Value::Null => return Err(host(format!("null {name}"))),
             other => return Err(host(format!("expected {name}, got {}", other.kind()))),
         };
-        layout
-            .fields
-            .iter()
-            .map(|f| match s.fields.get(f) {
-                Some(Value::F32(v)) => Ok(*v),
-                Some(Value::F64(v)) => Ok(*v as f32),
-                Some(Value::I32(v)) => Ok(*v as f32),
-                Some(Value::I64(v)) => Ok(*v as f32),
-                None => Ok(0.0),
-                Some(other) => Err(host(format!("{name} component {}", other.kind()))),
-            })
-            .collect()
+        let mut out = Vec::with_capacity(cached.components.len());
+        for (f, kind) in layout.fields.iter().zip(&cached.components) {
+            out.push(match (s.fields.get(f), kind) {
+                (Some(inner), Component::Nested(name, _)) => {
+                    out.extend(self.read(vm, name, inner)?);
+                    continue;
+                }
+                (None, Component::Nested(_, width)) => {
+                    out.resize(out.len() + width, 0.0);
+                    continue;
+                }
+                (Some(Value::F32(v)), _) => *v,
+                (Some(Value::F64(v)), _) => *v as f32,
+                (Some(Value::I32(v)), _) => *v as f32,
+                (Some(Value::I64(v)), _) => *v as f32,
+                (None, _) => 0.0,
+                (Some(other), _) => return Err(host(format!("{name} component {}", other.kind()))),
+            });
+        }
+        Ok(out)
     }
 
     /// A struct value from numeric components; integer fields round.
@@ -119,8 +180,17 @@ impl Layouts {
             let packed = values.iter().take(4).enumerate().fold(0u32, |acc, (i, v)| acc | (u32::from(v.round().clamp(0.0, 255.0) as u8) << (8 * i)));
             s.fields.insert(f.clone(), Value::I32(packed as i32));
         }
-        for ((f, kind), v) in layout.fields.iter().zip(&cached.components).zip(values) {
+        let mut at = 0;
+        for (f, kind) in layout.fields.iter().zip(&cached.components) {
+            let Some(v) = values.get(at) else { break };
+            at += 1;
             let value = match kind {
+                Component::Nested(inner, width) => {
+                    let end = (at - 1 + width).min(values.len());
+                    let part = self.make(vm, inner, &values[at - 1..end])?;
+                    at = end;
+                    part
+                }
                 Component::Float => Value::F32(*v),
                 Component::Double => Value::F64(f64::from(*v)),
                 Component::Long => Value::I64(*v as i64),
@@ -206,6 +276,9 @@ impl Layouts {
     }
     pub fn new_color(&self, vm: &mut Runtime, c: [f32; 4]) -> R<Value> {
         self.make(vm, "UnityEngine.Color", &c)
+    }
+    pub fn new_mat4(&self, vm: &mut Runtime, m: Mat4) -> R<Value> {
+        self.make(vm, "UnityEngine.Matrix4x4", &m.to_cols_array())
     }
     pub fn new_rect(&self, vm: &mut Runtime, r: [f32; 4]) -> R<Value> {
         self.make(vm, "UnityEngine.Rect", &r)

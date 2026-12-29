@@ -20,6 +20,13 @@ pub(crate) struct Gui {
     pub keyboard: i32,
     pub(super) containers56: containers56::Containers,
     pub clips: Vec<[f32; 4]>,
+    pub(super) windows: std::collections::HashMap<i32, [f32; 4]>,
+    pub(super) moved_windows: std::collections::HashMap<i32, [f32; 4]>,
+    // 5.6 object and clipping matrices are independent of GUI.matrix.
+    pub(super) transforms: Vec<ClipTransform>,
+    /// Visible area when it differs from the clip offset (2.x and 3.x).
+    pub(super) scissor: Option<[f32; 4]>,
+    pub(super) legacy: super::legacy::State,
     pub copy_buffer: String,
     pub frame: i32,
     /// `GUI.matrix` (GUIClip user matrix).
@@ -36,6 +43,30 @@ pub(crate) struct Gui {
     pub depths: std::collections::HashMap<i32, i32>,
 }
 
+pub(super) struct ClipTransform {
+    pub depth: usize,
+    pub clip: glam::Mat4,
+    pub object: glam::Mat4,
+    pub rect: [f32; 4],
+    pub offset: Vec2,
+}
+impl Gui {
+    pub(super) fn pop_clip(&mut self) {
+        self.clips.pop();
+        self.transforms.retain(|t| t.depth <= self.clips.len());
+    }
+    pub(super) fn object_matrix(&self) -> glam::Mat4 {
+        let offset = self
+            .clips
+            .last()
+            .map_or(Vec2::ZERO, |c| Vec2::new(c[0], c[1]));
+        let (m, d) = self.transforms.last().map_or((self.matrix, offset), |t| {
+            (t.object * self.matrix, offset - t.offset)
+        });
+        m * glam::Mat4::from_translation(d.extend(0.0))
+    }
+}
+
 impl Default for Gui {
     fn default() -> Self {
         Self {
@@ -50,6 +81,11 @@ impl Default for Gui {
             keyboard: 0,
             containers56: Default::default(),
             clips: Vec::new(),
+            windows: Default::default(),
+            moved_windows: Default::default(),
+            transforms: Vec::new(),
+            scissor: None,
+            legacy: Default::default(),
             copy_buffer: String::new(),
             frame: 0,
             matrix: glam::Mat4::IDENTITY,
@@ -78,9 +114,8 @@ pub(crate) fn gui(e: &Engine) -> R<std::sync::MutexGuard<'_, Gui>> {
 fn pointer_in(e: &Engine, rect: [f32; 4]) -> R<(bool, bool, bool)> {
     let h = e.screen.lock().map(|s| s[1] as f32).unwrap_or(720.0);
     let input = e.input()?;
-    let offset = gui(e)?.clips.last().map_or(Vec2::ZERO, |c| Vec2::new(c[0], c[1]));
-    let p = Vec2::new(input.mouse.x, h - input.mouse.y) - offset;
-    let inside = p.x >= rect[0] && p.y >= rect[1] && p.x < rect[0] + rect[2] && p.y < rect[1] + rect[3];
+    let g = gui(e)?;
+    let inside = super::draw::hit(&g, h, input.mouse, rect);
     Ok((inside, input.pressed[0], input.released[0]))
 }
 
@@ -214,14 +249,14 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(boolean(next))
     });
     const C: &str = "UnityEngine.GUIClip";
-    on(vm, e, C, &["Internal_Push_Injected", "INTERNAL_CALL_Internal_Push"], 4, true, |e, vm, a| {
+    on(vm, e, C, &["Internal_Push_Injected", "INTERNAL_CALL_Internal_Push", "INTERNAL_CALL_Push"], 4, true, |e, vm, a| {
         let r = e.layouts.rect(vm, &a[0])?;
         let scroll = e.layouts.vec2(vm, &a[1])?;
         let base = gui(e)?.clips.last().copied().unwrap_or([0.0; 4]);
         gui(e)?.clips.push([base[0] + r[0] + scroll.x, base[1] + r[1] + scroll.y, r[2], r[3]]);
         Ok(None)
     });
-    on(vm, e, C, &["Internal_Pop"], 0, true, |e, _, _| { gui(e)?.clips.pop(); Ok(None) });
+    on(vm, e, C, &["Internal_Pop", "Pop"], 0, true, |e, _, _| { gui(e)?.pop_clip(); Ok(None) });
     on(vm, e, C, &["get_visibleRect_Injected"], 1, true, |e, vm, a| {
         let s = e.screen.lock().map(|s| *s).unwrap_or([1280, 720]);
         let r = gui(e)?.clips.last().map_or([0.0, 0.0, s[0] as f32, s[1] as f32], |c| [0.0, 0.0, c[2], c[3]]);

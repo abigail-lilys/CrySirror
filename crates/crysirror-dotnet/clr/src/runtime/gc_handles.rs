@@ -48,6 +48,18 @@ impl Runtime {
         Ok(self.gc_handle_value(&ty, handle))
     }
 
+    /// Resolve an embedding callback's GCHandle in this runtime's handle
+    /// table. Do not interpret a guest handle as a host address.
+    pub fn resolve_gc_handle(&mut self, value: &Value) -> Result<Option<ObjectRef>> {
+        let ty = self.builtin(HANDLE);
+        let id = match value {
+            Value::NativeInt(id) => *id,
+            _ => self.gc_handle_id(value, &ty)?,
+        };
+        if id == 0 { return Ok(None); }
+        self.heap.gc_handle_target(id)
+    }
+
     pub(crate) fn gc_handle_default_value(&mut self, ty: &TypeHandle) -> Result<Option<Value>> {
         if ty.is_builtin() && self.base_type_name(ty)? == HANDLE && ty.generic_args.is_empty() {
             return Ok(Some(self.gc_handle_value(ty, 0)));

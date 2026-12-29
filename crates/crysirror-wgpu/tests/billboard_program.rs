@@ -65,7 +65,7 @@ struct Out { @builtin(position) pos:vec4f, @location(0) data:vec4f, }
             depth_bias: 0,
             depth_bias_slope: 0.,
         },
-        skin: None,
+        shared: Vec::new(), skin: None,
     };
     let curve = |x| MotionRange {
         first: MotionTrack::Constant(x),

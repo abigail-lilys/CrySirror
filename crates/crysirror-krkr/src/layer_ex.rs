@@ -316,3 +316,163 @@ pub(crate) fn glitch_transition(rt: &mut Rt, name: &str, options: ObjectHandle, 
     effect.validate().map_err(|e| TjsError::runtime(format!("{name}: {e}")))?;
     Ok(GlitchStart::Effect { effect, time, exchange })
 }
+
+/// layerExAreaAverage.dll: `Layer.stretchCopyAA(dl, dt, dw, dh, src, sl,
+/// st, sw, sh)` over the shared StretchCopyAa image pair.
+pub(crate) fn install_area_average(rt: &mut Rt) {
+    let Some(class) = rt.global_member("Layer").object_handle() else { return };
+    crate::natives::methods(
+        rt,
+        class,
+        &[("stretchCopyAA", |rt, t, a| {
+            const M: &str = "Layer.stretchCopyAA";
+            if a.len() < 9 {
+                return Err(TjsError::bad_param_count());
+            }
+            let target = this_of(rt, t, M)?;
+            let source = layer_arg(rt, a.get(4), M)?;
+            let n = |i: usize| a[i].to_integer().map(|v| v as i32);
+            let spec = crysirror_image::area_average::StretchCopyAa {
+                destination: [n(0)?, n(1)?, n(2)?, n(3)?],
+                source: [n(5)?, n(6)?, n(7)?, n(8)?],
+            };
+            if spec.destination[2] > spec.source[2] || spec.destination[3] > spec.source[3] {
+                return Err(TjsError::runtime("stretchCopyAA は拡大処理を行なえません。"));
+            }
+            spec.validate().map_err(|e| TjsError::runtime(format!("{M}: {e}")))?;
+            crate::image_api::begin_pair(rt, target, source, ImageEffect::StretchCopyAa { spec }, M)
+        })],
+    );
+}
+
+/// layerExLongExposure.dll: `Layer.initExposure/snapExposure/statExposure/
+/// copyExposure/termExposure` over the shared `crysirror_image::exposure`
+/// accumulator, one per layer, dropped with the layer.
+pub(crate) fn install_long_exposure(rt: &mut Rt) {
+    use crysirror_image::exposure::{Exposure, Range};
+    fn size(rt: &Rt, h: ObjectHandle, what: &str) -> Result<[u32; 2]> {
+        let l = rt.host().layer(h)?;
+        if !l.has_image || l.image_width <= 0 || l.image_height <= 0 {
+            return Err(TjsError::runtime(format!("LongExposure.{what}: invalid layer image")));
+        }
+        Ok([l.image_width as u32, l.image_height as u32])
+    }
+    fn accumulator<'a>(rt: &'a mut Rt, h: ObjectHandle, what: &str) -> Result<&'a mut Exposure> {
+        rt.host_mut()
+            .exposures
+            .get_mut(&h.0)
+            .ok_or_else(|| TjsError::runtime(format!("LongExposure.{what}: not initialized")))
+    }
+    fn checked_size(rt: &mut Rt, h: ObjectHandle, what: &str) -> Result<()> {
+        let current = size(rt, h, what)?;
+        if accumulator(rt, h, what)?.size() != current {
+            return Err(TjsError::runtime(format!("LongExposure.{what}: invalid layer size")));
+        }
+        Ok(())
+    }
+    fn stat(rt: &mut Rt, h: ObjectHandle) -> Result<Range> {
+        Ok(accumulator(rt, h, "stat")?.range())
+    }
+    let Some(class) = rt.global_member("Layer").object_handle() else { return };
+    crate::natives::methods(
+        rt,
+        class,
+        &[
+            ("initExposure", |rt, t, _| {
+                let h = this_of(rt, t, "Layer.initExposure")?;
+                rt.host_mut().exposures.remove(&h.0);
+                let size = size(rt, h, "init")?;
+                if u64::from(size[0]) * u64::from(size[1]) > 64 * 1024 * 1024 {
+                    return Err(TjsError::runtime("LongExposure.init: buffer budget"));
+                }
+                rt.host_mut().exposures.insert(h.0, Exposure::new(size));
+                Ok(Variant::Void)
+            }),
+            ("snapExposure", |rt, t, _| {
+                let h = this_of(rt, t, "Layer.snapExposure")?;
+                accumulator(rt, h, "snap")?;
+                checked_size(rt, h, "snap")?;
+                let (_, rgba) = crate::province_ex::pixels(rt, h, "LongExposure.snap")?;
+                accumulator(rt, h, "snap")?.snap(&rgba).map_err(|e| TjsError::runtime(format!("LongExposure.snap: {e}")))?;
+                Ok(Variant::Void)
+            }),
+            ("statExposure", |rt, t, _| {
+                let h = this_of(rt, t, "Layer.statExposure")?;
+                let r = stat(rt, h)?;
+                let d = rt.alloc_dictionary_object();
+                for (k, c) in ["r", "g", "b", "a"].iter().enumerate() {
+                    rt.set_object_member(d, &format!("min_{c}"), Variant::Integer(i64::from(r.min[k])));
+                    rt.set_object_member(d, &format!("max_{c}"), Variant::Integer(i64::from(r.max[k])));
+                }
+                Ok(Variant::Object(d))
+            }),
+            ("copyExposure", |rt, t, a| {
+                let h = this_of(rt, t, "Layer.copyExposure")?;
+                accumulator(rt, h, "copy")?;
+                checked_size(rt, h, "copy")?;
+                let range = match a.first() {
+                    None | Some(Variant::Void) => stat(rt, h)?,
+                    Some(v) => match v.object_handle() {
+                        Some(d) => {
+                            let mut r = Range::default();
+                            for (k, c) in ["r", "g", "b", "a"].iter().enumerate() {
+                                let get = |rt: &Rt, key: String| match rt.object_member(d, &key) {
+                                    Variant::Void => Ok(0),
+                                    v => v.to_integer(),
+                                };
+                                r.min[k] = get(rt, format!("min_{c}"))? as u32;
+                                r.max[k] = get(rt, format!("max_{c}"))? as u32;
+                            }
+                            r
+                        }
+                        None => Range::default(),
+                    },
+                };
+                let e = accumulator(rt, h, "copy")?;
+                let (size, rgba) = (e.size(), e.render(range));
+                let client = crysirror_core::state::ClientId(rt.host().client);
+                let image = crysirror_core::image_processing::RgbaImage::new(client, size, rgba.into())
+                    .map_err(|e| TjsError::runtime(format!("LongExposure.copy: {e}")))?;
+                crate::image_api::queue_chain(
+                    rt,
+                    h,
+                    crysirror_core::image_processing::ImageInput::Resource(std::sync::Arc::new(image)),
+                    vec![],
+                )
+            }),
+            ("termExposure", |rt, t, _| {
+                let h = this_of(rt, t, "Layer.termExposure")?;
+                rt.host_mut().exposures.remove(&h.0);
+                Ok(Variant::Void)
+            }),
+        ],
+    );
+}
+
+/// layerExPerspective (KRKR2 official, krkrz/krkr2 @ dec49af9,
+/// plugins/win32/layerExPerspective/Main.cpp): `Layer.perspectiveCopy(src,
+/// left, top, width, height, x1, y1, x2, y2, x3, y3, x4, y4)` maps the source
+/// rectangle onto the quad top-left, top-right, bottom-left, bottom-right
+/// through the shared `crysirror_image::warp::PerspectiveCopy` effect.
+pub(crate) fn install_perspective(rt: &mut Rt) {
+    let Some(class) = rt.global_member("Layer").object_handle() else { return };
+    crate::natives::methods(
+        rt,
+        class,
+        &[("perspectiveCopy", |rt, t, a| {
+            const M: &str = "Layer.perspectiveCopy";
+            if a.len() < 13 {
+                return Err(TjsError::bad_param_count());
+            }
+            let target = this_of(rt, t, M)?;
+            let source = layer_arg(rt, a.get(0), M)?;
+            let r = |i: usize| a[i].to_real();
+            let source_rect = [r(1)?, r(2)?, r(3)?, r(4)?];
+            // Native quad order: top-left, top-right, bottom-right, bottom-left.
+            let quad = [[r(5)?, r(6)?], [r(7)?, r(8)?], [r(11)?, r(12)?], [r(9)?, r(10)?]];
+            let spec = crysirror_image::warp::PerspectiveCopy { source: source_rect, quad };
+            spec.validate().map_err(|e| TjsError::runtime(format!("{M}: {e}")))?;
+            crate::image_api::begin_pair(rt, target, source, ImageEffect::PerspectiveCopy { spec }, M)
+        })],
+    );
+}

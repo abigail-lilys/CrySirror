@@ -394,7 +394,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### commands.rs / NscripterVm::extended_command
+### Commands.rs / NscripterVm::extended_command
 
 ```rust
 fn extended_command(&mut self, command: &str, t: &mut Tokens, host: &mut dyn HostServices) -> Result<bool>
@@ -431,7 +431,7 @@ fn extended_command(&mut self, command: &str, t: &mut Tokens, host: &mut dyn Hos
 | `condition; under command="savescreenshot" \| "savescreenshot2"` | `command == "savescreenshot"` | Local state/value operations | Handled | [1620](../../crates/crysirror-nscripter/src/commands.rs#L1620) |
 | `command` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1626](../../crates/crysirror-nscripter/src/commands.rs#L1626) |
 
-### commands.rs / NscripterVm::poll_extended
+### Commands.rs / NscripterVm::poll_extended
 
 ```rust
 fn poll_extended(&mut self, wait: Wait, host: &mut dyn HostServices, input: &mut InputFrame) -> Result<Option<VmYield>>
@@ -441,7 +441,7 @@ fn poll_extended(&mut self, wait: Wait, host: &mut dyn HostServices, input: &mut
 | --- | --- | --- | --- | --- |
 | `condition; under wait=Wait::Input { variable }` | `!events.iter().any(\|e\| e.kind == "activate" && e.widget.owner == self.client.0 && e.widget.id == INPUT + 2)` | Local state/value operations | Handled | [476](../../crates/crysirror-nscripter/src/commands.rs#L476) |
 
-### commands.rs / NscripterVm::update_animations
+### Commands.rs / NscripterVm::update_animations
 
 ```rust
 fn update_animations(&mut self, host: &mut dyn HostServices) -> Result<()>
@@ -451,7 +451,7 @@ fn update_animations(&mut self, host: &mut dyn HostServices) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `!self.state.published.contains(id) \|\| animation.sequence.frame_ms == 0` | Local state/value operations | Handled | [561](../../crates/crysirror-nscripter/src/commands.rs#L561) |
 
-### lib.rs / NscripterVm::condition
+### Lib.rs / NscripterVm::condition
 
 ```rust
 fn condition(
@@ -474,7 +474,7 @@ fn condition(
 | `op.as_str()` | `_` | Local state/value operations | Unsupported: invalid native comparison | [1303](../../crates/crysirror-nscripter/src/lib.rs#L1303) |
 | `condition` | `!matches!(op.as_str(), "&" \| "&&" \| "\|" \| "\|\|")` | Local state/value operations | Handled | [1314](../../crates/crysirror-nscripter/src/lib.rs#L1314) |
 
-### lib.rs / NscripterVm::execute
+### Lib.rs / NscripterVm::execute
 
 ```rust
 fn execute(&mut self, body: &str, host: &mut dyn HostServices) -> Result<()>
@@ -489,7 +489,7 @@ fn execute(&mut self, body: &str, host: &mut dyn HostServices) -> Result<()>
 | `command.as_str()` | `name if self.state.subroutines.contains(name)` | self.call | Handled | [1133](../../crates/crysirror-nscripter/src/lib.rs#L1133) |
 | `command.as_str()` | `other` | self.extended_command | Partial: unsupported NScripter native command `{command}` | [1134](../../crates/crysirror-nscripter/src/lib.rs#L1134) |
 
-### lib.rs / NscripterVm::select
+### Lib.rs / NscripterVm::select
 
 ```rust
 fn select(&mut self, t: &mut Tokens, host: &mut dyn HostServices, mode: &str) -> Result<()>
@@ -499,7 +499,7 @@ fn select(&mut self, t: &mut Tokens, host: &mut dyn HostServices, mode: &str) ->
 | --- | --- | --- | --- | --- |
 | `condition` | `mode == "selnum"` | self.state.vars.resolve | Handled | [1162](../../crates/crysirror-nscripter/src/lib.rs#L1162) |
 
-### lib.rs / NscripterVm::skip_loop
+### Lib.rs / NscripterVm::skip_loop
 
 ```rust
 fn skip_loop(&mut self) -> Result<()>
@@ -510,7 +510,7 @@ fn skip_loop(&mut self) -> Result<()>
 | `condition` | `command == "for"` | Local state/value operations | Handled | [1234](../../crates/crysirror-nscripter/src/lib.rs#L1234) |
 | `condition` | `command == "next"` | Local state/value operations | Handled | [1236](../../crates/crysirror-nscripter/src/lib.rs#L1236) |
 
-### native.rs / NscripterVm::effect
+### Native.rs / NscripterVm::effect
 
 ```rust
 fn effect(&mut self, id: i32, host: &mut dyn HostServices) -> Result<()>
@@ -529,7 +529,7 @@ fn effect(&mut self, id: i32, host: &mut dyn HostServices) -> Result<()>
 | `effect.kind` | `15 \| 18` | Local state/value operations | Handled | [256](../../crates/crysirror-nscripter/src/native.rs#L256) |
 | `effect.kind` | `other` | Local state/value operations | Unsupported: native effect kind {other} needs exact shared transition mapping | [259](../../crates/crysirror-nscripter/src/native.rs#L259) |
 
-### native.rs / NscripterVm::native_command
+### Native.rs / NscripterVm::native_command
 
 ```rust
 fn native_command(
@@ -556,7 +556,7 @@ fn native_command(
 | `condition; under command="playstop" \| "wavestop" \| "stop"` | `command == "playstop"` | Local state/value operations | Handled | [928](../../crates/crysirror-nscripter/src/native.rs#L928) |
 | `command` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [974](../../crates/crysirror-nscripter/src/native.rs#L974) |
 
-### native.rs / NscripterVm::poll_buttons
+### Native.rs / NscripterVm::poll_buttons
 
 ```rust
 fn poll_buttons(
@@ -580,7 +580,7 @@ fn poll_buttons(
 | `condition` | `declared("usewheel") && key(buttons::WHEEL_UP)` | Local state/value operations | Handled | [1130](../../crates/crysirror-nscripter/src/native.rs#L1130) |
 | `condition` | `declared("usewheel") && key(buttons::WHEEL_DOWN)` | Local state/value operations | Handled | [1132](../../crates/crysirror-nscripter/src/native.rs#L1132) |
 
-### native.rs / NscripterVm::poll_image
+### Native.rs / NscripterVm::poll_image
 
 ```rust
 fn poll_image(
@@ -596,7 +596,7 @@ fn poll_image(
 | `condition; under pending.job.poll()?=ImageProcessState::Ready(resource)` | `pending.id >= TACHI && pending.id < TACHI + 3` | Local state/value operations | Handled | [387](../../crates/crysirror-nscripter/src/native.rs#L387) |
 | `condition; under pending.job.poll()?=ImageProcessState::Ready(resource)` | `pending.id >= SPRITE2 && pending.id < SPRITE2 + 1000` | i64::from | Handled | [407](../../crates/crysirror-nscripter/src/native.rs#L407) |
 
-### program.rs / Tokens::binary
+### Program.rs / Tokens::binary
 
 ```rust
 fn binary(&mut self, vars: &Variables, min: u8) -> Result<Value>
@@ -616,7 +616,7 @@ fn binary(&mut self, vars: &Variables, min: u8) -> Result<Value>
 | `(left, right, op.as_str())` | `(Value::Int(a), Value::Int(b), op)` | Value::Int | Handled | [511](../../crates/crysirror-nscripter/src/program.rs#L511) |
 | `(left, right, op.as_str())` | `_` | Local state/value operations | Unsupported: mixed native string/integer arithmetic | [521](../../crates/crysirror-nscripter/src/program.rs#L521) |
 
-### program.rs / Tokens::new
+### Program.rs / Tokens::new
 
 ```rust
 fn new(text: &str) -> Result<Self>

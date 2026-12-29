@@ -144,11 +144,11 @@ fn large_asset_preparation_has_resource_budget_and_keeps_effect_limit() {
     std::fs::create_dir(root.path().join("assets")).unwrap();
     let path=root.path().join("project.json");
     std::fs::write(&path,br#"{"schema":2,"name":"large resource","content_revision":"1","canvas":[8,8],"assets":"assets","clients":[{"name":"app","adapter":"crysirror-script-v1","game":"test"}]}"#).unwrap();
-    let image=crysirror_image::ImageSurface::filled(3072,2048,[80,90,100,61]).unwrap();
+    let image=crysirror_image::ImageSurface::filled(4096,3584,[80,90,100,61]).unwrap();
     std::fs::write(root.path().join("assets/sheet.png"),crysirror_image::encode_png(&image).unwrap()).unwrap();
     let mut runtime=Runtime::load(&path,&root.path().join("state")).unwrap();
     let images=runtime.host.image_metadata(ClientId(1)).unwrap();
-    let input=ImageInput::Asset{path:"sheet.png".into(),size:[3072,2048],fingerprint:None};
+    let input=ImageInput::Asset{path:"sheet.png".into(),size:[4096,3584],fingerprint:None};
     // Preparation is not a Gaussian/LUT effect; the full shared memory and
     // graph reservations still apply before worker admission.
     assert!(images.begin_process(input.clone(),br#"[{"kind":"invert"}]"#.as_slice().into()).is_err());
@@ -158,8 +158,8 @@ fn large_asset_preparation_has_resource_budget_and_keeps_effect_limit() {
     loop {
         match job.poll().unwrap() {
             ImageProcessState::Ready(resource)=> {
-                assert_eq!(resource.client(),ClientId(1));assert_eq!(resource.size(),[3072,2048]);
-                assert_eq!(resource.alpha_at([3071,2047]),Some(61));
+                assert_eq!(resource.client(),ClientId(1));assert_eq!(resource.size(),[4096,3584]);
+                assert_eq!(resource.alpha_at([4095,3583]),Some(61));
                 assert_eq!(&*resource.rgba(),&*image.rgba);break;
             }
             ImageProcessState::Failed(e)=>panic!("{e}"),

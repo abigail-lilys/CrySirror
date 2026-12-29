@@ -334,5 +334,5 @@ fn bishop_animation_missing_layer_fails_by_name() {
         .expect_err("layer 1/2 are not published");
     let text = format!("{error:#}");
     assert!(text.contains("outside the 1 published frame image"), "{text}");
-    assert!(text.contains("SATD-bishop-layout"), "{text}");
+    assert!(text.contains("layout"), "{text}");
 }

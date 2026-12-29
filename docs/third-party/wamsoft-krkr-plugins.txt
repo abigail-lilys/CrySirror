@@ -1,0 +1,84 @@
+wamsoft KiriKiri plugins — facades in crates/crysirror-krkr
+
+CrySirror's facades for the plugins below were written in Rust after
+inspecting the complete source at the pinned revisions. No original DLL,
+engine core or renderer is embedded or executed. Reusable mechanisms live
+in shared crates (crysirror-image, crysirror-resource); the facades keep only
+the plugin's TJS surface, argument handling, error text and event order.
+
+Plugins whose readme says "このプラグインのライセンスは吉里吉里本体に準拠して
+ください" (follow the KiriKiri licence) or "ライセンスは吉里吉里本体に準拠して
+ください" are covered by the KiriKiri licence and contributor notices in
+krkrz.txt, which must be retained alongside this notice.
+
+Plugin                Author (readme)               Revision                                  Licence
+--------------------  ----------------------------  ----------------------------------------  ----------------------
+layerExSave           わたなべごう                   b0939dc916f1b39775768cbb25e6a54b4e217410  KiriKiri
+layerExAreaAverage    kiyobee                       b04fbd29548e43d76293625e1d06a3141f0853d8  KiriKiri
+layerExLongExposure   miahmie                       68f0df7fc6007a6cdd4b379e266cfdb4aa20a435  KiriKiri
+sigcheck              わたなべごう                   69dd8b0c0437d8adb8794e3c690a8b6849c2ccd1  KiriKiri
+expat                 わたなべごう                   25f4b446084c9f881309755e7b94b1e02bc442e5  MIT (expat), see below
+fpslimit              (none given; commits by Go Watanabe)  c6a456d72471319be7f526236fec51da2bb9570b  KiriKiri
+stdio                 渡邊剛                         8de3cfea9d5898e31a02a1bf1f8cb066516f5e90  KiriKiri
+console               わたなべごう                   812ea6089a655d8d219872c479906a969c83c1bb  Kirikiri Z
+shellExecute          わたなべごう                   6ed62d0bcbeda5cb4326ba131dcdfbb0eed8a3a9  KiriKiri
+process               わたなべごう                   5d9b785a8e1c2ce57841cf1d4b93d78855427c32  KiriKiri
+systemEx              わたなべごう/miahmie/Kiyobee   71182626b81501709d8736fcbc7c48e59b63742b  KiriKiri
+binaryStream          miahmie                       5663ff66eaba6c7bd44bbda862abb0037cf203d0  KiriKiri
+memfile               わたなべごう                   659f28caa1baa71501834257b7e2abdeb70617af  KiriKiri
+minizip               わたなべごう                   9a20539be30f728c3c8c7b70686b85d340b6f862  zlib
+layerExVector         わたなべごう                   dca3907199c99869c1fa4e6be58ebba056b06b10  KiriKiri
+
+Sources: https://github.com/wamsoft/<plugin>
+
+Component notes
+
+- layerExSave: the TLG5 writer's slide compressor (tlg5/slide.cpp) comes
+  from the KiriKiri core; the plugin manifest places it under the Kirikiri Z
+  entry, so crysirror-image/src/layer_save.rs follows krkrz.txt. The
+  plugin's bundled LodePNG (zlib licence) is not used; PNG output goes
+  through the png and flate2 crates.
+- console: the plugin uses wineeditline (BSD); CrySirror does not. Its
+  console attach is logged instead.
+- expat: CrySirror parses with quick-xml (crysirror-resource/src/xml_sax.rs)
+  and reproduces expat's event granularity, error codes and error strings.
+  The expat notice from the plugin readme:
+
+    Copyright (c) 1998, 1999, 2000 Thai Open Source Software Center Ltd
+                                   and Clark Cooper
+    Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006 Expat maintainers.
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+- minizip: the plugin's readme states the zlib licence and bundles
+  minizip-ng (zlib). CrySirror's ZIP reader/writer is its own
+  (crysirror-resource/src/zip.rs) over flate2.
+- sigcheck: signatures are verified with CrySirror's RSA-PSS/SHA-256
+  verifier (crysirror-resource/src/signature.rs); the plugin's statically
+  linked LibTomCrypt/LibTomMath are not used.
+- shellExecute and process: launches are declined by the player and
+  logged; they never start host programs.
+- layerExVector: the plugin renders with ThorVG (MIT, Copyright (c) 2020 -
+  2026 ThorVG Project) and optionally JerryScript/RapidJSON for Lottie.
+  CrySirror uses none of them: the GdiPlus classes run on the shared vector
+  scene (crysirror-core vector_scene, crysirror-image vector_scene and
+  vector_geometry), the facade being crates/crysirror-krkr/src/draw_plugin.rs.
+  Its registration of an SVG rasterizer with the krkrz core is not part of
+  the facade.

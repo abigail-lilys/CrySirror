@@ -114,11 +114,11 @@ impl Runtime {
                 (META_TOKEN, Value::I32(token as i32)),
                 (
                     DECLARING_TYPE,
-                    Value::Token(RuntimeToken::Type(owner.clone())),
+                    Value::Token(RuntimeToken::Type(owner.clone().into())),
                 ),
                 (
                     REFLECTED_TYPE,
-                    Value::Token(RuntimeToken::Type(reflected.clone())),
+                    Value::Token(RuntimeToken::Type(reflected.clone().into())),
                 ),
             ],
         )?;
@@ -222,7 +222,7 @@ impl Runtime {
                     } else {
                         (ty.assembly, ty.token)
                     };
-                    AttributeTarget { assembly, token, owner: Some(ty), method: None, sequence: None }
+                    AttributeTarget { assembly, token, owner: Some(std::sync::Arc::unwrap_or_clone(ty)), method: None, sequence: None }
                 }
                 RuntimeToken::Method(method) => {
                     let definition = self.reflection_method_definition(&method)?;
@@ -239,14 +239,14 @@ impl Runtime {
                         assembly,
                         token,
                         owner: Some(owner),
-                        method: Some(method),
+                        method: Some(std::sync::Arc::unwrap_or_clone(method)),
                         sequence: None,
                     }
                 }
                 RuntimeToken::Field(field) => AttributeTarget {
                     assembly: field.assembly,
                     token: field.token,
-                    owner: Some(field.owner),
+                    owner: Some(field.owner.clone()),
                     method: None,
                     sequence: None,
                 },
@@ -277,7 +277,7 @@ impl Runtime {
             return Err(argument("expected a runtime reflection element"));
         }
         let owner = match self.ca_get(value, DECLARING_TYPE) {
-            Ok(Value::Token(RuntimeToken::Type(t))) => Some(t),
+            Ok(Value::Token(RuntimeToken::Type(t))) => Some(Arc::unwrap_or_clone(t)),
             _ => None,
         };
         let assembly = match self.ca_get(value, META_ASSEMBLY) {
@@ -286,7 +286,7 @@ impl Runtime {
         };
         let token = self.ca_get(value, META_TOKEN)?.as_i32()? as u32;
         let method = match self.ca_get(value, TARGET_METHOD) {
-            Ok(Value::Token(RuntimeToken::Method(m))) => Some(m),
+            Ok(Value::Token(RuntimeToken::Method(m))) => Some(Arc::unwrap_or_clone(m)),
             _ => None,
         };
         let sequence = match self.ca_get(value, PARAM_SEQUENCE) {
@@ -570,7 +570,7 @@ impl Runtime {
                 .find(|p| p.token == target.token)
                 .and_then(|p| p.constant.clone())
         };
-        Ok((method, target.token, ty, flags, constant))
+        Ok((method, target.token, std::sync::Arc::unwrap_or_clone(ty), flags, constant))
     }
 
     pub(crate) fn reflection_attribute_constant(
@@ -739,15 +739,15 @@ impl Runtime {
                     (META_TOKEN, Value::I32(token as i32)),
                     (
                         DECLARING_TYPE,
-                        Value::Token(RuntimeToken::Type(owner.clone())),
+                        Value::Token(RuntimeToken::Type(owner.clone().into())),
                     ),
                     (
                         TARGET_METHOD,
-                        Value::Token(RuntimeToken::Method(method.clone())),
+                        Value::Token(RuntimeToken::Method(method.clone().into())),
                     ),
                     (PARAM_SEQUENCE, Value::I32(sequence as i32)),
                     (PARAM_POSITION, Value::I32(sequence as i32 - 1)),
-                    (PARAM_TYPE, Value::Token(RuntimeToken::Type(ty))),
+                    (PARAM_TYPE, Value::Token(RuntimeToken::Type(ty.into()))),
                     (PARAM_NAME, name),
                     (PARAM_FLAGS, Value::I32(flags as i32)),
                 ],
@@ -1184,7 +1184,7 @@ impl Runtime {
                     .method
                     .ok_or_else(|| invalid("parameter method missing"))?;
                 return Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Method(method))?,
+                    self.reflection_object(RuntimeToken::Method(method.into()))?,
                 )));
             }
             return Err(unsupported(e));
@@ -1232,17 +1232,17 @@ impl Runtime {
         }
         if e.name == "get_DeclaringType" && self.ca_match(e, args, true, &[], &type_type, 0) {
             return Ok(Some(match target.owner.clone() {
-                Some(ty) => Value::Object(self.reflection_object(RuntimeToken::Type(ty))?),
+                Some(ty) => Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?),
                 None => Value::Null,
             }));
         }
         if e.name == "get_ReflectedType" && self.ca_match(e, args, true, &[], &type_type, 0) {
             let reflected = match self.ca_get(&args[0], REFLECTED_TYPE) {
-                Ok(Value::Token(RuntimeToken::Type(ty))) => Some(ty),
+                Ok(Value::Token(RuntimeToken::Type(ty))) => Some(Arc::unwrap_or_clone(ty)),
                 _ => target.owner.clone(),
             };
             return Ok(Some(match reflected {
-                Some(ty) => Value::Object(self.reflection_object(RuntimeToken::Type(ty))?),
+                Some(ty) => Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?),
                 None => Value::Null,
             }));
         }
@@ -1278,7 +1278,7 @@ impl Runtime {
             if e.name == "get_PropertyType" && self.ca_match(e, args, true, &[], &type_type, 0) {
                 let ty = self.ca_member_value_type(&args[0])?;
                 return Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(ty))?,
+                    self.reflection_object(RuntimeToken::Type(ty.into()))?,
                 )));
             }
             if target.token == 0 {
@@ -1326,7 +1326,7 @@ impl Runtime {
                         method_args: (Vec::new()).into(),
                     };
                     let value =
-                        Value::Object(self.reflection_object(RuntimeToken::Method(method))?);
+                        Value::Object(self.reflection_object(RuntimeToken::Method(method.into()))?);
                     self.transient_roots.push(value.clone());
                     values.push(value);
                 }
@@ -1409,7 +1409,7 @@ impl Runtime {
                     method_args: (vec![]).into(),
                 };
                 return Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Method(method))?,
+                    self.reflection_object(RuntimeToken::Method(method.into()))?,
                 )));
             }
             if matches!(e.name.as_str(), "GetValue" | "SetValue") {
@@ -1520,7 +1520,7 @@ impl Runtime {
                         method_args: (Vec::new()).into(),
                     };
                     let value =
-                        Value::Object(self.reflection_object(RuntimeToken::Method(method))?);
+                        Value::Object(self.reflection_object(RuntimeToken::Method(method.into()))?);
                     self.transient_roots.push(value.clone());
                     values.push(value);
                 }
@@ -1532,7 +1532,7 @@ impl Runtime {
                 let context = self.reflection_type_context(&owner)?;
                 let ty = self.resolve_type(owner.assembly, event.event_type, &context, &[])?;
                 return Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(ty))?,
+                    self.reflection_object(RuntimeToken::Type(ty.into()))?,
                 )));
             }
             let accessor = match e.name.as_str() {
@@ -1572,7 +1572,7 @@ impl Runtime {
                     method_args: (vec![]).into(),
                 };
                 return Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Method(method))?,
+                    self.reflection_object(RuntimeToken::Method(method.into()))?,
                 )));
             }
             return Err(unsupported(e));

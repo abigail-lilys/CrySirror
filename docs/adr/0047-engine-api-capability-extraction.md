@@ -1,8 +1,6 @@
 # ADR 0047: Engine API capability extraction and runtime exceptions
 
-Date: 2026-10-26. Status: accepted for `adopt` semantic adapters.
-[ADR 0102](0102-engine-adoption-and-runtime-integration.md) defines the separate
-`integrated` mode and its host/output/platform requirements.
+Status: accepted.
 
 The purpose of studying external engines is to expand CrySirror's reusable
 capabilities. An `adopt` VM needs a thin semantic/syscall mapping to shared APIs,

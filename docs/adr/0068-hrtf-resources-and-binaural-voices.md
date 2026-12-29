@@ -1,7 +1,6 @@
 # 0068: Engine HRTF resources and worker-prepared binaural voices
 
-Date: 2026-10-27. Status: implemented SOFA/prepared-HRIR convolution profile;
-validation and remaining limits are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Decision
 

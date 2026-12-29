@@ -11,6 +11,8 @@ enum Call {
     Play,
     Stop,
     Playing,
+    PlayingPrimary,
+    Registered,
     Pause,
     Resume,
     ReadTime,
@@ -34,6 +36,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared, asm: usize, source: &TypeHan
             TypeSig::Void,
         ),
         ("get_isPlaying_Injected", Call::Playing, None, TypeSig::Bool),
+        ("get_isPlayingExcludingOneShots_Injected", Call::PlayingPrimary, None, TypeSig::Bool),
+        ("get_isRegisteredWithAudioManager_Injected", Call::Registered, None, TypeSig::Bool),
         ("Pause_Injected", Call::Pause, None, TypeSig::Void),
         ("UnPause_Injected", Call::Resume, None, TypeSig::Void),
         ("get_time_Injected", Call::ReadTime, None, TypeSig::R4),
@@ -95,6 +99,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared, asm: usize, source: &TypeHan
                         Ok(None)
                     }
                     Call::Playing => Ok(boolean(super::is_playing(&e, id)?)),
+                    Call::PlayingPrimary => Ok(boolean(super::playing(&e, id, false)?)),
+                    Call::Registered => Ok(boolean(e.audio()?.active_sources.contains(&id))),
                     Call::Pause | Call::Resume => {
                         super::set_paused(&e, id, matches!(call, Call::Pause))?;
                         Ok(None)

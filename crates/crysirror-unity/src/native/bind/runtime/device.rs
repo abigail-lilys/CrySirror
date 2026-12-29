@@ -54,7 +54,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         "GetGraphicsUVStartsAtTop", "get_graphicsUVStartsAtTop", "HasDynamicUniformArrayIndexingInFragmentShaders", "HasMipMaxLevel",
         "SupportsSparseTextures", "get_supportsSparseTextures", "Supports32bitsIndexBuffer", "Supports3DRenderTextures", "get_supports3DRenderTextures", "SupportsAudio", "get_supportsAudio",
         "SupportsMultisampleAutoResolve", "SupportsRawShadowDepthSampling", "get_supportsRawShadowDepthSampling", "SupportsRenderToCubemap",
-        "get_supportsRenderToCubemap", "SupportsSeparatedRenderTargetsBlend", "SupportsSetConstantBuffer", "get_supportsCubemapArrayTextures",
+        "get_supportsRenderToCubemap", "SupportsSeparatedRenderTargetsBlend", "get_supportsCubemapArrayTextures",
         "get_supportsAsyncCompute", "get_supportsGPUFence",
     ] {
         on(vm, e, SI, &[name], 0, true, |_, _, _| Ok(boolean(true)));
@@ -67,6 +67,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     ] {
         on(vm, e, SI, &[name], 0, true, |_, _, _| Ok(boolean(false)));
     }
+    // Unity 6 panels then pass their page tables as arrays, which property
+    // blocks keep; a constant buffer bound to a block is not read.
+    on(vm, e, SI, &["SupportsSetConstantBuffer"], 0, true, |e, _, _| Ok(boolean(!e.since(6000, 0))));
     on(vm, e, SI, &["SupportsBlendingOnRenderTextureFormat", "SupportsBlendingOnRenderTextureFormatNative"], 1, true, |_, _, a| {
         // Depth, shadow-map and integer formats do not blend.
         Ok(boolean(!matches!(a[0].as_i32()?, 1 | 3 | 7 | 18 | 19 | 21 | 22 | 23 | 26 | 27 | 28 | 29)))

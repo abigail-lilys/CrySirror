@@ -88,6 +88,7 @@ impl NativeInputString {
         let program = m.program.clone();
         let library = &program.libraries[library];
         let f = &library.functions[function];
+        let keeps_result = library.functions.iter().any(|f| matches!(f.name.as_slice(), b"SetResultString" | b"Inputs"));
         if library.name != b"InputString" {
             ensure!(
                 self.pending.is_none(),
@@ -109,11 +110,18 @@ impl NativeInputString {
                     | b"CloseIME"
                     | b"GetResultString"
                     | b"ClearResultString"
+                    | b"SetResultString"
+                    | b"Inputs"
+                    | b"Converts"
             ),
             "unsupported original InputString export"
         );
         ensure!(
-            f.return_kind == if name == b"GetResultString" { 12 } else { 0 },
+            match name {
+                b"GetResultString" => f.return_kind == 12,
+                b"Inputs" | b"Converts" => matches!(f.return_kind, 10 | 47),
+                _ => f.return_kind == 0,
+            },
             "System4 InputString return ABI"
         );
         ensure!(
@@ -128,9 +136,10 @@ impl NativeInputString {
                 ) => true,
                 (
                     b"Begin" | b"End" | b"OpenIME" | b"CloseIME" | b"GetResultString"
-                    | b"ClearResultString",
+                    | b"ClearResultString" | b"Inputs" | b"Converts",
                     [],
                 ) => true,
+                (b"SetResultString", [Argument::String { .. }]) => true,
                 _ => false,
             },
             "System4 InputString argument ABI"
@@ -158,16 +167,17 @@ impl NativeInputString {
         let handle = self.ensure_session(host)?;
         if name == b"GetResultString" {
             let info = self.info(host)?;
-            let (bytes, _, bad) = encoding_rs::SHIFT_JIS.encode(info.committed.as_str());
-            ensure!(
-                !bad,
-                "System4 committed text is outside native CP932 profile"
-            );
-            let bytes = bytes.into_owned();
+            let bytes = m.program.code_page.encode(info.committed.as_str());
+            let bytes = bytes.context("System4 committed text is outside the game's encoding")?;
             ensure!(
                 m.stack.len() < 65536,
                 "System4 input string return stack budget"
             );
+            // Builds that can set the text leave it in place when it is read.
+            if keeps_result {
+                m.complete_hll(call, HllReturn::String(bytes))?;
+                return Ok(Some(Dispatch::Completed));
+            }
             // No fallible VM allocation remains after draining the owner queue.
             // No presenter event can interleave this exclusive HostServices step.
             m.heap.check_growth(1, bytes.len().div_ceil(4))?;
@@ -177,6 +187,18 @@ impl NativeInputString {
                 "System4 text input changed during owner take"
             );
             m.complete_hll(call, HllReturn::String(bytes))?;
+            return Ok(Some(Dispatch::Completed));
+        }
+        if let (b"SetResultString", [Argument::String { bytes, .. }]) = (name, args.as_slice()) {
+            let bytes = bytes.split(|b| *b == 0).next().unwrap();
+            let text = m.program.code_page.text(bytes, 65536)?;
+            host.replace_text_input_committed(owner, handle, text)?;
+            m.complete_hll(call, HllReturn::Void)?;
+            return Ok(Some(Dispatch::Completed));
+        }
+        if matches!(name, b"Inputs" | b"Converts") {
+            let editing = !self.info(host)?.preedit.is_empty();
+            m.complete_hll(call, HllReturn::Scalar(editing.into()))?;
             return Ok(Some(Dispatch::Completed));
         }
         if name == b"ClearResultString" {
@@ -192,7 +214,7 @@ impl NativeInputString {
             ) => {
                 let bytes = bytes.split(|b| *b == 0).next().unwrap();
                 ensure!(bytes.len() < 32, "System4 native LOGFONT face bound");
-                let family = crysirror_resource::text_stream::decode_shift_jis(bytes, 128)?;
+                let family = m.program.code_page.text(bytes, 128)?;
                 let height = size
                     .checked_neg()
                     .context("System4 native composition height overflow")?;

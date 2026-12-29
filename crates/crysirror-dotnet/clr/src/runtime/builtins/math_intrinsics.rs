@@ -21,7 +21,7 @@ pub(super) fn call(
         return Ok(Some(v));
     }
     if e.name == "Clamp"
-        && key.type_name == "System.Math"
+        && matches!(key.type_name.as_str(), "System.Math" | "System.Single" | "System.Double")
         && let [x, min, max] = args
         && matches!(x, Value::F32(_) | Value::F64(_))
     {
@@ -83,7 +83,8 @@ pub(super) fn call(
                     a > b
                 }
             }
-            (Value::F32(_), Value::F32(_)) | (Value::F64(_), Value::F64(_)) => {
+            // Either width may hold a value of the evaluation stack's F type.
+            (Value::F32(_) | Value::F64(_), Value::F32(_) | Value::F64(_)) => {
                 let a = number(&args[0])?;
                 let b = number(&args[1])?;
                 if a.is_nan() {

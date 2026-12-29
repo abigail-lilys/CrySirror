@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MPL-2.0
+// Named NCB attachments in krkr2 dec49af9, win32 plugin registration blocks.
+// Check the receiver immediately after linking, before unrelated extensions.
+var w=new Window(),l=new Layer(w,null),missing="",count=0;
+function surface(c,o,methods,props){
+ var a=[].split(" ",methods);
+ for(var j=0;j<a.count;j++){
+  var k=a[j];if(k=="")continue;
+  count++;
+  try{if(typeof o[k]!="Object")missing+=" "+c+"."+k;}catch(e){missing+=" !"+c+"."+k;}
+ }
+ a.split(" ",props);
+ for(var j=0;j<a.count;j++){
+  var k=a[j];if(k=="")continue;
+  count++;
+  try{var val=o[k];}catch(e){missing+=" !"+c+"."+k;}
+ }
+}
+Plugins.link("flashPlayer.dll");
+surface("flashPlayer.FlashPlayer",new FlashPlayer(16,16),"back callFunction clearMovie disableLocalSecurity doKeyDown doKeyUp doMouseDown doMouseEnter doMouseLeave doMouseMove doMouseUp doMouseWheel draw enforceLocalSecurity forward getFrameLoaded getLastTJSError getVariable gotoFrame hitTest initMovie isPlaying loadMovie pan play rewind setSize setVariable setZoomRect stop stopPlay tCallFrame tCallLabel tCurrentFrame tCurrentLabel tGetProperty tGetPropertyNum tGotoFrame tGotoLabel tPlay tSetProperty tSetPropertyNum tStopPlay zoom","alighMode allowScriptAccess backgroundColor base bgColor currentFrame deviceFont embedMovie flashVars flashVersion frameNum loop menu movie movieData percentLoaded playing profile profileAddress profilePort quality quality2 readyState sAlign scale scaleMode seamlessTabbing swRemote totalFrames");
+if(count!=73)throw "count";
+if(missing!="")throw missing;
+Debug.message("classic-ok");

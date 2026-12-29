@@ -352,6 +352,7 @@ mod lifetime_tests {
         resources.resources.insert(
             handle,
             Arc::new(PreparedSound {
+                decode: Default::default(),
                 snapshot,
                 short_pcm: None,
                 extension: Some("wav".into()),

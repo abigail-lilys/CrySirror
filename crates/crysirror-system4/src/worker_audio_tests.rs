@@ -118,10 +118,7 @@ fn worker_native_error_retires_canonical_audio_without_acknowledging_the_origina
         }
         std::thread::yield_now();
     };
-    assert!(
-        format!("{error}").contains("Sound_AuthoredMissing")
-            || format!("{error}").contains("AuthoredMissing")
-    );
+    assert!(error.to_string().contains("AuthoredMissing"), "{error}");
     let Some(Step::External(call)) = vm.stop.as_ref() else {
         panic!("native call lost");
     };

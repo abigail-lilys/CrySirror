@@ -263,6 +263,13 @@ impl Tree {
 
     // -------------------------------------------------------------- nodes
 
+    /// `YGNodeSetConfig`: the node lays out with another configuration.
+    pub fn set_config(&mut self, id: NodeId, config: ConfigId) -> Result<()> {
+        self.config(config)?;
+        self.node_mut(id)?.config = config;
+        Ok(())
+    }
+
     pub fn new_node(&mut self, config: ConfigId) -> Result<NodeId> {
         let web = self.config(config)?.use_web_defaults;
         let n = Some(Node::new(config, web));
@@ -379,6 +386,24 @@ impl Tree {
             return Err(Error::NotMeasured);
         }
         self.mark_dirty_internal(id);
+        Ok(())
+    }
+
+    /// Mark any node dirty, for hosts that keep the dirty state themselves.
+    pub fn invalidate(&mut self, id: NodeId) -> Result<()> {
+        self.node(id)?;
+        self.mark_dirty_internal(id);
+        Ok(())
+    }
+
+    /// Free a detached node and everything below it.
+    pub fn free_subtree(&mut self, id: NodeId, mut freed: impl FnMut(NodeId)) -> Result<()> {
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            stack.extend(self.node(id)?.children.iter().copied());
+            self.free_node(id)?;
+            freed(id);
+        }
         Ok(())
     }
 

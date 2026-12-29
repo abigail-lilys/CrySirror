@@ -65,6 +65,8 @@ pub struct Binding {
     pub class_id: i32,
     pub script: PPtr,
     pub pptr: bool,
+    /// Unity's `customType`: how `attribute` names the property.
+    pub custom: u8,
     /// Curves this binding consumes (3/4 for transform vectors/quaternions).
     pub curves: usize,
 }
@@ -136,6 +138,14 @@ pub struct Clip {
     dense_begin: f32,
     dense: Vec<f32>,
     constant: Vec<f32>,
+    /// Objects the reference curves select by index.
+    pub(crate) objects: Vec<PPtr>,
+    /// The sampled value of each entry of `objects`.
+    pub(crate) object_values: Vec<f32>,
+    /// Positions of the reference curves among the stored curves.
+    reference_curves: Vec<usize>,
+    /// First stored curve of each rotation kept as Euler angles.
+    euler_curves: Vec<usize>,
 }
 
 impl Clip {
@@ -192,8 +202,16 @@ impl Clip {
         if let Some(b) = f.fields("m_ClipBindingConstant") {
             for g in b.array("genericBindings").unwrap_or(&[]) {
                 let Value::Struct(g) = g else { continue };
-                let class_id = g.int("typeID").unwrap_or(0) as i32;
-                let attribute = g.int("attribute").unwrap_or(0) as u32;
+                let mut class_id = g.int("typeID").unwrap_or(0) as i32;
+                let mut attribute = g.int("attribute").unwrap_or(0) as u32;
+                // A RectTransform's position, rotation and scale.
+                if class_id == 224 && matches!(attribute, 1..=4) {
+                    class_id = 4;
+                }
+                let pptr = g.int("isPPtrCurve").unwrap_or(0) != 0;
+                if pptr {
+                    out.reference_curves.push(used);
+                }
                 let curves = if class_id == 4 {
                     match attribute {
                         2 => 4,
@@ -203,16 +221,28 @@ impl Clip {
                 } else {
                     1
                 };
-                used += curves;
+                let mut curves = curves;
+                let stored = curves;
+                if class_id == 4 && attribute == 4 {
+                    // Sampled as the quaternion of the same rotation.
+                    out.euler_curves.push(used);
+                    (attribute, curves) = (2, 4);
+                }
+                used += stored;
                 out.bindings.push(Binding {
                     path: g.int("path").unwrap_or(0) as u32,
                     attribute,
                     class_id,
                     script: g.pptr("script").unwrap_or_default(),
-                    pptr: g.int("isPPtrCurve").unwrap_or(0) != 0,
+                    pptr,
+                    custom: g.int("customType").unwrap_or(0) as u8,
                     curves,
                 });
             }
+        }
+        if let Some(b) = f.fields("m_ClipBindingConstant") {
+            out.objects = b.array("pptrCurveMapping").unwrap_or(&[]).iter()
+                .map(|v| if let Value::PPtr(p) = v { *p } else { PPtr::default() }).collect();
         }
         anyhow::ensure!(used == total, "clip {}: bindings cover {used} curves of {total}", out.name);
         Ok(out)
@@ -260,6 +290,17 @@ impl Clip {
             }
         }
         out.extend_from_slice(&self.constant);
+        for &i in &self.reference_curves {
+            if let Some(v) = out.get_mut(i) {
+                *v = self.object_values.get(*v as usize).copied().filter(|_| *v >= 0.).unwrap_or(-1.);
+            }
+        }
+        for &i in self.euler_curves.iter().rev() {
+            if let Some(&[x, y, z]) = out.get(i..i + 3) {
+                let [x, y, z] = [x, y, z].map(f32::to_radians);
+                out.splice(i..i + 3, glam::Quat::from_euler(glam::EulerRot::YXZ, y, x, z).to_array());
+            }
+        }
         out
     }
 }
@@ -287,6 +328,9 @@ pub struct State {
     /// Index into [`Controller::clips`] of the state's single motion.
     pub clip: Option<usize>,
     pub speed: f32,
+    /// Properties this state's motion does not animate return to their
+    /// values from before the Animator ran.
+    pub write_defaults: bool,
     pub transitions: Vec<Transition>,
 }
 
@@ -366,6 +410,7 @@ impl Controller {
                     full_path_id: s.int("m_FullPathID").unwrap_or(0) as u32,
                     clip,
                     speed: s.float("m_Speed").unwrap_or(1.) as f32,
+                    write_defaults: s.bool("m_WriteDefaultValues").unwrap_or(true),
                     transitions,
                 });
             }
@@ -671,8 +716,8 @@ impl Playback {
         self.sample_motions(ctl,&|id,t|clip(id).map(|c|c.bound_pose(t)).unwrap_or_default())
     }
 
-    pub(crate) fn sample_layer(&self,ctl:&Controller,li:usize,pose:&dyn Fn(usize,f32)->Vec<(Binding,usize,f32)>)->Vec<(Binding,usize,f32)> {
-        let eval=|c:&Cursor| ctl.layers[li].states.get(c.state).and_then(|s|s.clip).map(|slot|pose(slot,c.time)).unwrap_or_default();
+    pub(crate) fn sample_layer(&self,ctl:&Controller,li:usize,pose:&dyn Fn(usize,Option<usize>,f32)->Vec<(Binding,usize,f32)>)->Vec<(Binding,usize,f32)> {
+        let eval=|c:&Cursor| ctl.layers[li].states.get(c.state).map(|s|pose(c.state,s.clip,c.time)).unwrap_or_default();
         let Some(lp)=self.layers.get(li) else{return Vec::new()};
         let current=eval(&lp.current);
         if let Some((src,time,duration))=&lp.fading {
@@ -689,7 +734,7 @@ impl Playback {
         let mut out: Vec<(Binding, usize, f32)> = Vec::new();
         for li in 0..self.layers.len() {
             if ctl.layers[li].weight<=0. {continue}
-            let cur=self.sample_layer(ctl,li,pose);
+            let cur=self.sample_layer(ctl,li,&|_,slot,t|slot.map(|s|pose(s,t)).unwrap_or_default());
             for e in cur {
                 match out.iter_mut().find(|(b, k, _)| b == &e.0 && *k == e.1) {
                     Some(o) => *o = e,
@@ -781,6 +826,11 @@ pub(crate) fn mix_poses(mut a: Vec<(Binding,usize,f32)>, b: Vec<(Binding,usize,f
                 let q = rotations.entry(binding).or_insert(([0.; 4], [0.; 4]));
                 q.0[k] = left;
                 q.1[k] = right;
+            } else if binding.pptr {
+                // References do not blend: the heavier side shows.
+                if w >= 0.5 {
+                    a[i].2 = right;
+                }
             } else {
                 a[i].2 = left + (right - left) * w;
             }
@@ -830,7 +880,7 @@ mod tests {
             path_id: name,
             full_path_id: name,
             clip: Some(clip),
-            speed: 1.,
+            write_defaults: true, speed: 1.,
             transitions: Vec::new(),
         };
         let controller = Controller {

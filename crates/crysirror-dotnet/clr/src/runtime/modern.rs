@@ -1049,6 +1049,16 @@ impl Runtime {
                     (object.slot.wrapping_mul(0x9e37_79b9) ^ object.generation) as i32
                 }
             },
+            Value::Token(token) => {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hasher = DefaultHasher::new();
+                match token {
+                    // As `RuntimeTypeHandle.GetHashCode`.
+                    RuntimeToken::Type(ty) => Some(ty.as_ref()).hash(&mut hasher),
+                    token => token.hash(&mut hasher),
+                }
+                hasher.finish() as i32
+            }
             _ => return Err(invalid("value has no supported hash implementation").into()),
         })
     }

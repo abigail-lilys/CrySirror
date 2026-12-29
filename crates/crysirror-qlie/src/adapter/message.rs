@@ -373,7 +373,8 @@ fn glyphs(h: &dyn HostServices, message: &mut Message, text: &str) -> Result<()>
     ensure!(message.glyphs.len() <= 65536, "QLIE message glyph budget");
     Ok(())
 }
-fn markup(
+fn markup_with_patch(
+    patch: crysirror_translation::qlie::Patch,
     h: &dyn HostServices,
     message: &mut Message,
     text: &str,
@@ -599,13 +600,16 @@ fn markup(
                 message.style.bold_override = Some(bold);
             }
             "rb" => {
-                ensure!(args.len() == 3, "QLIE ruby ABI");
+                let Some((base, reading)) = patch.ruby(&args)? else {
+                    rest = after_tag;
+                    continue;
+                };
                 let start = message.cursor.clone();
                 let style = message.style.clone();
-                glyphs(h, message, &args[1])?;
+                glyphs(h, message, base)?;
                 let after = message.cursor.clone();
                 let base_width = after.position[0] - start.position[0];
-                let ruby_width = args[2].chars().count() as i32 * style.ruby_size[0];
+                let ruby_width = reading.chars().count() as i32 * style.ruby_size[0];
                 message.cursor = start;
                 message.cursor.position[0] +=
                     (base_width - ruby_width) / 2 + style.ruby_position[0];
@@ -626,7 +630,7 @@ fn markup(
                 }
                 message.style.pitch = style.ruby_pitch;
                 message.style.color = style.ruby_color;
-                glyphs(h, message, &args[2])?;
+                glyphs(h, message, reading)?;
                 message.style = style;
                 message.cursor = after;
             }
@@ -787,7 +791,7 @@ impl QlieVm {
                     "{}:{} pc={} \\{}",
                     m.frame.path, ins.line, m.frame.pc, ins.op
                 );
-                markup(h, msg, &text, &fonts, &context)?;
+                markup_with_patch(self.translation, h, msg, &text, &fonts, &context)?;
                 let added = msg.glyphs.len().saturating_sub(before);
                 let auto = self.objects[id]
                     .properties
@@ -1066,6 +1070,16 @@ mod tests {
         state::{ClientId, Command},
     };
 
+    fn markup(
+        h: &dyn HostServices,
+        message: &mut Message,
+        text: &str,
+        fonts: &BTreeMap<i32, FontSlot>,
+        context: &str,
+    ) -> Result<()> {
+        markup_with_patch(Default::default(), h, message, text, fonts, context)
+    }
+
     #[derive(Default)]
     struct MsgHost;
     impl FileSystem for MsgHost {
@@ -1212,5 +1226,26 @@ mod tests {
         let decoded: Message = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.style.inline_style, 5);
         assert_eq!(decoded.pixel_limit, 200);
+    }
+
+    #[test]
+    fn ruby_tolerance_requires_translation_opt_in() {
+        let host = MsgHost;
+        let fonts = BTreeMap::new();
+        let mut msg = Message::new(1, [800, 600]);
+        assert!(markup(&host, &mut msg, "[rb,x]", &fonts, "test").is_err());
+        assert!(markup(&host, &mut msg, "[rb,x,y,z]", &fonts, "test").is_err());
+        let patch = serde_json::from_str(r#"{"relaxed_ruby":true}"#).unwrap();
+        markup_with_patch(
+            patch,
+            &host,
+            &mut msg,
+            "A[rb]B[rb,only_one]C[rb,D,e,ignored]F",
+            &fonts,
+            "test",
+        )
+        .unwrap();
+        let chars: String = msg.glyphs.iter().map(|g| g.character).collect();
+        assert_eq!(chars, "ABCDeF");
     }
 }

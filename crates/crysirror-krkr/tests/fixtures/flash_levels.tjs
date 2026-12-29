@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("flashPlayer.dll");
+var p = new FlashPlayer(16,16);
+var w = new Window(), l = new Layer(w,null);
+l.setImageSize(16,16);
+function checkLabel(path,expected) {
+    var actual=p.tCurrentLabel(path);
+    if(actual!=expected)throw "label "+path+": "+actual+" expected "+expected+" "+p.getLastTJSError();
+}
+function checkMovie(color) {
+    p.draw(l);
+    if(l.getMainPixel(3,3)!=color||l.getMainPixel(12,12)!=0xff0000)
+        throw "pixel "+l.getMainPixel(3,3)+" background "+l.getMainPixel(12,12)+" expected "+color+" "+p.getLastTJSError();
+}
+if(!p.initMovie("root.swf"))throw "root";
+p.stop();
+checkLabel("/","base");
+p.tGotoFrame("/panel",0);
+checkLabel("/panel","idle");
+p.tGotoFrame("/panel",1);
+checkLabel("_root.panel","pressed");
+checkLabel("/absent","");
+checkMovie(0xff0000);
+var denied=false;
+try { p.loadMovie(1,"https://example.invalid/extra.swf"); } catch(e) { denied=true; }
+if(!denied)throw "external URL accepted";
+p.loadMovie(2,"green.swf");
+if(p.getLastTJSError()!="")throw "load: "+p.getLastTJSError();
+checkMovie(0x00ff00);
+checkLabel("_level2","green");
+p.loadMovie(2,"broken.swf");
+if(!p.getLastTJSError().length)throw "invalid level accepted";
+checkMovie(0x00ff00);
+checkLabel("_level2","green");
+p.loadMovie(1,"blue.swf");
+checkMovie(0x00ff00);
+checkLabel("_level1","blue");
+p.loadMovie(2,"blue.swf");
+checkMovie(0x0000ff);
+checkLabel("_level2","blue");
+p.loadMovie(1,"green.swf");
+p.loadMovie(2,"");
+checkMovie(0x00ff00);
+checkLabel("_level2","");
+p.loadMovie(1,"");
+checkMovie(0xff0000);
+checkLabel("_level0","base");
+Debug.message("levels-ok");

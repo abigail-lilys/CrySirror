@@ -152,3 +152,44 @@ fn original_mono_time_double_uses_fixed_step_and_unscaled_clock() -> anyhow::Res
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "Linux Mono CoreModule from 2020.3 through 6000.7"]
+fn original_mono_smoothed_frames() -> anyhow::Result<()> {
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let mut vm = Runtime::with_game_config(Default::default());
+    let asm = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.CoreModule.dll"))?)?;
+    let e = crate::native::session::empty_engine_for_target(&version, [64, 64], Some(24));
+    crate::native::bind::install(&mut vm, &e);
+    let smooth = vm.find_method(asm, TIME, "get_smoothDeltaTime", 0)?;
+    let count = vm.find_method(asm, TIME, "get_renderedFrameCount", 0)?;
+    let frame = vm.find_method(asm, TIME, "get_frameCount", 0)?;
+    {
+        let mut clock = e.clock.lock().unwrap();
+        clock.time_scale = 1.0;
+        clock.maximum_delta = 0.1;
+        clock.fixed_delta = 0.01;
+    }
+    let max_step = vm.find_method(asm, TIME, "get_maximumParticleDeltaTime", 0)?;
+    let set_step = vm.find_method(asm, TIME, "set_maximumParticleDeltaTime", 1)?;
+    for (requested, expected) in [(0.035, 0.035), (-1.0, 0.01)] {
+        vm.invoke(set_step.clone(), &[Value::F32(requested)])?;
+        assert_eq!(vm.invoke(max_step.clone(), &[])?, Some(Value::F32(expected)));
+        assert_eq!(e.clock()?.particle_delta(), expected);
+    }
+    for (i, (ms, seconds)) in [(10, 0.01f32), (1000, 0.06), (24, 0.0452459), (32, 0.032)].into_iter().enumerate() {
+        {
+            let mut clock = e.clock.lock().unwrap();
+            if i == 2 { clock.reset_smoothing = true; }
+            clock.player_update(ms, 0, true);
+        }
+        let Some(Value::F32(delta)) = vm.invoke(smooth.clone(), &[])? else { panic!("smooth delta") };
+        assert!((delta - seconds).abs() < 1e-6, "{version} frame {i}: {delta}");
+        crate::native::clock::fixed_updates(&e, || Ok(()))?;
+        for method in [&frame, &count] {
+            assert_eq!(vm.invoke(method.clone(), &[])?, Some(Value::I32(i as i32 + 1)));
+        }
+    }
+    Ok(())
+}

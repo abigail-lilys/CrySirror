@@ -70,4 +70,4 @@ upload/cooking budgets and broader scheduling remain separate work. Rust panic
 aborts require restarting the host. Clearing site data removes browser saves.
 
 See [ADR 0100](../../docs/adr/0100-browser-host-and-capability-runtime.md) and
-[the current validation receipt](../../docs/validation/browser-parallel-3d.md).
+the current validation receipt.

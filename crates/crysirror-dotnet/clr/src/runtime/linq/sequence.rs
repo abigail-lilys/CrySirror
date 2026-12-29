@@ -186,7 +186,7 @@ impl Runtime {
                             (FUNCTION, args[2].clone()),
                             (
                                 INNER_TYPE,
-                                Value::Token(RuntimeToken::Type(e.method_args[1].clone())),
+                                Value::Token(RuntimeToken::Type((e.method_args[1].clone()).into())),
                             ),
                         ],
                     )?)

@@ -5,11 +5,14 @@
 //! Recognized cooked material passes evaluate their original pixel semantics.
 //! Other material blits currently copy the source and report the shader once.
 mod weather;
+mod instances5;
+mod render_params;
 pub(super) mod vertex_lights_56;
 mod copy;
+pub(super) use copy::copy as copy_texture;
 pub(crate) mod offscreen;
 pub(super) use offscreen::render_meshes_to_target;
-use super::on;
+use super::{on, on_defaulted};
 use crate::native::{
     Engine, R, Shared,
     gfx::Pixels,
@@ -18,9 +21,23 @@ use crate::native::{
 use crysirror_dotnet::clr::{Runtime, Value};
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 
+/// Dispatch a sealed batch at the render boundary. Reentrant submissions
+/// wait for the next pass. No foreign address is invoked on the host.
+pub(crate) fn render_events(e: &Engine, vm: &mut Runtime) -> R<()> {
+    let events = std::mem::take(&mut e.gfx()?.plugin_events);
+    for (callback, event) in events {
+        vm.call_delegate(callback.object(), &[Value::I32(event)])?;
+    }
+    crate::native::render::static_world::skinned_buffers::collect(e, vm)?;
+    super::mesh::release_stale_views(e, vm)
+}
+
 /// A queued mesh draw.
 #[derive(Clone, Debug)]
 pub(crate) struct DrawCall {
+    /// A whole prototype renderer scheduled for a shadow-only draw.
+    pub shadow_prototype: Option<i32>,
+    pub instance: Option<instances5::Instance>,
     pub mesh: i32,
     pub submesh: i32,
     pub matrix: Mat4,
@@ -42,7 +59,11 @@ pub(crate) struct Gl {
     pub vertices: Vec<(Vec3, Vec4, Vec3)>,
     /// Completed primitives: mode, model-view-projection, vertices, the
     /// main texture of the material pass set when they were issued.
-    pub primitives: Vec<(i32, Mat4, Vec<(Vec3, Vec4, Vec3)>, Option<i32>)>,
+    pub primitives: Vec<(i32, Mat4, Vec<(Vec3, Vec4, Vec3)>, Option<i32>, Option<crysirror_scene::layer::Blend>)>,
+    // The immediate renderer supplies one independent UV/texture stage.
+    pub texture_env: [Vec4; 1],
+    pub app_blend: Option<crysirror_scene::layer::Blend>,
+    pub explicit_clears: Vec<i32>,
     /// `_MainTex` of the material whose pass was last set (`Material.SetPass`).
     pub pass_texture: Option<i32>,
     /// The material whose pass was last set.
@@ -50,6 +71,91 @@ pub(crate) struct Gl {
     pub wireframe: bool,
     pub srgb_write: bool,
     pub invert_culling: bool,
+}
+
+// UnityEngine.TexGenMode (2.6.1 through Unity 5). The immediate GL
+// path has one texture stage. GL vertices carry no explicit normals, so
+// reflection modes derive a face normal from the submitted primitive.
+fn apply_texture_stage(
+    gfx: &crate::native::gfx::Gfx,
+    primitive: i32,
+    vertices: &mut [(Vec3, Vec4, Vec3)],
+) {
+    let stage = "_MainTex";
+    let mode = gfx.global_texgen.get(stage).copied().unwrap_or(0);
+    let matrix = gfx.global_texture_matrices.get(stage).and_then(|name| {
+        gfx.gl.pass_material.and_then(|id| gfx.materials.get(&id))
+            .and_then(|m| m.matrices.get(name)).or_else(|| gfx.global_matrices.get(name))
+    });
+    if mode == 0 && matrix.is_none() { return; }
+    let view = gfx.gl.model_view;
+    let mut normal = Vec3::Z;
+    for i in 0..vertices.len() {
+        if matches!(mode, 1 | 4 | 5) {
+            let face = match primitive {
+                4 => i / 3 * 3,
+                7 => i / 4 * 4,
+                5 => i.saturating_sub(2),
+                _ => i,
+            };
+            if let Some(tri) = vertices.get(face..face + 3) {
+                let a = view.transform_vector3(tri[1].0 - tri[0].0);
+                let b = view.transform_vector3(tri[2].0 - tri[0].0);
+                if let Some(n) = a.cross(b).try_normalize() {
+                    normal = if primitive == 5 && face % 2 != 0 { -n } else { n };
+                }
+            }
+        }
+        let (pos, _, uv) = &mut vertices[i];
+        let generated = match mode {
+            2 => *pos,
+            3 => view.transform_point3(*pos),
+            5 => normal,
+            1 | 4 => {
+                let incident = view.transform_point3(*pos).normalize_or_zero();
+                let r = incident - 2. * incident.dot(normal) * normal;
+                if mode == 4 { r } else {
+                    let denom = 2. * (r + Vec3::Z).length();
+                    let coord = if denom > 0. { r.truncate() / denom } else { Vec2::ZERO };
+                    (coord + Vec2::splat(0.5)).extend(0.)
+                }
+            }
+            _ => *uv,
+        };
+        *uv = match matrix {
+            Some(matrix) => {
+                let q = *matrix * generated.extend(1.);
+                if q.w.abs() > f32::EPSILON { q.truncate() / q.w } else { q.truncate() }
+            }
+            None => generated,
+        };
+    }
+}
+
+#[test]
+fn immediate_texture_stage_uses_live_model_view_and_matrix() {
+    let mut gfx = crate::native::gfx::Gfx::default();
+    let mut v = [(Vec3::X, Vec4::ONE, Vec3::ZERO), (Vec3::Y, Vec4::ONE, Vec3::ZERO),
+                 (Vec3::ZERO, Vec4::ONE, Vec3::ZERO)];
+    gfx.gl.model_view = Mat4::from_translation(Vec3::new(2., 3., -1.));
+    gfx.global_texgen.insert("_MainTex".into(), 2);
+    apply_texture_stage(&gfx, 4, &mut v);
+    assert_eq!(v[0].2, Vec3::X);
+    gfx.global_texgen.insert("_MainTex".into(), 3);
+    gfx.global_texture_matrices.insert("_MainTex".into(), "uv".into());
+    gfx.global_matrices.insert("uv".into(), Mat4::from_scale(Vec3::splat(2.)));
+    apply_texture_stage(&gfx, 4, &mut v);
+    assert_eq!(v[0].2, Vec3::new(6., 6., -2.));
+    gfx.global_texture_matrices.clear();
+    gfx.global_texgen.insert("_MainTex".into(), 5);
+    apply_texture_stage(&gfx, 4, &mut v);
+    assert_eq!(v[1].2, Vec3::Z);
+    gfx.global_texgen.insert("_MainTex".into(), 4);
+    apply_texture_stage(&gfx, 4, &mut v);
+    assert!(v[1].2.abs_diff_eq(Vec3::new(2., 4., 1.).normalize(), 1e-6));
+    gfx.global_texgen.insert("_MainTex".into(), 1);
+    apply_texture_stage(&gfx, 4, &mut v);
+    assert!(v[1].2.x > 0.5 && v[1].2.y < 1.);
 }
 
 impl Default for Gl {
@@ -64,6 +170,9 @@ impl Default for Gl {
             uv: Vec3::ZERO,
             vertices: Vec::new(),
             primitives: Vec::new(),
+            texture_env: [Vec4::ZERO; 1],
+            app_blend: None,
+            explicit_clears: Vec::new(),
             pass_texture: None,
             pass_material: None,
             wireframe: false,
@@ -249,7 +358,7 @@ fn render_buffer_target(vm: &mut Runtime, v: &Value) -> R<Option<i32>> {
     let Value::Struct(s) = v else { return Ok(None) };
     for (f, value) in s.fields.into_iter() {
         if vm.assembly(f.assembly)?.field(f.token)?.name == "m_RenderTextureInstanceID" {
-            return Ok(Some(value.as_i32()?).filter(|&id| id != 0));
+            return Ok(Some(super::entity_ids::decode(vm, &value)?).filter(|&id| id != 0));
         }
     }
     Ok(None)
@@ -257,9 +366,27 @@ fn render_buffer_target(vm: &mut Runtime, v: &Value) -> R<Option<i32>> {
 
 fn queue(e: &Engine, vm: &mut Runtime, mesh: &Value, submesh: i32, matrix: Mat4, material: &Value, layer: i32, camera: &Value) -> R<()> {
     let Some(mesh) = id_of(e, mesh)? else { return Ok(()) };
-    let call = DrawCall { mesh, submesh, matrix, material: id_of(e, material)?, layer, camera: id_of(e, camera)? };
     let _ = vm;
-    e.gfx()?.draw_queue.push(call);
+    let (material, camera) = (id_of(e, material)?, id_of(e, camera)?);
+    // An index of -1 is the whole mesh.
+    let submeshes = if submesh < 0 { 0..super::mesh::mesh(e, mesh)?.submeshes.len().max(1) as i32 } else { submesh..submesh + 1 };
+    let queued = &mut e.gfx()?.draw_queue;
+    queued.extend(submeshes.map(|submesh| DrawCall { shadow_prototype: None, instance: None, mesh, submesh, matrix, material, layer, camera }));
+    Ok(())
+}
+
+/// Draw a mesh for every camera of this frame.
+pub(super) fn queue_mesh(e: &Engine, vm: &mut Runtime, mesh: &Value, submesh: i32, matrix: Mat4, material: &Value) -> R<()> {
+    queue(e, vm, mesh, submesh, matrix, material, 0, &Value::Null)
+}
+
+/// Draw with the material whose pass was last set.
+pub(super) fn queue_now(e: &Engine, mesh: &Value, submesh: i32, matrix: Mat4) -> R<()> {
+    let Some(mesh) = id_of(e, mesh)? else { return Ok(()) };
+    let submeshes = if submesh < 0 { 0..super::mesh::mesh(e, mesh)?.submeshes.len().max(1) as i32 } else { submesh..submesh + 1 };
+    let mut g = e.gfx()?;
+    let material = g.gl.pass_material;
+    g.draw_queue.extend(submeshes.map(|submesh| DrawCall { shadow_prototype: None, instance: None, mesh, submesh, matrix, material, layer: 0, camera: None }));
     Ok(())
 }
 
@@ -283,6 +410,95 @@ fn gpu_projection_tracks_reversed_z_and_target_y() {
     assert_eq!(a.project_point3(n).y, -b.project_point3(n).y);
 }
 
+fn historical_draws(vm: &mut Runtime, e: &Shared) {
+    use super::extras::get_field;
+    const G: &str = "UnityEngine.Graphics";
+    let pose = |e: &Engine, vm: &mut Runtime, p: &Value, q: &Value| -> R<Mat4> {
+        Ok(Mat4::from_rotation_translation(e.layouts.quat(vm, q)?, e.layouts.vec3(vm, p)?))
+    };
+    if super::generated_wrappers::release(&e.unity_version) > 5 {
+        return;
+    }
+    for (name, matrix) in [("Internal_DrawMeshTR", false), ("Internal_DrawMeshMatrix", true)] {
+        for arity in [3, 5] {
+            on(vm, e, G, &[name], arity, true, move |e, vm, a| {
+                let args = crate::native::math::deref(vm, &a[0])?;
+                let transform = if matrix {
+                    let m = get_field(vm, &args, "matrix")?;
+                    e.layouts.mat4(vm, &m)?
+                } else {
+                    let (p, q) = (get_field(vm, &args, "position")?, get_field(vm, &args, "rotation")?);
+                    pose(e, vm, &p, &q)?
+                };
+                let (mesh, material, camera) = if arity == 5 {
+                    (a[3].clone(), a[2].clone(), a[4].clone())
+                } else {
+                    (get_field(vm, &args, "mesh")?, get_field(vm, &args, "material")?, get_field(vm, &args, "camera")?)
+                };
+                let submesh = get_field(vm, &args, "submeshIndex")?.as_i32()?;
+                let layer = get_field(vm, &args, "layer")?.as_i32()?;
+                queue(e, vm, &mesh, submesh, transform, &material, layer, &camera)?;
+                Ok(None)
+            });
+        }
+    }
+    // 2.1–2.6 pass every operand by value.
+    on(vm, e, G, &["Internal_DrawMeshTR"], 10, true, move |e, vm, a| {
+        let m = pose(e, vm, &a[1], &a[2])?;
+        queue(e, vm, &a[0], a[6].as_i32()?, m, &a[3], a[4].as_i32()?, &a[5])?;
+        Ok(None)
+    });
+    on(vm, e, G, &["Internal_DrawMeshMatrix"], 9, true, |e, vm, a| {
+        let m = e.layouts.mat4(vm, &a[1])?;
+        queue(e, vm, &a[0], a[5].as_i32()?, m, &a[2], a[3].as_i32()?, &a[4])?;
+        Ok(None)
+    });
+    // 2.0 names the same calls by overload, with the material index last;
+    // 1.x draws every submesh with the current pass or a given material.
+    on(vm, e, G, &["Internal_DrawMesh1"], 4, true, move |e, vm, a| {
+        let m = pose(e, vm, &a[1], &a[2])?;
+        queue_now(e, &a[0], a[3].as_i32()?, m)?;
+        Ok(None)
+    });
+    on(vm, e, G, &["Internal_DrawMesh2"], 3, true, |e, vm, a| {
+        let m = e.layouts.mat4(vm, &a[1])?;
+        queue_now(e, &a[0], a[2].as_i32()?, m)?;
+        Ok(None)
+    });
+    on(vm, e, G, &["Internal_DrawMesh2Custom"], 3, true, move |e, vm, a| {
+        let m = pose(e, vm, &a[1], &a[2])?;
+        queue_now(e, &a[0], -1, m)?;
+        Ok(None)
+    });
+    on(vm, e, G, &["Internal_DrawMeshCustom"], 4, true, move |e, vm, a| {
+        let m = pose(e, vm, &a[2], &a[3])?;
+        queue(e, vm, &a[0], -1, m, &a[1], 0, &Value::Null)?;
+        Ok(None)
+    });
+    // Whole-target selection by texture, then by render buffer.
+    for arity in [1, 3] {
+        on(vm, e, G, &["Internal_SetRT"], arity, true, |e, _, a| {
+            super::rendertexture::bind_target(e, id_of(e, &a[0])?)?;
+            Ok(None)
+        });
+    }
+    for (name, arity) in [("Internal_SetRTBuffer", 2), ("Internal_SetRTSimple", 4), ("Internal_SetRTFullSetup", 8)] {
+        on(vm, e, G, &[name], arity, true, |e, vm, a| {
+            let target = render_buffer_target(vm, &a[0])?;
+            super::rendertexture::bind_target(e, target)?;
+            Ok(None)
+        });
+    }
+    for (name, arity) in [("Internal_SetRTBuffers", 2), ("Internal_SetMRTSimple", 4), ("Internal_SetMRTFullSetup", 8)] {
+        on(vm, e, G, &[name], arity, true, |e, vm, a| {
+            let first = vm.array_values(&a[0])?.first().cloned();
+            let target = first.map(|b| render_buffer_target(vm, &b)).transpose()?.flatten();
+            super::rendertexture::bind_target(e, target)?;
+            Ok(None)
+        });
+    }
+}
+
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     vertex_lights_56::install(vm, e);
     const G: &str = "UnityEngine.Graphics";
@@ -301,30 +517,36 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
-    for (names, arity) in [(&["Internal_BlitMaterial", "Internal_BlitMaterial5"][..], 5usize), (&["Internal_BlitMaterial6"], 6)] {
-        on(vm, e, G, names, arity, true, |e, vm, a| {
+    // 2017 passes an explicit UV scale and offset by reference, even
+    // for the ordinary Blit(Texture, RenderTexture, Material) overload.
+    for (names, arity) in [
+        (&["Internal_BlitMaterial", "Internal_BlitMaterial5"][..], 5usize),
+        (&["Internal_BlitMaterial6"][..], 6),
+        (&["INTERNAL_CALL_Internal_BlitMaterial"][..], 7),
+    ] {
+        on(vm, e, G, names, arity, true, move |e, vm, a| {
             let m = id_of(e, &a[2])?;
             let dst = id_of(e, &a[1])?;
-            if !weather::try_blit(e, vm, id_of(e, &a[0])?, m, dst, a[3].as_i32()?)? {
+            let src = id_of(e, &a[0])?;
+            let pass = a[3].as_i32()?;
+            let (scale, offset) = if arity == 7 {
+                (e.layouts.vec2(vm, &a[5])?, e.layouts.vec2(vm, &a[6])?)
+            } else {
+                (Vec2::ONE, Vec2::ZERO)
+            };
+            if scale != Vec2::ONE || offset != Vec2::ZERO
+                || (!weather::try_blit(e, vm, src, m, dst, pass)?
+                    && !offscreen::composite::try_blit(e, vm, src, m, dst, pass)?)
+            {
                 note_shader(e, m);
-                blit(e, id_of(e, &a[0])?, dst, Vec2::ONE, Vec2::ZERO)?;
+                blit(e, src, dst, scale, offset)?;
             }
             if bool_arg(&a[4])? {
-                e.gfx()?.active_render_texture = id_of(e, &a[1])?;
+                e.gfx()?.active_render_texture = dst;
             }
             Ok(None)
         });
     }
-    on(vm, e, G, &["INTERNAL_CALL_Internal_BlitMaterial"], 7, true, |e, vm, a| {
-        let m = id_of(e, &a[2])?;
-        note_shader(e, m);
-        let (s, o) = (e.layouts.vec2(vm, &a[5])?, e.layouts.vec2(vm, &a[6])?);
-        blit(e, id_of(e, &a[0])?, id_of(e, &a[1])?, s, o)?;
-        if bool_arg(&a[4])? {
-            e.gfx()?.active_render_texture = id_of(e, &a[1])?;
-        }
-        Ok(None)
-    });
     on(vm, e, G, &["Internal_BlitMultiTap"], 4, true, |e, _, a| {
         note_shader(e, id_of(e, &a[2])?);
         blit(e, id_of(e, &a[0])?, id_of(e, &a[1])?, Vec2::ONE, Vec2::ZERO)?;
@@ -378,12 +600,13 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
                     _ => {}
                 }
             }
+            super::entity_ids::fit(vm, &mut s)?;
             put(vm, &a[0], Value::Struct(Box::new(s)))?;
             Ok(None)
         });
     }
     on(vm, e, G, &["Internal_SetRandomWriteTargetRT"], 2, true, |_, _, _| Ok(None));
-    on(vm, e, G, &["Internal_SetRandomWriteTargetBuffer"], 3, true, |_, _, _| Ok(None));
+    on_defaulted(vm, e, G, &["Internal_SetRandomWriteTargetBuffer"], 3, true, &[0], |_, _, _| Ok(None));
     on(vm, e, G, &["ClearRandomWriteTargets"], 0, true, |_, _, _| Ok(None));
     on(vm, e, G, &["Internal_GetMaxDrawMeshInstanceCount"], 0, true, |_, _, _| Ok(Some(Value::I32(1023))));
     on(vm, e, G, &["GetActiveColorGamut", "get_activeColorGamut"], 0, true, |_, _, _| Ok(Some(Value::I32(0))));
@@ -394,17 +617,27 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         queue(e, vm, &a[0], a[1].as_i32()?, m, &a[3], a[4].as_i32()?, &a[5])?;
         Ok(None)
     });
-    on(vm, e, G, &["Internal_DrawMeshNow1_Injected", "INTERNAL_CALL_Internal_DrawMeshNow1"], 4, true, |e, vm, a| {
-        let p = e.layouts.vec3(vm, &a[2])?;
-        let q = e.layouts.quat(vm, &a[3])?;
-        queue(e, vm, &a[0], a[1].as_i32()?, Mat4::from_rotation_translation(q, p), &Value::Null, 0, &Value::Null)?;
+    // 5.6 moved the subset index in front of the transform.
+    let subset_last = super::generated_wrappers::release(&e.unity_version) <= 5 && !e.unity_version.starts_with("5.6.");
+    on(vm, e, G, &["Internal_DrawMeshNow1_Injected", "INTERNAL_CALL_Internal_DrawMeshNow1"], 4, true, move |e, vm, a| {
+        let [subset, position, rotation] = if subset_last { [3, 1, 2] } else { [1, 2, 3] };
+        let p = e.layouts.vec3(vm, &a[position])?;
+        let q = e.layouts.quat(vm, &a[rotation])?;
+        queue_now(e, &a[0], a[subset].as_i32()?, Mat4::from_rotation_translation(q, p))?;
         Ok(None)
     });
-    on(vm, e, G, &["Internal_DrawMeshNow2_Injected", "INTERNAL_CALL_Internal_DrawMeshNow2"], 3, true, |e, vm, a| {
-        let m = e.layouts.mat4(vm, &a[2])?;
-        queue(e, vm, &a[0], a[1].as_i32()?, m, &Value::Null, 0, &Value::Null)?;
+    on(vm, e, G, &["Internal_DrawMeshNow2_Injected", "INTERNAL_CALL_Internal_DrawMeshNow2"], 3, true, move |e, vm, a| {
+        let [subset, matrix] = if subset_last { [2, 1] } else { [1, 2] };
+        let m = e.layouts.mat4(vm, &a[matrix])?;
+        queue_now(e, &a[0], a[subset].as_i32()?, m)?;
         Ok(None)
     });
+    // Through 5.5 the mesh index followed the pose, and queued draws passed
+    // an argument struct, whose object members moved out of it in 4.1.
+    historical_draws(vm, e);
+    if e.unity_version.starts_with("5.") {
+        instances5::install(vm,e);
+    } else {
     for arity in [10usize, 12] {
         on(vm, e, G, &["Internal_DrawMeshInstanced"], arity, true, |e, vm, a| {
             let count = a[4].as_i32()?.max(0) as usize;
@@ -416,6 +649,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
+    }
     for (names, arity) in [
         (&["Internal_DrawMeshInstancedIndirect_Injected"][..], 13usize),
         (&["INTERNAL_CALL_Internal_DrawMeshInstancedIndirect"], 11),
@@ -425,9 +659,9 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         (&["Internal_DrawProcedural_Injected", "Internal_DrawProceduralIndirect_Injected"], 10),
         (&["Internal_DrawProceduralIndexed_Injected", "Internal_DrawProceduralIndexedIndirect_Injected"], 11),
     ] {
-        // GPU-generated geometry (compute buffers) is not available on the CPU.
-        on(vm, e, G, names, arity, true, |_, _, _| Ok(None));
+        render_params::shader_geometry(vm, e, names, arity);
     }
+    render_params::install(vm, e);
     on(vm, e, G, &["Internal_DrawMeshMatrix"], 5, true, |e, vm, a| {
         let args = crate::native::math::deref(vm, &a[0])?;
         let Value::Struct(s) = args else { return Ok(None) };
@@ -499,7 +733,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         gl(e, &mut |g| g.model_view *= m)?;
         Ok(None)
     });
-    on(vm, e, GL, &["SetViewMatrix_Injected", "INTERNAL_CALL_SetViewMatrix", "INTERNAL_set_modelview"], 1, true, move |e, vm, a| {
+    on(vm, e, GL, &["SetViewMatrix_Injected", "INTERNAL_CALL_SetViewMatrix", "INTERNAL_set_modelview", "Internal_LoadMatrixCustom"], 1, true, move |e, vm, a| {
         let m = e.layouts.mat4(vm, &a[0])?;
         gl(e, &mut |g| g.model_view = m)?;
         Ok(None)
@@ -535,14 +769,14 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, GL, &["End"], 0, true, move |e, _, _| {
-        gl(e, &mut |g| {
-            if let Some(mode) = g.mode.take() {
-                let verts = std::mem::take(&mut g.vertices);
-                let mvp = g.projection * g.model_view;
-                let texture = g.pass_texture;
-                g.primitives.push((mode, mvp, verts, texture));
-            }
-        })?;
+        let mut gfx = e.gfx()?;
+        if let Some(mode) = gfx.gl.mode.take() {
+            let mut verts = std::mem::take(&mut gfx.gl.vertices);
+            apply_texture_stage(&gfx, mode, &mut verts);
+            let g = &mut gfx.gl;
+            let mvp = g.projection * g.model_view;
+            g.primitives.push((mode, mvp, verts, g.pass_texture, g.app_blend));
+        }
         Ok(None)
     });
     on(vm, e, GL, &["Vertex3"], 3, true, move |e, _, a| {
@@ -603,6 +837,16 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     }
     on(vm, e, GL, &["Flush", "RenderTargetBarrier", "InvalidateState"], 0, true, |_, _, _| Ok(None));
     on(vm, e, GL, &["IssuePluginEvent"], 1, true, |_, _, _| Ok(None));
-    on(vm, e, GL, &["GLIssuePluginEvent"], 2, true, |_, _, _| Ok(None));
+    on(vm, e, GL, &["IssuePluginEventInternal", "GLIssuePluginEvent"], 2, true, |e, vm, a| {
+        use crysirror_dotnet::clr::metadata::TypeSig;
+        let handle = a[0].as_native_int()?;
+        let event = a[1].as_i32()?;
+        let delegate = vm.game_callback_for_signature(handle, &[TypeSig::I4], TypeSig::Void)?;
+        let root = vm.root(delegate)?;
+        let mut gfx = e.gfx()?;
+        gfx.plugin_events.try_reserve(1).map_err(|_| crate::native::host("render event allocation"))?;
+        gfx.plugin_events.push((root, event));
+        Ok(None)
+    });
     let _ = Quat::IDENTITY;
 }

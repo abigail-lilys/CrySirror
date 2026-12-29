@@ -40,7 +40,7 @@ fn text_at(page: &[u8], pointer: &[u8]) -> Result<String> {
 impl Directory {
     /// Read one page at a time. Item offsets remain data and are never treated
     /// as host addresses. Shaders, geometry and scene-controller state require
-    /// further profile-specific interpretation (SATD-nd-retail-runtime).
+    /// further profile-specific interpretation.
     pub fn read(source: &dyn AssetReader) -> Result<Self> {
         let mut h = [0; 44];
         read_exact_at(source, 0, &mut h)?;

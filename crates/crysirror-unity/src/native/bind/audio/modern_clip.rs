@@ -142,6 +142,7 @@ enum ClipFact {
     LoadType,
     Preload,
     Ambisonic,
+    LegacyFormat,
     Background,
     Samples,
     Load,
@@ -155,6 +156,21 @@ fn install_facts(vm: &mut Runtime, e: &Shared, a: usize, clip: &TypeHandle) {
         return;
     };
     let load_state = vm.find_type(a, "UnityEngine.AudioDataLoadState").ok();
+    const VALID: &str = "IsValidAmbisonicChannelCount";
+    if let Ok(method) = vm.find_method(a, CLIP, VALID, 1)
+        && let Ok(def) = vm.assembly(a).and_then(|module| module.method(method.token))
+        && def.owner == clip.token && matches_call(def, &[TypeSig::I4], &TypeSig::Bool)
+    {
+        vm.bind(MethodKey {
+            type_name: CLIP.into(),
+            name: VALID.into(),
+            is_static: true,
+            parameter_types: vec!["System.Int32".into()],
+        }, |_, args| {
+            // Full-sphere ambisonics of orders one through three.
+            Ok(boolean(matches!(args[0].as_i32()?, 4 | 9 | 16)))
+        });
+    }
     for (name, fact, ret) in [
         ("get_length_Injected", ClipFact::Length, TypeSig::R4),
         ("get_channels_Injected", ClipFact::Channels, TypeSig::I4),
@@ -170,6 +186,7 @@ fn install_facts(vm: &mut Runtime, e: &Shared, a: usize, clip: &TypeHandle) {
             TypeSig::Bool,
         ),
         ("get_ambisonic_Injected", ClipFact::Ambisonic, TypeSig::Bool),
+        ("IsLegacyFormat_Injected", ClipFact::LegacyFormat, TypeSig::Bool),
         (
             "get_loadInBackground_Injected",
             ClipFact::Background,
@@ -220,6 +237,15 @@ fn install_facts(vm: &mut Runtime, e: &Shared, a: usize, clip: &TypeHandle) {
                 let wrapper = asset_receiver(&e, vm, &clip, CLASS_AUDIO_CLIP, clip_id)?;
                 let id = e.world()?.id(&wrapper)?;
                 match fact {
+                    // CheckIsNotPersistent rejects runtime-created clips as
+                    // generators. Decoding a persistent clip does not change its origin.
+                    ClipFact::LegacyFormat => {
+                        let w = e.world()?;
+                        let world::Kind::Asset(asset) = &w.obj(id)?.kind else {
+                            return Err(host("expected AudioClip asset"));
+                        };
+                        return Ok(boolean(asset.source.is_none()));
+                    }
                     ClipFact::Length => return Ok(Some(Value::F32(super::clip_length(&e, id)?))),
                     ClipFact::Samples => {
                         return Ok(Some(Value::I32(super::clip_samples_from_source(&e, id)?)));
@@ -241,6 +267,7 @@ fn install_facts(vm: &mut Runtime, e: &Shared, a: usize, clip: &TypeHandle) {
                     | ClipFact::Load
                     | ClipFact::Unload
                     | ClipFact::State
+                    | ClipFact::LegacyFormat
                     | ClipFact::Ready => unreachable!("resource operation returned above"),
                     ClipFact::Channels => Value::I32(match decoded {
                         Some((channels, _)) => channels,

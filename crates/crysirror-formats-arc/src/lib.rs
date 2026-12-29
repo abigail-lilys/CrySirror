@@ -18,6 +18,7 @@ pub mod images_b;
 pub mod images_c;
 pub mod images_d;
 mod legacy;
+pub use legacy::decode_cotopha_context;
 pub mod livemaker;
 pub mod minori;
 mod nscripter;

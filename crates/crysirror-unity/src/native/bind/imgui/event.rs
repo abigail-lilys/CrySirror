@@ -6,6 +6,8 @@ use super::{Engine, R, Shared, host, new_ptr, on, ptr};
 use crysirror_dotnet::clr::{Runtime, Value};
 use glam::Vec2;
 
+pub(super) mod queue;
+
 #[derive(Default, Clone)]
 pub(super) struct EventData {
     raw_type: i32,
@@ -45,6 +47,15 @@ fn access<T>(e: &Engine, p: isize, f: impl FnOnce(&mut EventData) -> T) -> R<T> 
         .events
         .get_mut(&p)
         .ok_or_else(|| host("released IMGUI Event"))?))
+}
+
+pub(crate) fn destroy_event(e: &Engine, ptr: isize) -> R<()> {
+    let mut bags = e.bags()?;
+    bags.events.remove(&ptr);
+    if bags.current_event == ptr {
+        bags.current_event = 0;
+    }
+    Ok(())
 }
 
 fn allocate(e: &Engine, value: EventData) -> R<isize> {
@@ -93,7 +104,32 @@ pub(super) fn current_type(e: &Engine) -> R<i32> {
     access(e, p, |v| v.raw_type)
 }
 
+fn type_for_control(e: &Engine, p: isize, id: i32) -> R<Option<Value>> {
+    let ty = access(e, p, |v| v.raw_type)?;
+    let g = super::state::gui(e)?;
+    let hidden = match ty {
+        0 | 1 | 3 => g.hot != 0 && g.hot != id,
+        4 | 5 => g.keyboard != 0 && g.keyboard != id,
+        _ => false,
+    };
+    Ok(Some(Value::I32(if hidden { 11 } else { ty })))
+}
+
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    const BINDINGS: &str = "UnityEngine.EventIMGUIBindings";
+    let split = e.managed_type_if_loaded(vm, BINDINGS).ok().flatten().is_some();
+    if split {
+        on(vm, e, BINDINGS, &["SetNativeEvent"], 1, true, |e, _, a| {
+            e.bags()?.current_event = native_ptr(&a[0])?;
+            Ok(None)
+        });
+        on(vm, e, BINDINGS, &["ResolveType"], 1, true, |e, _, a| {
+            Ok(Some(Value::I32(access(e, native_ptr(&a[0])?, |v| v.raw_type)?)))
+        });
+        on(vm, e, BINDINGS, &["ResolveTypeForControl"], 2, true, |e, _, a| {
+            type_for_control(e, native_ptr(&a[0])?, a[1].as_i32()?)
+        });
+    }
     on(vm, e, EVENT, &["Internal_Create"], 1, true, |e, _, a| {
         Ok(Some(Value::NativeInt(allocate(
             e,
@@ -105,7 +141,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, EVENT, &["Internal_Destroy"], 1, true, |e, _, a| {
-        e.bags()?.events.remove(&native_ptr(&a[0])?);
+        destroy_event(e, native_ptr(&a[0])?)?;
         Ok(None)
     });
     on(vm, e, EVENT, &["Internal_Copy"], 1, true, |e, _, a| {
@@ -149,22 +185,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     });
     // Event.type; GetTypeForControl hides mouse events from controls other
     // than the hot control and keyboard events from unfocused controls.
-    on(vm, e, EVENT, &["get_type"], 0, false, |e, vm, a| {
-        let p = ptr(vm, &a[0])?;
-        Ok(Some(Value::I32(access(e, p, |v| v.raw_type)?)))
-    });
-    on(vm, e, EVENT, &["GetTypeForControl"], 1, false, |e, vm, a| {
-        let p = ptr(vm, &a[0])?;
-        let id = a[1].as_i32()?;
-        let ty = access(e, p, |v| v.raw_type)?;
-        let (hot, keyboard) = { let g = super::state::gui(e)?; (g.hot, g.keyboard) };
-        let hidden = match ty {
-            0 | 1 | 3 => hot != 0 && hot != id,
-            4 | 5 => keyboard != 0 && keyboard != id,
-            _ => false,
-        };
-        Ok(Some(Value::I32(if hidden { 11 } else { ty })))
-    });
+    if !split {
+        on(vm, e, EVENT, &["get_type"], 0, false, |e, vm, a| {
+            let p = ptr(vm, &a[0])?;
+            Ok(Some(Value::I32(access(e, p, |v| v.raw_type)?)))
+        });
+        on(vm, e, EVENT, &["GetTypeForControl"], 1, false, |e, vm, a| {
+            type_for_control(e, ptr(vm, &a[0])?, a[1].as_i32()?)
+        });
+    }
     on(vm, e, EVENT, &["get_rawType"], 0, false, |e, vm, a| {
         Ok(Some(Value::I32(access(e, ptr(vm, &a[0])?, |v| {
             v.raw_type
@@ -207,6 +236,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     integer!(pointer_type, "pointerType", i32);
     integer!(character, "character", u16);
     integer!(key_code, "keyCode", u16);
+    integer!(key_code, "Internal_keyCode", u16);
     on(vm, e, EVENT, &["get_commandName"], 0, false, |e, vm, a| {
         let name = access(e, ptr(vm, &a[0])?, |v| v.command_name.clone())?;
         e.string(vm, &name)

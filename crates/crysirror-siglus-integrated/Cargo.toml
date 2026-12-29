@@ -17,9 +17,17 @@ doctest = false
 name = "scene_only_bootstrap"
 path = "tests/scene_only_bootstrap.rs"
 
+[[test]]
+name = "native_media"
+path = "tests/native_media.rs"
+
+[[test]]
+name = "voice_session"
+path = "tests/voice_session.rs"
+
 [dependencies]
 crysirror-translation.workspace = true
-game-network = { package = "crysirror-network", path = "../crysirror-network", optional = true, default-features = false }
+game-network = { package = "crysirror-network", path = "../crysirror-network", default-features = false }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -28,6 +36,7 @@ crysirror-core.workspace = true
 crysirror-runtime.workspace = true
 crysirror-resource.workspace = true
 crysirror-tasks.workspace = true
+crysirror-text.workspace = true
 rustc-hash = "2"
 bytemuck.workspace = true
 image.workspace = true
@@ -79,9 +88,13 @@ unexpected_cfgs = "allow"
 dead_code = "allow"
 
 [features]
-nfs = ["dep:game-network", "game-network/nfs"]
-smb = ["dep:game-network", "game-network/smb"]
+nfs = ["game-network/nfs"]
+smb = ["game-network/smb"]
 default = []
 
 [dev-dependencies]
 tempfile = "3.12"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+siglus_scene_vm = { git = "https://github.com/xmoezzz/siglus_rs", default-features = false, features = ["embedded"] }
+crysirror-wgpu = { path = "../crysirror-wgpu" }

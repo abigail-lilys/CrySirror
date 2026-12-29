@@ -49,6 +49,7 @@ impl QlieVm {
             } else { &name })?;
             let storage = h.storage(self.client)?;
             let key = self.save_key();
+            let pc_source = self.config.pc_system_data_path.clone();
             let task = match op {
                 "s" => {
                     let bytes = self.system_data_bytes(m)?;
@@ -59,14 +60,15 @@ impl QlieVm {
                         Ok(SdatIo::Wrote)
                     })?
                 }
+                "l" if path.relative() == system_data::FILE => {
+                    let programs = m.programs.clone();
+                    self.pool.spawn(move |cancel| {
+                        system_data::read(storage, &cancel, key, pc_source.as_deref(), &programs)
+                            .map(SdatIo::Read)
+                    })?
+                }
                 "l" => self.pool.spawn(move |cancel| {
-                    cancel.check()?;
-                    let bytes = if path.relative() == system_data::FILE {
-                        system_data::read(storage, &cancel, key)?
-                    } else {
-                        system_data::read_file(storage, path.relative(), &cancel)?
-                    };
-                    Ok(SdatIo::Read(bytes))
+                    system_data::read_file(storage, path.relative(), &cancel).map(SdatIo::Read)
                 })?,
                 "d" => self.pool.spawn(move |cancel| {
                     cancel.check()?;
@@ -80,7 +82,7 @@ impl QlieVm {
                 _ => self.pool.spawn(move |cancel| {
                     cancel.check()?;
                     if path.relative() == system_data::FILE {
-                        return Ok(SdatIo::Exists(system_data::exists(storage.as_ref())?));
+                        return Ok(SdatIo::Exists(system_data::exists(storage.as_ref(), pc_source.as_deref())?));
                     }
                     Ok(SdatIo::Exists(
                         storage

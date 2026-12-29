@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("krrlicht.dll");
+var w=new Window(),dev=new Irrlicht.SimpleDevice(w,64,64),m=dev.sceneManager,d=dev.videoDriver,fs=dev.fileSystem;
+var mesh=m.getMesh("tri.ms3d"),n=m.addAnimatedMeshSceneNode(mesh);
+var bone=n.getJointNode("root"),shadow=n.addShadowVolumeSceneNode(89,true,100);
+var dummy=m.addDummyTransformationSceneNode(null,7),cam=m.addCameraSceneNode(null,new Irrlicht.vector3df(0,0,-8),new Irrlicht.vector3df(0,0,0),8);
+var writer=m.createMeshWriter(Irrlicht.EMWT_STL);
+var pos=new Irrlicht.vector3df(1,2,3),size=new Irrlicht.dimension2df(8,2);
+var text=m.addTextSceneNode(null,"old",0xff00ff00,null,pos,11);
+var billboard=m.addBillboardTextSceneNode(null,"hello",dummy,size,pos,12,0xffffffff,0xffff0000);
+var checked=0;
+function receiver(target,type,methods){
+ if(!(target instanceof type))throw "wrong receiver "+type;
+ var names=[].split(" ",methods);
+ for(var i=0;i<names.count;i++){
+  var pair=[].split("/",names[i]),key=pair[0],required=+pair[1];
+  if(typeof target[key]=="undefined" ||typeof Irrlicht[type][key]=="undefined")throw "missing "+type+"."+key;
+  if(required){
+   var bad=false;
+   try{target[key]();}catch(e){bad=true;}
+   if(!bad)throw "accepted no arguments "+type+"."+key;
+  }
+  checked++;
+ }
+}
+receiver(writer,"IMeshWriter","writeMesh/3");
+receiver(shadow,"IShadowVolumeSceneNode","setMeshToRenderFrom/1");
+receiver(n,"IAnimatedMeshSceneNode","addShadowVolumeSceneNode/3 animateJoints/1 getJointNode/1 getJointNode2/1 getMS3DJointNode/1 getXJointNode/1 setAnimationEndCallback/1 setJointMode/1 setRenderFromIdentity/1 setTransitionTime/1");
+receiver(bone,"IBoneSceneNode","getBoneIndex/0 getBoneName/0 updateAbsolutePositionOfAllChildren/0");
+receiver(cam,"ICameraSceneNode","getViewFrustum/0");
+receiver(dummy,"IDummyTransformationSceneNode","getRelativeTransformationMatrix/0");
+receiver(text,"ITextSceneNode","setText/1 setTextColor/1");
+receiver(d,"IVideoDriver","clearZBuffer/0 createAttributesFromMaterial/1 drawStencilShadow/5 drawStencilShadowVolume/3 fillMaterialStructureFromAttributes/2 getFPS/0 getMeshManipulator/0 getPrimitiveCountDrawn/1 setMaterialRendererName/2 setTextureCreationFlag/2");
+receiver(m,"ISceneManager","addBillboardTextSceneNode/8 addQuake3SceneNode/4 addTextSceneNode/6 createMeshWriter/1 getDefaultSceneNodeFactory/0 getMeshManipulator/0 getParameters/0 getSceneNodeAnimatorFactory/1 getSceneNodeFactory/1 loadScene/1 loadSceneFile/1 postEventFromUser/1 registerNodeForRendering/2 saveScene/1 saveSceneFile/1");
+if(checked!=44)throw "receiver count";
+function nothing(v){if(v!==void)throw "expected void";}
+var path=System.dataPath+"output.stl",file=fs.createAndWriteFile(path,false);
+// For each multi-argument signature, omit just the final parameter from
+// an otherwise valid call. Rejecting a call with no receiver data is insufficient.
+var shortCalls=0;
+try{writer.writeMesh(file,mesh.getMesh(0));}catch(e){shortCalls++;}
+try{n.addShadowVolumeSceneNode(89,true);}catch(e){shortCalls++;}
+try{m.addBillboardTextSceneNode(null,"hello",dummy,size,pos,12,0xffffffff);}catch(e){shortCalls++;}
+try{m.addQuake3SceneNode(mesh.getMeshBuffer(0),new Irrlicht.SShader(),dummy);}catch(e){shortCalls++;}
+try{m.addTextSceneNode(null,"old",0xff00ff00,null,pos);}catch(e){shortCalls++;}
+try{m.registerNodeForRendering(n);}catch(e){shortCalls++;}
+try{d.drawStencilShadow(true,0,0,0);}catch(e){shortCalls++;}
+try{d.drawStencilShadowVolume([pos,pos,pos],3);}catch(e){shortCalls++;}
+try{d.fillMaterialStructureFromAttributes(new Irrlicht.SMaterial());}catch(e){shortCalls++;}
+try{d.setMaterialRendererName(0);}catch(e){shortCalls++;}
+try{d.setTextureCreationFlag(1);}catch(e){shortCalls++;}
+if(shortCalls!=11)throw "accepted shortened overload "+shortCalls;
+if(writer.getType()!=Irrlicht.EMWT_STL||writer.writeMesh(file,mesh.getMesh(0),2)!=1||file.getPos()!=134)throw "writeMesh";
+if(shadow.parent!=n||shadow.id!=89)throw "shadow parent";
+nothing(shadow.setMeshToRenderFrom(mesh.getMesh(0)));
+if(!(shadow.__mesh instanceof "IMesh"))throw "shadow mesh";
+nothing(n.setTransitionTime(0.25));
+if(n.__transition!=250)throw "transition duration";
+nothing(n.setTransitionTime(0));
+nothing(n.setRenderFromIdentity(true));
+if(!n.__identity)throw "render origin";
+nothing(n.setRenderFromIdentity(false));
+nothing(n.setJointMode(1));n.setAnimationSpeed(0);n.setCurrentFrame(5);
+nothing(n.animateJoints(true));
+if(bone!=n.getJointNode2(0)||bone!=n.getMS3DJointNode("root")||bone!=n.getXJointNode("root")||n.getJointNode2(99)!=null)throw "overloads";
+if(bone.getBoneIndex()!==0||bone.getBoneName()!="root"||bone.position.x!=5)throw "bone";
+nothing(bone.updateAbsolutePositionOfAllChildren());
+var cb=new Irrlicht.IAnimationEndCallBack(),ends=0;
+cb.OnAnimationEnd=function(actor){if(actor==n)ends++;};
+nothing(n.setAnimationEndCallback(cb));
+n.setLoopMode(false);n.setCurrentFrame(10);n.setAnimationSpeed(2);
+var fr=cam.getViewFrustum();
+if(!(fr instanceof "SViewFrustum")||fr.boundingBox.getExtent().z<1)throw "frustum";
+var mat=dummy.getRelativeTransformationMatrix();
+if(!(mat instanceof "matrix4"))throw "dummy";
+mat.setTranslation(pos);
+if(dummy.getAbsolutePosition().y!=2)throw "matrix by reference";
+nothing(text.setText("new"));nothing(text.setTextColor(0xff123456));
+if(text.__text!="new"||text.__top!=0xff123456||text.id!=11||billboard.id!=12||billboard.parent!=dummy||billboard.size.height!=2)throw "text";
+text.visible=false;billboard.visible=false;
+var q=m.addQuake3SceneNode(mesh.getMeshBuffer(0),new Irrlicht.SShader(),dummy,77);
+if(!(q instanceof "ISceneNode")||q.id!=77||q.parent!=dummy)throw "quake";
+var a=new Irrlicht.SMaterial(),b=new Irrlicht.SMaterial();a.wireframe=true;
+var attrs=d.createAttributesFromMaterial(a);
+if(!(attrs instanceof "IAttributes"))throw "attributes";
+nothing(d.fillMaterialStructureFromAttributes(b,attrs));
+if(!b.wireframe)throw "material";
+nothing(d.clearZBuffer());
+var verts=[new Irrlicht.vector3df(-1,-1,0.5),new Irrlicht.vector3df(1,-1,0.5),new Irrlicht.vector3df(0,1,0.5)];
+nothing(d.drawStencilShadowVolume(verts,3,false));
+nothing(d.drawStencilShadow(true,0xffff0000,0xffff0000,0xffff0000,0xffff0000));
+if(d.getFPS()<0)throw "fps";
+if(!(m.getMeshManipulator() instanceof "IMeshManipulator")||m.getMeshManipulator()!=d.getMeshManipulator())throw "mesh service";
+nothing(d.setMaterialRendererName(0,"immutable"));
+if(typeof d.__renderer0!="undefined")throw "built-in renderer";
+nothing(d.setTextureCreationFlag(1,true));
+if(!d.getTextureCreationFlag(1))throw "texture flag";
+if(m.getDefaultSceneNodeFactory()!=m.getSceneNodeFactory(0)||!(m.getSceneNodeFactory(0) instanceof "ISceneNodeFactory")||m.getSceneNodeFactory(1)!=null)throw "factory";
+if(!(m.getParameters() instanceof "IAttributes")||m.getParameters()!=m.getParameters())throw "parameters";
+if(!(m.getSceneNodeAnimatorFactory(0) instanceof "ISceneNodeAnimatorFactory")||m.getSceneNodeAnimatorFactory(1)!=null)throw "animator factory";
+cam.onEvent=function(evt){return evt.value==13;};
+var e=new Irrlicht.SEvent();e.value=13;
+if(!m.postEventFromUser(e)||!m.registerNodeForRendering(q,1))throw "event/pass";
+m.drawAll();m.drawAll();
+if(ends!=1||d.getPrimitiveCountDrawn(2)<=0)throw "frame";
+m.clear();
+var cube=m.addCubeSceneNode(2,null,222),scene=System.dataPath+"scene.irr";
+if(m.saveScene(scene)!=1)throw "save";
+m.clear();
+if(m.loadScene(scene)!=1||!m.getSceneNodeFromId(222))throw "load";
+var output=fs.createAndWriteFile(scene,false);
+if(m.saveSceneFile(output)!=1||output.getPos()<1)throw "save stream";
+m.clear();
+var input=fs.createAndOpenFile(scene);
+if(m.loadSceneFile(input)!=1||input.getSize()!=input.getPos()||!m.getSceneNodeFromId(222))throw "load stream";
+Debug.message("classic-ok");
+

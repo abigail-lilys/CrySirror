@@ -117,6 +117,7 @@ pub(super) fn finish(e: &Engine, vm: &mut Runtime, profile: Profile) -> R<Option
     for root in roots {
         lifecycle::destroy_now(e, vm, root)?;
     }
+    crate::native::bind::uir::flush_on_quit(e, vm)?;
     crate::native::bind::assets::release_resources_for_quit(e, vm)?;
     let mut w = e.world()?;
     w.scenes.clear();

@@ -607,7 +607,7 @@ impl Runtime {
                 continue;
             }
             let value =
-                Value::Object(self.reflection_object(RuntimeToken::Method(method.clone()))?);
+                Value::Object(self.reflection_object(RuntimeToken::Method(method.clone().into()))?);
             self.transient_roots.push(value.clone());
             let candidate = self.reflection_binding_method(value)?;
             if let Some(types) = &requested {

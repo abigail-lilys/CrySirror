@@ -15,11 +15,14 @@ use serde_json::json;
 pub type Rt = Runtime<KrkrHost>;
 #[path = "font_class.rs"]
 mod font_class;
+#[path = "core_native.rs"]
+mod core_native;
 #[path = "native_extra.rs"]
 pub(crate) mod native_extra;
 
 pub fn install(rt: &mut Rt) {
     crate::constants::install_tvp_constants(rt);
+    crate::clipboard::install(rt);
     install_system(rt);
     crate::save_struct::install(rt);
     install_debug(rt);
@@ -33,6 +36,8 @@ pub fn install(rt: &mut Rt) {
     crate::menus::install(rt);
     install_window(rt);
     crate::native_rect::install(rt);
+    // krkrz GPU-mode Canvas classes (TVPCreateNativeClass_Gpu*).
+    crate::gpu_canvas::install(rt);
     font_class::install(rt);
     install_layer(rt);
     if let Some(layer)=rt.global_member("Layer").object_handle(){native_extra::install_layer(rt,layer);}
@@ -103,6 +108,16 @@ pub(crate) fn string(args: &[Variant], i: usize, what: &str) -> Result<String> {
     }
 }
 
+/// `TVPIsExistentStorage`: registered media, then the placed-path search
+/// over archives and patches, then the save overlay.
+pub(crate) fn storage_exists(rt: &mut Rt, name: &str) -> Result<bool> {
+    crate::wrapper_plugins::sync_proxy(rt)?;
+    if let Some(found) = crate::media::exists(rt, name) {
+        return found;
+    }
+    let storage = rt.host().storage()?;
+    Ok(storage.resolve(name).is_some() || storage.save_exists(name))
+}
 pub(crate) fn boolean(v: &Variant) -> bool {
     v.is_truthy()
 }
@@ -397,7 +412,7 @@ fn script_storage_context(args:&[Variant])->Result<(String,Option<ObjectHandle>)
 }
 fn exec_storage_with_context(rt:&mut Rt,name:&str,mode:&str,context:Option<ObjectHandle>,eval_result:Option<bool>)->Result<Variant> {
     if let Some(value)=storage_non_text(rt,name,mode,context)? {return Ok(value);}
-    let source=rt.read_storage_text(name,mode)?;
+    let source=core_native::source(rt,name,mode)?;
     if let Some(need_result) = eval_result {
         if source.trim().is_empty() { return Ok(Variant::Void); }
         return run_source(rt,name,&eval_source(&source,need_result),context);
@@ -409,6 +424,7 @@ fn exec_storage_with_context(rt:&mut Rt,name:&str,mode:&str,context:Option<Objec
 
 fn install_system(rt: &mut Rt) {
     let h = static_object(rt, "System");
+    core_native::system(rt,h);
     // SystemIntf.cpp's native defaults are NULL, not no-op functions.
     for member in ["onActivate","onDeactivate","exceptionHandler"] {
         rt.set_object_member(h,member,Variant::Null);
@@ -478,7 +494,6 @@ fn install_system(rt: &mut Rt) {
                 Ok(Variant::Void)
             }),
             // Cache and compaction requests are hints with no observable result.
-            ("touchImages", |_, _, _| Ok(Variant::Void)),
             ("doCompact", |_, _, _| Ok(Variant::Void)),
             ("toActualColor", |_, _, a| {
                 Ok(Variant::Integer(int(&a, 0, 0)?))
@@ -531,11 +546,12 @@ fn install_system(rt: &mut Rt) {
                 rt.host_mut().log.push(format!("System.shellExecute({target:?}) declined by the player"));
                 Ok(Variant::Integer(0))
             }),
-            // The host has no Windows registry: every key is absent, and the
-            // native result for an absent key is void.
-            ("readRegValue", |_, _, a| {
-                string(&a, 0, "System.readRegValue")?;
-                Ok(Variant::Void)
+            // The host has no Windows registry: only this client's
+            // systemEx writeRegValue overlay exists, and the native result
+            // for an absent key is void.
+            ("readRegValue", |rt, _, a| {
+                let path = string(&a, 0, "System.readRegValue")?;
+                Ok(crate::system_ex::read_reg_value(rt, &path))
             }),
         ],
     );
@@ -709,25 +725,7 @@ pub(crate) fn compact_continuous_handlers(rt: &mut Rt) {
 
 fn install_debug(rt: &mut Rt) {
     let h = static_object(rt, "Debug");
-    let message: Native = |rt, _, a| {
-        let parts = a
-            .iter()
-            .map(Variant::to_tjs_string)
-            .collect::<Result<Vec<_>>>()?;
-        rt.host_mut().push_log(parts.join(" "));
-        Ok(Variant::Void)
-    };
-    methods(
-        rt,
-        h,
-        &[
-            ("message", message),
-            ("notice", message),
-            ("logAsError", |_, _, _| Ok(Variant::Void)),
-        ],
-    );
-    // Log-to-file is a developer diagnostic; the engine log already records messages.
-    methods(rt, h, &[("startLogToFile", |_, _, _| Ok(Variant::Void))]);
+    core_native::debug(rt,h);
     let console = rt.alloc_ordinary_object();
     rt.set_object_member(console, "visible", Variant::Integer(0));
     rt.set_object_member(h, "console", Variant::Object(console));
@@ -754,15 +752,7 @@ fn install_storages(rt: &mut Rt) {
             ("isExistentStorage", |rt, _, a| {
                 rt.host_mut().before_batch_item()?;
                 let name = string(&a, 0, "Storages.isExistentStorage")?;
-                crate::wrapper_plugins::sync_proxy(rt)?;
-                let found = if crate::varfile_plugin::is_uri(&name) {
-                    crate::varfile_plugin::exists(rt,&name)?
-                } else if crate::psbfile_plugin::is_uri(&name) {
-                    crate::psbfile_plugin::exists(rt, &name)?
-                } else {
-                    let storage = rt.host().storage()?;
-                    storage.resolve(&name).is_some() || storage.save_exists(&name)
-                };
+                let found = storage_exists(rt, &name)?;
                 if !found && std::env::var_os("CRYSIRROR_KRKR_TRACE_STORAGE").is_some() {
                     rt.host_mut().push_log(format!("[storage miss] {name}"));
                 }
@@ -771,8 +761,12 @@ fn install_storages(rt: &mut Rt) {
             ("getPlacedPath", |rt, _, a| {
                 let name = string(&a, 0, "Storages.getPlacedPath")?;
                 crate::wrapper_plugins::sync_proxy(rt)?;
-                if crate::varfile_plugin::is_uri(&name) {
-                    return Ok(Variant::String(if crate::varfile_plugin::exists(rt,&name)? {name} else {String::new()}));
+                if crate::media::is_clip(rt, &name) || crate::varfile_plugin::is_uri(&name)
+                    || crate::memfile_plugin::is_uri(&name)
+                    || crate::minizip_plugin::is_uri(&name)
+                {
+                    let found = crate::media::exists(rt, &name).unwrap_or(Ok(false))?;
+                    return Ok(Variant::String(if found { name } else { String::new() }));
                 }
                 Ok(Variant::String(rt.host().storage()?.placed_path(&name).unwrap_or_default()))
             }),
@@ -780,6 +774,9 @@ fn install_storages(rt: &mut Rt) {
                 let name = string(&a, 0, "Storages.getFullPath")?;
                 if crate::varfile_plugin::is_uri(&name) {
                     crate::varfile_plugin::validate_uri(&name)?;
+                    return Ok(Variant::String(name));
+                }
+                if crate::media::is_clip(rt, &name) || crate::memfile_plugin::is_uri(&name) || crate::minizip_plugin::is_uri(&name) {
                     return Ok(Variant::String(name));
                 }
                 let full = rt
@@ -868,6 +865,7 @@ fn install_storages(rt: &mut Rt) {
 
 fn install_scripts(rt: &mut Rt) {
     let h = static_object(rt, "Scripts");
+    core_native::scripts(rt,h);
     methods(
         rt,
         h,
@@ -892,10 +890,8 @@ fn install_scripts(rt: &mut Rt) {
                     .collect();
                 Ok(Variant::Object(rt.alloc_array_object(names)))
             }),
-            // Diagnostic text only: the vendored VM exposes no script call
-            // stack to natives, so the trace is empty (documented divergence).
-            ("getTraceString", |_, _, _| {
-                Ok(Variant::String(String::new()))
+            ("getTraceString", |rt, _, args| {
+                Ok(Variant::String(rt.script_trace(int(&args,0,0)?.max(0) as usize)))
             }),
             // Binary data packs (`.pbd`): KBAD100 / TJS ns0 structs.
             ("loadDataPack", |rt, _, a| {
@@ -954,7 +950,13 @@ fn install_scripts(rt: &mut Rt) {
                 }
                 let ctx = a.get(3).and_then(object_arg);
                 let source = eval_source(&source, rt.native_result_needed());
-                run_source(rt, "Scripts.eval", &source, ctx)
+                if matches!(a.get(1), None | Some(Variant::Void))
+                    || matches!(a.get(1), Some(Variant::String(name)) if name.is_empty())
+                {
+                    rt.execute_anonymous_expression("Scripts.eval", &source, ctx)
+                } else {
+                    run_source(rt, "Scripts.eval", &source, ctx)
+                }
             }),
         ],
     );
@@ -1128,15 +1130,13 @@ pub(crate) fn draw_device_members(rt: &mut Rt, h: ObjectHandle) {
     rt.register_object_native_property(
         h,
         "interface",
-        |_, _| {
-            Err(unsupported(
-                "BasicDrawDevice.interface",
-                "native draw-device pointers (never exposed)",
-            ))
-        },
+        |rt, t| Ok(Variant::Object(this_of(rt, t, "DrawDevice.interface")?)),
         read_only,
     );
-    methods(rt, h, &[("recreate", |_, _, _| Ok(Variant::Void))]);
+    methods(rt, h, &[("recreate", |rt, t, _| {
+        crate::classic_device::repaint(rt, this_of(rt, t, "DrawDevice.recreate")?);
+        Ok(Variant::Void)
+    })]);
 }
 
 fn install_window(rt: &mut Rt) {
@@ -1147,7 +1147,7 @@ fn install_window(rt: &mut Rt) {
         }
         // Games also derive invisible controller classes from Window. Those
         // objects retain native state without requiring another OS output.
-        // Presentation of a second Window remains an explicit host boundary.
+        // Modeless windows share the host canvas.
         if rt.host().windows.len()>=1024 {return Err(TjsError::runtime("native Window object limit exceeded"));}
         let output=!rt.host().windows.values().any(|window|window.output);
         let [w, height] = rt.host().canvas;
@@ -1155,15 +1155,19 @@ fn install_window(rt: &mut Rt) {
             h.0,
             WindowState {
                 output,
+                origin:[0,0],decorated:false,resizable:false,close_pending:false,caption:String::new(),chrome:None,overlay:None,
+                placement:crate::window_stack::Placement{maximize_box:true,minimize_box:true,..Default::default()},
                 primary: None,
                 views: Vec::new(),
                 device_zoom: None,
+                viewport: None,
                 inner: [w as i64, height as i64],
                 layer_pos:[0,0],
                 visible: false,
                 menu: None,
             },
         );
+        rt.host_mut().stack.order.push(h.0);
         let root = crate::menus::root(rt, h)?;
         rt.host_mut().windows.get_mut(&h.0).unwrap().menu = Some(root.0);
         rt.host_mut().menus_revision += 1;
@@ -1180,8 +1184,13 @@ fn install_window(rt: &mut Rt) {
         }
         Ok(Variant::Void)
     });
+    properties(rt,class,&[("layerTreeOwnerInterface",|rt,t|{
+        let h=this_of(rt,t,"Window.layerTreeOwnerInterface")?;
+        window_of(rt,Some(h))?;
+        Ok(Variant::Integer(h.0 as i64 + 1))
+    },read_only)]);
     // Window.BasicDrawDevice: the engine presentation device. It has no
-    // native `interface` pointer; that member fails visibly.
+    // native pointer. The device object is the client-local interface.
     let device = rt.alloc_native_constructor(|rt: &mut Rt, this: Option<ObjectHandle>, _| {
         let h = this
             .map(|h| rt.bound_this(h).unwrap_or(h))
@@ -1201,7 +1210,11 @@ fn install_window(rt: &mut Rt) {
         class, "HWND",
         |rt, t| {
             window_of(rt, t)?;
-            Ok(Variant::Integer(0))
+            // Local messaging uses opaque, per-session IDs, never OS pointers.
+            let id = if rt.host().loaded_plugins.contains("messenger.dll") || rt.host().loaded_plugins.contains("msgreceiver.dll") {
+                crate::messenger::id(rt, this_of(rt, t, "Window.HWND")?)
+            } else { 0 };
+            Ok(Variant::Integer(id))
         },
         read_only,
     );
@@ -1226,7 +1239,19 @@ fn install_window(rt: &mut Rt) {
                     "an engine-provided draw device",
                 ));
             }
+            let d = object_arg(&v).ok_or_else(TjsError::invalid_param)?;
+            if object_arg(&rt.object_member(h, "__drawDevice")) == Some(d) { return Ok(()); }
+            let viewport = crate::classic_device::validate(rt, h, d)?;
+            crate::gpu_canvas::window::change(rt,h,&v)?;
+            crate::classic_device::bind(rt, h, d, viewport)?;
+            if let Some(old)=object_arg(&rt.object_member(h,"__drawDevice"))
+                && rt.host().irr_devices.contains(&old.0){
+                crate::irrlicht::events::detach(rt,old)?;
+            }
             rt.set_object_member(h, "__drawDevice", v);
+            if rt.host().irr_devices.contains(&d.0){
+                crate::irrlicht::events::attach(rt,d)?;
+            }
             Ok(())
         },
     );
@@ -1358,15 +1383,18 @@ fn install_window(rt: &mut Rt) {
             },
         );
     }
-    // Desktop placement belongs to the engine host window (as with setPos):
-    // the client canvas is at the origin and writes do not move the window.
     for name in ["left", "top"] {
+        let axis = usize::from(name == "top");
         rt.register_object_native_property(
             class,
             name,
-            |_, _| Ok(Variant::Integer(0)),
-            |_, _, v| {
-                v.to_integer()?;
+            move |rt, t| Ok(Variant::Integer(window_of(rt, t)?.origin[axis])),
+            move |rt, t, v| {
+                let h = this_of(rt, t, "Window")?;
+                let w = window_of(rt, Some(h))?;
+                let mut pos = w.origin;
+                pos[axis] = v.to_integer()?;
+                rt.host_mut().place(h.0, pos, w.inner);
                 Ok(())
             },
         );
@@ -1382,6 +1410,7 @@ fn install_window(rt: &mut Rt) {
             let h = this_of(rt, t, "Window.caption")?;
             let text = v.to_tjs_string()?;
             if is_output_window(rt,h) {rt.host_mut().ui_op(json!({"op":"set_title","text":text}));}
+            window_mut(rt,h)?.caption=text.clone();
             rt.set_object_member(h, "__caption", Variant::String(text));
             Ok(())
         },
@@ -1399,8 +1428,14 @@ fn install_window(rt: &mut Rt) {
             let h = this_of(rt, t, "Window.fullScreen")?;
             let enabled = v.is_truthy();
             rt.host_mut().push_log(format!("Window.fullScreen = {enabled}"));
-            if is_output_window(rt,h) {rt.host_mut()
-                .ui_op(json!({"op":"set_fullscreen","enabled":enabled}));}
+            if is_output_window(rt, h) {
+                // Win32 SetFullScreenMode shows the window on either mode
+                // change. KAG scripts may only set visible for windowed startup.
+                if enabled != rt.object_member(h, "__fullscreen").is_truthy() {
+                    set_window_visible(rt, h, true)?;
+                }
+                rt.host_mut().ui_op(json!({"op":"set_fullscreen","enabled":enabled}));
+            }
             rt.set_object_member(h, "__fullscreen", Variant::Integer(enabled as i64));
             Ok(())
         },
@@ -1422,6 +1457,8 @@ fn install_window(rt: &mut Rt) {
                 2 | 4 | 5 => (true, true),
                 _ => return Err(TjsError::runtime("unknown Window.borderStyle")),
             };
+            window_mut(rt,h)?.decorated=decorated;
+            window_mut(rt,h)?.resizable=resizable;
             rt.set_object_member(h, "__borderStyle", Variant::Integer(n));
             rt.host_mut().push_log(format!("Window.borderStyle = {n}"));
             if is_output_window(rt,h) {rt.host_mut().ui_op(
@@ -1437,7 +1474,8 @@ fn install_window(rt: &mut Rt) {
             need_int(&a, 1, "Window.setInnerSize")?,
         );
         check_window_size(rt, w, height)?;
-        window_mut(rt, h)?.inner = [w, height];
+        let pos=window_mut(rt,h)?.origin;
+        rt.host_mut().place(h.0,pos,[w,height]);
         Ok(Variant::Void)
     };
     methods(
@@ -1516,8 +1554,17 @@ fn install_window(rt: &mut Rt) {
             ("setSize", set_inner),
             // The desktop frontend owns the OS window; its position and
             // z-order are not script state.
-            ("setPos", |_, _, _| Ok(Variant::Void)),
-            ("bringToFront", |_, _, _| Ok(Variant::Void)),
+            ("setPos", |rt,t,a|{
+                let h=this_of(rt,t,"Window.setPos")?;
+                let size=window_of(rt,Some(h))?.inner;
+                rt.host_mut().place(h.0,[need_int(&a,0,"Window.setPos")?,need_int(&a,1,"Window.setPos")?],size);
+                Ok(Variant::Void)
+            }),
+            ("bringToFront", |rt, t, _| {
+                let h = this_of(rt, t, "Window.bringToFront")?;
+                rt.host_mut().arrange(h.0, true);
+                Ok(Variant::Void)
+            }),
             ("update", |_, _, _| Ok(Variant::Void)),
             ("add", |_, _, _| Ok(Variant::Void)),
             ("remove", |_, _, _| Ok(Variant::Void)),
@@ -1531,7 +1578,13 @@ fn install_window(rt: &mut Rt) {
                     return Ok(Variant::Void);
                 }
                 if !is_output_window(rt,h) {
-                    return Err(unsupported("secondary Window.close","per-window close-query ownership"));
+                    if !window_mut(rt,h)?.close_pending {
+                        window_mut(rt,h)?.close_pending=true;
+                        rt.set_object_member(h,"__closeDecision",Variant::Integer(1));
+                        rt.call_object_method(h,"onCloseQuery",vec![Variant::Integer(1)])?;
+                        if !rt.is_suspended(){finish_secondary(rt,h)?;}
+                    }
+                    return Ok(Variant::Void);
                 }
                 // A program close supersedes an unanswered user close.
                 rt.host_mut().closing_by_user = false;
@@ -1541,7 +1594,7 @@ fn install_window(rt: &mut Rt) {
                 if !rt.is_suspended() && rt.host().modal_windows.is_empty() {
                     rt.host_mut().program_close_pending = false;
                     if rt.host().close_decision {
-                        rt.host_mut().exit_requested = true;
+                        finish_output_close(rt,h)?;
                     }
                 }
                 Ok(Variant::Void)
@@ -1561,7 +1614,7 @@ fn install_window(rt: &mut Rt) {
                 if host.closing_by_user {
                     host.closing_by_user = false;
                     if allow {
-                        host.exit_requested = true;
+                        finish_output_close(rt,h)?;
                     }
                 } else {
                     host.close_decision = allow;
@@ -1585,7 +1638,8 @@ fn install_window(rt: &mut Rt) {
         let height = window_mut(rt, h)?.inner[1];
         let w = v.to_integer()?;
         check_window_size(rt, w, height)?;
-        window_mut(rt, h)?.inner[0] = w;
+        let pos=window_mut(rt,h)?.origin;
+        rt.host_mut().place(h.0,pos,[w,height]);
         Ok(())
     };
     let set_h: Setter = |rt, t, v| {
@@ -1593,7 +1647,8 @@ fn install_window(rt: &mut Rt) {
         let w = window_mut(rt, h)?.inner[0];
         let height = v.to_integer()?;
         check_window_size(rt, w, height)?;
-        window_mut(rt, h)?.inner[1] = height;
+        let pos=window_mut(rt,h)?.origin;
+        rt.host_mut().place(h.0,pos,[w,height]);
         Ok(())
     };
     properties(
@@ -1619,19 +1674,9 @@ fn install_window(rt: &mut Rt) {
                 |rt, t| Ok(Variant::Integer(window_of(rt, t)?.visible as i64)),
                 |rt, t, v| {
                     let h = this_of(rt, t, "Window")?;
-                    if boolean(&v) && !is_output_window(rt,h) && !crate::adapter::modal_window::contains(rt.host(),h.0) {
-                        return Err(unsupported("secondary Window.visible=true","multiple engine output windows"));
-                    }
-                    let w = window_mut(rt, h)?;
-                    w.visible = boolean(&v);
-                    let mut roots = Vec::new();
-                    w.append_roots(&mut roots);
-                    for p in roots {
-                        if let Some(l) = rt.host_mut().layers.get_mut(&p) {
-                            l.dirty = true;
-                        }
-                    }
-                    if !boolean(&v) {
+                    let visible = boolean(&v);
+                    set_window_visible(rt, h, visible)?;
+                    if !visible {
                         if let Some(modal)=rt.host_mut().modal_windows.iter_mut().find(|m|m.window==h.0){modal.closed=true;}
                     }
                     Ok(())
@@ -1651,8 +1696,40 @@ fn install_window(rt: &mut Rt) {
     );
 }
 
+pub(crate) fn finish_output_close(rt:&mut Rt,h:ObjectHandle)->Result<()> {
+    if rt.host().exit_on_close {
+        rt.host_mut().exit_requested=true;
+    } else {
+        set_window_visible(rt,h,false)?;
+    }
+    Ok(())
+}
+
 fn is_output_window(rt:&Rt,h:ObjectHandle)->bool {
     rt.host().windows.get(&h.0).is_some_and(|window|window.output)
+}
+
+pub(crate) fn finish_secondary(rt:&mut Rt,h:ObjectHandle)->Result<()> {
+    if let Some(w)=rt.host_mut().windows.get_mut(&h.0) {
+        w.close_pending=false;
+        if rt.object_member(h,"__closeDecision").is_truthy(){set_window_visible(rt,h,false)?;}
+    }
+    Ok(())
+}
+
+fn set_window_visible(rt: &mut Rt, h: ObjectHandle, visible: bool) -> Result<()> {
+    let window = window_mut(rt, h)?;
+    let raised=visible && !window.visible;
+    window.visible = visible;
+    let mut roots = Vec::new();
+    window.append_roots(&mut roots);
+    if raised {rt.host_mut().arrange(h.0,true);}
+    for root in roots {
+        if let Some(layer) = rt.host_mut().layers.get_mut(&root) {
+            layer.dirty = true;
+        }
+    }
+    Ok(())
 }
 
 /// The inner size is script state for the displayed size. The desktop host owns
@@ -1686,10 +1763,8 @@ fn window_mut(rt: &mut Rt, h: ObjectHandle) -> Result<&mut WindowState> {
 /// Default `Font.height` (pixels) of a new layer.
 pub const DEFAULT_FONT_HEIGHT: i64 = 24;
 
-/// Font members read through PropGet: scripts may replace them with
-/// properties (PreRenderFontEx-style font wrappers).
-/// krkr `Font` members are native properties (scripts take `&font.face`
-/// and wrap it, e.g. Yuzusoft's objectHookInjection), backed per object.
+/// KiriKiri exposes native properties that scripts can wrap, while drawing
+/// and measurement still read the font owned by the native instance.
 const FONT_SLOTS: &[(&str, &str)] = &[
     ("face", "__font_face"),
     ("height", "__font_height"),
@@ -1701,6 +1776,12 @@ const FONT_SLOTS: &[(&str, &str)] = &[
     ("faceIsFileName", "__font_faceIsFileName"),
 ];
 
+pub(crate) fn font_property(rt: &Rt, font: ObjectHandle, name: &str) -> Variant {
+    let (_, slot) = FONT_SLOTS.iter().find(|(property, _)| *property == name)
+        .expect("native font property");
+    rt.object_member(font, slot)
+}
+
 fn font_properties(rt: &mut Rt, font: ObjectHandle) {
     for (name, slot) in FONT_SLOTS {
         let initial = match *name {
@@ -1710,7 +1791,7 @@ fn font_properties(rt: &mut Rt, font: ObjectHandle) {
         };
         rt.set_object_member(font, *slot, initial);
         let (get_slot, set_slot) = (*slot, *slot);
-        rt.register_object_native_property(
+        let property = rt.register_object_native_property(
             font,
             *name,
             move |rt: &mut Rt, this: Option<ObjectHandle>| {
@@ -1723,12 +1804,15 @@ fn font_properties(rt: &mut Rt, font: ObjectHandle) {
                 Ok(())
             },
         );
+        // Scripts move &font.face and its peers into a hook dictionary.
+        // The original accessor must keep its owning Font across that copy.
+        rt.set_object_member(font, *name, Variant::Closure(Closure::new(property, Some(font))));
     }
 }
 
 pub(crate) fn font_size(rt: &mut Rt, font: ObjectHandle) -> Result<u64> {
     for property in ["angle"] {
-        if rt.resolve_object_member(font, property)?.to_integer()? != 0 {
+        if font_property(rt, font, property).to_integer()? != 0 {
             return Err(unsupported(
                 &format!("Font.{property}"),
                 "matching engine canvas text style and metrics",
@@ -1738,14 +1822,11 @@ pub(crate) fn font_size(rt: &mut Rt, font: ObjectHandle) -> Result<u64> {
     font_metric_size(rt, font)
 }
 
-fn font_metric_size(rt: &mut Rt, font: ObjectHandle) -> Result<u64> {
-    if rt.resolve_object_member(font, "italic")?.to_integer()? != 0 {
+fn font_metric_size(rt: &Rt, font: ObjectHandle) -> Result<u64> {
+    if font_property(rt, font, "italic").to_integer()? != 0 {
         return Err(unsupported("Font.italic", "matching engine canvas text style and metrics"));
     }
-    let size = rt
-        .resolve_object_member(font, "height")?
-        .to_integer()?
-        .unsigned_abs();
+    let size = font_property(rt, font, "height").to_integer()?.unsigned_abs();
     if !(1..=512).contains(&size) {
         return Err(TjsError::runtime("Font.height must have magnitude 1..512"));
     }
@@ -1756,16 +1837,15 @@ fn font_text_width(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Res
     let font = this_of(rt, t, "Font.getTextWidth")?;
     let text = string(&a, 0, "Font.getTextWidth")?;
     let size = font_metric_size(rt, font)?;
-    let alias=crate::font_resources::alias(rt,font)?;
-    let raster = crate::font_resources::raster_size(rt, font, &alias, size)?;
-    let host = rt.host();
-    let metrics = host
-        .text_measurement
-        .as_ref()
-        .ok_or_else(|| TjsError::runtime("engine text measurement handle absent"))?
-        .measure_simple(&alias, raster.measure, &text)
-        .map_err(|e| TjsError::runtime(format!("Font.getTextWidth: {e}")))?;
-    Ok(Variant::Integer(metrics.advance.round() as i64))
+    let runs = crate::font_resources::text_runs(rt, font, size, &text)?;
+    let measurement = rt.host().text_measurement.as_ref()
+        .ok_or_else(|| TjsError::runtime("engine text measurement handle absent"))?;
+    let mut pixels = 0.0;
+    for run in runs {
+        pixels += measurement.measure_simple(&run.alias, run.raster.measure, &run.text)
+            .map_err(|e| TjsError::runtime(format!("Font.getTextWidth: {e}")))?.advance;
+    }
+    Ok(Variant::Integer(pixels.round() as i64))
 }
 
 fn font_text_height(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
@@ -1773,7 +1853,7 @@ fn font_text_height(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Re
     // KiriKiri returns abs(Font.height), even for the empty string. It does
     // not return the glyph ink box or the engine's line pitch.
     let _ = string(&a, 0, "Font.getTextHeight")?;
-    let height = rt.resolve_object_member(font, "height")?.to_integer()?.checked_abs()
+    let height = font_property(rt, font, "height").to_integer()?.checked_abs()
         .ok_or_else(|| TjsError::runtime("Font.height magnitude overflow"))?;
     Ok(Variant::Integer(height))
 }
@@ -1871,7 +1951,7 @@ fn install_layer(rt: &mut Rt) {
             }
         };
         let additional = parent.is_none() && rt.host().windows[&window.0].primary.is_some();
-        if additional && !crate::d2d_view::supported(rt, window) {
+        if additional && rt.host().windows[&window.0].viewport.is_none() && !crate::d2d_view::supported(rt, window) {
             return Err(TjsError::runtime("Window already has a primary layer"));
         }
         if rt.host().layers.contains_key(&h.0) {
@@ -1881,7 +1961,9 @@ fn install_layer(rt: &mut Rt) {
             layer_instance_defaults(rt,h,window)?;
         }
         if parent.is_none() {
-            let [w,height]=rt.host().windows[&window.0].inner;
+            crate::classic_device::attach(rt, window, h);
+            let wstate = &rt.host().windows[&window.0];
+            let [w,height]=wstate.viewport.as_ref().map_or(wstate.inner, |v| v.size);
             if additional {
                 crate::d2d_view::attach(rt, window, h);
             } else {
@@ -1897,6 +1979,7 @@ fn install_layer(rt: &mut Rt) {
         }
         Ok(Variant::Void)
     });
+    crate::edit_dialog::blob::layer_buffers(rt,class);
     // krkrz LayerIntf.cpp: the base accessor returns this layer's Font
     // instance. A script can replace its own member using &layer.font; the
     // native bitmap and a base-qualified read still use the owned instance.
@@ -2633,9 +2716,6 @@ fn install_layer(rt: &mut Rt) {
                             "native primary-tree replacement mapping",
                         ));
                     }
-                    if l.parent == Some(parent.0) {
-                        return Ok(());
-                    }
                     let mut cursor = Some(parent.0);
                     let mut depth = 0;
                     while let Some(id) = cursor {
@@ -2653,19 +2733,18 @@ fn install_layer(rt: &mut Rt) {
                     if let Some(old) = old_parent.and_then(|id| rt.host_mut().layers.get_mut(&id)) {
                         old.children.retain(|id| *id != h.0);
                     }
-                    rt.host_mut()
-                        .layers
-                        .get_mut(&parent.0)
-                        .unwrap()
-                        .children
-                        .push(h.0);
+                    // Native SetParent joins again even when the parent is unchanged.
+                    let absolute = rt.host_mut().append_child(parent.0, h.0);
                     let l = rt.host_mut().layer_mut(h)?;
                     l.parent = Some(parent.0);
+                    if let Some(absolute) = absolute {
+                        l.absolute = absolute;
+                    }
                     l.dirty = true;
                     // Removing the old parent recursively removes its retained
                     // descendants. Publish the move before another script call
                     // can invalidate that subtree in the same VM turn.
-                    if l.attached {
+                    if l.attached && old_parent != Some(parent.0) {
                         let id = l.container();
                         let next = rt.host().layer(parent)?.container();
                         rt.host_mut().layer_op(json!({"op":"set_parent","id":id,"parent":next}));
@@ -2919,36 +2998,40 @@ fn check_face(rt: &Rt, h: ObjectHandle, member: &str) -> Result<()> {
     Ok(())
 }
 
-fn layer_load_images(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
+pub(crate) fn layer_load_images(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
     rt.host_mut().before_image_work()?;
     let h = this_of(rt, t, "Layer.loadImages")?;
     let name = string(&a, 0, "Layer.loadImages")?;
-    if crate::varfile_plugin::is_uri(&name) {
-        if int(&a,1,0x1fffffff)?!=0x1fffffff { return Err(unsupported("Layer.loadImages colour key","colour-keyed image decoding")); }
-        return crate::varfile_plugin::load_image(rt,h,&name);
-    }
-
-    if int(&a, 1, 0x1fffffff)? != 0x1fffffff {
-        return Err(unsupported("Layer.loadImages colour key", "colour-keyed image decoding"));
+    let key = crate::image_api::load_key(int(&a, 1, 0x1fff_ffff)? as u32)?;
+    if crate::media::decodes_images(&name) {
+        if key.is_none() { return crate::varfile_plugin::load_image(rt,h,&name); }
+        let bytes = rt.read_storage_binary(&name, "")?;
+        return crate::image_api::keyed_bytes(rt, h, &name, bytes, key);
     }
     if rt.host().storage()?.save_exists(&name) {
-        let mut bytes = rt.host().storage()?.read_limited(&name, 64 * 1024 * 1024)
+        let bytes = rt.host().storage()?.read_limited(&name, 64 * 1024 * 1024)
             .map_err(|e| TjsError::runtime(format!("read save image `{name}`: {e}")))?;
-        let end = crate::plugin_ports::packinone::image_end(&bytes)
-            .ok_or_else(|| TjsError::runtime(format!("no JPEG or PNG thumbnail in `{name}`")))?;
-        bytes.truncate(end);
-        return crate::psbfile_plugin::load_encoded_image(rt, h, &name, bytes);
+        return crate::image_api::load_save_thumbnail(rt, h, &name, bytes, key);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::media::is_clip(rt, &name) {
+        return crate::visual_plugins::clip::load_image(rt, h, &name, key);
     }
     if crate::psbfile_plugin::is_uri(&name) {
-        return crate::psbfile_plugin::load_image(rt, h, &name);
+        return crate::psbfile_plugin::load_image(rt, h, &name, key);
     }
     if crate::psd_plugin::psd_uri(&name).is_some() && rt.host().storage()?.wrappers.psd.is_some() {
+        if key.is_some() {
+            let bytes = rt.host().storage()?.read_named(&name).map_err(|e| TjsError::runtime(e.to_string()))?;
+            return crate::image_api::keyed_bytes(rt, h, &name, bytes, key);
+        }
         return crate::psd_plugin::load_image(rt, h, &name);
     }
-    let resolved = rt
-        .host()
-        .storage()?
-        .resolve_with(&name, &[".tlg", ".png", ".jpg", ".jpeg", ".bmp", ".webp"]);
+    let mut extensions = vec![".tlg", ".png", ".jpg", ".jpeg", ".bmp", ".webp"];
+    if rt.host().loaded_plugins.contains("krwic.dll") {
+        extensions.extend([".gif", ".ico", ".tiff"]);
+    }
+    let resolved = rt.host().storage()?.resolve_with(&name, &extensions);
     // Assumption, not verified against the original: a `dummy_*` storage that no
     // archive provides is a placeholder for a script-drawn control (Yuzusoft
     // hsvcpick). It loads as a transparent pixel and the substitution is logged.
@@ -2978,6 +3061,14 @@ fn layer_load_images(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> R
     let [w, ht] = images
         .size(&path)
         .map_err(|e| TjsError::runtime(format!("decode `{path}`: {e}")))?;
+    if let Some(effect) = key {
+        let fingerprint = images.fingerprint(&path).map_err(|e| TjsError::runtime(e.to_string()))?;
+        let size = [w, ht];
+        let source = crysirror_core::image_processing::ImageInput::Asset {
+            path, size, fingerprint: Some(fingerprint),
+        };
+        return crate::image_api::keyed_image(rt, h, source, size, effect);
+    }
     let (w, ht) = (i64::from(w), i64::from(ht));
     rt.host_mut().reset_surface(h, w, ht, [255, 255, 255, 0])?;
     let host = rt.host_mut();
@@ -3007,6 +3098,7 @@ fn layer_load_images(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> R
                     .map_err(|e| TjsError::runtime(e.to_string()))?,
             ),
         });
+    images.trim_image_cache(rt.host().graphic_cache_limit);
     // Retain the immutable Asset description. Shared effects decode on demand;
     // prepare_hit_image resolves the current positive-alpha hit candidate before
     // consuming their input receipt. Hidden native caches need no second RGBA
@@ -3032,7 +3124,7 @@ fn fill_province(rt:&mut Rt,h:ObjectHandle,owner:u32,rect:[i64;4],region:u32)->R
     Ok(Variant::Void)
 }
 
-fn layer_fill_rect(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
+pub(crate) fn layer_fill_rect(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
     let h = this_of(rt, t, "Layer.fillRect")?;
     if raw_draw_face(rt, h) == 3 {
         let owner = rt.host().client;
@@ -3333,16 +3425,17 @@ fn layer_copy(
     if sw <= 0 || sh <= 0 {
         return Ok(Variant::Void);
     }
-    let source = rt.host().layer(src)?.clone();
-    let dest = rt.host().layer(h)?.clone();
+    let source = rt.host().layer(src)?;
+    let dest = rt.host().layer(h)?;
     if replace && copy_face==3 {
         let owner=rt.host().client;
         let Some((rect,at))=crysirror_core::region_map::clip_region_copy(None,
             [dest.image_width as u32,dest.image_height as u32],
             [sx,sy,sw,sh],[dx,dy],dest.draw_clip).map_err(|e|TjsError::runtime(e.to_string()))? else {return Ok(Variant::Void);};
+        let regions=source.province_allocated.then(||source.regions.clone());
         let layer=rt.host_mut().layer_mut(h)?;
-        if source.province_allocated {
-            let changed=layer.regions.copy_from(owner,&source.regions,rect,at,None)
+        if let Some(regions)=regions {
+            let changed=layer.regions.copy_from(owner,&regions,rect,at,None)
                 .map_err(|e|TjsError::runtime(e.to_string()))?;
             layer.province_allocated=true;layer.image_modified|=changed;
         } else {
@@ -3353,6 +3446,15 @@ fn layer_copy(
             layer.image_modified=true;
         }
         rt.host_mut().api_calls+=1;
+        return Ok(Variant::Void);
+    }
+    // Sliced portraits can copy the same face rectangle from every strip.
+    // A disjoint strip contributes no pixels. Keeping that copy in the
+    // retained bitmap source would decode the strip's entire history when a
+    // later CPU blend materializes the portrait.
+    if !rt.host().motion.has_frame(src.0)
+        && bitmap_rect_is_disjoint(source, dest, [sx, sy, sw, sh], [dx, dy])
+    {
         return Ok(Variant::Void);
     }
     // A complete destination replacement can select one cell from a larger
@@ -3370,40 +3472,55 @@ fn layer_copy(
     // destination clips; each operation keeps its original source mapping.
     // Modes without a composite form leave the layer canvas-only.
     let composed = match atop_mode {
-        None => composite_source(rt, h, src, &dest, &source, [sx, sy, sw, sh], [dx, dy], opa as u8, replace, mode),
-        Some("normal") => composite_source(rt, h, src, &dest, &source, [sx, sy, sw, sh], [dx, dy], opa as u8, replace, -1),
+        None => composite_source(rt, h, src, dest, source, [sx, sy, sw, sh], [dx, dy], opa as u8, replace, mode),
+        Some("normal") => composite_source(rt, h, src, dest, source, [sx, sy, sw, sh], [dx, dy], opa as u8, replace, -1),
         Some("copy") => composite_with(
-            rt, h, src, &dest, &source, [sx, sy, sw, sh], [dx, dy], 255,
+            rt, h, src, dest, source, [sx, sy, sw, sh], [dx, dy], 255,
             crysirror_core::image_processing::ImageCompositeMath::CopyRgb,
         ),
         Some(_) => None,
     };
     // Partial copyRect replaces the destination region (shared canvas
     // region replace); onto a blank destination it is a plain draw.
-    let host = rt.host_mut();
-    host.canvas_op(
-        json!({"op":"copy","source":source.slot,"destination":dest.slot,
+    let draw = json!({"op":"copy","source":source.slot,"destination":dest.slot,
         "rect":[sx,sy,sw,sh],"position":[dx,dy],"opacity":opa,"replace":replace && !atop && (whole || !dest.blank),
-        "clip":dest.draw_clip,"atop":atop_mode}),
-    );
-    if atop {
-        // Alpha is unchanged; only colour moved.
-        host.layer_mut(h)?.image_source = composed;
-        host.api_calls += 1;
-        return Ok(Variant::Void);
-    }
-    host.layer_mut(h)?.image_source = composed;
+        "clip":dest.draw_clip,"atop":atop_mode});
     let blank = (replace && whole && source.blank) || (dest.blank && source.blank);
-    host.layer_mut(h)?.blank = blank;
-    host.layer_mut(h)?.full_alpha = if replace && whole {
+    let full_alpha = if replace && whole {
         source.full_alpha
     } else if !replace && dest.full_alpha == Some(255) {
         Some(255)
     } else {
         None
     };
+    let host = rt.host_mut();
+    host.canvas_op(draw);
+    let layer = host.layer_mut(h)?;
+    layer.image_source = composed;
+    if !atop {
+        layer.blank = blank;
+        layer.full_alpha = full_alpha;
+    }
     host.api_calls += 1;
     Ok(Variant::Void)
+}
+
+fn bitmap_rect_is_disjoint(
+    source: &LayerState,
+    destination: &LayerState,
+    rect: [i64; 4],
+    at: [i64; 2],
+) -> bool {
+    matches!(
+        crysirror_core::region_map::clip_region_copy(
+            Some([source.image_width as u32, source.image_height as u32]),
+            [destination.image_width as u32, destination.image_height as u32],
+            rect,
+            at,
+            destination.draw_clip,
+        ),
+        Ok(None)
+    )
 }
 
 /// krkrz omPs* modes with an exact byte-table form in the shared compositor.
@@ -3454,8 +3571,19 @@ fn layer_operate_ps_cpu(
     if opacity == 0 || rect[2] <= 0 || rect[3] <= 0 {
         return Ok(Variant::Void);
     }
-    let source = rt.host().layer(src)?.clone();
-    let dest = rt.host().layer(h)?.clone();
+    let source = rt.host().layer(src)?;
+    let dest = rt.host().layer(h)?;
+    // Expression redraws can run the whole tile loop with a small draw clip.
+    // Empty tiles must not consume an operation slot or materialize a bitmap.
+    if source.has_image
+        && dest.has_image
+        && !rt.host().motion.has_frame(src.0)
+        && bitmap_rect_is_disjoint(source, dest, rect, [dx, dy])
+    {
+        return Ok(Variant::Void);
+    }
+    let source = source.clone();
+    let dest = dest.clone();
     let math = crysirror_core::image_processing::ImageCompositeMath::Ps { blend, hold_alpha };
     if rt.host().bitmap_batch.as_ref().is_some_and(|b| b.target != h.0 || b.operations >= 64) {
         crate::image_api::before_bitmap_call(rt)?;
@@ -3600,7 +3728,11 @@ fn layer_assign_images(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) ->
 /// `drawText(x, y, text, color, opa = 255, aa = true, shadowlevel = 0, ...)`.
 fn layer_draw_text(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
     let h = this_of(rt, t, "Layer.drawText")?;
-    check_face(rt, h, "Layer.drawText")?;
+    let atop = match draw_face(rt, h) {
+        0 => false,
+        1 => rt.object_member(h, "__lp_holdAlpha").is_truthy(),
+        _ => { check_face(rt, h, "Layer.drawText")?; false }
+    };
     let (x, y) = (
         need_int(&a, 0, "Layer.drawText")?,
         need_int(&a, 1, "Layer.drawText")?,
@@ -3632,57 +3764,61 @@ fn layer_draw_text(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Res
     }
     let font = layer_font(rt, h)?;
     let size = font_size(rt, font)?;
-    let l = rt.host().layer(h)?.clone();
-    let alias=crate::font_resources::alias(rt,font)?;
-    let raster = crate::font_resources::raster_size(rt, font, &alias, size)?;
-    let size = raster.draw;
-    let y = y.checked_add(i64::from(raster.offset_y)).ok_or_else(|| TjsError::runtime("text y overflow"))?;
-    // A mapped precomputed face already contains the native Font style.
-    let bold = rt.resolve_object_member(font, "bold")?.is_truthy()
-        && !crate::font_resources::is_mapped(rt,font)?;
-    let mapped=crate::font_resources::is_mapped(rt,font)?;
-    let underline=!mapped&&rt.resolve_object_member(font,"underline")?.is_truthy();
-    let strikeout=!mapped&&rt.resolve_object_member(font,"strikeout")?.is_truthy();
-    if !bold && shadow_level == 0 && !underline && !strikeout {
-        let host = rt.host_mut();
-        if host.layer(h)?.full_alpha != Some(255) {
-            host.layer_mut(h)?.full_alpha = None;
-        }
-        host.canvas_op(json!({"op":"draw","id":l.slot,"layer":{"id":0,"rect":[x,y,(l.image_width-x).max(1),size as i64*2],"paint":{"kind":"text","text":text,"font":alias,"size":size,"color":color,"layout":crysirror_core::service::UNWRAPPED_TEXT_LAYOUT}}}));
-        host.layer_mut(h)?.blank = false;
-        host.api_calls += 1;
-        return Ok(Variant::Void);
-    }
-    if text.len() > 4096 {
-        return Err(TjsError::runtime(
-            "native positioned text exceeds 4096 bytes",
-        ));
-    }
+    let (slot, image_width, image_height) = {
+        let layer = rt.host().layer(h)?;
+        (layer.slot, layer.image_width, layer.image_height)
+    };
+    let runs = crate::font_resources::text_runs(rt, font, size, &text)?;
+    let styled = ["bold", "underline", "strikeout"].map(|name| font_property(rt, font, name).is_truthy());
+    // Only a following run's pen position or positioned glyphs need the
+    // measurement service; a single plain run draws without it.
     let host = rt.host();
-    let placements = host
-        .text_measurement
-        .as_ref()
-        .ok_or_else(|| TjsError::runtime("engine text measurement handle absent"))?
-        .position_simple(&alias, size as u16, &text)
-        .map_err(|e| TjsError::runtime(e.to_string()))?;
-    let glyphs = placements
-        .into_iter()
-        .map(|g| json!({"character":g.character.to_string(),"baseline":g.baseline,"style":{"bold":bold,"underline":underline,"strikeout":strikeout}}))
-        .collect::<Vec<_>>();
+    let measurement = || host.text_measurement.as_ref()
+        .ok_or_else(|| TjsError::runtime("engine text measurement handle absent"));
+    let mut shadows = Vec::new();
+    let mut foreground = Vec::new();
+    let mut pen = 0.0f32;
+    let run_count = runs.len();
+    for (i, run) in runs.into_iter().enumerate() {
+        let alias = run.alias;
+        let size = run.raster.draw;
+        let x = x.checked_add(pen.round() as i64).ok_or_else(|| TjsError::runtime("text x overflow"))?;
+        let y = y.checked_add(i64::from(run.raster.offset_y)).ok_or_else(|| TjsError::runtime("text y overflow"))?;
+        let [bold, underline, strikeout] = if run.mapped { [false; 3] } else { styled };
+        if i + 1 < run_count {
+            pen += measurement()?.measure_simple(&alias, f32::from(size), &run.text)
+                .map_err(|e| TjsError::runtime(e.to_string()))?.advance;
+        }
+        if !bold && shadow_level == 0 && !underline && !strikeout {
+            foreground.push(json!({"op":"draw","id":slot,"layer":{"id":0,"rect":[x,y,(image_width-x).max(1),size as i64*2],"paint":{"kind":"text","text":run.text,"font":alias,"size":size,"color":color,"layout":crysirror_core::service::UNWRAPPED_TEXT_LAYOUT}}}));
+            continue;
+        }
+        if text.len() > 4096 {
+            return Err(TjsError::runtime("native positioned text exceeds 4096 bytes"));
+        }
+        let glyphs = measurement()?.position_simple(&alias, size, &run.text)
+            .map_err(|e| TjsError::runtime(e.to_string()))?
+            .into_iter()
+            .map(|g| json!({"character":g.character.to_string(),"baseline":g.baseline,"style":{"bold":bold,"underline":underline,"strikeout":strikeout}}))
+            .collect::<Vec<_>>();
+        if shadow_level != 0 {
+            let offset = [int(&a, 9, 0)?, int(&a, 10, 0)?];
+            // Native CharacterData::Blur scales coverage by level/256.
+            let shadow = argb(int(&a, 7, 0)?, Some(opa));
+            let blur = json!({"radius": blur.unsigned_abs(), "level": shadow_level});
+            shadows.push(json!({"op":"draw","id":slot,"layer":{"id":0,"rect":[x+offset[0],y+offset[1],image_width.max(1),image_height.max(1)],"paint":{"kind":"glyph_run","font":alias,"size":size,"color":shadow,"bold":bold,"glyphs":glyphs,"blur":blur}}}));
+        }
+        foreground.push(json!({"op":"draw","id":slot,"layer":{"id":0,"rect":[x,y,image_width.max(1),image_height.max(1)],"paint":{"kind":"glyph_run","font":alias,"size":size,"color":color,"bold":bold,"glyphs":glyphs}}}));
+    }
     let host = rt.host_mut();
-    if host.layer(h)?.full_alpha != Some(255) {
+    if !atop && host.layer(h)?.full_alpha != Some(255) {
         host.layer_mut(h)?.full_alpha = None;
     }
-    if shadow_level != 0 {
-        let offset = [int(&a, 9, 0)?, int(&a, 10, 0)?];
-        // krkrz CharacterData::Blur: coverage blurred by |width| and scaled by
-        // level/256 (shared glyph blur), drawn in the shadow colour at `opa`.
-        let shadow = argb(int(&a, 7, 0)?, Some(opa));
-        let blur = json!({"radius": blur.unsigned_abs(), "level": shadow_level});
-        host.canvas_op(json!({"op":"draw","id":l.slot,"layer":{"id":0,"rect":[x+offset[0],y+offset[1],l.image_width.max(1),l.image_height.max(1)],"paint":{"kind":"glyph_run","font":alias,"size":size,"color":shadow,"bold":bold,"glyphs":glyphs,"blur":blur}}}));
+    for mut draw in shadows.into_iter().chain(foreground) {
+        if atop { draw["atop"] = json!("normal"); }
+        host.canvas_op(draw);
     }
-    host.canvas_op(json!({"op":"draw","id":l.slot,"layer":{"id":0,"rect":[x,y,l.image_width.max(1),l.image_height.max(1)],"paint":{"kind":"glyph_run","font":alias,"size":size,"color":color,"bold":bold,"glyphs":glyphs}}}));
-    host.layer_mut(h)?.blank = false;
+    if !atop { host.layer_mut(h)?.blank = false; }
     host.api_calls += 1;
     Ok(Variant::Void)
 }
@@ -3720,21 +3856,31 @@ fn transform_blit(
     opacity: Option<u8>,
     member: &str,
 ) -> Result<Variant> {
-    check_face(rt, h, member)?;
+    // Alpha-on-alpha writes both planes. On the opaque face HoldAlpha
+    // retains the destination alpha for both copies and normal blends.
+    let hold = rt.object_member(h, "__lp_holdAlpha").is_truthy();
+    let atop = match draw_face(rt, h) {
+        0 => None,
+        1 if hold => Some(if opacity.is_none() { "copy" } else { "normal" }),
+        _ => { check_face(rt, h, member)?; None }
+    };
     if rect[2] <= 0. || rect[3] <= 0. || opacity == Some(0) {
         return Ok(Variant::Void);
     }
+    crate::image_api::before_bitmap_call(rt)?;
     let source = rt.host().layer(src)?.clone();
     let dest = rt.host().layer(h)?.clone();
     let host = rt.host_mut();
-    let replace = opacity.is_none() && !dest.blank;
+    let replace = opacity.is_none() && atop.is_none() && !dest.blank;
     host.canvas_op(
         json!({"op":"transform_copy","source":source.slot,"destination":dest.slot,
         "rect":rect,"matrix":matrix,"replace":replace,"clip":dest.draw_clip,
-        "opacity":opacity.unwrap_or(255)}),
+        "opacity":opacity.unwrap_or(255),"atop":atop}),
     );
-    host.layer_mut(h)?.blank = dest.blank && source.blank;
-    host.layer_mut(h)?.full_alpha = None;
+    if atop.is_none() {
+        host.layer_mut(h)?.blank = dest.blank && source.blank;
+        host.layer_mut(h)?.full_alpha = None;
+    }
     host.api_calls += 1;
     Ok(Variant::Void)
 }
@@ -3766,15 +3912,12 @@ fn layer_stretch_copy(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> 
 
 /// `Layer.operateStretch(dl, dt, dw, dh, src, sl, st, sw, sh, mode, opacity,
 /// type)`: stretchCopy's geometry blended like operateRect. Normal alpha
-/// modes (omAuto/omAlpha) without holdAlpha are engine blends; others fail
+/// modes (omAuto/omAlpha) use the resolved draw face. Other modes fail
 /// visibly. The stretch filter type selects interpolation quality only; the
 /// renderer's filtered sampling stands in for every type, as in stretchCopy.
 fn layer_operate_stretch(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
     const M: &str = "Layer.operateStretch";
     let h = this_of(rt, t, M)?;
-    if rt.object_member(h, "__lp_holdAlpha").to_integer().unwrap_or(0) != 0 {
-        return Err(unsupported(&format!("{M} with holdAlpha"), "keep-alpha transformed canvas blend"));
-    }
     let mode = int(&a, 9, 128)?;
     if !matches!(mode, 2 | 128) {
         return Err(unsupported(&format!("{M} mode {mode}"), "canvas blend operation modes"));
@@ -3870,16 +4013,13 @@ fn affine_matrix(a: &[Variant], [sl, st, sw, sh]: [f64; 4], affine: bool) -> Res
 /// `Layer.operateAffine(src, sl, st, sw, sh, affine, a/x0, b/y0, c/x1, d/y1,
 /// tx/x2, ty/y2, mode=omAuto, opa=255, type)` (krkrz LayerIntf.cpp:7455):
 /// affineCopy's geometry blended like operateStretch -- alpha modes
-/// (omAlpha, or omAuto) without holdAlpha are engine blends, other modes fail
+/// (omAlpha or omAuto) use the resolved draw face. Other modes fail
 /// visibly; the filter type is the renderer's sampling.
 fn layer_operate_affine(rt: &mut Rt, t: Option<ObjectHandle>, a: Vec<Variant>) -> Result<Variant> {
     const M: &str = "Layer.operateAffine";
     let h = this_of(rt, t, M)?;
     if a.len() < 12 {
         return Err(TjsError::bad_param_count());
-    }
-    if rt.object_member(h, "__lp_holdAlpha").to_integer().unwrap_or(0) != 0 {
-        return Err(unsupported(&format!("{M} with holdAlpha"), "keep-alpha transformed canvas blend"));
     }
     let mode = int(&a, 12, 128)?;
     if !matches!(mode, 2 | 128) {
@@ -3919,11 +4059,12 @@ fn clip_set(rt: &mut Rt, t: Option<ObjectHandle>, i: usize, v: Variant) -> Resul
     Ok(())
 }
 /// Intersect a draw rect with the layer's clip; `None` when nothing remains.
-fn clip_rect(l: &LayerState, r: [i64; 4]) -> Option<[i64; 4]> {
+pub(crate) fn clip_rect(l: &LayerState, r: [i64; 4]) -> Option<[i64; 4]> {
     let c = clip_of(l);
     let (x0, y0) = (r[0].max(c[0]), r[1].max(c[1]));
-    let (x1, y1) = ((r[0] + r[2]).min(c[0] + c[2]), (r[1] + r[3]).min(c[1] + c[3]));
-    (x1 > x0 && y1 > y0).then(|| [x0, y0, x1 - x0, y1 - y0])
+    let x1 = r[0].saturating_add(r[2]).min(c[0].saturating_add(c[2]));
+    let y1 = r[1].saturating_add(r[3]).min(c[1].saturating_add(c[3]));
+    (x1 > x0 && y1 > y0).then(|| [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)])
 }
 
 /// krkrz `ImageLayerSizeChanged`: a layer larger than its main image grows the

@@ -15,7 +15,7 @@ use crate::native::{
 use crysirror_dotnet::clr::{TypeHandle, metadata::TypeSig, runtime::MethodKey};
 
 #[path = "ribbon_fields.rs"]
-mod fields;
+pub(super) mod fields;
 
 const TRAIL_CLASS: i32 = 96;
 const MAX_TRAIL_POINTS: usize = 1_048_576;

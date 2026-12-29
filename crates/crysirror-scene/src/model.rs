@@ -67,7 +67,7 @@ pub enum Geometry {
     Scene {
         asset: String,
     },
-    /// Heightfield terrain centred on the entity origin (ADR 0014).
+    /// Heightfield terrain centred on the entity origin.
     Terrain(crate::terrain::TerrainSpec),
     Triangles {
         vertices: Vec<[f32; 3]>,

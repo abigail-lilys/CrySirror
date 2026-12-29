@@ -64,8 +64,8 @@ node. The frozen first line is `pro00`'s OP question on a new save (options
 * BOX8 containers (`AOIBOX8\0`, 16-byte header, 24-byte rows) are parsed here;
   entry bodies are XOR-`0x5F` ciphertext and are decrypted on read.
 * Entries an archive carries twice (`etc.vfs` and `ev.vfs` both hold 205
-  `ev*.iph` names with different bodies) are not resolved silently: `Mount::read`
-  refuses and `Mount::read_in` names the archive.
+  `ev*.iph` names with different bodies) are not resolved silently:
+  `Mount::read` refuses and `Mount::read_in` names the archive.
 * Image entries go to the shared `aoi/iph`/`aoi/agf` decoders, audio to the
   shared `aoi/aog` transform. No pixel or PCM decoder exists in this crate.
 * `0x42` synthesizes `se%03d.wav` from a number rather than a string. A name one
@@ -109,27 +109,23 @@ matched case-insensitively after `\` → `/` normalisation.
 
 ## Limits and remaining gaps
 
-* all 47 opcodes the retail scripts use dispatch with a mapped effect. The three
-  defined-but-unused opcodes `0x63`/`0x64`/`0x65` are adjudicated `unreachable`
-  in `open-ledger.tsv`: their operand layout is fixed and a script that reached
-  one lands in `Machine::unmapped()`, advances and is warned about once per
-  opcode, with nothing invented. `0xe1` (`_CTaskMoviePlay`) is handled:
-  `native::MovieTask` opens the `<stem>.ogv` companion staged by `pc2android`
-  `transcode_aoi_iv50_movies` (or the operand's own spelling) through
+* all 47 opcodes the retail scripts use dispatch with a mapped effect. `0xe1`
+  (`_CTaskMoviePlay`) is handled: `native::MovieTask` opens the `<stem>.ogv`
+  companion staged by `pc2android` `transcode_aoi_iv50_movies` (or the operand's
+  own spelling) through
   `HostServices::media_reader`/`media_info`/`media_frame`/`media_request`,
   publishes the cutscene full screen until `Ended`/`Stopped` or skip input, and
   fails by name on a missing file or a decoder `Failed`; a raw Indeo 5 AVI that
-  bypasses packaging is refused by name in the shared AVI reader (SATD retired
-  03.5). `0x70`/`0x71`/`0x77` act on the title menu's record table and fail by
-  name before that table exists. `open-ledger.tsv` is the crate's single
-  terminal-adjudication ledger; see `docs/native-api/aoi.md` and `SATD.md`.
+  bypasses packaging is refused by name in the shared AVI reader.
+  `0x70`/`0x71`/`0x77` act on the title menu's record table and fail by name
+  before that table exists.
 * `0x52 <file> <slot> <unread> <effect>` creates the sprite and publishes it at
   `x_table[slot] - width` (the nine dwords at `0x406009`); all 2,717 retail
   occurrences are that shape. `0x53 <slot> <effect>` is the same `0x405fec`
   thunk with a 0 name: it reads no string, removes the node the slot holds (all
-  ten at -1) and runs `_AgsTerritoryChangeEffect`, whose word is split as
-  `10 * family + digit` (family 0xa digit 1 measured; digit 2, the retail 12,
-  modelled as its sibling).
+  ten at -1) and runs `_AgsTerritoryChangeEffect`, whose word is split as `10 *
+  family + digit` (family 0xa digit 1 measured; digit 2, the retail 12, modelled
+  as its sibling).
 * `0x07` is `_CTaskWait@16(v,0x1403,0x2000,2)`: a per-tick predicate, not a
   clock deadline. `vm::Machine` yields `WaitForInput` per frame, wakes on a
   `(Trg&0x1403)||(Cnt&0x2000)||(TrgEx&2)` hit and keeps the budget, masks and
@@ -139,24 +135,22 @@ matched case-insensitively after `\` → `/` normalisation.
   `vm::ags_button_bits`, which translates each host key onto its measured
   `_AgsKeyRun` row (`docs/native-api/aoi.md` §Input bit table): arrows at AGS
   bits 4..7, Enter/Space/Esc/Ctrl at bits 10..13, the touch press and back
-  gesture as `MK_LBUTTON`/`MK_RBUTTON` (bits 0/1); `TAB`, letters and the
-  page keys have no AGS row. The scripts add nothing to that surface: the
-  read-only census over all 352 `AOIEV8` bodies (81,548 instruction units,
-  41,386 heap strings) finds no heap entry naming a key API and 244 wait sites
-  in 90 scripts whose masks are the same `0x1403`/`0x2000`, so the direction
-  and page rows have no script consumer (`docs/native-api/aoi.md` §Script
-  key-code census).
+  gesture as `MK_LBUTTON`/`MK_RBUTTON` (bits 0/1); `TAB`, letters and the page
+  keys have no AGS row. The scripts add nothing to that surface: the read-only
+  census over all 352 `AOIEV8` bodies (81,548 instruction units, 41,386 heap
+  strings) finds no heap entry naming a key API and 244 wait sites in 90 scripts
+  whose masks are the same `0x1403`/`0x2000`, so the direction and page rows
+  have no script consumer (`docs/native-api/aoi.md` §Script key-code census).
 * The title poll `0x40a1a9` is pointer-only, so the port binds the delivery
   frame's D-pad and back key itself (`native::PORT_TITLE_BACK`/`_FORWARD`/
   `_CONFIRM`/`_CANCEL`): a direction edge steps `TitleTask::navigate` over the
   panel's bound rows, Enter or a left press dispatches the selected row and ESC
   dispatches the panel's own `SystemEnd` entry. These are port extensions, not
   engine rows; the state rides `AOIVMS11`.
-* The `MessageWnd` row geometry, the `0x33` option hit test and the
-  `0x408816` dispatch targets are not decoded: rows are published as a
-  documented bottom-strip model, and a confirmation continues at the `0x31`
-  instruction's follower. The `0x81` OfficeTarget sprite rectangle is a model
-  too.
+* The `MessageWnd` row geometry, the `0x33` option hit test and the `0x408816`
+  dispatch targets are not decoded: rows are published as a documented
+  bottom-strip model, and a confirmation continues at the `0x31` instruction's
+  follower. The `0x81` OfficeTarget sprite rectangle is a model too.
 * `tools/native_api_inventory.py` carries an `aoi` profile (`TITLES["aoi"]` and
   `_aoi_catalogue`), so the dispatch projection at the end of
   `docs/native-api/aoi.md` is generated from `src/syscalls.rs`/`src/vm.rs`

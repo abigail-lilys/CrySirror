@@ -1,7 +1,6 @@
 # ADR 0093: Shared vector geometry and native LayerExDraw facade
 
-Date: 2026-10-28
-Status: implemented bounded solid-linear profile; full GDI semantics remain unsupported
+Status: accepted.
 
 ## Decision and ownership
 
@@ -32,28 +31,3 @@ must not quantize unrelated semitransparent background pixels. The test suite ad
 independent geometry/pixel checks plus native transform/bounds/worker publication
 and finalizer tests. These second-batch tests were provided to the integrating
 owner before a unified release run; no unexecuted test is reported as a pass.
-
-
-## Raster evidence limits
-
-The backend remains the existing tiny-skia antialias policy, not a declaration
-of every GDI+ edge-coverage/rounding rule. Native tests cover opaque interiors,
-brush order, holes and geometry/return bounds; no native Windows GDI+ pixel oracle
-or whole-game compatibility is claimed. The scalar rectangle/polygon/connected
-line profile has no stroke/curve-bound approximations hidden behind it.
-
-The straight RGBA preservation rule compares output premultiplied bytes against
-those derived from the original source pixel. If those bytes and alpha did not
-change, it retains the exact original straight pixel. Changed pixels follow the
-existing unpremultiply path. This avoids unrelated rounding (for example RGB 101
-at alpha 128 becoming 102 or 100) without changing tiny-skia's blend calculation.
-No second pixel layer or private native image buffer is introduced.
-
-## Validation boundary
-
-Implementation is recorded above. Compilation and the three shared geometry/
-pixel tests plus three native bridge tests are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md)
-with the unified release results. Tests that have merely been authored are not
-counted as passing. No GPU, fonts, native DLL or game data is needed for these
-fixtures. This phase leaves the shared image-worker API and ADR 0090 publication
-bounds intact; metadata geometry computation is bounded owner-side CPU work.

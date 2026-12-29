@@ -121,15 +121,15 @@ float2 bounded_uv(float2 uv, float4 bounds)
     return clamp(uv, min(_e10, _e15), max(_e12, _e15));
 }
 
-float3 to_gamma(float3 c)
+float3 to_gamma(float3 c_1)
 {
-    float3 _e5 = clamp(c, (0.0).xxx, (1.0).xxx);
+    float3 _e5 = clamp(c_1, (0.0).xxx, (1.0).xxx);
     return ((_e5 <= (0.0031308).xxx) ? (_e5 * 12.92) : ((1.055 * pow(_e5, (0.41666666).xxx)) - (0.055).xxx));
 }
 
-float3 to_linear(float3 c_1)
+float3 to_linear(float3 c_2)
 {
-    float3 _e5 = clamp(c_1, (0.0).xxx, (1.0).xxx);
+    float3 _e5 = clamp(c_2, (0.0).xxx, (1.0).xxx);
     return ((_e5 <= (0.04045).xxx) ? (_e5 / (12.92).xxx) : pow(((_e5 + (0.055).xxx) / (1.055).xxx), (2.4).xxx));
 }
 
@@ -196,21 +196,21 @@ float4 tap_clamped(float2 uv_2)
 
 float4 distorted(float2 uv_3)
 {
-    float4 c_2 = (float4)0;
+    float4 c_3 = (float4)0;
     int y = int(-1);
     int x = (int)0;
     bool local_1 = (bool)0;
-    float4 c_3 = (float4)0;
+    float4 c_4 = (float4)0;
     float t = (float)0;
     float2 dir = (float2)0;
     bool local_2 = (bool)0;
     float w[10] = { 0.19, 0.17, 0.15, 0.13, 0.11, 0.09, 0.07, 0.05, 0.03, 0.01 };
-    float4 c_4 = (0.0).xxxx;
+    float4 c_5 = (0.0).xxxx;
     int i = int(0);
-    float4 c_5 = (float4)0;
+    float4 c_6 = (float4)0;
 
     const float4 _e10 = tap_clamped(uv_3);
-    c_2 = (_e10 * selected_filter.e.y);
+    c_3 = (_e10 * selected_filter.e.y);
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
@@ -249,17 +249,17 @@ float4 distorted(float2 uv_3)
                     }
                     bool _e43 = local_1;
                     if (_e43) {
-                        float4 _e44 = c_2;
+                        float4 _e44 = c_3;
                         int _e45 = x;
                         int _e48 = y;
                         const float4 _e53 = tap_clamped((uv_3 + float2((float(_e45) * selected_filter.d.w), (float(_e48) * selected_filter.e.x))));
-                        c_2 = (_e44 + (_e53 * selected_filter.e.z));
+                        c_3 = (_e44 + (_e53 * selected_filter.e.z));
                     }
                 }
             }
         }
     }
-    float4 _e62 = c_2;
+    float4 _e62 = c_3;
     return _e62;
 }
 
@@ -314,6 +314,12 @@ float source_mask_texel(int2 point_1, int channel_2)
     }
     int2 _e48 = mask_point;
     const float _e53 = selected_mask_alpha(_e48, channel_2, selected_filter.g.y, selected_filter.h.x);
+    if ((selected_filter.g.z > 2.5)) {
+        return max((_e15.w - _e53), 0.0);
+    }
+    if ((selected_filter.g.z > 1.5)) {
+        return min(_e15.w, _e53);
+    }
     if ((selected_filter.g.z > 0.5)) {
         return (floor((round((_e15.w * 255.0)) * _e53)) / 255.0);
     }
@@ -347,17 +353,22 @@ float ordered_source_alpha(float alpha, Out in_2)
     return (float((asint(asuint(naga_f2i32(round((clamp(alpha, 0.0, 1.0) * 255.0)))) * asuint((asint(asuint(naga_f2i32(round((_e24.z * 255.0)))) + asuint(int(1))) >> 1))) >> 7)) / 255.0);
 }
 
+int naga_div(int lhs,int rhs){return cg_div(lhs,rhs);}
+
 float4 filtered(Out in_3)
 {
     float4 sampled = (float4)0;
     float4 color = (float4)0;
     bool local_4 = (bool)0;
     bool local_5 = (bool)0;
-    int alpha_1 = (int)0;
     bool local_6 = (bool)0;
-    float3 g = (float3)0;
+    int alpha_1 = (int)0;
+    int alpha_2 = (int)0;
     bool local_7 = (bool)0;
+    float3 g = (float3)0;
     bool local_8 = (bool)0;
+    bool local_9 = (bool)0;
+    bool local_10 = (bool)0;
 
     const bool _e1 = outside_clip(in_3);
     if (_e1) {
@@ -379,156 +390,176 @@ float4 filtered(Out in_3)
     float4 _e32 = sampled;
     color = (_e32 * _e13);
     if ((selected_filter.i.x > 0.5)) {
-        float4 _e39 = sampled;
-        int4 _e48 = naga_f2i32(round((clamp(_e39, (0.0).xxxx, (1.0).xxxx) * 255.0)));
-        int4 _e57 = naga_f2i32(round((clamp(_e13, (0.0).xxxx, (1.0).xxxx) * 255.0)));
-        color = (float4((asint(asuint(_e48) * asuint(asint(asuint((_e57 >> (1).xxxx)) + asuint((_e57 >> (7).xxxx))))) >> (7).xxxx)) / (255.0).xxxx);
+        local_4 = (naga_f2i32(selected_filter.i.x) != int(21));
+    } else {
+        local_4 = false;
+    }
+    bool _e47 = local_4;
+    if (_e47) {
+        float4 _e48 = sampled;
+        int4 _e57 = naga_f2i32(round((clamp(_e48, (0.0).xxxx, (1.0).xxxx) * 255.0)));
+        int4 _e66 = naga_f2i32(round((clamp(_e13, (0.0).xxxx, (1.0).xxxx) * 255.0)));
+        color = (float4((asint(asuint(_e57) * asuint(asint(asuint((_e66 >> (1).xxxx)) + asuint((_e66 >> (7).xxxx))))) >> (7).xxxx)) / (255.0).xxxx);
         if (!((naga_f2i32(selected_filter.i.x) == int(15)))) {
-            local_4 = (naga_f2i32(selected_filter.i.x) == int(19));
-        } else {
-            local_4 = true;
-        }
-        bool _e87 = local_4;
-        if (!(_e87)) {
-            local_5 = (naga_f2i32(selected_filter.i.x) == int(20));
+            local_5 = (naga_f2i32(selected_filter.i.x) == int(19));
         } else {
             local_5 = true;
         }
-        bool _e97 = local_5;
-        if (_e97) {
-            alpha_1 = _e48.w;
-            if ((_e57.w < int(255))) {
-                int _e103 = alpha_1;
-                alpha_1 = (asint(asuint(_e103) * asuint(_e57.w)) >> 8);
+        bool _e96 = local_5;
+        if (!(_e96)) {
+            local_6 = (naga_f2i32(selected_filter.i.x) == int(20));
+        } else {
+            local_6 = true;
+        }
+        bool _e106 = local_6;
+        if (_e106) {
+            alpha_1 = _e57.w;
+            if ((_e66.w < int(255))) {
+                int _e112 = alpha_1;
+                alpha_1 = (asint(asuint(_e112) * asuint(_e66.w)) >> 8);
             }
-            int _e109 = alpha_1;
-            color.w = (float(_e109) / 255.0);
+            int _e118 = alpha_1;
+            color.w = (float(_e118) / 255.0);
         } else {
             if ((naga_f2i32(selected_filter.i.x) == int(16))) {
-                color.w = (float(_e57.w) / 255.0);
+                color.w = (float(_e66.w) / 255.0);
             } else {
-                if (!((naga_f2i32(selected_filter.i.x) == int(17)))) {
-                    local_6 = (naga_f2i32(selected_filter.i.x) == int(18));
+                if ((naga_f2i32(selected_filter.i.x) == int(22))) {
+                    alpha_2 = _e57.w;
+                    if ((_e66.w < int(255))) {
+                        int _e142 = alpha_2;
+                        alpha_2 = naga_div(asint(asuint(asint(asuint(_e142) * asuint(_e66.w))) + asuint(int(127))), int(255));
+                    }
+                    int _e150 = alpha_2;
+                    color.w = (float(_e150) / 255.0);
                 } else {
-                    local_6 = true;
-                }
-                bool _e137 = local_6;
-                if (_e137) {
-                    color.w = (float(((naga_f2u32(selected_filter.i.w) >> 8) & 255)) / 255.0);
+                    if (!((naga_f2i32(selected_filter.i.x) == int(17)))) {
+                        local_7 = (naga_f2i32(selected_filter.i.x) == int(18));
+                    } else {
+                        local_7 = true;
+                    }
+                    bool _e168 = local_7;
+                    if (_e168) {
+                        color.w = (float(((naga_f2u32(selected_filter.i.w) >> 8) & 255)) / 255.0);
+                    }
                 }
             }
         }
     }
-    float4 _e149 = color;
-    float _e155 = color.w;
-    color = float4((_e149.xyz * selected_filter.h.yzw), _e155);
-    float _e158 = color.w;
-    float4 _e159 = color;
-    float _e163 = dot(_e159.xyz, selected_filter.f.xyz);
-    const bool _e165 = flag(1);
-    if (_e165) {
-        float4 _e166 = color;
-        g = lerp(_e166.xyz, (_e163).xxx, selected_filter.d.y);
-        float3 _e173 = g;
-        g = clamp(_e173, (0.0).xxx, (1.0).xxx);
-        float _e184 = g.x;
-        float4 _e187 = tex2Dlod(curve_image,float4(float2(_e184, selected_filter.d.x),0,0.0));
-        const float3 _e189 = to_gamma(_e187.xyz);
-        float _e194 = g.y;
-        float4 _e197 = tex2Dlod(curve_image,float4(float2(_e194, selected_filter.d.x),0,0.0));
-        const float3 _e199 = to_gamma(_e197.xyz);
-        float _e204 = g.z;
-        float4 _e207 = tex2Dlod(curve_image,float4(float2(_e204, selected_filter.d.x),0,0.0));
-        const float3 _e209 = to_gamma(_e207.xyz);
-        float _e212 = color.w;
-        color = float4(_e189.x, _e199.y, _e209.z, _e212);
+    float4 _e180 = color;
+    float _e186 = color.w;
+    color = float4((_e180.xyz * selected_filter.h.yzw), _e186);
+    float _e189 = color.w;
+    float4 _e190 = color;
+    float _e194 = dot(_e190.xyz, selected_filter.f.xyz);
+    const bool _e196 = flag(1);
+    if (_e196) {
+        float4 _e197 = color;
+        g = lerp(_e197.xyz, (_e194).xxx, selected_filter.d.y);
+        float3 _e204 = g;
+        g = clamp(_e204, (0.0).xxx, (1.0).xxx);
+        float _e215 = g.x;
+        float4 _e218 = tex2Dlod(curve_image,float4(float2(_e215, selected_filter.d.x),0,0.0));
+        const float3 _e220 = to_gamma(_e218.xyz);
+        float _e225 = g.y;
+        float4 _e228 = tex2Dlod(curve_image,float4(float2(_e225, selected_filter.d.x),0,0.0));
+        const float3 _e230 = to_gamma(_e228.xyz);
+        float _e235 = g.z;
+        float4 _e238 = tex2Dlod(curve_image,float4(float2(_e235, selected_filter.d.x),0,0.0));
+        const float3 _e240 = to_gamma(_e238.xyz);
+        float _e243 = color.w;
+        color = float4(_e220.x, _e230.y, _e240.z, _e243);
     }
-    float4 _e214 = color;
-    float4 _e218 = color;
-    float _e225 = color.w;
-    color = float4(lerp(_e214.xyz, ((1.0).xxx - _e218.xyz), selected_filter.a.y), _e225);
-    float4 _e227 = color;
-    float _e234 = color.w;
-    color = float4(lerp(_e227.xyz, (_e163).xxx, selected_filter.a.x), _e234);
-    float4 _e236 = color;
-    float _e247 = color.w;
-    color = float4(((_e236.xyz + (selected_filter.a.z).xxx) - (selected_filter.a.w).xxx), _e247);
+    float4 _e245 = color;
     float4 _e249 = color;
-    float _e257 = color.w;
-    color = float4(lerp(_e249.xyz, selected_filter.b.yzw, selected_filter.b.x), _e257);
-    float4 _e259 = color;
-    color = float4((_e259.xyz + selected_filter.c.xyz), _e158);
-    float4 _e265 = color;
-    const bool _e273 = flag(2);
-    if (_e273) {
-        float4 _e278 = tex2Dlod(mask_image,float4(in_3.uv,0,0.0));
-        const float3 _e280 = to_gamma(_e278.xyz);
+    float _e256 = color.w;
+    color = float4(lerp(_e245.xyz, ((1.0).xxx - _e249.xyz), selected_filter.a.y), _e256);
+    float4 _e258 = color;
+    float _e265 = color.w;
+    color = float4(lerp(_e258.xyz, (_e194).xxx, selected_filter.a.x), _e265);
+    float4 _e267 = color;
+    float _e278 = color.w;
+    color = float4(((_e267.xyz + (selected_filter.a.z).xxx) - (selected_filter.a.w).xxx), _e278);
+    float4 _e280 = color;
+    float _e288 = color.w;
+    color = float4(lerp(_e280.xyz, selected_filter.b.yzw, selected_filter.b.x), _e288);
+    float4 _e290 = color;
+    color = float4((_e290.xyz + selected_filter.c.xyz), _e189);
+    float4 _e296 = color;
+    const bool _e304 = flag(2);
+    if (_e304) {
+        float4 _e309 = tex2Dlod(mask_image,float4(in_3.uv,0,0.0));
+        const float3 _e311 = to_gamma(_e309.xyz);
         if ((selected_filter.g.x < 0.5)) {
-            float4 _e287 = color;
-            color = (_e287 * float4(_e280, _e278.w));
+            float4 _e318 = color;
+            color = (_e318 * float4(_e311, _e309.w));
         } else {
-            int _e293 = (naga_f2u32(selected_filter.g.x) - 1);
+            int _e324 = (naga_f2u32(selected_filter.g.x) - 1);
             if (!((selected_filter.g.z > 0.5))) {
-                local_7 = (selected_filter.g.w > 0.5);
+                local_8 = (selected_filter.g.w > 0.5);
             } else {
-                local_7 = true;
+                local_8 = true;
             }
-            bool _e306 = local_7;
-            if (_e306) {
-                const float2 _e309 = bounded_uv(in_3.uv, in_3.sample_bounds);
-                const float _e310 = source_mask_alpha(_e309, _e293);
-                const float _e311 = ordered_source_alpha(_e310, in_3);
+            bool _e337 = local_8;
+            if (_e337) {
+                const float2 _e340 = bounded_uv(in_3.uv, in_3.sample_bounds);
+                const float _e341 = source_mask_alpha(_e340, _e324);
+                const float _e342 = ordered_source_alpha(_e341, in_3);
                 if ((selected_filter.i.x > 0.5)) {
-                    int _e320 = naga_f2i32(round((_e13.w * 255.0)));
-                    color.w = (float((asint(asuint(naga_f2i32(round((_e311 * 255.0)))) * asuint(asint(asuint((_e320 >> 1)) + asuint((_e320 >> 7))))) >> 7)) / 255.0);
+                    local_9 = (naga_f2i32(selected_filter.i.x) != int(21));
                 } else {
-                    color.w = (_e311 * _e13.w);
+                    local_9 = false;
+                }
+                bool _e355 = local_9;
+                if (_e355) {
+                    int _e360 = naga_f2i32(round((_e13.w * 255.0)));
+                    color.w = (float((asint(asuint(naga_f2i32(round((_e342 * 255.0)))) * asuint(asint(asuint((_e360 >> 1)) + asuint((_e360 >> 7))))) >> 7)) / 255.0);
+                } else {
+                    color.w = (_e342 * _e13.w);
                 }
             } else {
-                const float _e346 = mask_alpha(in_3.uv, _e293, selected_filter.g.y, selected_filter.h.x);
-                const float _e347 = ordered_source_alpha(_e346, in_3);
-                color.w = _e347;
+                const float _e386 = mask_alpha(in_3.uv, _e324, selected_filter.g.y, selected_filter.h.x);
+                const float _e387 = ordered_source_alpha(_e386, in_3);
+                color.w = _e387;
             }
         }
     }
-    const bool _e349 = flag(4);
-    if (_e349) {
-        const float _e351 = ordered_source_alpha(dot(_e265.xyz, float3(0.2989, 0.5886, 0.1145)), in_3);
-        color.w = _e351;
+    const bool _e389 = flag(4);
+    if (_e389) {
+        const float _e391 = ordered_source_alpha(dot(_e296.xyz, float3(0.2989, 0.5886, 0.1145)), in_3);
+        color.w = _e391;
     }
-    const bool _e353 = flag(8);
-    if (_e353) {
-        float _e357 = color.w;
-        local_8 = (_e357 < 0.003921569);
+    const bool _e393 = flag(8);
+    if (_e393) {
+        float _e397 = color.w;
+        local_10 = (_e397 < 0.003921569);
     } else {
-        local_8 = false;
+        local_10 = false;
     }
-    bool _e361 = local_8;
-    if (_e361) {
+    bool _e401 = local_10;
+    if (_e401) {
         discard;
     }
     if ((selected_filter.f.w > 0.0)) {
-        float4 _e366 = color;
-        float _e369 = color.w;
-        float _e378 = color.w;
-        color = float4((_e366.xyz * pow(clamp(_e369, 0.0, 1.0), selected_filter.f.w)), _e378);
+        float4 _e406 = color;
+        float _e409 = color.w;
+        float _e418 = color.w;
+        color = float4((_e406.xyz * pow(clamp(_e409, 0.0, 1.0), selected_filter.f.w)), _e418);
     }
-    float4 _e380 = color;
-    const float3 _e382 = to_linear(_e380.xyz);
-    float _e384 = color.w;
-    return float4(_e382, clamp(_e384, 0.0, 1.0));
+    float4 _e420 = color;
+    const float3 _e422 = to_linear(_e420.xyz);
+    float _e424 = color.w;
+    return float4(_e422, clamp(_e424, 0.0, 1.0));
 }
 
 int naga_abs(int val) {
     return val >= 0 ? val : asint(-asuint(val));
 }
 
-int naga_div(int lhs,int rhs){return cg_div(lhs,rhs);}
-
 int stored_channel(int d, int s, int a, int mode, int mask_weight)
 {
     int value = (int)0;
-    bool local_9 = (bool)0;
+    bool local_11 = (bool)0;
     int x_1 = (int)0;
     int y_1 = (int)0;
 
@@ -538,71 +569,71 @@ int stored_channel(int d, int s, int a, int mode, int mask_weight)
     int _e22 = asint(asuint(int(255)) + asuint((asint(asuint(asint(asuint(s) - asuint(int(255)))) * asuint(_e12)) >> 7)));
     int _e29 = asint(asuint(int(128)) + asuint((asint(asuint(asint(asuint(s) - asuint(int(128)))) * asuint(_e12)) >> 7)));
     value = d;
-    { int cg_switch_0=mode;
-if(cg_switch_0==1){
+    { int cg_switch_1=mode;
+if(cg_switch_1==1){
             value = asint(asuint(d) + asuint((asint(asuint(asint(asuint(s) - asuint(d))) * asuint((asint(asuint(a) + asuint(int(1))) >> 1))) >> 7)));
             }
-else if(cg_switch_0==2){
+else if(cg_switch_1==2){
             value = asint(asuint(asint(asuint(_e15) + asuint(d))) - asuint((asint(asuint(_e15) * asuint(d)) >> 8)));
             }
-else if(cg_switch_0==3){
+else if(cg_switch_1==3){
             value = (asint(asuint(asint(asuint(_e22) + asuint((_e22 >> 7)))) * asuint(d)) >> 8);
             }
-else if(cg_switch_0==4){
+else if(cg_switch_1==4){
             value = naga_abs(asint(asuint(_e15) - asuint(d)));
             }
-else if(cg_switch_0==5){
+else if(cg_switch_1==5){
             value = max(_e15, d);
             }
-else if(cg_switch_0==6){
+else if(cg_switch_1==6){
             value = min(_e22, d);
             }
-else if(cg_switch_0==7){
+else if(cg_switch_1==7){
             value = asint(asuint(_e15) + asuint(d));
             }
-else if(cg_switch_0==8){
+else if(cg_switch_1==8){
             value = asint(asuint(d) - asuint(_e15));
             }
-else if(cg_switch_0==9){
+else if(cg_switch_1==9){
             value = asint(asuint(d) - asuint((asint(asuint(asint(asuint(int(255)) - asuint(s))) * asuint(_e7)) >> 8)));
             }
-else if(cg_switch_0==10||cg_switch_0==11){
+else if(cg_switch_1==10||cg_switch_1==11){
             if (((mode == int(10)) ? (d > int(128)) : (_e29 > int(128)))) {
                 value = max(asint(asuint(asint(asuint(int(2)) * asuint(asint(asuint(asint(asuint(_e29) + asuint(d))) - asuint((asint(asuint(_e29) * asuint(d)) >> 8)))))) - asuint(int(255))), int(0));
             } else {
                 value = (asint(asuint(asint(asuint(int(2)) * asuint(_e29))) * asuint(d)) >> 8);
             }
             }
-else if(cg_switch_0==12){
+else if(cg_switch_1==12){
             value = asint(asuint(asint(asuint(_e15) + asuint(d))) - asuint(asint(asuint(int(2)) * asuint((asint(asuint(_e15) * asuint(d)) >> 8)))));
             }
-else if(cg_switch_0==13){
+else if(cg_switch_1==13){
             value = asint(asuint(asint(asuint(asint(asuint(int(2)) * asuint(_e29))) + asuint(d))) - asuint(int(255)));
             }
-else if(cg_switch_0==14){
+else if(cg_switch_1==14){
             if ((_e29 > int(128))) {
                 value = max(asint(asuint(asint(asuint(int(2)) * asuint(_e29))) - asuint(int(255))), d);
             } else {
                 value = min(asint(asuint(int(2)) * asuint(_e29)), d);
             }
             }
-else if(cg_switch_0==15){
+else if(cg_switch_1==15){
             value = asint(asuint(d) + asuint((asint(asuint(asint(asuint(s) - asuint(d))) * asuint(a)) >> 8)));
             }
-else if(cg_switch_0==16){
+else if(cg_switch_1==16){
             if ((a == int(255))) {
                 value = s;
             } else {
                 value = asint(asuint(d) + asuint((asint(asuint(asint(asuint(s) - asuint(d))) * asuint(a)) >> 8)));
             }
             }
-else if(cg_switch_0==17){
+else if(cg_switch_1==17){
             value = asint(asuint(int(255)) - asuint(naga_div(asint(asuint(asint(asuint(int(255)) - asuint(d))) * asuint(asint(asuint(int(255)) - asuint(naga_div(asint(asuint(s) * asuint(a)), int(255)))))), int(255))));
             }
-else if(cg_switch_0==18){
+else if(cg_switch_1==18){
             value = naga_div(asint(asuint(d) * asuint(s)), int(255));
             }
-else if(cg_switch_0==19){
+else if(cg_switch_1==19){
             if ((a == int(255))) {
                 value = s;
             } else {
@@ -611,13 +642,13 @@ else if(cg_switch_0==19){
                 }
             }
             }
-else if(cg_switch_0==20){
+else if(cg_switch_1==20){
             if ((a != int(0))) {
-                local_9 = (mask_weight != int(0));
+                local_11 = (mask_weight != int(0));
             } else {
-                local_9 = false;
+                local_11 = false;
             }
-            bool _e155 = local_9;
+            bool _e155 = local_11;
             if (_e155) {
                 x_1 = mask_weight;
                 int _e157 = x_1;
@@ -632,33 +663,305 @@ else if(cg_switch_0==20){
                 value = (asint(asuint(asint(asuint(s) * asuint(_e169))) + asuint(asint(asuint(d) * asuint(_e171)))) >> 8);
             }
             }
+else if(cg_switch_1==21){
+            value = naga_div(asint(asuint(asint(asuint(asint(asuint(s) * asuint(a))) + asuint(asint(asuint(d) * asuint(asint(asuint(int(255)) - asuint(a))))))) + asuint(int(127))), int(255));
+            }
 else {
             }
 }
-    int _e176 = value;
-    return clamp(_e176, int(0), int(255));
+    int _e185 = value;
+    return clamp(_e185, int(0), int(255));
+}
+
+int table_mul255_(int a_1, int b)
+{
+    int _e4 = asint(asuint(asint(asuint(a_1) * asuint(b))) + asuint(int(1)));
+    return (asint(asuint(_e4) + asuint((_e4 >> 8))) >> 8);
+}
+
+int table_soft_high(int n)
+{
+    int r = (int)0;
+
+    r = naga_f2i32(sqrt(float(n)));
+    int _e5 = r;
+    int _e6 = r;
+    if ((asint(asuint(_e5) * asuint(_e6)) > n)) {
+        int _e9 = r;
+        r = asint(asuint(_e9) - asuint(int(1)));
+    }
+    int _e12 = r;
+    int _e15 = r;
+    if ((asint(asuint(asint(asuint(_e12) + asuint(int(1)))) * asuint(asint(asuint(_e15) + asuint(int(1))))) <= n)) {
+        int _e20 = r;
+        r = asint(asuint(_e20) + asuint(int(1)));
+    }
+    int _e23 = r;
+    int _e26 = r;
+    int _e27 = r;
+    int _e28 = r;
+    return asint(asuint(int(16384)) - asuint(((asint(asuint(_e27) * asuint(_e28)) == n) ? _e26 : asint(asuint(_e23) + asuint(int(1))))));
+}
+
+
+int table_value(int op, int s_1, int d_1)
+{
+    int v = (int)0;
+    int low[33] = { int(4096), int(4247), int(4399), int(4549), int(4700), int(4850), int(4999), int(5148), int(5297), int(5445), int(5593), int(5740), int(5887), int(6033), int(6179), int(6324), int(6469), int(6613), int(6757), int(6900), int(7043), int(7186), int(7328), int(7469), int(7610), int(7751), int(7891), int(8030), int(8169), int(8308), int(8446), int(8584), int(8721) };
+    int k = (int)0;
+    int shift = 15;
+
+    v = d_1;
+    { int cg_switch_0=op;
+if(cg_switch_0==0){
+            v = min(asint(asuint(s_1) + asuint(d_1)), int(255));
+            }
+else if(cg_switch_0==1){
+            v = max(asint(asuint(s_1) - asuint(d_1)), int(0));
+            }
+else if(cg_switch_0==2){
+            const int _e10 = table_mul255_(s_1, d_1);
+            v = _e10;
+            }
+else if(cg_switch_0==3){
+            if ((d_1 == int(0))) {
+                v = min(asint(asuint(int(255)) * asuint(s_1)), int(255));
+            } else {
+                v = min(naga_div(asint(asuint(int(255)) * asuint(s_1)), d_1), int(255));
+            }
+            }
+else if(cg_switch_0==4){
+            const int _e23 = table_mul255_(s_1, d_1);
+            v = asint(asuint(asint(asuint(s_1) + asuint(d_1))) - asuint(_e23));
+            }
+else if(cg_switch_0==5){
+            v = max(s_1, d_1);
+            }
+else if(cg_switch_0==6){
+            v = min(s_1, d_1);
+            }
+else if(cg_switch_0==7){
+            v = naga_abs(asint(asuint(s_1) - asuint(d_1)));
+            }
+else if(cg_switch_0==8){
+            const int _e30 = table_mul255_(s_1, d_1);
+            v = (asint(asuint(asint(asuint(s_1) + asuint(d_1))) - asuint(asint(asuint(int(2)) * asuint(_e30)))) & int(255));
+            }
+else if(cg_switch_0==9){
+            if ((d_1 < int(128))) {
+                const int _e40 = table_mul255_(s_1, asint(asuint(int(2)) * asuint(d_1)));
+                v = _e40;
+            } else {
+                if ((d_1 == int(128))) {
+                    v = s_1;
+                } else {
+                    const int _e47 = table_mul255_(s_1, asint(asuint(int(512)) - asuint(asint(asuint(int(2)) * asuint(d_1)))));
+                    v = (asint(asuint(asint(asuint(_e47) + asuint(asint(asuint(int(2)) * asuint(d_1))))) - asuint(int(1))) & int(255));
+                }
+            }
+            }
+else if(cg_switch_0==10){
+            v = min(naga_div(asint(asuint(int(256)) * asuint(d_1)), asint(asuint(int(256)) - asuint(s_1))), int(255));
+            }
+else if(cg_switch_0==11){
+            v = max(asint(asuint(int(255)) - asuint(naga_div(asint(asuint(int(65280)) - asuint(asint(asuint(int(256)) * asuint(d_1)))), asint(asuint(s_1) + asuint(int(1)))))), int(0));
+            }
+else if(cg_switch_0==12){
+            v = clamp(asint(asuint(asint(asuint(s_1) + asuint(d_1))) - asuint(int(255))), int(0), int(255));
+            }
+else if(cg_switch_0==13){
+            if ((s_1 < int(128))) {
+                const int _e83 = table_mul255_(d_1, asint(asuint(int(2)) * asuint(s_1)));
+                v = (_e83 & int(255));
+            } else {
+                if ((s_1 == int(128))) {
+                    v = d_1;
+                } else {
+                    const int _e92 = table_mul255_(d_1, asint(asuint(int(512)) - asuint(asint(asuint(int(2)) * asuint(s_1)))));
+                    v = (asint(asuint(asint(asuint(_e92) - asuint(asint(asuint(int(512)) - asuint(asint(asuint(int(2)) * asuint(s_1))))))) + asuint(int(255))) & int(255));
+                }
+            }
+            }
+else if(cg_switch_0==14){
+            const int _e139 = table_soft_high(asint(asuint(int(256)) - asuint(d_1)));
+            k = _e139;
+            if ((s_1 >= int(128))) {
+                if ((d_1 <= int(32))) {
+                    int _e148 = low[d_1];
+                    k = _e148;
+                } else {
+                    shift = 16;
+                }
+            }
+            int _e150 = k;
+            int _e152 = k;
+            int _e156 = shift;
+            v = clamp(asint(asuint(d_1) + asuint((asint(asuint(asint(asuint(s_1) * asuint(_e150))) - asuint(asint(asuint(int(128)) * asuint(_e152)))) >> _e156))), int(0), int(255));
+            }
+else if(cg_switch_0==15){
+            if ((s_1 < int(128))) {
+                if ((s_1 == int(0))) {
+                    v = int(0);
+                } else {
+                    v = (max(naga_div(asint(asuint(asint(asuint(asint(asuint(int(510)) * asuint(s_1))) - asuint(int(65025)))) + asuint(asint(asuint(int(255)) * asuint(d_1)))), asint(asuint(int(2)) * asuint(s_1))), int(0)) & int(255));
+                }
+            } else {
+                if ((s_1 == int(255))) {
+                    v = int(255);
+                } else {
+                    v = min(naga_div(asint(asuint(int(255)) * asuint(d_1)), asint(asuint(int(510)) - asuint(asint(asuint(int(2)) * asuint(s_1))))), int(255));
+                }
+            }
+            }
+else if(cg_switch_0==16){
+            v = clamp(asint(asuint(asint(asuint(asint(asuint(int(2)) * asuint(s_1))) + asuint(d_1))) - asuint(int(256))), int(0), int(255));
+            }
+else if(cg_switch_0==17){
+            if ((s_1 < int(128))) {
+                v = min(d_1, asint(asuint(int(2)) * asuint(s_1)));
+            } else {
+                v = max(d_1, asint(asuint(asint(asuint(int(2)) * asuint(s_1))) - asuint(int(255))));
+            }
+            }
+else {
+            }
+}
+    int _e211 = v;
+    return _e211;
 }
 
 int3 naga_f2i32(float3 value) {
     return int3(clamp(value, -2147483600.0, 2147483500.0));
 }
 
+float4 stored_table(float4 source, float4 destination)
+{
+    int4 out_ = (int4)0;
+    int4 src_1 = (int4)0;
+    int4 dst_1 = (int4)0;
+    int weight = (int)0;
+    int c_7 = int(0);
+    bool local_12 = (bool)0;
+    bool local_13 = (bool)0;
+
+    int _e9 = naga_f2i32(round((frac(selected_filter.i.x) * 32768.0)));
+    int _e11 = (_e9 & int(31));
+    bool _e21 = (((_e9 >> 14) & int(1)) != int(0));
+    const float3 _e23 = to_gamma(source.xyz);
+    int4 _e33 = int4(naga_f2i32(round((_e23 * 255.0))), naga_f2i32(round((source.w * 255.0))));
+    const float3 _e35 = to_gamma(destination.xyz);
+    int4 _e45 = int4(naga_f2i32(round((_e35 * 255.0))), naga_f2i32(round((destination.w * 255.0))));
+    out_ = _e45;
+    src_1 = _e33;
+    dst_1 = _e45;
+    weight = min(((_e9 >> 5) & int(511)), int(256));
+    if (_e21) {
+        int _e52 = weight;
+        weight = (asint(asuint(_e52) * asuint(asint(asuint(_e33.w) + asuint(int(1))))) >> 8);
+    }
+    bool loop_init_2 = true;
+    while(true) {
+        if (!loop_init_2) {
+            int _e106 = c_7;
+            c_7 = asint(asuint(_e106) + asuint(int(1)));
+        }
+        loop_init_2 = false;
+        int _e64 = c_7;
+        if ((_e64 < (_e21 ? int(3) : int(4)))) {
+        } else {
+            break;
+        }
+        {
+            int _e67 = src_1.x;
+            int _e69 = dst_1.x;
+            const int _e70 = table_value(_e11, _e67, _e69);
+            int _e71 = weight;
+            int _e73 = dst_1.x;
+            int _e75 = asint(asuint(_e71) * asuint(asint(asuint(_e70) - asuint(_e73))));
+            if (!(_e21)) {
+                local_12 = (_e11 == int(7));
+            } else {
+                local_12 = false;
+            }
+            bool _e82 = local_12;
+            if (_e82) {
+                local_13 = (_e75 < int(0));
+            } else {
+                local_13 = false;
+            }
+            bool _e88 = local_13;
+            int4 _e95 = out_;
+            int _e98 = dst_1.x;
+            out_ = int4(_e95.yzw, asint(asuint(_e98) + asuint((asint(asuint(_e75) + asuint((_e88 ? int(255) : int(0)))) >> 8))));
+            int4 _e101 = src_1;
+            src_1 = _e101.yzwx;
+            int4 _e103 = dst_1;
+            dst_1 = _e103.yzwx;
+        }
+    }
+    if (_e21) {
+        int4 _e108 = out_;
+        out_ = int4(_e108.yzw, _e45.w);
+    }
+    int4 _e112 = out_;
+    const float3 _e123 = to_linear((float3(clamp(_e112.xyz, (int(0)).xxx, (int(255)).xxx)) / (255.0).xxx));
+    int _e125 = out_.w;
+    return float4(_e123, (float(clamp(_e125, int(0), int(255))) / 255.0));
+}
+
 float4 main(FragmentInput_fs_stored fragmentinput_fs_stored) : COLOR
 {
     Out in_ = { fragmentinput_fs_stored.position, fragmentinput_fs_stored.uv_6, fragmentinput_fs_stored.color_1, fragmentinput_fs_stored.filter_index, fragmentinput_fs_stored.sample_bounds, fragmentinput_fs_stored.clip_rect, fragmentinput_fs_stored.clip_position };
+    int3 src = (int3)0;
+    int3 dst_ = (int3)0;
+    float3 rgb = (0.0).xxx;
+    int c = int(0);
+    float output_alpha = (float)0;
+
     
     const float4 _e3 = filtered(in_);
     float4 _e24 = cg_load(destination_image,int3(clamp(asint(asuint(naga_f2i32(floor(in_.position.xy))) - asuint(naga_f2i32(selected_filter.i.yz))), (int(0)).xx, asint(asuint(int2(int2(cg_size_destination_image.xy))) - asuint((int(1)).xx))), int(0)),cg_size_destination_image);
-    const float3 _e26 = to_gamma(_e3.xyz);
-    int3 _e30 = naga_f2i32(round((_e26 * 255.0)));
-    const float3 _e32 = to_gamma(_e24.xyz);
-    int3 _e36 = naga_f2i32(round((_e32 * 255.0)));
-    int _e41 = naga_f2i32(round((_e3.w * 255.0)));
-    int _e44 = naga_f2i32(selected_filter.i.x);
-    int _e51 = naga_f2i32(round((frac(selected_filter.i.x) * 512.0)));
-    const int _e54 = stored_channel(_e36.x, _e30.x, _e41, _e44, _e51);
-    const int _e58 = stored_channel(_e36.y, _e30.y, _e41, _e44, _e51);
-    const int _e62 = stored_channel(_e36.z, _e30.z, _e41, _e44, _e51);
-    const float3 _e75 = to_linear((float3(float(_e54), float(_e58), float(_e62)) / (255.0).xxx));
-    return float4(_e75, (((naga_f2u32(selected_filter.i.w) & 2) != 0) ? 1.0 : ((_e44 == int(15)) ? (float(_e41) / 255.0) : _e24.w)));
+    if ((naga_f2i32(selected_filter.i.x) == int(22))) {
+        const float4 _e30 = stored_table(_e3, _e24);
+        return _e30;
+    }
+    const float3 _e32 = to_gamma(_e3.xyz);
+    const float3 _e38 = to_gamma(_e24.xyz);
+    int _e47 = naga_f2i32(round((_e3.w * 255.0)));
+    int _e50 = naga_f2i32(selected_filter.i.x);
+    src = naga_f2i32(round((_e32 * 255.0)));
+    dst_ = naga_f2i32(round((_e38 * 255.0)));
+    bool loop_init_3 = true;
+    while(true) {
+        if (!loop_init_3) {
+            int _e87 = c;
+            c = asint(asuint(_e87) + asuint(int(1)));
+        }
+        loop_init_3 = false;
+        int _e65 = c;
+        int _e68 = cg_loop_limits.y;
+        if ((_e65 < int(_e68))) {
+        } else {
+            break;
+        }
+        {
+            int _e72 = dst_.x;
+            int _e74 = src.x;
+            const int _e75 = stored_channel(_e72, _e74, _e47, _e50, naga_f2i32(round((frac(selected_filter.i.x) * 512.0))));
+            float3 _e76 = rgb;
+            rgb = float3(_e76.yz, (float(_e75) / 255.0));
+            int3 _e82 = src;
+            src = _e82.yzx;
+            int3 _e84 = dst_;
+            dst_ = _e84.yzx;
+        }
+    }
+    output_alpha = ((_e50 == int(15)) ? (float(_e47) / 255.0) : _e24.w);
+    if ((_e50 == int(21))) {
+        output_alpha = (_e3.w + (_e24.w * (1.0 - _e3.w)));
+    }
+    float3 _e106 = rgb;
+    const float3 _e107 = to_linear(_e106);
+    float _e108 = output_alpha;
+    return float4(_e107, (((naga_f2u32(selected_filter.i.w) & 2) != 0) ? 1.0 : _e108));
 }

@@ -122,6 +122,45 @@ fn immutable_snapshot_independent_cursors_scopes_and_last_lease_charge() {
     assert_eq!(bank.resident_bytes(), 0);
 }
 #[test]
+fn first_ready_observation_always_includes_the_published_handle_and_metadata() {
+    let pool = TaskPool::new("resource-publish", 1, 8).unwrap();
+    let storage = Storage::new();
+    let mut bank = AudioResources::default();
+    let end = Instant::now() + Duration::from_secs(10);
+    // Poll short jobs without sleeping to exercise completion during observation.
+    for frames in 1..=256 {
+        let ticket = bank
+            .begin(
+                1,
+                asset(Some(frames)),
+                true,
+                storage.clone(),
+                Some(pool.clone()),
+                true,
+            )
+            .unwrap();
+        let receipt = loop {
+            let s = bank.preparation(1, ticket).unwrap();
+            if s.phase != AudioPreparePhase::Pending {
+                break s;
+            }
+            assert!(s.resource.is_none() && s.info.is_none());
+            assert!(Instant::now() < end);
+            std::hint::spin_loop();
+        };
+        assert_eq!(receipt.phase, AudioPreparePhase::Ready, "{receipt:?}");
+        let handle = receipt.resource.expect("ready before resource publication");
+        let info = bank.capture(1, handle).unwrap().info();
+        assert_eq!(info.source_frames, Some(frames));
+        assert_eq!(receipt.info, Some(info));
+        let again = bank.preparation(1, ticket).unwrap();
+        assert_eq!((again.resource, again.info), (Some(handle), Some(info)));
+        bank.release_preparation(1, ticket).unwrap();
+        bank.release(1, handle).unwrap();
+    }
+    assert_eq!(bank.resource_count(), 0);
+}
+#[test]
 fn worker_reads_and_canceling_an_unobserved_ready_result_do_not_publish() {
     let pool = TaskPool::new("resource-test", 1, 8).unwrap();
     let storage = Storage::new();
@@ -194,15 +233,28 @@ fn worker_reads_and_canceling_an_unobserved_ready_result_do_not_publish() {
 fn bounded_handles_failed_probe_cleanup_and_clear_prevent_stale_reuse() {
     let storage = Storage::new();
     let mut bank = AudioResources::default();
-    let mut handles = vec![];
-    for _ in 0..32 {
-        handles.push(prepare(&mut bank, storage.clone()));
+    // A reservation counts against the same quota as a published handle.
+    let old = prepare(&mut bank, storage.clone());
+    for _ in 1..255 {
+        prepare(&mut bank, storage.clone());
     }
-    assert!(
-        bank.begin(1, asset(None), false, storage.clone(), None, false)
-            .is_err()
-    );
-    let old = handles[0];
+    let reserve = |bank: &mut AudioResources, client| {
+        bank.begin(client, asset(None), false, storage.clone(), None, false)
+    };
+    let last = reserve(&mut bank, 1).unwrap();
+    assert!(reserve(&mut bank, 1).is_err());
+    bank.release_preparation(1, last).unwrap();
+    prepare(&mut bank, storage.clone());
+    assert!(reserve(&mut bank, 1).is_err());
+    for client in 2..=4 {
+        for _ in 0..256 {
+            let ticket = reserve(&mut bank, client).unwrap();
+            ready(&mut bank, client, ticket);
+            bank.release_preparation(client, ticket).unwrap();
+        }
+    }
+    assert_eq!(bank.resource_count(), 1024);
+    assert!(reserve(&mut bank, 5).is_err());
     bank.release(1, old).unwrap();
     let new = prepare(&mut bank, storage.clone());
     assert_ne!(old.id, new.id);

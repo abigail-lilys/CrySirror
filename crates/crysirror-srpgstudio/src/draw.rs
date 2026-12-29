@@ -469,7 +469,7 @@ impl DrawState {
     }
 
     /// The sheet a chip id selects: the sheet whose base id is the largest one
-    /// not above the chip (`SATD-srpgstudio-map-scene`).
+    /// not above the chip.
     ///
     /// The measured cell words of all 169 retail map records carry only the
     /// bases `0`/`30`/`60`/`100`/`103` and the sub-family `0..=16`, and the
@@ -518,7 +518,7 @@ impl DrawState {
     /// the native's undefined stack byte. The cell's source rect is
     /// `(column * chip_width, row * chip_height, chip_width, chip_height)`
     /// (`0x4068B0`); a rect outside its sheet is counted and skipped because
-    /// the native picture draw reads unchecked (`SATD-srpgstudio-map-scene`).
+    /// the native picture draw reads unchecked.
     pub fn plan_map_chips(&self, record: &crate::map_list::MapRecord) -> MapChipPlan {
         let mut plan = MapChipPlan::default();
         let [cell_w, cell_h] = self.map_chip_size;
@@ -611,8 +611,7 @@ impl DrawState {
     ///
     /// Refuses by name when the session has no chip size or no decoded sheet
     /// set: the native list state is not the empty state until the sheets are
-    /// installed, and a silent empty map would hide the undecoded block
-    /// (`SATD-srpgstudio-map-scene`).
+    /// installed, and a silent empty map would hide the undecoded block.
     pub fn draw_map_chips(
         &mut self,
         record: &crate::map_list::MapRecord,
@@ -620,13 +619,13 @@ impl DrawState {
         if self.map_chip_size == [0, 0] {
             bail!(
                 "srpgstudio draw: the map chip size (session+0xF08/+0xF0C, project \
-                 +0x708/+0x70C) is not installed (SATD-srpgstudio-map-scene)"
+                 +0x708/+0x70C) is not installed"
             );
         }
         if !self.chip_sheets_installed() {
             bail!(
                 "srpgstudio draw: the map chip sheet set ([0x503270]+0x490 list 0) is not \
-                 decoded (SATD-srpgstudio-map-scene)"
+                 decoded"
             );
         }
         let plan = self.plan_map_chips(record);
@@ -711,7 +710,7 @@ impl DrawState {
     /// scroll origin both zero (the port models neither). Row `4` is the
     /// constructor's `DirectionType.NULL` cell (`0x474E0C`) and column `0` is
     /// the `UnitCounter`'s first animation phase; both are named in
-    /// `SATD-srpgstudio-unit-chip`.
+    /// `unit chip`.
     ///
     /// Every layout this port cannot slice — an undecoded sheet set, a class
     /// list that is not loaded, a class id with no sheet, set `1`, a division
@@ -733,7 +732,7 @@ impl DrawState {
             bail!(
                 "srpgstudio draw: the unit char-chip sheets ([0x503270]+0x490 list 1) are not \
                  decoded ({})",
-                crate::unit_chip::SATD_UNIT_CHIP
+                crate::unit_chip::GAP_UNIT_CHIP
             );
         }
         let mut placements = Vec::new();
@@ -746,7 +745,7 @@ impl DrawState {
                          port has no class record to read the chip pair from ({})",
                         unit.name,
                         unit.word_54,
-                        crate::class_list::SATD_CLASS_LIST
+                        crate::class_list::GAP_CLASS_LIST
                     )
                 })?;
                 let selector = pair >> 16;
@@ -757,7 +756,7 @@ impl DrawState {
                          constructor 0x492020 clears it and only +0x490 is loaded) ({})",
                         unit.name,
                         unit.word_54,
-                        crate::unit_chip::SATD_UNIT_CHIP
+                        crate::unit_chip::GAP_UNIT_CHIP
                     );
                 }
                 let chip_id = pair & 0xFFFF;
@@ -768,7 +767,7 @@ impl DrawState {
                          which the decoded original block does not carry ({})",
                         unit.name,
                         unit.word_54,
-                        crate::unit_chip::SATD_UNIT_CHIP
+                        crate::unit_chip::GAP_UNIT_CHIP
                     )
                 })?;
                 if sheet.width == 0 || sheet.height == 0 || sheet.width % 3 != 0 || sheet.height % 5 != 0
@@ -779,7 +778,7 @@ impl DrawState {
                         sheet.name,
                         sheet.width,
                         sheet.height,
-                        crate::unit_chip::SATD_UNIT_CHIP
+                        crate::unit_chip::GAP_UNIT_CHIP
                     );
                 }
                 let unit_cell_w = (sheet.width / 3) as i32;
@@ -803,7 +802,7 @@ impl DrawState {
                         sheet.name,
                         unit.unit_type,
                         unit.wait,
-                        crate::unit_chip::SATD_UNIT_CHIP
+                        crate::unit_chip::GAP_UNIT_CHIP
                     );
                 }
                 let block_column = i32::from((block & 0xFF) as u8);
@@ -833,7 +832,7 @@ impl DrawState {
                         source.height,
                         sheet.width,
                         sheet.height,
-                        crate::unit_chip::SATD_UNIT_CHIP
+                        crate::unit_chip::GAP_UNIT_CHIP
                     );
                 }
                 let x = i64::from(unit.map_x) * i64::from(cell_w)
@@ -1371,7 +1370,7 @@ impl DrawState {
     /// The native view places its window from `root.getDefaultMessageLayout`
     /// (`0x4275E0`, the project message-layout list at `+0x6CC`) and takes its
     /// face, size and colour from the layout's text-UI record; the port decodes
-    /// neither (`SATD-srpgstudio-project-fields`, `SATD-srpgstudio-project-ui`).
+    /// neither.
     /// It therefore draws the record's own text in the bottom band with the
     /// documented default the `TextUI.getFont` answer already uses
     /// (`srpg-default`, 16 px, resolved through the host font library at
@@ -2100,7 +2099,7 @@ thread_local! {
     /// The requested full-screen fade `(alpha, range)`.
     ///
     /// `setAlpha`/`setRange` are the only observed calls; the fade itself has
-    /// no `Visual` variant (ADR 0105) and `drawAsyncEventData` does not reach
+    /// no `Visual` variant and `drawAsyncEventData` does not reach
     /// the port, so the request is stored and nothing is drawn.
     static SCREEN_EFFECT: RefCell<(f64, f64, f64)> = const { RefCell::new((1.0, 0.0, 0.0)) };
 }
@@ -2983,7 +2982,7 @@ fn text_ui_color(this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResu
 /// font list are unread. The frame only needs a font with a face and a pixel
 /// size to build a `Visual::Text`, so the port uses the engine's default text
 /// size (16 px) and a fixed face label; the gap is registered under
-/// `SATD-srpgstudio-project-ui`. The label is not a host face: the draw commit
+/// `project UI`. The label is not a host face: the draw commit
 /// resolves it through the host font library and draws with the host `default`
 /// after a logged substitution when it is unpublished (`resolve_text_face`).
 fn text_ui_font(_this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {

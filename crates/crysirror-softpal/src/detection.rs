@@ -3,7 +3,7 @@ use crate::{
     native_asset::{AssetError, Nls, ResourceManager},
     native_script::{PointTable, ScriptImage},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 
 pub fn detect_game(root: &Path) -> Result<bool> {
@@ -25,6 +25,28 @@ pub fn detect_game(root: &Path) -> Result<bool> {
     if !candidate {
         return Ok(false);
     }
+    detect_bootstrap(root)
+}
+
+/// Probe through the existing read-only provider without staging loose assets.
+pub fn detect_storage(
+    storage: std::sync::Arc<dyn crysirror_core::service::ClientStorage>,
+) -> Result<bool> {
+    let dir = game_network::Directory::from_client_storage(storage, "")?;
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
+        let resources = game_network::embedded_directory!(pal_vm::storage, dir)?;
+        let mount = pal_vm::storage::fs::Mount::new(resources)?;
+        detect_bootstrap(mount.path())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let mount = game_network::fs::Mount::new(dir)?;
+        detect_bootstrap(mount.path())
+    }
+}
+
+fn detect_bootstrap(root: &Path) -> Result<bool> {
     let mut resources = match ResourceManager::bootstrap(root, Nls::ShiftJis) {
         Ok(resources) => resources,
         Err(AssetError::AssetNotFound { .. }) => return Ok(false),

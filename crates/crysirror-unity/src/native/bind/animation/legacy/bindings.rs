@@ -30,7 +30,7 @@ fn owner_state(e: &Engine, k: isize) -> R<State> {
 }
 fn wrapper(r: &Registry, k: Option<isize>) -> Value {
     k.and_then(|k| r.states.get(&k))
-        .map_or(Value::Null, |s| Value::Object(s.wrapper.object()))
+        .and_then(|s| s.wrapper.as_ref()).map_or(Value::Null, |w| Value::Object(w.object()))
 }
 fn queue(e: &Engine, vm: &mut Runtime, source: isize, how: i32, mode: i32, fade: f32) -> R<Value> {
     let mut s = owner_state(e, source)?;
@@ -43,7 +43,7 @@ fn queue(e: &Engine, vm: &mut Runtime, source: isize, how: i32, mode: i32, fade:
         .checked_add(1)
         .ok_or_else(|| host("AnimationState handle overflow"))?;
     vm.set_field(obj, "m_Ptr", Value::NativeInt(k))?;
-    s.wrapper = vm.root(obj)?;
+    s.wrapper = Some(vm.root(obj)?);
     s.enabled = false;
     s.temporary = true;
     s.fade = None;
@@ -194,14 +194,32 @@ pub(in super::super) fn install(vm: &mut Runtime, e: &Shared) {
             s.enabled && s.name == name
         })))
     });
-    for (n, default) in [("Play", false), ("PlayDefaultAnimation", true)] {
+    if e.unity_version.starts_with("1.2.") {
+        on(vm, e, ANIM, &["Internal_CUSTOM_GetClip"], 2, true, |e, vm, a| {
+            let id = component(e, vm, &a[0])?;
+            let Some(k) = name_key(e, id, &text(vm, &a[1])?)? else {
+                return Ok(Some(Value::Null));
+            };
+            let clip = owner_state(e, k)?.clip;
+            Ok(Some(e.world()?.wrapper(clip)?))
+        });
+    }
+    for (n, default, explicit) in [
+        ("Play", false, false), ("PlayDefaultAnimation", true, false),
+        ("Internal_Play", true, true), ("Internal_PlayNamed", false, true),
+        ("Internal_CUSTOM_Play", false, true)
+    ] {
+        let arity = (if default { 1 } else { 2 }) + usize::from(explicit);
+        if explicit && !declared_extern(vm, e, ANIM, n, arity) {
+            continue;
+        }
         on(
             vm,
             e,
             ANIM,
             &[n],
-            if default { 1 } else { 2 },
-            false,
+            arity,
+            explicit,
             move |e, vm, a| {
                 let id = component(e, vm, &a[0])?;
                 let k = if default {
@@ -216,9 +234,34 @@ pub(in super::super) fn install(vm: &mut Runtime, e: &Shared) {
                     name_key(e, id, &text(vm, &a[1])?)?
                 };
                 if let Some(k) = k {
-                    e.animators()?
-                        .legacy
-                        .play(k, a.last().unwrap().as_i32()?, 0.);
+                    let mode = a.last().unwrap().as_i32()?;
+                    let mut guard = e.animators()?;
+                    let r = &mut guard.legacy;
+                    if e.unity_version.starts_with("1.2.") {
+                        // AnimationPlayMode { Stop, Queue, Mix } precedes PlayMode.
+                        match mode {
+                            0 => {
+                                r.components.get_mut(&id).unwrap().queue.clear();
+                                r.play(k, 4, 0.);
+                            }
+                            1 => {
+                                let c = r.components.get_mut(&id).unwrap();
+                                if !c.queue.is_empty() || c.order.iter().any(|key| r.states[key].enabled) {
+                                    c.queue.push_back((k, 4, 0.));
+                                } else {
+                                    r.play(k, 4, 0.);
+                                }
+                            }
+                            2 => {
+                                let s = r.states.get_mut(&k).unwrap();
+                                if !s.enabled { s.rewind(); }
+                                s.fade_to(1., 0.);
+                            }
+                            _ => return Err(host("unknown AnimationPlayMode")),
+                        }
+                    } else {
+                        r.play(k, mode, 0.);
+                    }
                 }
                 Ok(boolean(k.is_some()))
             },
@@ -272,6 +315,10 @@ pub(in super::super) fn install(vm: &mut Runtime, e: &Shared) {
         );
     }
     for (name, named, stop, static_call) in [
+        ("Internal_Stop", false, true, true),
+        ("Internal_Rewind", false, false, true),
+        ("Internal_CUSTOM_Stop", true, true, true),
+        ("Internal_CUSTOM_Rewind", true, false, true),
         ("INTERNAL_CALL_Stop", false, true, true),
         ("Stop", false, true, false),
         ("INTERNAL_CALL_Rewind", false, false, true),
@@ -283,7 +330,9 @@ pub(in super::super) fn install(vm: &mut Runtime, e: &Shared) {
     ] {
         // Only replace native entries: the ordinary Stop/Rewind wrappers in
         // older assemblies forward to INTERNAL_CALL_* in managed IL.
-        if !declared_extern(vm, e, ANIM, name, usize::from(named || static_call)) {
+        // From 2023 the generated wrappers are bound themselves.
+        let generated = crate::native::bind::generated_wrappers::applies(&e.unity_version) && matches!(name, "Stop" | "Rewind" | "StopNamed" | "RewindNamed");
+        if !generated && !declared_extern(vm, e, ANIM, name, usize::from(named) + usize::from(static_call)) {
             continue;
         }
         on(
@@ -291,7 +340,7 @@ pub(in super::super) fn install(vm: &mut Runtime, e: &Shared) {
             e,
             ANIM,
             &[name],
-            usize::from(named || static_call),
+            usize::from(named) + usize::from(static_call),
             static_call,
             move |e, vm, a| {
                 let id = component(e, vm, &a[0])?;

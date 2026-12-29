@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! zlib, raw deflate and gzip streams for Ruby's `Zlib` module.
 
 use alloc::{format, string::String, vec::Vec};

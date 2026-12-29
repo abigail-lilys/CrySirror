@@ -1,0 +1,23 @@
+[package]
+name = "crysirror-api-reference"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Generator for docs/api"
+
+[dependencies]
+crysirror-engine.workspace = true
+crysirror-scene.workspace = true
+crysirror-vfx.workspace = true
+crysirror-audio.workspace = true
+crysirror-acoustics.workspace = true
+crysirror-image.workspace = true
+crysirror-resource.workspace = true
+crysirror-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3.12"

@@ -536,6 +536,7 @@ impl Machine {
                 function,
                 local_page: frame.local,
                 structure_page: frame.structure,
+                fresh: false,
                 call_pc: if i == 0 { 0 } else { needed[&addresses[i - 1]] },
                 return_to: if i == 0 {
                     Return::Actions

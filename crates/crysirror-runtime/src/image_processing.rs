@@ -2,6 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. A copy is available at https://mozilla.org/MPL/2.0/.
 //! One shared CPU image pipeline for native adapters and public bitmap jobs.
+use crate::assets::{ImagePreparation, shares_image_preparation};
 use crysirror_core::{Error, Result, image_processing::*, service::ClientStorage, state::ClientId};
 use crysirror_image::{DecoderRegistry, ImageSurface, effects::ImageEffect};
 use crysirror_tasks::{Task, TaskPool};
@@ -20,7 +21,7 @@ pub(crate) mod spectrum;
 /// Live decoded resources plus in-flight decode/effect scratch.
 const BUDGET: usize = 1024 * 1024 * 1024;
 /// Resource decoding/composition has a separate bounded budget from expensive
-/// image effects. Native sprite sheets routinely exceed a4MP effect target.
+/// image effects. Native sprite sheets can exceed the 12MP effect target.
 const MAX_RESOURCE_PIXELS: u64 = 16 * 1024 * 1024;
 // Bounded scanline maps need more than64KiB even for a native600-row canvas.
 // Rectangle counts and total pixel writes retain their independent limits.
@@ -146,6 +147,7 @@ pub(crate) fn begin(
     decoders: DecoderRegistry,
     pool: TaskPool,
     memory: Arc<AtomicUsize>,
+    prepared: Option<ImagePreparation>,
 ) -> Result<ImageJob> {
     if effects.len() > MAX_EFFECT_SPEC_BYTES {
         return Err(Error::Limit("image effect specification"));
@@ -166,11 +168,7 @@ pub(crate) fn begin(
     let input_extent = input_size(owner, &input, 0, &mut graph_nodes, &mut graph_bytes)?;
     let size = effect_output_size(input_extent, &effects)?;
     let scratch_bytes = effect_scratch_bytes(input_extent, &effects)?;
-    if !effects.is_empty()
-        && u64::from(size[0]) * u64::from(size[1]) > crysirror_image::effects::MAX_EFFECT_PIXELS
-    {
-        return Err(Error::Limit("image effect pixel budget"));
-    }
+
     validate_effect_context(&input, &effects)?;
     let bytes =
         crysirror_image::rgba_len(size[0], size[1]).map_err(|e| Error::Io(e.to_string()))?;
@@ -204,15 +202,15 @@ pub(crate) fn begin(
         .spawn(move |cancel| {
             let _scratch = scratch;
             cancel.check()?;
-            let image = process_input(
+            let context = ImageLoad {
                 owner,
-                &input,
-                &effects,
-                &storage,
-                &decoders,
-                &cancel,
-                Some(&memory),
-            )?;
+                storage: &storage,
+                decoders: &decoders,
+                cancel: &cancel,
+                encoded_memory: Some(&memory),
+                prepared: prepared.as_ref(),
+            };
+            let image = process_input(&input, &effects, &context)?;
             resource_from_surface(owner, image, output, &|| cancel.check())
         })
         .map_err(|e| Error::Io(e.to_string()))?;
@@ -303,7 +301,9 @@ fn effect_output_size(mut size: [u32; 2], effects: &[ImageEffect]) -> Result<[u3
                     .and_then(|v| v.checked_add(spec.padding[3]))
                     .ok_or(Error::Limit("triangular blur output height"))?;
             }
-            ImageEffect::Resize { width, height } | ImageEffect::ResizeNearest { width, height } => {
+            ImageEffect::Resize { width, height }
+            | ImageEffect::ResizeNearest { width, height }
+            | ImageEffect::ResizeRegion { width, height, .. } => {
                 size = [*width, *height];
             }
             ImageEffect::RowDeform { spec } => {
@@ -316,7 +316,7 @@ fn effect_output_size(mut size: [u32; 2], effects: &[ImageEffect]) -> Result<[u3
             _ => (),
         }
         crysirror_image::rgba_len(size[0], size[1]).map_err(|e| Error::Io(e.to_string()))?;
-        if u64::from(size[0]) * u64::from(size[1]) > crysirror_image::effects::MAX_EFFECT_PIXELS {
+        if u64::from(size[0]) * u64::from(size[1]) > effect.max_pixel_count() {
             return Err(Error::Limit("image effect output pixel budget"));
         }
     }
@@ -448,6 +448,9 @@ fn validate_effect_context(input: &ImageInput, effects: &[ImageEffect]) -> Resul
                 | ImageEffect::DiscCopies { .. }
                 | ImageEffect::AlphaClipRect { .. }
                 | ImageEffect::ShrinkCopy { .. }
+                | ImageEffect::StretchCopyAa { .. }
+                | ImageEffect::VectorScenePair { .. }
+                | ImageEffect::PerspectiveCopy { .. }
                 | ImageEffect::OverwrapRect { .. }
                 | ImageEffect::StitchWrappedCopy { .. }
                 | ImageEffect::GlitchCopy { .. }
@@ -481,6 +484,9 @@ fn validate_effect_context(input: &ImageInput, effects: &[ImageEffect]) -> Resul
                     | ImageEffect::DiscCopies { .. }
                     | ImageEffect::AlphaClipRect { .. }
                     | ImageEffect::ShrinkCopy { .. }
+                    | ImageEffect::StretchCopyAa { .. }
+                    | ImageEffect::VectorScenePair { .. }
+                    | ImageEffect::PerspectiveCopy { .. }
                     | ImageEffect::OverwrapRect { .. }
                 | ImageEffect::StitchWrappedCopy { .. }
                 | ImageEffect::GlitchCopy { .. }
@@ -514,17 +520,28 @@ fn validate_effect_context(input: &ImageInput, effects: &[ImageEffect]) -> Resul
     Ok(())
 }
 fn process_input(
-    owner: ClientId,
     input: &ImageInput,
     effects: &[ImageEffect],
-    storage: &Arc<dyn ClientStorage>,
-    decoders: &DecoderRegistry,
-    cancel: &crysirror_tasks::Cancellation,
-    encoded_memory: Option<&Arc<AtomicUsize>>,
+    context: &ImageLoad<'_>,
 ) -> anyhow::Result<ImageSurface> {
-    let load_input =
-        |input: &ImageInput| load_inner(owner, input, storage, decoders, cancel, encoded_memory);
+    let cancel = context.cancel;
+    let load_input = |input: &ImageInput| load_inner(input, context);
+    let (palette, effects) = match effects.split_first() {
+        Some((ImageEffect::PaletteKey { index }, rest)) => (Some(*index), rest),
+        _ => (None, effects),
+    };
     let (mut image, other, mask) = match input {
+        ImageInput::Asset { path, size, fingerprint } if palette.is_some() => {
+            use crysirror_core::path::{Mount, VfsPath};
+            let path = VfsPath::new(Mount::Asset, path)?;
+            (load_scoped_asset(&path, *size, fingerprint.as_ref(), context, palette)?, None, None)
+        }
+        ImageInput::Encoded { bytes, .. } if palette.is_some() => {
+            let mut image = load_input(input)?;
+            crysirror_image::label_image::key_alpha(&mut image, bytes, palette.unwrap(), &|| cancel.check())?;
+            (image, None, None)
+        }
+        _ if palette.is_some() => anyhow::bail!("palette key needs an indexed asset or encoded source"),
         ImageInput::Transition { from, to, mask } => (
             load_input(&ImageInput::Resource(from.clone()))?,
             Some(load_input(&ImageInput::Resource(to.clone()))?),
@@ -673,6 +690,23 @@ fn process_input(
         } else if let ImageEffect::ChannelShiftBlocks { spec } = &effect {
             cancel.check()?;
             spec.apply(&image, other.as_ref().ok_or_else(|| anyhow::anyhow!("channel shift source absent"))?)?
+        } else if let ImageEffect::VectorScenePair { nodes } = &effect {
+            let source = other.as_ref().ok_or_else(|| anyhow::anyhow!("vector scene source absent"))?;
+            crysirror_image::vector_scene::draw_onto(
+                &image,
+                nodes,
+                &std::collections::BTreeMap::from([(0, source)]),
+                &|| cancel.check(),
+            )?
+        } else if let ImageEffect::PerspectiveCopy { spec } = &effect {
+            spec.apply(
+                &image,
+                other.as_ref().ok_or_else(|| anyhow::anyhow!("perspective copy source absent"))?,
+                &|| cancel.check(),
+            )?
+        } else if let ImageEffect::StretchCopyAa { spec } = &effect {
+            cancel.check()?;
+            spec.apply(&image, other.as_ref().ok_or_else(|| anyhow::anyhow!("stretchCopyAA source absent"))?)?
         } else if let ImageEffect::GlitchCopy { spec } = &effect {
             cancel.check()?;
             spec.apply(&image, other.as_ref().ok_or_else(|| anyhow::anyhow!("glitchCopy source absent"))?)?
@@ -690,12 +724,10 @@ fn process_input(
                     .ok_or_else(|| anyhow::anyhow!("disc copy source absent"))?,
                 &|| cancel.check(),
             )?
-        } else if let ImageEffect::SineRowCopy { spec } = &effect {
-            image.sine_copy_from(
-                other
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("row-copy source absent"))?,
-                spec,
+        } else if let ImageEffect::SineRowCopy { spec, clip } = &effect {
+            let src = other.as_ref().ok_or_else(|| anyhow::anyhow!("row-copy source absent"))?;
+            image.sine_copy_region(
+                Some(src), spec, clip.unwrap_or([0, 0, image.width, image.height]),
                 &|| cancel.check(),
             )?
         } else if let ImageEffect::Transition { spec } = &effect {
@@ -750,6 +782,23 @@ pub(crate) fn input_size(
     nodes: &mut usize,
     bytes: &mut usize,
 ) -> Result<[u32; 2]> {
+    let mut retained_encoded_bytes = 0;
+    let size = input_size_inner(owner, input, depth, nodes, bytes, &mut retained_encoded_bytes)?;
+    *bytes = bytes
+        .checked_add(retained_encoded_bytes)
+        .filter(|n| *n <= 256 * 1024 * 1024)
+        .ok_or(Error::Limit("image composition byte budget"))?;
+    Ok(size)
+}
+
+fn input_size_inner(
+    owner: ClientId,
+    input: &ImageInput,
+    depth: usize,
+    nodes: &mut usize,
+    bytes: &mut usize,
+    retained_encoded_bytes: &mut usize,
+) -> Result<[u32; 2]> {
     *nodes += 1;
     // A full 800x600 tile grid (25x19 layers plus its base) is one ordinary
     // composition; byte budgets still bound the work.
@@ -792,7 +841,7 @@ pub(crate) fn input_size(
             ) {
                 return Err(Error::Invalid("unprocessed vector source context"));
             }
-            input_size(owner, source, depth + 1, nodes, bytes)?;
+            input_size_inner(owner, source, depth + 1, nodes, bytes, retained_encoded_bytes)?;
             *bytes = bytes
                 .checked_add(field_bytes)
                 .filter(|n| *n <= 256 * 1024 * 1024)
@@ -802,15 +851,11 @@ pub(crate) fn input_size(
         ImageInput::Process { input, effects } => {
             let effects = parse_effect_chain(effects)?;
             validate_effect_context(input, &effects)?;
-            let size = input_size(owner, input, depth + 1, nodes, bytes)?;
+            let size = input_size_inner(owner, input, depth + 1, nodes, bytes, retained_encoded_bytes)?;
             let scratch = effect_scratch_bytes(size, &effects)?;
             let size = effect_output_size(size, &effects)?;
             if !effects.is_empty() {
-                if u64::from(size[0]) * u64::from(size[1])
-                    > crysirror_image::effects::MAX_EFFECT_PIXELS
-                {
-                    return Err(Error::Limit("nested image effect pixel budget"));
-                }
+
                 *bytes = bytes
                     .checked_add(scratch)
                     .filter(|n| *n <= 256 * 1024 * 1024)
@@ -828,17 +873,17 @@ pub(crate) fn input_size(
             if encoded.is_empty() || encoded.len() > 64 * 1024 * 1024 {
                 return Err(Error::Limit("image encoded byte budget"));
             }
-            *bytes = bytes
+            *retained_encoded_bytes = retained_encoded_bytes
                 .checked_add(encoded.len())
                 .filter(|n| *n <= 256 * 1024 * 1024)
                 .ok_or(Error::Limit("image composition byte budget"))?;
             *size
         }
         ImageInput::Composite { base, layers } => {
-            let size = input_size(owner, base, depth + 1, nodes, bytes)?;
-            //Repeated layers over one immutable resident resource share its
-            //pixels; they are separate graph nodes but not separate bytes.
-            let mut resident = std::collections::BTreeSet::new();
+            let mut peak = 0;
+            let size = input_size_inner(owner, base, depth + 1, nodes, &mut peak, retained_encoded_bytes)?;
+            let destination_bytes = crysirror_image::rgba_len(size[0], size[1])
+                .map_err(|e| Error::Io(e.to_string()))?;
             for layer in layers {
                 if let ImageCompositeMath::IntegerStored {
                     destination_format,
@@ -894,20 +939,12 @@ pub(crate) fn input_size(
                 ) {
                     return Err(Error::Invalid("composite pair-effect input"));
                 }
-                if let ImageInput::Resource(r) = layer.input.as_ref() {
-                    let key = std::sync::Arc::as_ptr(r) as *const () as usize;
-                    if !resident.insert(key) {
-                        *nodes += 1;
-                        if *nodes > 1024 {
-                            return Err(Error::Limit("image composition graph"));
-                        }
-                        if r.client() != owner {
-                            return Err(Error::Invalid("foreign image resource"));
-                        }
-                        continue;
-                    }
-                }
-                input_size(owner, &layer.input, depth + 1, nodes, bytes)?;
+                // The worker retains the destination while it loads and drops
+                // each source in order. Encoded buffers held by the graph are
+                // counted separately because they all stay live for the job.
+                let mut source_bytes = 0;
+                input_size_inner(owner, &layer.input, depth + 1, nodes, &mut source_bytes, retained_encoded_bytes)?;
+                peak = peak.max(destination_bytes + source_bytes);
             }
             if matches!(
                 base.as_ref(),
@@ -917,6 +954,7 @@ pub(crate) fn input_size(
             ) {
                 return Err(Error::Invalid("composite pair-effect base"));
             }
+            *bytes = bytes.checked_add(peak).ok_or(Error::Limit("image composition byte budget"))?;
             size
         }
         ImageInput::Asset { path, size, .. } => {
@@ -964,9 +1002,9 @@ pub(crate) fn input_size(
             {
                 return Err(Error::Invalid("nested image input"));
             }
-            let size = input_size(owner, destination, depth + 1, nodes, bytes)?;
-            input_size(owner, first, depth + 1, nodes, bytes)?;
-            input_size(owner, second, depth + 1, nodes, bytes)?;
+            let size = input_size_inner(owner, destination, depth + 1, nodes, bytes, retained_encoded_bytes)?;
+            input_size_inner(owner, first, depth + 1, nodes, bytes, retained_encoded_bytes)?;
+            input_size_inner(owner, second, depth + 1, nodes, bytes, retained_encoded_bytes)?;
             size
         }
         ImageInput::Raster {
@@ -983,8 +1021,8 @@ pub(crate) fn input_size(
             }) {
                 return Err(Error::Invalid("nested image input"));
             }
-            let size = input_size(owner, destination, depth + 1, nodes, bytes)?;
-            let source_size = input_size(owner, source, depth + 1, nodes, bytes)?;
+            let size = input_size_inner(owner, destination, depth + 1, nodes, bytes, retained_encoded_bytes)?;
+            let source_size = input_size_inner(owner, source, depth + 1, nodes, bytes, retained_encoded_bytes)?;
             // A two-input worker may prepare successive half-size sample
             //planes while retaining the immutable full source. Their live
             //peak is bounded by half of the source plane's byte count.
@@ -1009,6 +1047,15 @@ pub(crate) fn input_size(
     }
     Ok(size)
 }
+struct ImageLoad<'a> {
+    owner: ClientId,
+    storage: &'a Arc<dyn ClientStorage>,
+    decoders: &'a DecoderRegistry,
+    cancel: &'a crysirror_tasks::Cancellation,
+    encoded_memory: Option<&'a Arc<AtomicUsize>>,
+    prepared: Option<&'a ImagePreparation>,
+}
+
 pub(crate) fn load(
     owner: ClientId,
     input: &ImageInput,
@@ -1016,17 +1063,12 @@ pub(crate) fn load(
     decoders: &DecoderRegistry,
     cancel: &crysirror_tasks::Cancellation,
 ) -> anyhow::Result<ImageSurface> {
-    load_inner(owner, input, storage, decoders, cancel, None)
+    let context = ImageLoad { owner, storage, decoders, cancel, encoded_memory: None, prepared: None };
+    load_inner(input, &context)
 }
 
-fn load_inner(
-    owner: ClientId,
-    input: &ImageInput,
-    storage: &Arc<dyn ClientStorage>,
-    decoders: &DecoderRegistry,
-    cancel: &crysirror_tasks::Cancellation,
-    encoded_memory: Option<&Arc<AtomicUsize>>,
-) -> anyhow::Result<ImageSurface> {
+fn load_inner(input: &ImageInput, context: &ImageLoad<'_>) -> anyhow::Result<ImageSurface> {
+    let ImageLoad { owner, storage, decoders, cancel, .. } = *context;
     cancel.check()?;
     match input {
         ImageInput::ParticlePlane { size, sprites } => {
@@ -1046,21 +1088,13 @@ fn load_inner(
         }
         ImageInput::FieldWarp { source, size, spec } => {
             spec.validate(owner, *size)?;
-            let source = load_inner(owner, source, storage, decoders, cancel, encoded_memory)?;
+            let source = load_inner(source, context)?;
             crysirror_image::vector_field::warp(&source, *size, spec, &|| cancel.check())
         }
         ImageInput::Process { input, effects } => {
             let effects = parse_effect_chain(effects)?;
             validate_effect_context(input, &effects)?;
-            process_input(
-                owner,
-                input,
-                &effects,
-                storage,
-                decoders,
-                cancel,
-                encoded_memory,
-            )
+            process_input(input, &effects, context)
         }
         ImageInput::Encoded { name, bytes, size } => {
             cancel.check()?;
@@ -1081,7 +1115,9 @@ fn load_inner(
         }
         ImageInput::Composite { base, layers } => {
             use crysirror_image::bitmap::{BitmapRect, BlitOptions, PixelMath};
-            let mut image = load_inner(owner, base, storage, decoders, cancel, encoded_memory)?;
+            let mut image = load_inner(base, context)?;
+            let mut source = None;
+            let mut previous = None;
             for layer in layers {
                 cancel.check()?;
                 let (mut rect, mut destination) = (layer.source, layer.destination);
@@ -1099,14 +1135,15 @@ fn load_inner(
                     rect[3] = bottom - top;
                     destination = [left, top];
                 }
-                let source = load_inner(
-                    owner,
-                    &layer.input,
-                    storage,
-                    decoders,
-                    cancel,
-                    encoded_memory,
-                )?;
+                // Tiled blends and sliced portraits can read the same immutable
+                // pixels for adjacent writes. Drop a different source before
+                // loading its replacement so the existing scratch bound applies.
+                if !previous.is_some_and(|input| same_bitmap_source(input, &layer.input)) {
+                    drop(source.take());
+                    source = Some(load_inner(&layer.input, context)?);
+                }
+                previous = Some(layer.input.as_ref());
+                let source = source.as_ref().expect("composite source loaded");
                 if let ImageCompositeMath::IntegerStored {
                     destination_format,
                     source_format,
@@ -1117,7 +1154,7 @@ fn load_inner(
                     crysirror_image::integer_raster::region::blit_stored_region(
                         &mut image,
                         destination_format,
-                        &source,
+                        source,
                         source_format,
                         rect,
                         destination,
@@ -1132,7 +1169,7 @@ fn load_inner(
                 }
                 if let ImageCompositeMath::Normalized(state) = layer.math {
                     image.blend_fixed_factors(
-                        &source,
+                        source,
                         BitmapRect::new(rect[0], rect[1], rect[2] as u32, rect[3] as u32),
                         destination,
                         state,
@@ -1184,6 +1221,11 @@ fn load_inner(
                     }
                     ImageCompositeMath::OpaqueOnAlphaScalar256 => PixelMath::OpaqueOnAlphaScalar256,
                     ImageCompositeMath::AlphaOnAlphaScalar256 => PixelMath::AlphaOnAlphaScalar256,
+                    ImageCompositeMath::MatchClear => PixelMath::MatchClear,
+                    ImageCompositeMath::MatchKeep => PixelMath::MatchKeep,
+                    ImageCompositeMath::ByteTable { blend, opacity, alpha_channel } => {
+                        PixelMath::ByteTable { blend, opacity, alpha_channel }
+                    }
                 };
                 // A bounded row is the cancellation granularity; no worker owns
                 // native VM state and publication occurs only after all rows.
@@ -1192,7 +1234,7 @@ fn load_inner(
                         cancel.check()?;
                     }
                     image.blit(
-                        &source,
+                        source,
                         BlitOptions {
                             source_rect: BitmapRect::new(rect[0], rect[1] + row, rect[2] as u32, 1),
                             destination: [destination[0], destination[1] + row],
@@ -1226,12 +1268,27 @@ fn load_inner(
         } => {
             use crysirror_core::path::{Mount, VfsPath};
             let path = VfsPath::new(Mount::Asset, path).map_err(|e| anyhow::anyhow!("{e}"))?;
-            load_scoped_asset(&path, *size, fingerprint.as_ref(), storage, decoders, cancel, encoded_memory)
+            load_scoped_asset(&path, *size, fingerprint.as_ref(), context, None)
         }
         ImageInput::ScopedAsset {path,size,fingerprint} => {
-            load_scoped_asset(path, *size, fingerprint.as_ref(), storage, decoders, cancel, encoded_memory)
+            load_scoped_asset(path, *size, fingerprint.as_ref(), context, None)
         }
         _ => anyhow::bail!("nested image input is not supported"),
+    }
+}
+
+fn same_bitmap_source(first: &ImageInput, second: &ImageInput) -> bool {
+    match (first, second) {
+        (ImageInput::Resource(first), ImageInput::Resource(second)) => Arc::ptr_eq(first, second),
+        (
+            ImageInput::Solid { size: first_size, color: first_color },
+            ImageInput::Solid { size: second_size, color: second_color },
+        ) => first_size == second_size && first_color == second_color,
+        (
+            ImageInput::Asset { path: first_path, size: first_size, fingerprint: Some(first_hash) },
+            ImageInput::Asset { path: second_path, size: second_size, fingerprint: Some(second_hash) },
+        ) => first_path == second_path && first_size == second_size && first_hash == second_hash,
+        _ => false,
     }
 }
 
@@ -1239,14 +1296,14 @@ fn load_scoped_asset(
     path: &crysirror_core::path::VfsPath,
     size: [u32; 2],
     fingerprint: Option<&[u8; 32]>,
-    storage: &Arc<dyn ClientStorage>,
-    decoders: &DecoderRegistry,
-    cancel: &crysirror_tasks::Cancellation,
-    encoded_memory: Option<&Arc<AtomicUsize>>,
+    context: &ImageLoad<'_>,
+    palette: Option<u8>,
 ) -> anyhow::Result<ImageSurface> {
+    use crysirror_core::path::Mount;
+    let ImageLoad { owner, storage, decoders, cancel, encoded_memory, prepared } = *context;
     cancel.check()?;
     let reader =
-        if encoded_memory.is_some() || path.mount() != crysirror_core::path::Mount::Asset {
+        if encoded_memory.is_some() || path.mount() != Mount::Asset {
             storage.open_read(path)
         } else {
             storage.open_asset(path)
@@ -1273,8 +1330,22 @@ fn load_scoped_asset(
             blake3::hash(&bytes).as_bytes() == hash,
             "image asset changed since native load"
         );
+        // Keep the stream and fingerprint validation even on a cache hit.
+        // The prepared cache may predate an edit to a loose mounted asset.
+        if palette.is_none() && path.mount() == Mount::Asset
+            && shares_image_preparation(path.relative())
+            && let Some(image) = prepared.and_then(|cache| {
+                cache.verified_image(owner, path.relative(), size, hash)
+            })
+        {
+            cancel.check()?;
+            return Ok((*image).clone());
+        }
     }
-    let image = decoders.decode(path.relative(), &bytes)?;
+    let mut image = decoders.decode(path.relative(), &bytes)?;
+    if let Some(key) = palette {
+        crysirror_image::label_image::key_alpha(&mut image, &bytes, key, &|| cancel.check())?;
+    }
     anyhow::ensure!(
         [image.width, image.height] == size,
         "image dimensions changed during processing"
@@ -1378,9 +1449,175 @@ mod budget_tests {
             DecoderRegistry::default(),
             TaskPool::new("image-budget-test", 1, 8).unwrap(),
             memory,
+            None,
         )
         .unwrap()
     }
+
+    #[test]
+    fn only_pointwise_color_effects_admit_full_size_sprite_inputs() {
+        // Above the general MAX_EFFECT_PIXELS budget, within the decoded-image
+        // budget pointwise colour effects admit.
+        let size = [4000, 3200];
+        assert!(u64::from(size[0]) * u64::from(size[1]) > crysirror_image::effects::MAX_EFFECT_PIXELS);
+        let effects = [ImageEffect::Grayscale, ImageEffect::Gamma {
+            gamma: [2.1, 1.0, 1.0], floor: [0; 3], ceiling: [255; 3],
+        }];
+        assert_eq!(effect_output_size(size, &effects).unwrap(), size);
+        assert!(effect_scratch_bytes(size, &effects).unwrap() >= 4 * 4000 * 3200);
+        assert!(effect_output_size([4097, 4096], &effects).is_err());
+        assert!(effect_output_size(size, &[ImageEffect::Flip {
+            horizontal: true, vertical: false,
+        }]).is_err());
+
+        let image = ImageSurface {
+            width: size[0],
+            height: size[1],
+            rgba: [255, 0, 0, 127].repeat((size[0] * size[1]) as usize),
+        };
+        let gray = image.apply_effect(&effects[0]).unwrap();
+        assert_eq!(&gray.rgba[..4], [53, 53, 53, 127]);
+        let gamma = gray.apply_effect(&effects[1]).unwrap();
+        assert!(gamma.rgba[0] > gamma.rgba[1]);
+        assert_eq!(gamma.rgba[3], 127);
+    }
+
+    #[test]
+    fn ordered_large_overlays_reserve_only_the_overlapping_working_surfaces() {
+        let extent = [2440, 4380];
+        let layer = ImageCompositeLayer {
+            input: Box::new(ImageInput::Asset {
+                path: "overlay.tlg".into(),
+                size: extent,
+                fingerprint: None,
+            }),
+            source: [0, 0, 256, 256],
+            destination: [0, 0],
+            clip: None,
+            opacity: 255,
+            math: ImageCompositeMath::Copy,
+        };
+        let base = ImageInput::Solid { size: extent, color: [0; 4] };
+        let composition = ImageInput::Composite { base: Box::new(base), layers: vec![layer; 8] };
+        let mut nodes = 0;
+        let mut bytes = 0;
+        assert_eq!(input_size(ClientId(7), &composition, 0, &mut nodes, &mut bytes).unwrap(), extent);
+        assert_eq!(nodes, 10);
+        assert_eq!(bytes, crysirror_image::rgba_len(extent[0], extent[1]).unwrap() * 3);
+    }
+
+    #[test]
+    fn projected_bitmap_copy_matches_unpruned_pixels_with_signed_clipping() {
+        let memory = Arc::new(AtomicUsize::new(0));
+        let stream = Arc::new(Stream {
+            bytes: Arc::from([]),
+            reads: Arc::new(AtomicUsize::new(0)),
+            declared: None,
+        });
+        let base = ImageInput::Solid { size: [4, 3], color: [35, 45, 55, 100] };
+        let partial = ImageCompositeLayer {
+            input: Box::new(ImageInput::Solid { size: [4, 3], color: [90, 115, 155, 200] }),
+            source: [0, 0, 4, 3],
+            destination: [-1, 0],
+            clip: Some([0, 0, 2, 2]),
+            opacity: 255,
+            math: ImageCompositeMath::Copy,
+        };
+        let blend = ImageCompositeLayer {
+            input: Box::new(ImageInput::Solid { size: [2, 3], color: [70, 190, 110, 160] }),
+            source: [0, 0, 2, 3],
+            destination: [1, 0],
+            clip: Some([2, 1, 2, 2]),
+            opacity: 230,
+            math: ImageCompositeMath::Ps { blend: PsBlend::SoftLight, hold_alpha: true },
+        };
+        let copy = ImageCompositeLayer {
+            input: Box::new(ImageInput::Composite {
+                base: Box::new(base.clone()),
+                layers: vec![partial, blend],
+            }),
+            source: [1, 0, 2, 3],
+            destination: [0, 0],
+            clip: Some([0, 1, 2, 2]),
+            opacity: 255,
+            math: ImageCompositeMath::Copy,
+        };
+        let unpruned = ImageInput::Composite {
+            base: Box::new(base.clone()),
+            layers: vec![copy.clone()],
+        };
+        let projected = base.with_composite_layer(copy);
+        let render = |input| {
+            let mut job = begin(
+                ClientId(7),
+                input,
+                Arc::from(&b"[]"[..]),
+                Arc::new(Storage(stream.clone())),
+                DecoderRegistry::default(),
+                TaskPool::new("projected-copy-test", 1, 8).unwrap(),
+                memory.clone(),
+                None,
+            )
+            .unwrap();
+            let state = wait(&mut job);
+            let ImageProcessState::Ready(image) = state else { panic!("{state:?}"); };
+            image.rgba()
+        };
+        assert_eq!(render(projected), render(unpruned));
+    }
+
+    #[test]
+    fn adjacent_tiles_reuse_verified_source_pixels() {
+        let memory = Arc::new(AtomicUsize::new(0));
+        let pixels = [8, 16, 32, 255];
+        let png = crysirror_image::encode_png(&ImageSurface::filled(1, 1, pixels).unwrap())
+            .unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let tile = ImageCompositeLayer {
+            input: Box::new(ImageInput::Asset {
+                path: "tiny.png".into(),
+                size: [1, 1],
+                fingerprint: Some(*blake3::hash(&png).as_bytes()),
+            }),
+            source: [0, 0, 1, 1],
+            destination: [0, 0],
+            clip: None,
+            opacity: 255,
+            math: ImageCompositeMath::Copy,
+        };
+        let mut next_tile = tile.clone();
+        next_tile.destination = [1, 0];
+        let input = ImageInput::Composite {
+            base: Box::new(ImageInput::Solid { size: [2, 1], color: [0; 4] }),
+            layers: vec![tile, next_tile],
+        };
+        let stream = Arc::new(Stream {
+            bytes: png.into(),
+            reads: reads.clone(),
+            declared: None,
+        });
+        let mut job = begin(
+            ClientId(7),
+            input,
+            Arc::from(&b"[]"[..]),
+            Arc::new(Storage(stream)),
+            DecoderRegistry::default(),
+            TaskPool::new("composite-source-test", 1, 8).unwrap(),
+            memory.clone(),
+            None,
+        )
+        .unwrap();
+        let result = wait(&mut job);
+        let ImageProcessState::Ready(image) = &result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(&*image.rgba(), &pixels.repeat(2));
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        drop(result);
+        drop(job);
+        assert_eq!(memory.load(Ordering::Acquire), 0);
+    }
+
     #[test]
     fn ordered_alpha_stamps_run_as_a_scoped_asynchronous_raster_job() {
         let memory = Arc::new(AtomicUsize::new(0));
@@ -1418,6 +1655,7 @@ mod budget_tests {
             DecoderRegistry::default(),
             TaskPool::new("alpha-stamp-test", 1, 8).unwrap(),
             memory.clone(),
+            None,
         )
         .unwrap();
         let result = wait(&mut job);
@@ -1496,5 +1734,28 @@ mod budget_tests {
             "{result:?}"
         );
         assert_eq!(memory.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn high_res_1080p_oversampled_cg_fits_effect_pixel_and_scratch_budgets() {
+        let effects = vec![
+            ImageEffect::CanvasMargins {
+                margins: [10, 10, 10, 0],
+                fill: [136, 136, 136, 0],
+            },
+            ImageEffect::BoxBlurClamped {
+                spec: crysirror_image::box_blur_clamped::BoxBlurClamped {
+                    radii: [5, 5],
+                    passes: 2,
+                },
+            },
+        ];
+        assert_eq!(
+            effect_output_size([2880, 1620], &effects).unwrap(),
+            [2900, 1630]
+        );
+        let scratch = effect_scratch_bytes([2880, 1620], &effects).unwrap();
+        assert!(scratch < BUDGET);
+        assert!(effect_output_size([4097, 3072], &effects).is_err());
     }
 }

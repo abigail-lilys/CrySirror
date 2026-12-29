@@ -3,7 +3,7 @@ use super::*;
 use crate::native::{
     bind::props,
     loader::ASSET_SCENE,
-    world::{Kind, World},
+    world::{ARTICULATION, Kind, World},
 };
 use crysirror_physics::{ColliderDesc, CollisionGroups};
 use glam::{Mat3, Mat4};
@@ -38,7 +38,7 @@ pub(super) fn owning_body(w: &World, mut tr: i32) -> R<Option<i32>> {
             .go(transform.go)?
             .components
             .iter()
-            .find(|id| w.objects.get(id).is_some_and(|o| o.class == 54))
+            .find(|id| w.objects.get(id).is_some_and(|o| matches!(o.class, 54 | ARTICULATION)))
         {
             return Ok(Some(body));
         }
@@ -82,6 +82,22 @@ pub(super) fn actors(
         }
         let transform = w.transform_of(c.go)?;
         let f = &c.fields;
+        if w.obj(id)?.class == ARTICULATION {
+            let desc = BodyDesc {
+                enabled: w.active_in_hierarchy(c.go) && f.bool("m_Enabled").unwrap_or(c.enabled),
+                kind: if articulation::kinematic(&w, id)? { BodyKind::KinematicPosition } else { BodyKind::Dynamic },
+                pose: world_pose(&w, transform)?,
+                mass: Some(f.float("m_Mass").unwrap_or(1.) as f32),
+                gravity_scale: f.bool("m_UseGravity").unwrap_or(true) as u8 as f32,
+                linear_damping: f.float("m_LinearDamping").unwrap_or(0.05) as f32,
+                angular_damping: f.float("m_AngularDamping").unwrap_or(0.05) as f32,
+                ccd: f.int("m_CollisionDetectionMode").unwrap_or(0) != 0,
+                mass_override: mass_override(f),
+                ..Default::default()
+            };
+            actors.insert(id, Actor { transform, desc, colliders: vec![] });
+            continue;
+        }
         let bits = f.int("m_Constraints").unwrap_or(0);
         let desc = BodyDesc {
             enabled: w.active_in_hierarchy(c.go),
@@ -93,8 +109,8 @@ pub(super) fn actors(
             pose: world_pose(&w, transform)?,
             mass: Some(f.float("m_Mass").unwrap_or(1.) as f32),
             gravity_scale: f.bool("m_UseGravity").unwrap_or(true) as u8 as f32,
-            linear_damping: f.float("m_Drag").unwrap_or(0.) as f32,
-            angular_damping: f.float("m_AngularDrag").unwrap_or(0.05) as f32,
+            linear_damping: f.float("m_LinearDamping").or_else(|| f.float("m_Drag")).unwrap_or(0.) as f32,
+            angular_damping: f.float("m_AngularDamping").or_else(|| f.float("m_AngularDrag")).unwrap_or(0.05) as f32,
             locked_translation: [2, 4, 8].map(|mask| bits & mask != 0),
             locked_rotation: [16, 32, 64].map(|mask| bits & mask != 0),
             ccd: f.int("m_CollisionDetection").unwrap_or(0) != 0,
@@ -110,12 +126,12 @@ pub(super) fn actors(
             },
         );
     }
-    if actors.is_empty() {
+    let ids: Vec<_> = w.physics_colliders.iter().copied().collect();
+    drop(w);
+    if actors.is_empty() && !events::controllers_trigger(e, vm)? {
         meshes.clear();
         return Ok(actors);
     }
-    let ids: Vec<_> = w.physics_colliders.iter().copied().collect();
-    drop(w);
     let mut active_meshes = std::collections::BTreeSet::new();
     for id in ids {
         let w = e.world()?;

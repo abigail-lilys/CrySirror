@@ -80,7 +80,7 @@ struct Generated {
 #[derive(Default)]
 pub(crate) struct Fonts {
     system: TextSystem,
-    by_digest: HashMap<[u8; 32], String>,
+    by_digest: HashMap<([u8; 32], u32), String>,
     fonts: HashMap<i32, FontState>,
     generators: HashMap<isize, Generated>,
     next: isize,
@@ -89,6 +89,24 @@ pub(crate) struct Fonts {
     /// The face used for fonts without data (`Arial` and OS names).
     fallback: Option<String>,
     builtin_font: Option<i32>,
+    /// The host's own face, for characters of `Arial` and OS fonts which no
+    /// font of the game can draw. The original reads the installed fonts.
+    pub(super) host: Option<HostFont>,
+}
+
+pub(crate) type HostFont = (std::sync::Arc<dyn crysirror_core::service::FontLibrary>, String);
+
+/// The default face the host prepared for this client, if any.
+pub(crate) fn host_font(host: &mut dyn crysirror_core::service::HostServices, client: crysirror_core::state::ClientId) -> Option<HostFont> {
+    let library = host.font_library(client).ok()?;
+    let alias = library.resolve_alias("default").ok()??;
+    Some((library, alias))
+}
+
+impl Fonts {
+    pub(crate) fn set_host(&mut self, font: Option<HostFont>) {
+        self.host = font;
+    }
 }
 
 impl Engine {
@@ -138,12 +156,16 @@ pub(super) fn font_bytes(e: &Engine, id: i32) -> R<Vec<u8>> {
 }
 
 fn register(fonts: &mut Fonts, bytes: Vec<u8>) -> R<String> {
-    let digest = *digest(&bytes);
+    register_face(fonts, bytes, 0)
+}
+
+fn register_face(fonts: &mut Fonts, bytes: Vec<u8>, index: u32) -> R<String> {
+    let digest = (*digest(&bytes), index);
     if let Some(a) = fonts.by_digest.get(&digest) {
         return Ok(a.clone());
     }
     let alias = format!("unity-font-{}", fonts.by_digest.len());
-    fonts.system.add_font_face(&alias, bytes, 0).map_err(anyhow_err)?;
+    fonts.system.add_font_face(&alias, bytes, index).map_err(anyhow_err)?;
     fonts.by_digest.insert(digest, alias.clone());
     if fonts.fallback.is_none() {
         fonts.fallback = Some(alias.clone());
@@ -165,11 +187,15 @@ fn digest(bytes: &[u8]) -> Box<[u8; 32]> {
 
 /// Font state, created on first use from the serialized font.
 fn ensure_font(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
+    ensure_font_with(e, vm, id, None)
+}
+
+fn ensure_font_with(e: &Engine, vm: &mut Runtime, id: i32, published: Option<String>) -> R<()> {
     if e.fonts()?.fonts.contains_key(&id) {
         return Ok(());
     }
     let (f, file) = asset_fields(e, id)?;
-    let mut faces = Vec::new();
+    let mut faces: Vec<_> = published.into_iter().collect();
     let data = font_bytes(e, id)?;
     if !data.is_empty() {
         match register(&mut *e.fonts()?, data) {
@@ -318,20 +344,32 @@ fn glyph(e: &Engine, id: i32, ch: char, size: u16, style: u8) -> R<Option<Glyph>
         return Ok(Some(*g));
     }
     let faces: Vec<String> = state.faces.iter().cloned().chain(fonts.fallback.clone()).collect();
-    let Some((alias, gid)) = faces.iter().find_map(|a| fonts.system.glyph_id(a, ch).ok().filter(|&g| g != 0 || ch.is_whitespace()).map(|g| (a.clone(), g))) else {
+    let drawable = |g: &u32| *g != 0 || ch.is_whitespace();
+    let em = f32::from(size.max(1));
+    let (exact_advance, cell) = if let Some((alias, gid)) = faces.iter().find_map(|a| fonts.system.glyph_id(a, ch).ok().filter(drawable).map(|g| (a, g))) {
+        let px = fonts.system.line_height_for_em(alias, em).map_err(anyhow_err)?;
+        let advance = fonts.system.glyph_metrics(alias, gid, px).map_err(anyhow_err)?.advance;
+        let cell = (!ch.is_whitespace())
+            .then(|| fonts.system.rasterize_glyph_cell(alias, GlyphRaster { glyph_id: gid, size: px, baseline: [0.0, 0.0] }))
+            .transpose().map_err(anyhow_err)?;
+        (advance, cell)
+    } else if let Some((library, alias, gid)) = fonts.host.as_ref().and_then(|(l, a)| l.glyph_id(a, ch).ok().filter(drawable).map(|g| (l, a, g))) {
+        let failed = |err: crysirror_core::Error| host(format!("host font: {err}"));
+        let px = library.line_height_for_em(alias, em).map_err(failed)?;
+        let advance = library.metrics(alias, px, ch).map_err(failed)?.advance;
+        let cell = (!ch.is_whitespace()).then(|| library.glyph_cell(alias, px, gid)).transpose().map_err(failed)?;
+        (advance, cell)
+    } else {
         return Ok(None);
     };
-    let em = f32::from(size.max(1));
-    let px = fonts.system.line_height_for_em(&alias, em).map_err(anyhow_err)?;
-    let metrics = fonts.system.glyph_metrics(&alias, gid, px).map_err(anyhow_err)?;
     let bold = style & 1 != 0;
-    let mut advance = metrics.advance.round();
-    let (mut cell_w, cell_h, mut coverage, origin) = if ch.is_whitespace() {
-        (0, 0, Vec::new(), [0, 0])
-    } else {
-        let cell = fonts.system.rasterize_glyph_cell(&alias, GlyphRaster { glyph_id: gid, size: px, baseline: [0.0, 0.0] }).map_err(anyhow_err)?;
-        let cov: Vec<u8> = cell.coverage.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).collect();
-        (cell.width, cell.height, cov, cell.origin)
+    let mut advance = exact_advance.round();
+    let (mut cell_w, cell_h, mut coverage, origin) = match cell {
+        None => (0, 0, Vec::new(), [0, 0]),
+        Some(cell) => {
+            let cov: Vec<u8> = cell.coverage.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).collect();
+            (cell.width, cell.height, cov, cell.origin)
+        }
     };
     if bold && cell_w > 0 {
         // Synthetic emboldening: one extra pixel of horizontal coverage.
@@ -517,6 +555,7 @@ struct Settings {
     extents: Vec2,
     pivot: Vec2,
     legacy: bool,
+    measure_layout: bool,
 }
 
 struct Laid {
@@ -732,8 +771,29 @@ fn generate(e: &Engine, font: i32, text: &str, s: &Settings) -> R<Generated> {
             out.verts.push((p, s.color, Vec2::ZERO));
         }
     }
+    // GetPreferredWidth/Height request updateBounds. Measuring just the
+    // ink loses both side bearings on every separately measured word, and
+    // returns zero for spaces. Geometry alignment explicitly wants ink.
+    if s.measure_layout && kept > 0 {
+        lo = Vec2::splat(f32::MAX);
+        hi = Vec2::splat(f32::MIN);
+        for (line, &(x, y, _)) in laid.lines.iter().zip(&line_x) {
+            lo = lo.min(Vec2::new(x, y - line.height));
+            hi = hi.max(Vec2::new(x + line.width, y));
+        }
+    }
     out.extents = if lo.x <= hi.x { [lo.x, lo.y, hi.x - lo.x, hi.y - lo.y] } else { [left, top - height, width, height] };
     Ok(out)
+}
+
+#[cfg(all(test, feature = "il2cpp-guest"))]
+pub(crate) fn generator_live(e: &Engine, ptr: isize) -> R<bool> {
+    Ok(e.fonts()?.generators.contains_key(&ptr))
+}
+
+pub(crate) fn release_generator(e: &Engine, ptr: isize) -> R<()> {
+    e.fonts()?.generators.remove(&ptr);
+    Ok(())
 }
 
 fn gen_ptr(vm: &mut Runtime, this: &Value) -> R<isize> {
@@ -760,23 +820,39 @@ pub(crate) fn make_struct(e: &Engine, vm: &mut Runtime, name: &str, values: &[(&
             s.fields.insert(f, v.clone());
         }
     }
+    super::entity_ids::fit(vm, &mut s)?;
     Ok(Value::Struct(Box::new(s)))
 }
 
 fn vertex_values(e: &Engine, vm: &mut Runtime, g: &Generated) -> R<Vec<Value>> {
     let normal = e.layouts.new_vec3(vm, Vec3::new(0.0, 0.0, -1.0))?;
     let tangent = e.layouts.make(vm, "UnityEngine.Vector4", &[1.0, 0.0, 0.0, -1.0])?;
-    let zero = e.layouts.new_vec2(vm, Vec2::ZERO)?;
+    // Texture coordinates have four components since Unity 2020.2.
+    let layout = e.layouts.get(vm, "UnityEngine.UIVertex")?;
+    let mut wide = false;
+    for f in &layout.fields {
+        if vm.assembly(f.assembly)?.field(f.token)?.name == "uv0" {
+            let ty = vm.field_type(f)?;
+            wide = vm.type_name(&ty)? == "UnityEngine.Vector4";
+        }
+    }
+    let coordinates = |vm: &mut Runtime, uv: Vec2| if wide {
+        e.layouts.make(vm, "UnityEngine.Vector4", &[uv.x, uv.y, 0.0, 0.0])
+    } else {
+        e.layouts.new_vec2(vm, uv)
+    };
+    let zero = coordinates(vm, Vec2::ZERO)?;
     let mut out = Vec::with_capacity(g.verts.len());
     for (p, c, uv) in &g.verts {
         let pos = e.layouts.new_vec3(vm, *p)?;
         let col = e.layouts.make(vm, "UnityEngine.Color32", &c.map(f32::from))?;
-        let uv0 = e.layouts.new_vec2(vm, *uv)?;
+        let uv0 = coordinates(vm, *uv)?;
         out.push(make_struct(e, vm, "UnityEngine.UIVertex", &[
             ("position", pos),
             ("normal", normal.clone()),
             ("tangent", tangent.clone()),
             ("color", col),
+            ("uv", uv0.clone()),
             ("uv0", uv0),
             ("uv1", zero.clone()),
             ("uv2", zero.clone()),
@@ -847,14 +923,11 @@ pub(crate) fn notify_rebuilt(e: &Engine, vm: &mut Runtime) -> R<()> {
     Ok(())
 }
 
-fn new_font(e: &Engine, vm: &mut Runtime, this: &Value, name: &str, bytes: Option<Vec<u8>>) -> R<()> {
+fn new_font(e: &Engine, vm: &mut Runtime, this: &Value, name: &str, published: Option<String>) -> R<()> {
     let mut f = Fields::default();
-    if let Some(b) = bytes {
-        f.0.push(("m_FontData".into(), managed::Value::Bytes(b)));
-    }
     f.0.push(("m_FontSize".into(), managed::Value::Float(16.0)));
     let id = super::material::new_asset(e, vm, this.as_object()?, CLASS_FONT, name, f)?;
-    ensure_font(e, vm, id)?;
+    ensure_font_with(e, vm, id, published)?;
     // A runtime font gets its own material over the atlas.
     let atlas = e.fonts()?.fonts.get(&id).and_then(|s| s.atlas.as_ref().map(|a| a.texture));
     let mty = e.managed_type(vm, "UnityEngine.Material")?;
@@ -940,7 +1013,7 @@ pub(super) fn text_mesh_layout(
         anchor,
         extents: Vec2::ZERO,
         pivot: Vec2::new(0.0, 1.0),
-        legacy: false,
+        legacy: false, measure_layout: false,
     };
     let base = Run {
         size: base_size.max(1.0) as u16,
@@ -1110,7 +1183,7 @@ pub(super) fn builtin_font(e: &Engine, vm: &mut Runtime) -> R<Value> {
         .filter(|obj| obj.class_id == CLASS_FONT).map(|obj| obj.path_id).collect();
     for path_id in ids {
         let fields = e.files()?.decode(crate::native::assets::Source { file, path_id }).map_err(anyhow_err)?;
-        if matches!(fields.string("m_Name"), Some("Arial" | "Arial.ttf")) {
+        if matches!(fields.string("m_Name"), Some("Arial" | "Arial.ttf" | "LegacyRuntime" | "LegacyRuntime.ttf")) {
             let value = loader::load_pptr(e, vm, file, crate::PPtr { file_id: 0, path_id })?;
             e.fonts()?.builtin_font = e.world()?.try_id(&value);
             return Ok(value);
@@ -1292,7 +1365,9 @@ fn install_text_native_2019(vm: &mut Runtime, e: &Shared) {
         let capacity = crate::native::math::deref(vm, &a[3])?.as_i32()?.max(0) as usize;
         let n = if buffer == 0 { verts.len() } else { verts.len().min(capacity) };
         if buffer != 0 {
-            let mut bytes = vec![0u8; n * stride];
+            let len = n.checked_mul(stride).filter(|&n| n <= i32::MAX as usize)
+                .ok_or_else(|| host("invalid text vertex extent"))?;
+            let mut bytes = vec![0u8; len];
             for (i, (p, c, uv)) in verts.iter().take(n).enumerate() {
                 let at = i * stride;
                 for (k, f) in [p.x, -p.y, p.z].into_iter().enumerate() {
@@ -1302,7 +1377,13 @@ fn install_text_native_2019(vm: &mut Runtime, e: &Shared) {
                 bytes[at + 16..at + 20].copy_from_slice(&uv.x.to_le_bytes());
                 bytes[at + 20..at + 24].copy_from_slice(&uv.y.to_le_bytes());
             }
-            vm.write_native(buffer, &bytes)?;
+            #[cfg(feature = "il2cpp-guest")]
+            let guest = crate::player_il2cpp::guest_memory(e, |m| m.write(buffer as u64, &bytes))?.is_some();
+            #[cfg(not(feature = "il2cpp-guest"))]
+            let guest = false;
+            if !guest {
+                vm.write_native(buffer, &bytes)?;
+            }
         }
         crate::native::math::put(vm, &a[3], Value::I32(n as i32))?;
         Ok(None)
@@ -1310,7 +1391,7 @@ fn install_text_native_2019(vm: &mut Runtime, e: &Shared) {
 }
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2019.4.9f1" {
+    if e.since(2019, 1) {
         install_text_native_2019(vm, e);
     }
     const FT: &str = "UnityEngine.Font";
@@ -1374,10 +1455,11 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         let Some(ch) = char::from_u32(a[1].as_i32()? as u32) else { return Ok(boolean(false)) };
         Ok(boolean(glyph(e, id, ch, 16, 0)?.is_some()))
     });
-    on(vm, e, FT, &["GetOSInstalledFontNames", "GetPathsToOSFonts"], 0, true, |_, vm, _| {
-        let ty = vm.builtin("System.String");
-        Ok(Some(Value::Object(vm.new_array(ty, Vec::new())?)))
-    });
+    for (name, paths) in [("GetOSInstalledFontNames", false), ("GetPathsToOSFonts", true)] {
+        on(vm, e, FT, &[name], 0, true, move |e, vm, _| {
+            super::font_engine::system::names(e, vm, paths)
+        });
+    }
     on(vm, e, FT, &["GetDefault"], 0, true, |e, vm, _| Ok(Some(builtin_font(e, vm)?)));
     on(vm, e, FT, &["Internal_CreateFont"], 2, true, |e, vm, a| {
         let name = if a[1].is_null() { String::new() } else { text(vm, &a[1])? };
@@ -1385,9 +1467,12 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, FT, &["Internal_CreateFontFromPath"], 2, true, |e, vm, a| {
-        // OS font files are outside the game's storage scope.
         let path = text(vm, &a[1])?;
-        new_font(e, vm, &a[0], &path, None)?;
+        let published = if super::font_engine::system::is_path(&path) {
+            super::font_engine::system::source(e, &path, None)?
+                .map(|(bytes, index)| register_face(&mut *e.fonts()?, bytes, index as u32)).transpose()?
+        } else { None };
+        new_font(e, vm, &a[0], &path, published)?;
         Ok(None)
     });
     on(vm, e, FT, &["Internal_CreateDynamicFont"], 3, true, |e, vm, a| {
@@ -1432,16 +1517,39 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, TG, &["Internal_Destroy"], 1, true, |e, _, a| {
-        if let Value::NativeInt(p) = a[0] {
-            e.fonts()?.generators.remove(&p);
+        release_generator(e, a[0].as_native_int()?)?;
+        Ok(None)
+    });
+    on(vm, e, TG, &["Dispose_cpp", "Dispose"], 0, false, |e, vm, a| {
+        if let Ok(p) = gen_ptr(vm, &a[0]) {
+            release_generator(e, p)?;
+            vm.set_field(a[0].as_object()?, "m_Ptr", Value::NativeInt(0))?;
         }
         Ok(None)
     });
-    on(vm, e, TG, &["Dispose_cpp"], 0, false, |e, vm, a| {
-        if let Ok(p) = gen_ptr(vm, &a[0]) {
-            e.fonts()?.generators.remove(&p);
-        }
-        Ok(None)
+    // Unity 4.5 passed a single TextWrapMode instead of separate overflow
+    // and best-fit options. The reference point is still the pivot.
+    on(vm, e, TG, &["INTERNAL_CALL_Populate_Internal"], 11, true, |e, vm, a| {
+        let p = gen_ptr(vm, &a[0])?;
+        if a[2].is_null() {return Ok(boolean(false));}
+        let s = if a[1].is_null() { String::new() } else { text(vm, &a[1])? };
+        let font = font_id(e, vm, &a[2])?;
+        let size = a[4].as_i32()?.max(1);
+        let mode = a[7].as_i32()?;
+        let settings = Settings {
+            size: size as f32, scale: 1., spacing: 1.,
+            color: e.layouts.color(vm, &a[3])?.map(|x| (x.clamp(0., 1.) * 255.).round() as u8),
+            style: a[5].as_i32()? as u8, rich: a[6].as_i32()? != 0,
+            best_fit: matches!(mode, 2..=4),
+            min: if mode == 3 {size} else {1},
+            max: if mode == 2 {size} else {size.max(300)},
+            vertical_overflow: mode == 1, horizontal_overflow: mode == 1,
+            anchor: a[8].as_i32()?, extents: e.layouts.vec2(vm, &a[9])?,
+            pivot: e.layouts.vec2(vm, &a[10])?, legacy: true, measure_layout: false,
+        };
+        let g = generate(e, font, &s, &settings)?;
+        e.fonts()?.generators.insert(p, g);
+        Ok(boolean(true))
     });
     // Arguments after `this`: str, font, color, fontSize, scaleFactor,
     // lineSpacing, style, richText, bestFit, min, max, verticalOverflow,
@@ -1473,6 +1581,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             anchor: a[15].as_i32()?,
             extents: Vec2::new(f32_arg(&a[16])?, f32_arg(&a[17])?),
             pivot: Vec2::new(f32_arg(&a[18])?, f32_arg(&a[19])?),
+            measure_layout: a[14].as_i32()? != 0 && a[21].as_i32()? == 0,
             legacy: e.unity_version.starts_with("5.") || e.unity_version.starts_with("2017") || e.unity_version.starts_with("2018"),
         };
         let g = generate(e, font, &s, &settings)?;
@@ -1497,6 +1606,21 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         ("GetCharactersInternal", "GetCharactersArray", char_values as Rows, "UnityEngine.UICharInfo"),
         ("GetLinesInternal", "GetLinesArray", line_values as Rows, "UnityEngine.UILineInfo"),
     ] {
+        let copy = match list {
+            "GetVerticesInternal" => "GetVerts",
+            "GetLinesInternal" => "GetLines",
+            _ => "GetCharacters",
+        };
+        on(vm, e, TG, &[copy], 1, false, move |e, vm, a| {
+            let g = generated(e, vm, &a[0])?;
+            let values = rows(e, vm, &g)?;
+            let array = a[1].as_object()?;
+            let count = vm.array_values(&a[1])?.len().min(values.len());
+            for (index, v) in values.into_iter().take(count).enumerate() {
+                vm.write_byref(&crysirror_dotnet::clr::value::ManagedByRef::ArrayElement { array, index }, v)?;
+            }
+            Ok(Some(Value::I32(count as i32)))
+        });
         on(vm, e, TG, &[list], 1, false, move |e, vm, a| {
             let g = generated(e, vm, &a[0])?;
             let values = rows(e, vm, &g)?;
@@ -1542,6 +1666,36 @@ pub(crate) mod test_hooks {
     }
 }
 
+#[test]
+fn preferred_width_preserves_side_bearings_and_spaces() -> anyhow::Result<()> {
+    let e = crate::native::session::empty_engine("2019.4.9f1", [1280, 720]);
+    let glyphs = [('文', 10.), ('、', 3.), (' ', 0.)].into_iter().map(|(ch, ink)| {
+        let key = GlyphKey { ch, size: 0, style: 0 };
+        let glyph = Glyph {
+            min: Vec2::new(1., 0.),
+            max: Vec2::new(1. + ink, 10.),
+            advance: 12.,
+            ..Glyph::default()
+        };
+        (key, glyph)
+    }).collect();
+    e.fonts()?.fonts.insert(42, FontState {
+        faces: Vec::new(), dynamic: false, size: 12., ascent: 10.,
+        line_spacing: 14., glyphs, atlas: None, material: None,
+    });
+    let mut settings = gui_settings(12, 0, false, false, 0, Vec2::ZERO);
+    let ink = generate(&e, 42, "、", &settings)?;
+    assert_eq!(ink.extents[2], 3.);
+    settings.measure_layout = true;
+    for c in ["文", "、", " "] {
+        assert_eq!(generate(&e, 42, c, &settings)?.extents[2], 12.);
+    }
+    let text = generate(&e, 42, "文、\n文", &settings)?;
+    assert_eq!(text.extents, [0., -28., 24., 28.]);
+    assert_eq!(generate(&e, 42, "、", &settings)?.verts, ink.verts);
+    Ok(())
+}
+
 fn gui_settings(size:i32, style:u8, rich:bool,wrap:bool,anchor:i32,extents:Vec2)->Settings{
     Settings {
         color: [255; 4],
@@ -1558,7 +1712,7 @@ fn gui_settings(size:i32, style:u8, rich:bool,wrap:bool,anchor:i32,extents:Vec2)
         anchor,
         extents,
         pivot: Vec2::new(0.0, 1.0),
-        legacy: false,
+        legacy: false, measure_layout: false,
     }
 }
 

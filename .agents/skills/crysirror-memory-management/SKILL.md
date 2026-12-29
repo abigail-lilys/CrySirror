@@ -3,16 +3,13 @@ name: crysirror-memory-management
 description: Review allocation budgets, async resource ownership, or GPU lifetimes.
 ---
 
-# Resource lifetimes
+# Memory budgets
 
-See [memory budgets](../../../docs/MEMORY_MANAGEMENT.md) and the actual target:
-[PS Vita](../../../platform/psv/PLATFORM.md) or [Switch](../../../platform/switch/PLATFORM.md).
+Check peak allocations during loading and replacement, including pending GPU
+work. Use the target's actual allocation limits and the
+[memory contract](../../../docs/MEMORY_MANAGEMENT.md).
 
-- Account for physical backing, staging copies and old/new overlap, not just
-  object counts. Unified memory is not two independent budgets.
-- Track owner, publication and last consumer across async work and in-flight
-  GPU frames. Cancellation cannot publish into a successor session.
-- Evict only safely reclaimable allocations. Keep live handles valid and
-  report allocation failure without claiming partial resource success.
-- Name the platform, measurement and tested budget; an emulator or desktop
-  result is not a console acceptance result.
+- [PS Vita](../../../platform/psv/PLATFORM.md) has separate main RAM and CDRAM.
+  Check the [player heap](../../../platform/psv/player/src/main.rs).
+- [Switch](../../../platform/switch/PLATFORM.md) shares memory across CPU and GPU.
+  Available memory depends on launch mode.

@@ -4,6 +4,7 @@
 import argparse
 import json
 import hashlib
+import os
 import re
 import shutil
 import signal
@@ -40,6 +41,23 @@ def compare_pixels(output):
     return 0 if all(c['passed'] for c in comparison.values()) else 1
 
 
+def catalog_header(entries):
+    vertices = {e['module']: Path(e['gxp']).stem for e in entries
+                if e.get('stage') == 'vertex' and e.get('module', '').startswith('canvas_')}
+    lines = [f'#define MAX_PROGRAMS {len(entries)}',
+             'static const struct {const char *fragment, *vertex;} canvas_pairs[] = {']
+    for e in entries:
+        module = e.get('module', '')
+        if e.get('stage') != 'fragment' or not module.startswith('canvas_'):
+            continue
+        vertex_module = module if module == 'canvas_composite' else e['validation_vertex_module']
+        fragment, vertex = Path(e['gxp']).stem, vertices[vertex_module]
+        if not all(re.fullmatch(r'[a-zA-Z0-9_]{1,127}', name) for name in (fragment, vertex)):
+            raise ValueError('invalid Canvas program name')
+        lines.append(f'    {{"{fragment}", "{vertex}"}},')
+    return '\n'.join(lines + ['    {0, 0}', '};', ''])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
@@ -72,6 +90,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='crysirror-psv-gxm-') as tmp:
         base = Path(tmp)
         tool = args.sdk / 'bin'
+        (base / 'catalog.h').write_text(catalog_header(entries))
 
         def run(command):
             with build_log.open('ab') as log:
@@ -80,7 +99,7 @@ def main():
         libraries = ['vita2d', 'SceGxm_stub', 'SceDisplay_stub', 'SceSysmodule_stub',
                      'SceCommonDialog_stub', 'SceAppUtil_stub', 'SceAppMgr_stub',
                      'SceSysmem_stub', 'SceKernelThreadMgr_stub', 'SceLibKernel_stub', 'm']
-        run([tool / 'arm-vita-eabi-gcc', '-O2', '-std=gnu17', '-Wall', '-Wextra',
+        run([tool / 'arm-vita-eabi-gcc', '-O2', '-std=gnu17', '-Wall', '-Wextra', '-I', base,
              root / 'platform/psv/shader-validate/main.c', '-o', base / 'validator.elf']
             + ['-l' + lib for lib in libraries])
         run([tool / 'vita-elf-create', base / 'validator.elf', base / 'validator.velf'])
@@ -110,32 +129,29 @@ def main():
             print(f'Built {vpk}')
             return 0
         fs = base / 'fs'
-        # Vita3K validates -r against its global inventory before reading -c.
-        # Reuse the installed compiler's folder name only in the private FS;
-        # the validator VPK retains its distinct CRYSGXMV1 title ID.
-        app = fs / 'ux0/app/CRYSHADR1'
-        app.mkdir(parents=True)
         for path in ['ux0/data', 'ux0/user/00', 'ur0/data']:
             (fs / path).mkdir(parents=True, exist_ok=True)
         for name in ['vs0', 'sa0', 'os0']:
             source = (args.fs_root / name).resolve()
             if source.exists():
                 (fs / name).symlink_to(source, target_is_directory=True)
-        with zipfile.ZipFile(vpk) as archive:
-            archive.extractall(app)
         config = args.config.read_text()
         for key, value in [('pref-path', fs), ('log-level', 6), ('v-sync', 'false'), ('async-pipeline-compilation', 'false'), ('high-accuracy', 'true')]:
             config = re.sub(r'(?m)^' + key + r':.*$', f'{key}: {value}', config)
+        if f'pref-path: {fs}' not in config.splitlines():
+            parser.error('Vita3K config must contain a pref-path for isolated execution')
         cfg = base / 'config.yml'
         cfg.write_text(config)
         report = fs / 'ux0/data/crysirror_shader_validation/report.txt'
         initial = args.log_file.stat().st_size if args.log_file.exists() else 0
         log = args.output / 'emulator.log'
         reason = 'process exited before completion'
+        env = dict(os.environ, SDL_VIDEO_DRIVER='offscreen', SDL_AUDIO_DRIVER='dummy')
+        stopped_by_driver = False
         with log.open('w') as stderr:
             process = subprocess.Popen([str(args.vita3k.resolve()), '--console', '--frontend', 'sdl',
-                                        '-c', str(cfg), '-f', '-w', '-l', '6', '-r', 'CRYSHADR1'],
-                                       stdout=stderr, stderr=subprocess.STDOUT)
+                                        '-c', str(cfg), '-f', '-w', '-l', '6', str(vpk.resolve())],
+                                       stdout=stderr, stderr=subprocess.STDOUT, env=env)
             deadline = time.monotonic() + 180
             try:
                 while process.poll() is None and not stop.is_set():
@@ -160,19 +176,26 @@ def main():
                     except subprocess.TimeoutExpired:
                         pass
                 if process.poll() is None:
+                    stopped_by_driver = True
                     process.terminate()
                     try:
                         process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
+        # The SDL frontend can remain open after the guest exits. A crash
+        # after the last draw must never turn into a passing validation.
+        clean_exit = process.returncode == 0 or (
+            stopped_by_driver and reason == 'completed' and process.returncode == -signal.SIGTERM)
+        if not clean_exit:
+            reason = f'Vita3K exited with status {process.returncode} ({reason})'
         if report.exists():
             for path in report.parent.iterdir():
                 if path.is_file():
                     shutil.copyfile(path, args.output / path.name)
             result = report.read_text(errors='replace')
             print(result[-2000:])
-            if 'DONE failures=0' in result:
+            if clean_exit and 'DONE failures=0' in result:
                 return compare_pixels(args.output)
         print(reason)
         return 1

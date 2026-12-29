@@ -7,6 +7,7 @@ use anyhow::{ensure, Context, Result};
 use crysirror_runtime::Runtime;
 use crysirror_wgpu::{Gpu, RenderingPath};
 use std::{path::Path, sync::Arc};
+use std::io::{BufWriter, Write};
 
 fn runtime(core: &mut app::Core) -> Result<&mut Runtime> {
     match core {
@@ -72,6 +73,7 @@ pub fn offscreen(
         runtime(&mut core)?.host.mesh_frame_history =
             Some(materializer.mesh_frame_history_provider());
     }
+    runtime(&mut core)?.host.program_device = Some(materializer.program_device_provider());
     runtime(&mut core)?.set_canvas_image_presenter(true);
     runtime(&mut core)?.vfx.set_offline_cpu_fences(true);
     app::settle_vm_preparations(runtime(&mut core)?)?;
@@ -116,7 +118,16 @@ pub fn offscreen(
     use std::sync::atomic::{AtomicUsize, Ordering};
     const MAX_PENDING_DRAWS: usize = 3;
     let pending_draws = Arc::new(AtomicUsize::new(0));
+    // Optional per-frame wall timing for paired input-track replays. Keep the
+    // renderer's configured pacing and diagnostic captures outside work_us.
+    let mut timing = std::env::var_os("CRYSIRROR_HEADLESS_FRAME_CSV")
+        .map(std::fs::File::create_new).transpose()?.map(BufWriter::new);
+    if let Some(file) = &mut timing {
+        writeln!(file, "frame,start_us,work_us")?;
+    }
+    let origin = std::time::Instant::now();
     for frame in 0..frames {
+        let started = timing.as_ref().map(|_| std::time::Instant::now());
         let cpu_start=profile_range.filter(|(a,b)|(*a..=*b).contains(&frame)).map(|_|std::time::Instant::now());
         let dt = if frame == 0 { 0 } else { 16 };
         let frame_input = input.at(frame);
@@ -154,6 +165,14 @@ pub fn offscreen(
                     break;
                 }
             }
+        }
+        // Unpaced runs tick far faster than wall time: let a starting media
+        // resource deliver its first frame and audio track (bounded) so the
+        // movie starts at the tick it would under real pacing. Native time
+        // and completion receipts are unchanged.
+        let media_wait = std::time::Instant::now();
+        while runtime(&mut core)?.host.media.has_loading() && media_wait.elapsed() < std::time::Duration::from_secs(2) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let completion_deadline = std::time::Instant::now() + std::time::Duration::from_millis(16);
         let step = crysirror_tasks::with_completion_deadline(completion_deadline, || -> Result<()> {
@@ -200,6 +219,9 @@ pub fn offscreen(
             .menus
             .set_native_bars(external_bar);
         app::materialize_canvases(&mut materializer, runtime(&mut core)?)?;
+        if let (Some(file), Some(start)) = (&mut timing, started) {
+            writeln!(file, "{frame},{},{}", start.duration_since(origin).as_micros(), start.elapsed().as_micros())?;
+        }
         if let Some(begin)=cpu_start {
             let rt=runtime(&mut core)?;let size=rt.project.canvas;
             if profile_view.is_none(){
@@ -254,6 +276,9 @@ pub fn offscreen(
     }
     if let app::Core::Scripted(engine) = &mut core {
         engine.prepare_render_offline()?;
+    }
+    if let Some(mut file) = timing {
+        file.flush()?;
     }
     if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;

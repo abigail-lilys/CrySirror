@@ -97,10 +97,8 @@ fn owner_accessors(vm: &mut Runtime, e: &Shared, module: usize) {
         ]
         .iter()
         .all(|(name, params, result)| {
-            vm.find_method(module, owner, name, params.len())
-                .ok()
-                .and_then(|method| vm.assembly(module).ok()?.method(method.token).ok())
-                .is_some_and(|method| native(method, true, params, result))
+            super::super::native_entry(vm, module, owner, name, params.len())
+                .is_some_and(|s| s.has_this && s.params == *params && s.return_type == *result)
         });
         if !valid {
             continue;
@@ -143,14 +141,12 @@ fn owner_accessors(vm: &mut Runtime, e: &Shared, module: usize) {
 }
 
 fn component_activation(vm: &mut Runtime, e: &Shared, module: usize) {
-    let verified = |name, params: &[TypeSig], result| {
-        vm.find_method(module, COMPONENT, name, params.len())
-            .ok()
-            .and_then(|method| vm.assembly(module).ok()?.method(method.token).ok())
-            .is_some_and(|method| native(method, true, params, result))
+    let verified = |name, params: &[TypeSig], result: TypeSig| {
+        super::super::native_entry(vm, module, COMPONENT, name, params.len())
+            .is_some_and(|s| s.has_this && s.params == params && s.return_type == result)
     };
-    if !verified("get_active", &[], &TypeSig::Bool)
-        || !verified("set_active", &[TypeSig::Bool], &TypeSig::Void)
+    if !verified("get_active", &[], TypeSig::Bool)
+        || !verified("set_active", &[TypeSig::Bool], TypeSig::Void)
     {
         return;
     }
@@ -174,10 +170,14 @@ fn component_activation(vm: &mut Runtime, e: &Shared, module: usize) {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) -> bool {
-    let Some(module) = original_main_data_engine(vm, &e.unity_version) else {
+    // GameObject.active has no parent-derived state before 4.0.
+    let early = super::super::framework_before(vm, e, 4);
+    let Some(module) = original_main_data_engine(vm, &e.unity_version).or(early) else {
         return false;
     };
-    if verified_search(vm, module).is_none() {
+    let native = |name| super::super::native_entry(vm, module, GO, name, 1).is_some_and(|s| s.params == [TypeSig::String]);
+    let declared = early.is_some() && native("FindGameObjectWithTag") && native("FindGameObjectsWithTag");
+    if !declared && verified_search(vm, module).is_none() {
         return false;
     }
     let Ok(mut world) = e.world() else {

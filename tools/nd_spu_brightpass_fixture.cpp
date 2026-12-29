@@ -17,7 +17,23 @@ static Q q(V a){return Q(a.w[0])<<96|Q(a.w[1])<<64|Q(a.w[2])<<32|a.w[3];}
 static V pack(Q x){return {{U(x>>96),U(x>>64),U(x>>32),U(x)}};}
 static V m[16384],r[128]; static int pc;
 static V& mem(U v){return m[(v&0x3fff0)>>4];} static void set(U v,float z){mem(v).w[(v&15)>>2]=F(z);}
+// Optional access trace of quadword loads and stores (fixture supplied).
+#ifndef ND_SPU_LOAD
+#define ND_SPU_LOAD(addr)
+#endif
+#ifndef ND_SPU_STORE
+#define ND_SPU_STORE(addr)
+#endif
+static V& spu_ld(U v){ND_SPU_LOAD(v&0x3fff0);return mem(v);} static V& spu_st(U v){ND_SPU_STORE(v&0x3fff0);return mem(v);}
 static U ix(U v,int sh,U x){v&=x;return (v<<sh)|(v>>((-sh)&31));}
+// Optional exact SPU single precision (ND_SPU_EXTENDED_FLOAT): exponent 255
+// is an ordinary range extension, denormals are zero, results truncate
+// toward zero and saturate at the largest magnitude.
+static double sd(U v){U e=(v>>23)&255;if(!e)return 0.0;double r=std::ldexp(1.0+double(v&0x7fffff)/8388608.0,int(e)-127);return (v>>31)?-r:r;}
+static U ds(double d){if(d==0||std::isnan(d))return 0;U s=d<0?0x80000000u:0;d=std::fabs(d);int ex;double fr=std::frexp(d,&ex);int e=ex+126;
+ if(e<=0)return s;if(e>255)return s|0x7fffffffu;return s|U(e)<<23|U((2*fr-1)*8388608.0);}
+// SPU single precision has no infinities: overflow saturates to the largest magnitude.
+static U SF(float z){return F(std::isinf(z)?std::copysign(3.4028235e38f,z):z);}
 #ifndef ND_INSTRUCTIONS_LIMIT
 #define ND_INSTRUCTIONS_LIMIT 0x9000
 #endif
@@ -59,12 +75,15 @@ static void run(int st){
   case OP_shlqby:{U n=(C.w[0]&31)*8;out=pack(n>=128?0:q(B)<<n);}break;
   case OP_brsl:out={{U(0x4000+pc+4),0,0,0}};next=b;break;
   case OP_stopd:fprintf(stderr,"original SPU assertion %x\n",pc);exit(2);
-  case OP_lqa:out=mem(b);break;
+  case OP_lqa:out=spu_ld(b);break;case OP_stqa:spu_st(b)=out;break;
+  case OP_hbra:break;
+  // Word select mask from the preferred word's low four bits (bit 3 → word 0).
+  case OP_fsm:{U bits=B.w[0]&15;for(int j=0;j<4;j++)out.w[j]=(bits>>(3-j))&1?~0u:0;break;}
   case OP_fsmbi:for(int i=0;i<16;i++)val=(val<<8)|((b&(1u<<(15-i)))?255u:0u);out=pack(val);break;
   case OP_shlqbyi:{int n=(c&31)*8;out=pack(n>=128?0:q(B)<<n);}break;case OP_rotqmbyi:{int n=((-c)&31)*8;out=pack(n>=128?0:q(B)>>n);}break;case OP_rotqmbii:out=pack(q(B)>>((-c)&7));break;
-  case OP_lqr:out=mem(0x4000+b);break;case OP_stqr:mem(0x4000+b)=out;break;
-  case OP_lqd:out=mem(C.w[0]+b);break;case OP_stqd:mem(C.w[0]+b)=out;break;
-  case OP_lqx:out=mem(B.w[0]+C.w[0]);break;case OP_stqx:mem(B.w[0]+C.w[0])=out;break;
+  case OP_lqr:out=spu_ld(0x4000+b);break;case OP_stqr:spu_st(0x4000+b)=out;break;
+  case OP_lqd:out=spu_ld(C.w[0]+b);break;case OP_stqd:spu_st(C.w[0]+b)=out;break;
+  case OP_lqx:out=spu_ld(B.w[0]+C.w[0]);break;case OP_stqx:spu_st(B.w[0]+C.w[0])=out;break;
   case OP_br:next=a;break;case OP_bi:next=(out.w[0]&0xfffffffc)-0x4000;break;case OP_brnz:if(out.w[0])next=b;break;case OP_brz:if(!out.w[0])next=b;break;
   case OP_ila:case OP_il:out=spl(b);break;case OP_ilhu:out=spl(U(b)<<16);break;
   case OP_shlqbii:out=pack(q(B)<<(c&7));break;
@@ -73,7 +92,22 @@ static void run(int st){
   case OP_shufb:for(int i=0;i<16;i++){U j=by(D,i);U v=j&128?(j&0xc0)==0x80?0:(j&0xe0)==0xc0?255:128:by((j&16)?C:B,j&15);val=val<<8|v;}out=pack(val);break;
   case OP_gb:for(int j=0;j<4;j++)val=val<<1|(B.w[j]&1);out={{U(val),0,0,0}};break;
   case OP_sumb:for(int j=0;j<4;j++){U sb=0,sc=0;for(int k=j*4;k<j*4+4;k++){sb+=by(B,k);sc+=by(C,k);}out.w[j]=sc<<16|sb;}break;
-  default:for(int j=0;j<4;j++){U x=B.w[j],y=C.w[j],z=D.w[j],v=0;float fx=f(x),fy=f(y),fz=f(z);switch(op){
+  default:for(int j=0;j<4;j++){U x=B.w[j],y=C.w[j],z=D.w[j],v=0;float fx=f(x),fy=f(y),fz=f(z);
+#ifdef ND_SPU_EXTENDED_FLOAT
+   {double dx=sd(x),dy=sd(y),dz=sd(z);bool done=true;switch(op){
+    case OP_fm:v=ds(dx*dy);break;case OP_fa:v=ds(dx+dy);break;case OP_fs:v=ds(dx-dy);break;
+    case OP_fma:v=ds(dx*dy+dz);break;case OP_fnms:v=ds(dz-dx*dy);break;case OP_fms:v=ds(dx*dy-dz);break;
+    case OP_fcgt:v=dx>dy?~0u:0;break;case OP_fcmgt:v=std::fabs(dx)>std::fabs(dy)?~0u:0;break;case OP_fceq:v=dx==dy?~0u:0;break;
+    case OP_frest:v=dx!=0?ds(1.0/dx):(x&0x80000000u)|0x7fffffffu;break;
+    case OP_frsqest:v=dx!=0?ds(1.0/std::sqrt(std::fabs(dx))):0x7fffffffu;break;
+    case OP_fi:v=y;break;
+    case OP_csflt:v=ds(std::ldexp(double(S(x)),-c));break;case OP_cuflt:v=ds(std::ldexp(double(x),-c));break;
+    case OP_cflts:{double t=std::ldexp(dx,c);v=t<=-2147483648.?0x80000000u:t>=2147483647.?0x7fffffffu:U(S(t));}break;
+    case OP_cfltu:{double t=std::ldexp(dx,c);v=t<=0?0:t>=4294967295.?0xffffffffu:U(t);}break;
+    default:done=false;}
+    if(done){out.w[j]=v;continue;}}
+#endif
+   switch(op){
    case OP_mpyhhu:v=(x>>16)*(y>>16);break;case OP_mpyui:v=(x&65535)*(c&65535);break;
    case OP_xshw:v=U(S(int16_t(x)));break;case OP_clgt:v=x>y?~0u:0;break;case OP_xorbi:v=x^((U(c)&255u)*0x01010101u);break;
    case OP_frsqest:v=F(fx!=0?1.f/std::sqrt(std::abs(fx)):0);break;
@@ -87,23 +121,34 @@ static void run(int st){
    case OP_ceqbi:v=0;for(int k=0;k<4;k++)if(((x>>(k*8))&255)==U(c&255))v|=255u<<(k*8);break;
    case OP_shli:v=(c&63)<32?x<<(c&31):0;break;case OP_shl:v=(y&63)<32?x<<(y&31):0;break;
    case OP_rotmi:v=((-c)&63)<32?x>>((-c)&31):0;break;case OP_rot:v=ix(x,y&31,~0u);break;
+   case OP_roti:v=ix(x,c&31,~0u);break;
+   // Halfword lanes: add, shift left, logical compare (10-bit immediates).
+   case OP_ahi:v=(((x>>16)+U(c))&65535)<<16|((x+U(c))&65535);break;
+   case OP_shlhi:{U n=U(c)&31;v=(n<16?((x>>16)<<n)&65535:0)<<16|(n<16?((x&65535)<<n)&65535:0);}break;
+   case OP_clgthi:v=((x>>16)>(U(c)&65535)?0xffff0000u:0)|((x&65535)>(U(c)&65535)?0xffffu:0);break;
+   case OP_fcmgt:v=std::fabs(fx)>std::fabs(fy)?~0u:0;break;
+   case OP_csflt:v=F(float(std::ldexp(double(S(x)),-c)));break;
    case OP_clz:v=x?__builtin_clz(x):32;break;
    case OP_cflts:{double t=std::ldexp(double(fx),c);v=t<=-2147483648.?0x80000000u:t>=2147483647.?0x7fffffffu:U(S(t));}break;case OP_cuflt:v=F(std::ldexp(float(x),-c));break;case OP_cfltu:{double z=std::ldexp(double(fx),c);v=z<=0?0:z>=4294967295.?0xffffffffu:U(z);}break;
      case OP_ceq:v=x==y?~0u:0;break;case OP_sf:v=y-x;break;
      case OP_andbi:v=x&((U(c)&255u)*0x01010101u);break;
    case OP_orbi:v=x|((U(c)&255u)*0x01010101u);break;
-     case OP_fm:v=F(fx*fy);break;case OP_fa:v=F(fx+fy);break;case OP_fs:v=F(fx-fy);break;
+     case OP_fm:v=SF(fx*fy);break;case OP_fa:v=SF(fx+fy);break;case OP_fs:v=SF(fx-fy);break;
    case OP_ceqhi:v=((x>>16)==(U(c)&65535)?0xffff0000:0)|((x&65535)==(U(c)&65535)?0xffff:0);break;
-   case OP_fms:v=F(std::fma(fx,fy,-fz));break;case OP_fceq:v=fx==fy?~0u:0;break;
+   case OP_fms:v=SF(std::fma(fx,fy,-fz));break;case OP_fceq:v=fx==fy?~0u:0;break;
   case OP_mpyu:v=(x&65535)*(y&65535);break;
   case OP_cg:v=U((x+y)<x);break;case OP_addx:v=x+y+(out.w[j]&1);break;
   case OP_rotmai:v=U(S(x)>>std::min(unsigned((-c)&63),31U));break;
   case OP_nor:v=~(x|y);break;case OP_nand:v=~(x&y);break;
-  case OP_clgti:v=x>U(c)?~0u:0;break;case OP_fma:v=F(std::fma(fx,fy,fz));break;case OP_fnms:v=F(std::fma(-fx,fy,fz));break;case OP_fcgt:v=fx>fy?~0u:0;break;
+  case OP_clgti:v=x>U(c)?~0u:0;break;case OP_fma:v=SF(std::fma(fx,fy,fz));break;case OP_fnms:v=SF(std::fma(-fx,fy,fz));break;case OP_fcgt:v=fx>fy?~0u:0;break;
    case OP_frest:v=F(fx!=0?1.f/fx:0);break;case OP_fi:v=y;break;
    default:fprintf(stderr,"opcode=%d pc=%x\n",op,pc);exit(2);
   }out.w[j]=v;}break;
-  } pc=next;
+  }
+#ifdef ND_SPU_AFTER
+  ND_SPU_AFTER(out);
+#endif
+  pc=next;
  }
  if(pc!=ND_STOP){fprintf(stderr,"runaway %x\n",pc);exit(2);}
 }

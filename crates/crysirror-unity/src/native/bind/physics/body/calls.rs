@@ -23,6 +23,8 @@ fn original(
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     install_mass(vm, e);
+    super::events::install(vm, e);
+    super::joints::install(vm, e);
     props::table(
         vm,
         e,
@@ -124,6 +126,14 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     install_bounds_and_explosions(vm, e);
     simulation::install(vm, e);
     for (get, set, oldget, oldset, angular) in [
+        // Renamed by Unity 6.
+        (
+            "get_linearVelocity_Injected",
+            "set_linearVelocity_Injected",
+            "INTERNAL_get_linearVelocity",
+            "INTERNAL_set_linearVelocity",
+            false,
+        ),
         (
             "get_velocity_Injected",
             "set_velocity_Injected",
@@ -342,6 +352,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
+    super::articulation::install(vm, e);
 }
 
 /// Mass distribution: script-set centre of mass and inertia replace the

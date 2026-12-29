@@ -1,7 +1,6 @@
 # 0031: Shared rich text shaping, layout, reveal and CPU SDF atlases
 
-Date: 2026-10-25. Status: implemented and CPU behavior-validated; SDF GPU
-rendering is not connected by this change.
+Status: accepted.
 
 ## Requirement and ownership
 
@@ -112,40 +111,6 @@ separate integration described in ADR 0033.
 `cargo clippy -p crysirror-text --all-targets -- -D warnings` also passed. Full
 workspace, script-binding and desktop validation are separate integration checks;
 their results are not inferred from a crate build.
-
-## Behavior validation
-
-The ordinary crate suite contains no font fixture: **10 passed / 0 failed / 3
-ignored**. Tests cover strict rich markup, Unicode bidi run order, UAX #14 and
-CJK prohibited breaks, atomic wrapping, alpha composition, independent
-brute-force checking of the optimized dilation, Euclidean distance values,
-grapheme reveal, event order, pause, chunking, fingerprinted restore and the
-unchanged legacy error/bounds paths.
-
-All three font-dependent tests are explicitly `#[ignore]`; they are not counted
-as ordinary passes. They were then executed explicitly with **3 passed / 0
-failed** by reading caller-selected system files at runtime:
-
-```sh
-CRYSIRROR_TEST_FONT=/System/Library/Fonts/Supplemental/Arial.ttf \
-CRYSIRROR_TEST_CJK_FONT='/System/Library/Fonts/Hiragino Sans GB.ttc' \
-CRYSIRROR_TEST_ARABIC_FONT=/System/Library/Fonts/GeezaPro.ttc \
-cargo test -p crysirror-text -- --ignored --nocapture
-```
-
-Those tests check Arabic lam-alef shaping, Hebrew visual order with logical
-clusters, combining marks, CJK fallback, ruby, vertical flow, real raster colors,
-synthetic bold, icons, outline/shadow coverage, zero-grapheme visibility, SDF
-deduplication and atlas UVs. Font bytes are neither copied into tests nor checked
-in. The tests require caller-licensed fonts and do not establish all-script or
-all-font conformance.
-
-The `rich_preview` example accepts three font paths and an absolute external
-output directory. It refuses source-tree destinations. Actual CPU outputs were
-generated and visually inspected at
-`~/.cache/crysirror/codex-text/rich-text.png` (1080x480) and
-`sdf-atlas-0.png` (512x512): 214 glyph placements / 84 unique glyph entries.
-No font file or derived system-font capture is distributed with the source.
 
 ## Remaining limits
 

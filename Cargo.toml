@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/crysirror-pocket",
     "crates/crysirror-codec-omv",
     "crates/crysirror-codec-amv",
     "crates/crysirror-codec-theora",
@@ -9,10 +10,12 @@ members = [
     "crates/crysirror-codec-emote",
 
     "crates/crysirror-io",
+    "crates/crysirror-sqlite-vfs",
     "crates/crysirror-tasks",
     "crates/crysirror-vfx",
     "crates/crysirror-dxbc",
     "crates/crysirror-flex",
+    "crates/crysirror-guest-x64",
     "crates/crysirror-core",
     "crates/crysirror-compat",
     "crates/crysirror-host",
@@ -37,6 +40,7 @@ members = [
     "crates/crysirror-web",
     "crates/crysirror-author",
     "crates/crysirror-image",
+    "crates/crysirror-indexed",
     "crates/crysirror-resource",
     "crates/crysirror-network",
     "crates/crysirror-formats-arc",
@@ -44,6 +48,7 @@ members = [
     "crates/crysirror-physics",
     "crates/crysirror-siglus",
     "crates/crysirror-library",
+    "crates/crysirror-richtext",
     "crates/crysirror-text",
     "crates/crysirror-text-legacy",
     "crates/crysirror-translation",
@@ -53,10 +58,12 @@ members = [
     "crates/crysirror-puppet",
     "crates/crysirror-puppet-eluna",
     "crates/crysirror-puppet-live2d",
+    "crates/crysirror-puppet-physics",
     "crates/crysirror-siglus-vm",
     "crates/crysirror-siglus-integrated",
     "crates/crysirror-asset",
     "crates/crysirror-engine",
+    "crates/crysirror-api-reference",
     "crates/crysirror-script-js",
     "crates/crysirror-ue-import",
     "crates/crysirror-video",
@@ -65,6 +72,7 @@ members = [
     "crates/crysirror-tjs2",
     "crates/crysirror-kag",
     "crates/crysirror-cm3d2",
+    "crates/crysirror-illusion",
     "crates/crysirror-naughty-dog",
     "crates/crysirror-exhibit",
     "crates/crysirror-rgss",
@@ -88,9 +96,11 @@ members = [
     "crates/crysirror-krkr",
     "crates/crysirror-rfvp",
     "crates/crysirror-nscripter",
+    "crates/crysirror-yuris",
     "crates/crysirror-bgi-vm",
     "crates/crysirror-bgi",
     "crates/crysirror-bgi-integrated",
+    "crates/crysirror-flash",
     "crates/crysirror-softpal",
     "crates/crysirror-circus",
     "crates/crysirror-catsystem2",
@@ -98,15 +108,23 @@ members = [
     "crates/crysirror-cmvs-native",
     "crates/crysirror-cmvs-integrated",
     "crates/crysirror-system4",
+    "crates/crysirror-ai5win",
+    "crates/crysirror-system3",
+    "crates/crysirror-system35",
     "crates/crysirror-system-nnn",
     "crates/crysirror-majiro",
     "crates/crysirror-silky",
     "crates/crysirror-qlie",
     "crates/crysirror-minori",
+    "crates/crysirror-entisgls",
     "crates/crysirror-sugarpot",
     "crates/crysirror-nsystem",
     "crates/crysirror-n2system",
     "crates/crysirror-malie",
+    "crates/crysirror-luca",
+    "crates/crysirror-mages",
+    "crates/crysirror-kid",
+    "crates/crysirror-leaf",
     "crates/crysirror-squirrel",
     "crates/crysirror-rscript",
     "crates/crysirror-willplus",
@@ -126,6 +144,9 @@ members = [
 ]
 exclude = [
     "vendor/sofar",
+    "vendor/webp-lossy",
+    "vendor/cranelift-jit",
+    "vendor/icicle-jit",
 ]
 default-members = ["crates/crysirror-desktop"]
 
@@ -150,11 +171,16 @@ crysirror-cocos2d = { path = "crates/crysirror-cocos2d" }
 crysirror-tyrano = { path = "crates/crysirror-tyrano" }
 crysirror-html = { path = "crates/crysirror-html" }
 crysirror-minori = { path = "crates/crysirror-minori" }
+crysirror-entisgls = { path = "crates/crysirror-entisgls" }
 crysirror-sugarpot = { path = "crates/crysirror-sugarpot" }
 crysirror-nsystem = { path = "crates/crysirror-nsystem" }
 crysirror-n2system = { path = "crates/crysirror-n2system" }
 crysirror-squirrel = { path = "crates/crysirror-squirrel" }
 crysirror-malie = { path = "crates/crysirror-malie" }
+crysirror-luca = { path = "crates/crysirror-luca" }
+crysirror-mages = { path = "crates/crysirror-mages" }
+crysirror-kid = { path = "crates/crysirror-kid" }
+crysirror-leaf = { path = "crates/crysirror-leaf" }
 crysirror-rscript = { path = "crates/crysirror-rscript" }
 crysirror-qlie = { path = "crates/crysirror-qlie" }
 crysirror-network = { path = "crates/crysirror-network", default-features = false }
@@ -169,13 +195,16 @@ crysirror-compat = { path = "crates/crysirror-compat" }
 crysirror-host = { path = "crates/crysirror-host" }
 crysirror-runtime = { path = "crates/crysirror-runtime" }
 crysirror-wgpu = { path = "crates/crysirror-wgpu" }
+crysirror-pocket = { path = "crates/crysirror-pocket" }
 crysirror-image = { path = "crates/crysirror-image" }
+crysirror-indexed = { path = "crates/crysirror-indexed" }
 crysirror-resource = { path = "crates/crysirror-resource" }
 crysirror-formats-arc = { path = "crates/crysirror-formats-arc" }
 crysirror-formats-blackcyc = { path = "crates/crysirror-formats-blackcyc" }
 crysirror-system-nnn = { path = "crates/crysirror-system-nnn" }
 crysirror-physics = { path = "crates/crysirror-physics" }
 crysirror-siglus = { path = "crates/crysirror-siglus" }
+crysirror-richtext = { path = "crates/crysirror-richtext" }
 crysirror-text = { path = "crates/crysirror-text" }
 crysirror-text-legacy = { path = "crates/crysirror-text-legacy" }
 crysirror-translation = { path = "crates/crysirror-translation" }
@@ -195,6 +224,7 @@ crysirror-vita-io = { path = "crates/crysirror-vita-io" }
 crysirror-puppet = { path = "crates/crysirror-puppet" }
 crysirror-puppet-eluna = { path = "crates/crysirror-puppet-eluna" }
 crysirror-puppet-live2d = { path = "crates/crysirror-puppet-live2d" }
+crysirror-puppet-physics = { path = "crates/crysirror-puppet-physics" }
 crysirror-siglus-vm = { path = "crates/crysirror-siglus-vm" }
 crysirror-siglus-integrated = { path = "crates/crysirror-siglus-integrated" }
 crysirror-asset = { path = "crates/crysirror-asset" }
@@ -203,9 +233,11 @@ crysirror-script-js = { path = "crates/crysirror-script-js" }
 crysirror-reallive = { path = "crates/crysirror-reallive" }
 crysirror-rfvp = { path = "crates/crysirror-rfvp" }
 crysirror-nscripter = { path = "crates/crysirror-nscripter" }
+crysirror-yuris = { path = "crates/crysirror-yuris" }
 crysirror-bgi-vm = { path = "crates/crysirror-bgi-vm" }
 crysirror-library = { path = "crates/crysirror-library" }
 crysirror-bgi = { path = "crates/crysirror-bgi" }
+crysirror-flash = { path = "crates/crysirror-flash" }
 crysirror-bgi-integrated = { path = "crates/crysirror-bgi-integrated" }
 crysirror-softpal = { path = "crates/crysirror-softpal" }
 crysirror-circus = { path = "crates/crysirror-circus" }
@@ -218,6 +250,7 @@ crysirror-krkr = { path = "crates/crysirror-krkr" }
 crysirror-tjs2 = { path = "crates/crysirror-tjs2" }
 crysirror-kag = { path = "crates/crysirror-kag" }
 crysirror-cm3d2 = { path = "crates/crysirror-cm3d2" }
+crysirror-illusion = { path = "crates/crysirror-illusion" }
 crysirror-exhibit = { path = "crates/crysirror-exhibit" }
 crysirror-win32 = { path = "crates/crysirror-win32" }
 crysirror-x86 = { path = "crates/crysirror-x86" }
@@ -275,6 +308,12 @@ overflow-checks = true
 lto = "thin"
 codegen-units = 1
 
+# Local iteration without changing release binaries or CI.
+[profile.dev-release]
+inherits = "release"
+lto = false
+codegen-units = 32
+
 # The dev36 interpreter also checks host integer overflow in optimized builds.
 [profile.release.package.crysirror-clr]
 overflow-checks = true
@@ -282,3 +321,10 @@ overflow-checks = true
 # Pinned standalone SOFA/DSP dependency with the audited HDF5-v3 parser fix.
 [patch.crates-io]
 sofar = { path = "vendor/sofar" }
+# Cranelift JIT 0.129.2, wasmtime 403f9929d4e13ed87c76471d4f4bc8d381c876eb.
+# Build its exception lookup index only with the matching unwinder.
+cranelift-jit = { path = "vendor/cranelift-jit" }
+
+# Icicle 638508b. Encode all p-code fields explicitly for persistent JIT stencils.
+[patch."https://github.com/icicle-emu/icicle-emu"]
+icicle-jit = { path = "vendor/icicle-jit" }

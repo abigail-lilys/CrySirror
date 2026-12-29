@@ -88,3 +88,26 @@ impl PeData<'_> {
         Ok(output)
     }
 }
+
+impl PeData<'_> {
+    /// Enumerate the root keys of the data-only PE resource tree in file order.
+    pub fn resource_types(&self) -> Result<Vec<PeResourceName>> {
+        use pelite::resources::Name;
+        let image = pelite::PeFile::from_bytes(self.bytes).context("PE header")?;
+        let directory = image.resources().context("PE resources")?;
+        let mut keys = Vec::new();
+        for entry in directory.root()?.entries() {
+            ensure!(keys.len() < 256, "PE resource type limit");
+            let key = match entry.name()? {
+                Name::Id(n) => PeResourceName::Id(n),
+                Name::Wide(s) => PeResourceName::Name(String::from_utf16(s)?),
+                Name::Str(s) => PeResourceName::Name(s.to_owned()),
+            };
+            if let PeResourceName::Name(s) = &key {
+                ensure!(s.len() <= 1024 && !s.contains('\0'), "PE resource type length");
+            }
+            keys.push(key);
+        }
+        Ok(keys)
+    }
+}

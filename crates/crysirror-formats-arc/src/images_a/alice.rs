@@ -188,7 +188,7 @@ pub fn pms8(c: &mut C<'_>, w: usize, h: usize) -> Result<Vec<u8>> {
     }
     Ok(o)
 }
-fn pms16(c: &mut C<'_>, w: usize, h: usize) -> Result<Vec<u16>> {
+pub(super) fn pms16(c: &mut C<'_>, w: usize, h: usize) -> Result<Vec<u16>> {
     let n = w * h;
     let mut o = Vec::with_capacity(n);
     while o.len() < n {
@@ -360,7 +360,20 @@ pub fn ajp(bytes: &[u8]) -> Result<ImageSurface> {
     }
     Ok(out)
 }
+/// A VSP picture before its palette is applied.
+pub(super) struct Vsp {
+    pub origin: [u32; 2],
+    pub size: [u32; 2],
+    /// Default palette bank of the 16-colour form.
+    pub bank: u8,
+    pub palette: Vec<[u8; 4]>,
+    pub indices: Vec<u8>,
+}
 pub fn vsp(bytes: &[u8]) -> Result<ImageSurface> {
+    let v = vsp_indices(bytes)?;
+    palette(v.size[0], v.size[1], &v.indices, &v.palette)
+}
+pub(super) fn vsp_indices(bytes: &[u8]) -> Result<Vsp> {
     let mut c = C::new(bytes);
     let (x, y) = (u32::from(c.u16()?), u32::from(c.u16()?));
     let (w, h) = (u32::from(c.u16()?), u32::from(c.u16()?));
@@ -377,12 +390,20 @@ pub fn vsp(bytes: &[u8]) -> Result<ImageSurface> {
             pal.push([rgb[0], rgb[1], rgb[2], 255]);
         }
         let pix = pms8(&mut C::at(bytes, 0x320)?, w as usize, h as usize)?;
-        return palette(w, h, &pix, &pal);
+        return Ok(Vsp {
+            origin: [x, y],
+            size: [w, h],
+            bank: 0,
+            palette: pal,
+            indices: pix,
+        });
     }
+    let bank = c.u8()?;
     w = w
         .checked_mul(8)
         .ok_or_else(|| anyhow::anyhow!("VSP width overflow"))?;
-    let mut out = image(w, h)?;
+    let _ = image(w, h)?;
+    let size = [w, h];
     let mut p = C::at(bytes, 10)?;
     let mut pal = Vec::new();
     for _ in 0..16 {
@@ -393,6 +414,7 @@ pub fn vsp(bytes: &[u8]) -> Result<ImageSurface> {
     }
     let h = h as usize;
     let w = w as usize;
+    let mut out = vec![0u8; w * h];
     let mut prev = vec![[0u8; 4]; h];
     let mut cur = prev.clone();
     let mut c = C::at(bytes, 0x3a)?;
@@ -456,10 +478,16 @@ pub fn vsp(bytes: &[u8]) -> Result<ImageSurface> {
                 for plane in 0..4 {
                     idx |= ((cur[y][plane] >> (7 - bit)) & 1) << plane;
                 }
-                out.rgba[(y * w + x * 8 + bit) * 4..][..4].copy_from_slice(&pal[idx as usize]);
+                out[y * w + x * 8 + bit] = idx;
             }
         }
         std::mem::swap(&mut prev, &mut cur);
     }
-    Ok(out)
+    Ok(Vsp {
+        origin: [x * 8, y],
+        size,
+        bank,
+        palette: pal,
+        indices: out,
+    })
 }

@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. A copy is available at https://mozilla.org/MPL/2.0/.
 //! Preserve original builtin serializers; only file capability/commit boundaries
-//! are adapted. A successful native return follows the atomic worker commit.
+//! are adapted. A successful native return follows the atomic commit.
 use crate::natives::*;
 use crysirror_tjs2::runtime::{Closure, Variant};
 pub fn install(rt: &mut Rt) {
@@ -19,21 +19,11 @@ pub fn install(rt: &mut Rt) {
             class,
             "saveStruct",
             move |rt: &mut Rt, t, a: Vec<Variant>| {
-                let memory = a
-                    .first()
-                    .and_then(|v| v.to_tjs_string().ok())
-                    .is_some_and(|name| crate::varfile_plugin::is_uri(&name));
-                if !rt.host().can_suspend && !memory {
-                    return Err(unsupported(
-                        "saveStruct in this callback",
-                        "native file continuation boundary",
-                    ));
-                }
                 let target = this_of(rt, t, "saveStruct")?;
-                rt.host_mut().io_barrier = true;
+                let previous_barrier = std::mem::replace(&mut rt.host_mut().io_barrier, true);
                 let result =
                     rt.call_function(Variant::Closure(Closure::new(function, Some(target))), a);
-                rt.host_mut().io_barrier = false;
+                rt.host_mut().io_barrier = previous_barrier;
                 let value = result?;
                 if !rt.host().writes.is_empty() {
                     rt.request_suspend();

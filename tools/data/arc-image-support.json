@@ -1,0 +1,3265 @@
+{
+  "schema": 1,
+  "upstream_pin": "456834ecf2e5686813802c37efd829310485c57d",
+  "authority": "Fixed reviewed support metadata. inventory_arc_unpacker.py reads these explicit entries; it never infers support from upstream registrations, Rust filenames, templates, or string matches. Native FORMATS/registrations are checked only for agreement.",
+  "status_meaning": {
+    "ported": "Named native image variants have a concrete registered Rust implementation; listed limits and evidence still apply. This does not mean every title/layout is supported.",
+    "partial": "Registered concrete implementation with an explicit variant/resource/codec or evidence boundary. Do not erase limits when regenerating inventory.",
+    "pending": "No registered Rust implementation claimed. Upstream source presence alone never changes this state."
+  },
+  "summary": {
+    "upstream_decoders": 289,
+    "implemented_registered_images": 96,
+    "existing_registered_archives": 152,
+    "pending_nonimage_decoders": 0,
+    "reported_ordinary_image_tests": 88,
+    "reported_external_image_test_cases": 7,
+    "reported_external_image_comparisons": 177,
+    "reported_exact_rgba_comparisons": 174,
+    "reported_lossy_codec_comparisons": 3,
+    "cbg_smoke_already_in_d_test_count": true,
+    "all_values_are_reported_evidence_not_tests_executed_by_inventory": true,
+    "implemented_registered_audio": 16,
+    "implemented_registered_files": 25,
+    "resource_ledger": "tools/data/arc-resource-support.json"
+  },
+  "groups": {
+    "a": {
+      "evidence": "tools/data/arc-images-a.json",
+      "format_count": 21,
+      "ordinary_validation": {
+        "passed": 14,
+        "ignored_external": 2
+      },
+      "external_validation_summary": {
+        "command": "ARC_UNPACKER_SOURCE=/absolute/path/to/complete/pinned/arc_unpacker cargo test -p crysirror-formats-arc --test images_a -- --ignored --nocapture",
+        "passed": 2,
+        "pixel_comparisons": 38,
+        "exact_rgba_comparisons": 37,
+        "jpeg_tolerance_comparisons": 1
+      },
+      "boundaries": [
+        "No fixture binaries, user game data or fonts copied into CrySirror. Kaguya has synthetic ordinary tests matching upstream format construction rather than binary fixture distribution.",
+        "This is decoder capability, not registration of an original VM or proof an entire game runs.",
+        "Corrupt/truncated input and unsupported layouts fail explicitly; does not reproduce unsafe upstream zero-filled partial-read behavior.",
+        "QNT output padding and TLG/G00 prediction arithmetic preserve byte wrapping and sampling order.",
+        "AJP shared JPEG decoding differs from upstream libjpeg: observed corpus max RGB absolute difference3, alpha exact; no universal bit-exact JPEG claim.",
+        "JBP1 requires explicit quantization table flag; pinned upstream reads uninitialized tables when absent. Declared JBP1 depth24 only.",
+        "ERI supports original lossless transformation, not DCT/LOT; blocking degree1..10 and shared decoded/padded byte limits enforced.",
+        "Native reference names use UTF8 or strict Shift-JIS fallback. Reference reads go through context capability root; only typed NotFound means absent.",
+        "PB3 fixed format name/XOR constants and header-embedded tail keys are format algorithms, not per-title key tables.",
+        "ERI additive reference composition wraps RGB only and preserves base alpha, matching original AddSimple."
+      ]
+    },
+    "b": {
+      "evidence": "tools/data/arc-images-b.json",
+      "format_count": 37,
+      "ordinary_validation": {
+        "passed": 46,
+        "failed": 0,
+        "ignored_external_tests": 3,
+        "independent_expected_rgba": true,
+        "devices_fonts_game_data": false
+      },
+      "external_validation_summary": {
+        "explicit_ignored_tests_passed": 3,
+        "image_comparisons": 70,
+        "exact_rgba_comparisons": 68,
+        "codec_rounding_comparisons": 2,
+        "external_keys": "Supplied in environment from the pinned upstream test arguments; neither values nor key-bearing argv logged.",
+        "binary_fixtures_copied_to_repository": false
+      },
+      "boundaries": [
+        "No universal or full-game compatibility claim: only tested layouts, source variants, and explicit errors listed.",
+        "EAGLS GR implements the pinned fixed offset/key/LCG variant; the source notes other titles use different schemes.",
+        "AKB original global VFS stem search is constrained to authored sibling plus conventional akb/AKB/bmp/BMP names in the current capability directory; no global enumeration or other roots.",
+        "JPEG/WebP use maintained standard codecs; lossy rounding is not pixel-identical to the old native library goldens. CMYK JPEG has not been asserted as a legacy raw-channel equivalent.",
+        "DDS decoding produces the original padded top mip image for DXT; it is not a cubemap/volume/texture-array importer.",
+        "TGA interleave bits retain the pinned implementation row order; the original computes but does not apply interleave."
+      ]
+    },
+    "c": {
+      "evidence": "tools/data/arc-images-c.json",
+      "format_count": 32,
+      "ordinary_validation": {
+        "command": "cargo test -p crysirror-formats-arc --test images_c",
+        "exit_code": 0,
+        "passed": 23,
+        "failed": 0,
+        "ignored": 1,
+        "fixtures": "Built in Rust memory from explicit binary fields and independently specified RGBA; no binary fixture committed.",
+        "log": "target/verification/arc-images-c-tests.log"
+      },
+      "external_validation_summary": {
+        "command": "cargo test -p crysirror-formats-arc --test images_c external_upstream_pixels_match_exactly -- --ignored --nocapture",
+        "exit_code": 0,
+        "pixel_exact_inputs": 56,
+        "log": "target/verification/arc-images-c-external.log",
+        "fixture_policy": "Fixtures remain external under the pinned reference checkout; no images, encoded fixture bytes or fonts are copied into the project. Their presence in upstream does not establish redistribution rights.",
+        "test_passed": 1,
+        "test_ignored_when_explicitly_run": 0
+      },
+      "boundaries": [
+        "Majiro RCT original CRC32/password-to-derived-XOR cipher is implemented through ctx.key(\"majiro/rct\"). Passwords are caller-provided raw bytes, not guessed encodings or bundled game keys; unavailable client keys fail. The encrypted branch is behavior-tested with an independent synthetic ciphertext, not an external game-key fixture.",
+        "YKG supports the same unencrypted reversed-PNG form as pinned upstream; encrypted/non-PNG forms explicitly fail.",
+        "GFB palette/8-bit mode was unsupported in pinned upstream and remains rejected. PGD GE accepts only the implemented filters2 and3.",
+        "BJR filename transforms and filename-derived Cronus delta keys are verified for ASCII basenames only; non-ASCII filenames fail rather than guessing UTF8/CP932/native-char signedness.",
+        "RCT base names retain their byte interpretation as UTF8 capability paths; non-UTF8 names fail instead of guessing CP932. Non-ASCII base names have no external fixture validation. Optional missing base/mask/palette follows typed NotFound only; missing resolver, denied reads and corrupt nested images fail.",
+        "RCT mask lookup tries the conventional sibling stem_.rc8 then stem_.rct; it does not enumerate an ambient global stem index as upstream VirtualFileSystem did.",
+        "KG malformed/truncated alpha channels fail instead of upstream per-game exception suppression; KG images require at least two pixels as the native bitstream always writes two seeds.",
+        "Unknown compression/pixel variants, invalid offsets, unsupported versions and malformed/truncated streams fail. Where upstream returned partially zero-filled output after malformed compression, this port generally rejects that malformed stream.",
+        "Generic image output does not claim to migrate VM-specific animation, pivots or region playback semantics; original VMs remain separate."
+      ]
+    },
+    "d": {
+      "evidence": "tools/data/arc-images-d.json",
+      "format_count": 5,
+      "ordinary_validation": {
+        "command": "cargo test -p crysirror-formats-arc --test images_d",
+        "exit_code": 0,
+        "passed": 5,
+        "failed": 0,
+        "ignored": 1,
+        "log": "target/verification/arc-images-d-tests.log",
+        "fixtures": "All ordinary binary data constructed in Rust memory; expected RGBA is explicit. No encoded fixture file committed.",
+        "original_tests": 4,
+        "additional_malformed_test": 1,
+        "coverage": [
+          "PGX opaque/alpha behavior and JPEG APP3 embedded PGX.",
+          "GTF native DXT1 block through shared native-compatible decoder.",
+          "GIM RGBA8888 linear/swizzled, exact low-bit RGB565/RGBA5551/RGBA4444 conversion and unsupported indexed16 rejection.",
+          "XTX format0 ARGB tile conversion, format1 big-endian BGR565 full tile and half-tile opaque-black padding, plus existing registered BGI CBG integration smoke.",
+          "Malformed signatures, truncated PGX header-overlapping source range, unknown XTX format and multi-texture GTF rejection."
+        ]
+      },
+      "external_validation_summary": {
+        "command": "ARC_UNPACKER_SOURCE=<absolute pinned source checkout> cargo test -p crysirror-formats-arc --test images_d -- --ignored --nocapture",
+        "exit_code": 0,
+        "passed": 1,
+        "failed": 0,
+        "ignored_when_explicitly_run": 0,
+        "pixel_exact_inputs": 13,
+        "log": "target/verification/arc-images-d-external.log",
+        "fixture_policy": "Inputs and expected PNG remain in external pinned checkout, with no game/texture fixture bytes copied into the repository. Hashing/reading upstream fixtures does not establish redistribution rights."
+      },
+      "boundaries": [
+        "GIM supports direct formats0..3 and indexed4/8-bit formats4/5, with native 16x8 dimension rounding and swizzle. Indexed16/32 formats6/7 are explicitly rejected because their pinned upstream branches do not produce a working image.",
+        "GIM compressed chunks fail explicitly. Generic output retains native padded dimensions rather than inventing an unpadded crop.",
+        "GTF supports one 2D depth1 DXT1/3/5 texture, preserving native block-padded dimensions; multi-texture, 3D and non-DXT layouts fail.",
+        "XTX supports formats0/1/2, with optional small prefix, native tiling/endian conversion and crop; format2 uses DXT5. Offset/pivot fields are ignored as in the pinned image decoder, not interpreted as scene transforms.",
+        "JPEG-PGX extracts and decodes APP3 PGX payloads; it does not infer a JPEG-rendered fallback when native PGX data is malformed.",
+        "External XTX corpus covers formats0 and2. Format1 and GIM low-bit direct formats have explicit synthetic tests rather than external corpus evidence.",
+        "BGI CBG registration and implementation are separate from these five ports; the ordinary CBG smoke does not claim CBG was newly ported by this module.",
+        "No SDK, console hardware, GPU rendering, commercial-game execution or complete texture-container coverage is claimed."
+      ]
+    }
+  },
+  "images": [
+    {
+      "id": "abogado/kg",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/abogado/kg_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "KG2 escape/recency/repetition entropy bitstream"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "At least two seed pixels required; malformed alpha fails instead of upstream per-game exception suppression."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "kg_escape_recency_and_repetition_bitstreams"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 0
+      }
+    },
+    {
+      "id": "active-soft/ed8",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/active_soft/ed8_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "LSB-packed custom bit/gamma stream and indexed palette; neighbor copy table"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "ed8_custom_bit_order_and_palette"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "active-soft/edt",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/active_soft/edt_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "raw and predicted BGR24; custom bit/gamma neighbors; EDT_DIFF transparency"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "edt_literal_raw_and_diff_transparency"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "alice-soft/ajp",
+      "status": "partial",
+      "registration_group": "a",
+      "source": "src/dec/alice_soft/ajp_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "JPEG payload + optional PMS alpha mask, fixed format prefix XOR"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Shared JPEG corpus has max RGB difference3 versus old libjpeg; alpha exact; no universal bit-exact claim."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "group a: ordinary test suite in tests/images_a.rs (per-ID fixture aggregate)"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 1
+      }
+    },
+    {
+      "id": "alice-soft/dcf",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/alice_soft/dcf_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "dcf / dfdl / dcgd embedded QNT"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "group a: ordinary test suite in tests/images_a.rs (per-ID fixture aggregate)"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 1
+      }
+    },
+    {
+      "id": "alice-soft/pms",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/alice_soft/pms_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "versions 1/2, palette8 and BGR565+optional alpha8, all pinned run opcodes"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "qnt_odd_padding_and_pms_palette"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 4
+      }
+    },
+    {
+      "id": "alice-soft/qnt",
+      "status": "partial",
+      "registration_group": "a",
+      "source": "src/dec/alice_soft/qnt_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs",
+        "src/images_a/alice.rs"
+      ],
+      "variants": [
+        "Version0 fixed48-byte header; versions1/2 bounded explicit header, depth24",
+        "Shared zlib 2x2 color deinterleave and predictor; exact color plane and bounded odd-height alpha padding"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Only versions0/1/2 with24 color bits are accepted. Plane inflation must finish with valid zlib checksum and bounded exact layout. Generic encoded metadata validates header/ranges only, never pixel-payload integrity or transparency inferred from decoded opacity."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "qnt_odd_padding_and_pms_palette"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 4,
+        "native_extension": {
+          "report": "crates/crysirror-system4/audit/system4-qnt-source-audit.json",
+          "test_source": "crates/crysirror-formats-arc/tests/qnt_native.rs",
+          "ordinary_tests": [
+            "qnt_0_1_2_share_predictor_channel_order_and_alpha",
+            "qnt_odd_height_accepts_both_original_and_aldbuilder_alpha_padding",
+            "qnt_invalid_headers_and_short_or_oversized_planes_fail",
+            "original_plane_metadata_is_distinct_from_decoded_opacity_for_every_header",
+            "encoded_metadata_confirms_ranges_not_successful_payload_decode"
+          ],
+          "actual": "5passed/0ignored in system4-qnt-metadata-release.log; separate explicit owner logo test37QNT/version2/11220069pixels passed1/1. Historical four-fixture external corpus was not rerun."
+        }
+      }
+    },
+    {
+      "id": "alice-soft/vsp",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/alice_soft/vsp_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "planar4 all run/copy/mask opcodes; PMS8 variant"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "group a: ordinary test suite in tests/images_a.rs (per-ID fixture aggregate)"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 3
+      }
+    },
+    {
+      "id": "almond-collective/teyl",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/almond_collective/teyl_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "BGRA8888 raw"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "teyl_bgra"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "amuse-craft/pgd-c00",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/amuse_craft/pgd_c00_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "C00 compressed embedded TGA"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "pgd_ge_delta_and_chroma_and_c00_embedded_tga"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "amuse-craft/pgd-ge",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/amuse_craft/pgd_ge_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "GE filters2/3 delta and chroma planes"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Filters other than implemented2/3 fail."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "pgd_ge_delta_and_chroma_and_c00_embedded_tga"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 3
+      }
+    },
+    {
+      "id": "aoi/agf",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/aoi/agf_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "AGF version1 four native word commands"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "agf_four_commands_and_iph_raw_and_compressed"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 0
+      }
+    },
+    {
+      "id": "aoi/iph",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/aoi/iph_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "IPH BMP raw/compressed image payload"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "agf_four_commands_and_iph_raw_and_compressed"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "bgi/cbg",
+      "status": "partial",
+      "registration_group": "reused",
+      "source": "src/dec/bgi/cbg_image_decoder.cc",
+      "implementation": [
+        "src/images.rs",
+        "../crysirror-image/src/cbg/cbg.rs"
+      ],
+      "variants": [
+        "Reused safe CPU ethornell-image CBG decoder through shared ImageFormat; original v1/v2 decoder implementation is retained."
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "This is reuse of the existing native decoder, not a newly completed arc_unpacker CBG port.",
+        "This round has one self-authored CBGv1 registered-service smoke; CBGv2 has no new external pixel comparison. Previous BGI gameplay evidence is separate and not counted here."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-d.json",
+        "ordinary_tests": [
+          "xtx_rgba_tiling_and_bgi_cbg_use_registered_image_services"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_d.rs",
+        "external_exact_inputs_this_round": 0
+      }
+    },
+    {
+      "id": "bishop/bsg",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/bishop/bsg_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "planar raw/RLE images"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "bsg_planar_raw_and_rle"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 0
+      }
+    },
+    {
+      "id": "complets/gd",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/complets/gd_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "GD2/GD3 16-bit dictionary commands"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "gd_sixteen_bit_dictionary_backreferences"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 0
+      }
+    },
+    {
+      "id": "cri/xtx",
+      "status": "ported",
+      "registration_group": "d",
+      "source": "src/dec/cri/xtx_image_decoder.cc",
+      "implementation": [
+        "src/images_d.rs"
+      ],
+      "variants": [
+        "formats0/1/2, native tiled/endian conversion, optional small prefix and crop"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-d.json",
+        "ordinary_tests": [
+          "malformed_or_unimplemented_texture_layouts_fail_visibly"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_d.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "cronus/grp",
+      "status": "partial",
+      "registration_group": "c",
+      "source": "src/dec/cronus/grp_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "plain and filename-derived delta GRP"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Filename-derived branches require ASCII; non-ASCII filenames fail instead of guessing encoding or char signedness."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "cronus_plain_header_and_elg_rgb_mask"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 5
+      }
+    },
+    {
+      "id": "crowd/cwd",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/crowd/cwd_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "CWD1.00 wrapped dimensions; truncated BGR555X"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "crowd_cwd_555_is_truncated"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "crowd/cwl",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/crowd/cwl_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "SZDD byte LZSS dictionary0xff0 around CWD"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "crowd_cwl_dictionary_stream"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "crowd/cwp",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/crowd/cwp_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "reconstructed PNG; R/B swap and opaque alpha"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "crowd_cwp_restores_png_then_swaps_and_forces_alpha"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "crowd/zbm",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/crowd/zbm_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "SZDD LZSS; first100 decoded bytes inverted; BMP layout"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "crowd_zbm_inverts_first_hundred_bytes"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "eagls/gr",
+      "status": "partial",
+      "registration_group": "b",
+      "source": "src/dec/eagls/gr_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "pinned ParkMillerRevised EAGLS_SYSTEM encryption schedule plus LZSS BMP"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Only the pinned offset/key/LCG scheme is implemented; upstream notes other title variants."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "eagls_fixed_native_key_schedule"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "entis/eri",
+      "status": "partial",
+      "registration_group": "a",
+      "source": "src/dec/entis/eri_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "lossless ERI0x20100/0x20200; Gamma/Huffman/Nemesis; grayscale/RGB/RGBA, all four permutations/color transforms, flipped and multiple frames; optional reference RGB additive overlay with alpha preserved"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Lossless ERI only; DCT/LOT explicitly unsupported."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "eri_synthetic_gamma_gray_and_unknown_architecture"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 5
+      }
+    },
+    {
+      "id": "fc01/acd",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/fc01/acd_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "FC01 custom LZSS plus MSB grayscale entropy; explicit zero tail at token EOF"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "fc01_acd_black_and_white",
+          "fc01_documented_zero_tail_but_truncated_token_fails"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "fc01/mcg",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/fc01/mcg_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "v1.01 rolling-key LZSS and v2.00 arithmetic planes/predictor; explicit one-byte client key; padded stride"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Missing key or key length other than one byte fails; keys are caller supplied, never guessed or bundled."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "fc01_mcg_explicit_client_key_and_padded_stride"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "french-bread/ex3",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/french_bread/ex3_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "LLIF dictionary/stack expansion around BMP"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "ex3_identity_dictionary"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "fvp/nvsg",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/fvp/nvsg_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "native pixel modes and stacked frames in one output surface"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Stacked output is an image representation, not a migration of VM animation playback."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "nvsg_all_pixel_modes_and_stacked_frames"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 5
+      }
+    },
+    {
+      "id": "glib/jpeg-pgx",
+      "status": "ported",
+      "registration_group": "d",
+      "source": "src/dec/glib/jpeg_pgx_image_decoder.cc",
+      "implementation": [
+        "src/images_d.rs"
+      ],
+      "variants": [
+        "APP3 PGX extraction and native payload decode"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-d.json",
+        "ordinary_tests": [
+          "pgx_opacity_and_jpeg_app3_stream_are_native_pixel_decodes"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_d.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "glib/pgx",
+      "status": "ported",
+      "registration_group": "d",
+      "source": "src/dec/glib/pgx_image_decoder.cc",
+      "implementation": [
+        "src/images_d.rs"
+      ],
+      "variants": [
+        "PGX opaque/BGRA and GLib custom LZSS"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-d.json",
+        "ordinary_tests": [
+          "malformed_or_unimplemented_texture_layouts_fail_visibly"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_d.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "google/webp",
+      "status": "partial",
+      "registration_group": "b",
+      "source": "src/dec/google/webp_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "shared standard WebP lossy/lossless and alpha"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Lossy golden differs in9471 channels, max7; comparison tolerance8; synthetic lossless alpha is exact."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "webp_standard_lossless_alpha"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "gpk2/gfb",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/gpk2/gfb_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "BGR/BGRA bottom-up with native all-zero-alpha fallback"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Palette/8-bit images remain unsupported as in upstream."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "gfb_bottom_up_alpha_fallback_and_gs_lzss"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 0
+      }
+    },
+    {
+      "id": "gs/gfx",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/gs/gs_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "native GS LZSS image stream"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "gfb_bottom_up_alpha_fallback_and_gs_lzss"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 3
+      }
+    },
+    {
+      "id": "gsd/bmz",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/gsd/bmz_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "ZLC3 zlib BMP with declared-size validation"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "bmz_zlib_bmp",
+          "zlib_checksum_and_declared_lengths_fail_closed"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "ism/isg",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/ism/isg_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "v0x10 RLE and v0x21 ring LZSS palette images; vertical flip"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "isg_rle_and_lzss_variants"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "ivory/prs",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/ivory/prs_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "version3 BGR24, YB command runs and optional differences"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "ivory_prs_delta_channel"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "jpeg/jpeg",
+      "status": "partial",
+      "registration_group": "b",
+      "source": "src/dec/jpeg/jpeg_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "shared standard JPEG RGB/grayscale"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Old libjpeg grayscale golden differs in672 channels, max1; CMYK raw-channel legacy equivalence has not been verified."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "jpeg_standard_grayscale"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "kaguya/ao",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kaguya/ao_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "BGRA32 bottom-up, transparent offset canvas and nontransparent overwrite"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "kaguya_variant_headers",
+          "malformed_dimensions_do_not_overflow_before_validation"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 0
+      }
+    },
+    {
+      "id": "kaguya/ap",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kaguya/ap_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "BGRA32 bottom-up"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "raw_pixels_flip_and_offset",
+          "kaguya_variant_headers",
+          "aps3_raw_and_literal_lz",
+          "malformed_dimensions_do_not_overflow_before_validation"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 0
+      }
+    },
+    {
+      "id": "kaguya/ap0",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kaguya/ap0_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "gray8 bottom-up"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "kaguya_variant_headers",
+          "malformed_dimensions_do_not_overflow_before_validation"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 0
+      }
+    },
+    {
+      "id": "kaguya/ap2",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kaguya/ap2_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "declared24/32 storedBGRA32 bottom-up, offsets metadata ignored as pinned source"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "malformed_dimensions_do_not_overflow_before_validation"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 0
+      }
+    },
+    {
+      "id": "kaguya/ap3",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kaguya/ap3_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "BGR24 bottom-up, offsets metadata ignored as pinned source"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "malformed_dimensions_do_not_overflow_before_validation"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 0
+      }
+    },
+    {
+      "id": "kaguya/aps3",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kaguya/aps3_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "raw or MSB LZSS wrapped AP/AO"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "aps3_raw_and_literal_lz"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 0
+      }
+    },
+    {
+      "id": "kaguya/raw-mask",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kaguya/raw_mask_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "gray8 top-down"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "raw_pixels_flip_and_offset"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 0
+      }
+    },
+    {
+      "id": "kid/prt",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/kid/prt_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "versions0x65/0x66, palette8/BGR24/BGRA32, padded rows, optional alpha plane"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "prt_padding_alpha_and_sotes_indirect_dimensions"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 2
+      }
+    },
+    {
+      "id": "kirikiri/tlg",
+      "status": "partial",
+      "registration_group": "a",
+      "source": "src/dec/kirikiri/tlg_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "TLG5 channels3/4; TLG6 built-in Golomb table/method0 channels3/4 + all16 filters; SDS tags wrapper"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "TLG6 entropy method0 only; unknown methods/channels fail."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "tlg5_literal_planes",
+          "tlg6_zero_golomb_pixel"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 3
+      }
+    },
+    {
+      "id": "kiss/custom-png",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/kiss/custom_png_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "PNG xPAL BGR888X RGB remapping; original alpha retained"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "kiss_palette_uses_red_index_and_preserves_alpha"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "leaf/bbm",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/leaf/kcap_group/bbm_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "KCAP tiled indexed palette images"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_bbm_and_grp_palette_mask_and_bjr_filename"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "leaf/bjr",
+      "status": "partial",
+      "registration_group": "c",
+      "source": "src/dec/leaf/kcap_group/bjr_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "BMP plus filename-byte color/row transforms"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Filename-derived branches require ASCII; non-ASCII filenames fail instead of guessing encoding or char signedness."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_bbm_and_grp_palette_mask_and_bjr_filename"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "leaf/grp",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/leaf/pak1_group/grp_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "raw palette/mask image form"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_bbm_and_grp_palette_mask_and_bjr_filename"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "leaf/lc3",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/leaf/leafpack_group/lc3_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "LEAFC64 native packed channels"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_lf2_lf3_lc3_and_lfb"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "leaf/lf2",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/leaf/leafpack_group/lf2_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "LEAF256 native packed palette"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_lf2_lf3_lc3_and_lfb"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "leaf/lf3",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/leaf/leafpack_group/lf3_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "LEAF64K native packed channels"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_lf2_lf3_lc3_and_lfb"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "leaf/lfb",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/leaf/leafpack_group/lfb_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "native LFB packed image"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_lf2_lf3_lc3_and_lfb"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "leaf/lfg",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/leaf/leafpack_group/lfg_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "LEAFCODE two traversal orders"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "leaf_lfg_both_traversals"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 2
+      }
+    },
+    {
+      "id": "liar-soft/lim",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/liar_soft/lim_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "native LIM16 dictionary planes and alpha"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "liar_lim_and_wcg_dictionary_planes_and_alpha"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 2
+      }
+    },
+    {
+      "id": "liar-soft/wcg",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/liar_soft/wcg_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "native WCG32 dictionary planes and alpha"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "liar_lim_and_wcg_dictionary_planes_and_alpha"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "libido/mnc",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/libido/mnc_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "MNC native image runs"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "libido_mnc_and_lilim_abm_dbm"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "lilim/abm",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/lilim/abm_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "native ABM literal/run image form"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "libido_mnc_and_lilim_abm_dbm"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 2
+      }
+    },
+    {
+      "id": "lilim/dbm",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/lilim/dbm_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "native DBM compressed image variants"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "libido_mnc_and_lilim_abm_dbm"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 4
+      }
+    },
+    {
+      "id": "lizsoft/sotes",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/lizsoft/sotes_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "8-bit palette or BGR24, biased indirect header dimensions, vertical flip"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "prt_padding_alpha_and_sotes_indirect_dimensions"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 2
+      }
+    },
+    {
+      "id": "lucifen/elg",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/lucifen/elg_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "indexed8, BGR24/BGRA32; literal/repeat/backreference/alpha commands"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "cronus_plain_header_and_elg_rgb_mask"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 4
+      }
+    },
+    {
+      "id": "majiro/rc8",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/majiro/rc8_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "palette8 literals and overlap runs"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "rc8_and_rct_literals_and_overlap_runs"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "majiro/rct",
+      "status": "partial",
+      "registration_group": "c",
+      "source": "src/dec/majiro/rct_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "plain/password-derived CRC32-XOR RCT literals/runs, optional base and mask"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Base names must be valid UTF8 capability paths; non-UTF8 names fail. Mask lookup tries conventional sibling stem_.rc8/stem_.rct, not a global stem index."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "rc8_and_rct_literals_and_overlap_runs"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 3
+      }
+    },
+    {
+      "id": "malie/mgf",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/malie/mgf_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "MalieGF signature replacement around PNG, including native PNG16 strip"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "mgf_replaces_only_signature",
+          "png16_strips_low_bytes_instead_of_rounding"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "mebius/mcg",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/mebius/mcg_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "types0..7, planar/raw/RLE/gray, offsets/crop and native vertical flip"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "mebius_mcg_all_types_and_canvas_offset"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "microsoft/bmp",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/microsoft/bmp_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "palette1/2/4/8, direct16/24/32, bitfields, padded/top-down rows, native zero-alpha fallback"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "bmp_preserves_partial_alpha_but_normalizes_all_zero",
+          "truncated_unknown_and_oversized_fail",
+          "zlib_checksum_and_declared_lengths_fail_closed"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "microsoft/dds",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/microsoft/dds_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "2D top mip raw BGRA32 and native DXT1/3/5 padded dimensions/quantization"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Cubemap/volume/DX10 and unsupported FOURCC fail; top mip extraction is not a multi-surface texture importer."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "dds_dxt1_pad_dimensions_and_565_truncation",
+          "dds_dxt3_original_alpha_nibble_order",
+          "dds_multisurface_and_unknown_fourcc_fail"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "minato-soft/fil",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/minato_soft/fil_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "dimensioned Gray8 mask"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "fil_grayscale"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "nekopack/masked-bmp",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/nekopack/masked_bmp_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "ALP Gray8 replaces sibling BMP alpha"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Missing BMP dependency or mismatched mask dimensions fails."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "masked_bmp_reads_scoped_sibling_and_replaces_alpha"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "nscripter/spb",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/nscripter/spb_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "MSB entropy with differential channel runs and serpentine scan"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "spb_single_pixel_and_truncation"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 1
+      }
+    },
+    {
+      "id": "nsystem/mgd",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/nsystem/mgd_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "raw BGRA, SGD commands or embedded PNG; region format4"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "mgd_plain_png_and_sgd_color_delta"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 2
+      }
+    },
+    {
+      "id": "pajamas/ep",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/pajamas/ep_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "color types1/2/3, backreference plane reconstruction and optional offset canvas"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Paletted color types0/4 are unsupported as in the pinned source."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "pajamas_ep_planar_literals_and_offset"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "playstation/gim",
+      "status": "partial",
+      "registration_group": "d",
+      "source": "src/dec/playstation/gim_image_decoder.cc",
+      "implementation": [
+        "src/images_d.rs"
+      ],
+      "variants": [
+        "direct0..3, indexed4/8 formats4/5, native16x8 rounding and swizzle"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Compressed chunks and indexed16/32 formats6/7 fail; native padded dimensions are retained."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-d.json",
+        "ordinary_tests": [
+          "gim_rgba_and_indexed_swizzled_alignment_are_checked"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_d.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "playstation/gtf",
+      "status": "partial",
+      "registration_group": "d",
+      "source": "src/dec/playstation/gtf_image_decoder.cc",
+      "implementation": [
+        "src/images_d.rs"
+      ],
+      "variants": [
+        "one2D depth1 DXT1/3/5 texture with native padded block output"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Only one2D depth1 DXT1/3/5 texture; multi-texture/3D/non-DXT layouts fail."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-d.json",
+        "ordinary_tests": [
+          "gtf_dxt1_uses_the_native_shared_block_decoder",
+          "malformed_or_unimplemented_texture_layouts_fail_visibly"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_d.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "png/png",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/png/png_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "shared PNG codec; packed palette/tRNS and native16 high-byte strip"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "png_standard_alpha",
+          "png_packed_palette_and_trns",
+          "png16_strips_low_bytes_instead_of_rounding"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "purple-software/pb3",
+      "status": "partial",
+      "registration_group": "a",
+      "source": "src/dec/purple_software/pb3_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "v1 variable-size block planes, v2 JBP1+RLE alpha, v3 JBP1, v5 LZSS differential planes, v6 8x8 delta with optional client-scoped PB3/PNG base or required native .pb3 base, v7 interleaved LZSS pixels, v8 8x8 delta over a required scoped .pb3 base"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "JBP1 requires explicit quantization tables and declared depth24; absent tables/unknown branches fail."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "pb3_constant_blocks_and_unknown_variant",
+          "pb3_type7_decodes_interleaved_bgra",
+          "pb3_type8_requires_its_named_base_and_replaces_only_selected_tiles"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 6
+      }
+    },
+    {
+      "id": "qlie/dpng",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/qlie/dpng_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "embedded PNG tile offset and overwrite composition"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "ykg_unswaps_png_and_dpng_places_and_overwrites_tiles"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "real-live/g00",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/real_live/g00_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "versions0(BGR),1(BGRA palette),2(BGRA region/parts)"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "g00_zero_literal_pixel"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 3
+      }
+    },
+    {
+      "id": "real-live/pdt10",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/real_live/pdt10_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "BGR24 LZSS + optional independent alpha8 LZSS"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "pdt10_literal_pixel_and_mask"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 2
+      }
+    },
+    {
+      "id": "real-live/pdt9",
+      "status": "ported",
+      "registration_group": "a",
+      "source": "src/dec/real_live/pdt9_image_decoder.cc",
+      "implementation": [
+        "src/images_a.rs"
+      ],
+      "variants": [
+        "AVG32 palette8 and signed reference table; zero history prefix"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-a.json",
+        "ordinary_tests": [
+          "group a: ordinary test suite in tests/images_a.rs (per-ID fixture aggregate)"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_a.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_fixture_count": 1
+      }
+    },
+    {
+      "id": "riddle-soft/cmp",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/riddle_soft/cmp_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "CMP1 MSB11/4 LZSS around BMP"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "cmp_msb_lzss"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "rpgmaker/xyz",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/rpgmaker/xyz_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "XYZ1 zlib RGB256 palette and opaque indexed8"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "xyz_rgb_palette_is_opaque"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "scene-player/pmp",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/scene_player/pmp_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "XOR0x21 plus zlib BMP"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "pmp_xor_zlib"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "silky/akb",
+      "status": "partial",
+      "registration_group": "b",
+      "source": "src/dec/silky/akb_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "AKB/AKB+ BGR24/BGRA32 predictive rectangles; nontransparent/green-key base overlay"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Original global stem lookup is limited to authored sibling and conventional akb/AKB/bmp/BMP names in the capability directory."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "silky_akb_predictive_overlay",
+          "silky_akb_plus_reads_authored_sibling_and_green_is_transparent"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "sysadv/pga",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/sysadv/pga_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "PGAPGAH wrapper reconstructs PNG header"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "pga_png_header"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "tabito/gwd",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/tabito/gwd_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "gray8/BGR24 GWD channels and nested streams"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "gwd_gray_with_inverted_separate_mask"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "triangle/yb",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/triangle/yb_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "BGRA4 YB command runs and optional channel differences"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "triangle_yb_delta_alpha"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "truevision/tga",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/truevision/tga_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "gray8, direct16/24/32, palette15/16/24/32, RLE, horizontal/vertical flips, depth0 means32"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "tga_rle_flips_and_5551",
+          "truncated_unknown_and_oversized_fail"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "twilight-frontier/pak2-gfx",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/twilight_frontier/pak2_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "CV2 depth8 external5551 palette or24/32 storedBGRA; padded pixel stride; native grayscale fallback"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "twilight_cv2_24_still_uses_four_bytes_and_stride",
+          "twilight_missing_palette_uses_native_gray_and_errors_propagate"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "twilight-frontier/tfbm",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/twilight_frontier/tfbm_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "zlib depth8 external TFPA5551 palette,16 BGR565 or32 BGRA; native stride/fallback"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "twilight_tfbm_zlib_stride"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "west-vision/syg",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/west_vision/syg_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "$SYG BGR888 raw"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "syg_bgr"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "wild-bug/wbm",
+      "status": "ported",
+      "registration_group": "c",
+      "source": "src/dec/wild_bug/wbm_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "WPX BMP sections with retrieval/delta/transcription and alpha"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "wbm_plain_sections_remove_stride_and_mask"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 6
+      }
+    },
+    {
+      "id": "yuka-script/ykg",
+      "status": "partial",
+      "registration_group": "c",
+      "source": "src/dec/yuka_script/ykg_image_decoder.cc",
+      "implementation": [
+        "src/images_c.rs",
+        "src/images_c/common.rs",
+        "src/images_c/elg.rs",
+        "src/images_c/extra.rs",
+        "src/images_c/gwd.rs",
+        "src/images_c/leaf.rs",
+        "src/images_c/liar.rs",
+        "src/images_c/majiro.rs",
+        "src/images_c/mgd.rs",
+        "src/images_c/misc.rs",
+        "src/images_c/pgd.rs",
+        "src/images_c/wbm.rs"
+      ],
+      "variants": [
+        "unencrypted reversed-PNG image form"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped.",
+        "Encrypted/non-PNG forms are unsupported; only the pinned unencrypted reversed-PNG form is implemented."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-c.json",
+        "ordinary_tests": [
+          "ykg_unswaps_png_and_dpng_places_and_overwrites_tiles"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_c.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed.",
+        "external_exact_inputs": 1
+      }
+    },
+    {
+      "id": "yumemiru/epf",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/yumemiru/epf_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "version1 byte LZSS BGRA32"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "epf_lzss_bgra"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    },
+    {
+      "id": "yuris/ycg",
+      "status": "ported",
+      "registration_group": "b",
+      "source": "src/dec/yuris/ycg_image_decoder.cc",
+      "implementation": [
+        "src/images_b.rs",
+        "src/images_b/bitmap.rs",
+        "src/images_b/dds.rs",
+        "src/images_b/extended/active.rs",
+        "src/images_b/extended/fc01.rs",
+        "src/images_b/extended.rs",
+        "src/images_b/util.rs"
+      ],
+      "variants": [
+        "compression1 two independent zlib streams; BGRA32"
+      ],
+      "limits": [
+        "Only listed native variants are implemented; malformed, truncated or unsupported layouts fail.",
+        "Safe CPU ImageSurface output only: no original-VM, full-game, animation/pivot or console-host compatibility claim.",
+        "Encoded and decoded byte/dimension limits apply; sibling dependencies and keys remain client-scoped."
+      ],
+      "evidence": {
+        "report": "tools/data/arc-images-b.json",
+        "ordinary_tests": [
+          "ycg_two_independent_zlib_streams"
+        ],
+        "test_source": "crates/crysirror-formats-arc/tests/images_b.rs",
+        "external_validation": "See report for exact fixture/count and codec tolerance; no fixture binary is redistributed."
+      }
+    }
+  ],
+  "inventory_validation": {
+    "command": [
+      "/opt/homebrew/bin/python3.11",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-p",
+      "test_arc_inventory.py",
+      "-v"
+    ],
+    "start_utc": "2026-10-25T14:30:28.842092+00:00",
+    "end_utc": "2026-10-25T14:30:29.478199+00:00",
+    "exit_code": 0,
+    "tests_passed": 10,
+    "scope": "Synthetic inventory/source/manifest/registration guards only. These tests do not execute the image codecs or establish game compatibility."
+  }
+}

@@ -1,14 +1,6 @@
 # ADR 0069: Worker-owned audio decoding and owner-published playback
 
-Date: 2026-10-27. Status: implemented profile; validation is recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-## Follow-up implementation (updated 2026-11-03)
-
-Native/canonical decoder admission, media PCM, final mix and device ownership now have follow-up implementations. Original synchronous sources and remaining allocation/shutdown boundaries are not thereby universally asynchronous.
-
-Follow-ups: [ADR 0070](0070-native-channel-audio-readiness.md), [ADR 0071](0071-canonical-audio-worker-bridge.md), [ADR 0072](0072-worker-prepared-media-pcm.md), [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Ownership and completion
 
@@ -85,21 +77,5 @@ individual capability providers may impose stricter limits.
 
 Realtime hosts require async cold SFX and music preparation. playSfx and
 playRandom can synchronously use preloaded clips. Offline tools retain the
-previous blocking APIs. This behavior change and generated declarations belong
-in docs/api/CHANGES.md. No codec algorithm, whole-frame host or VM engine is
+previous blocking APIs. No codec algorithm, whole-frame host or VM engine is
 copied for this feature.
-
-## Initial checkpoint boundaries (follow-ups above)
-
-The existing SceneState/native channel opening, native AudioRequest decoder
-paths and synchronous native wait/checkpoint semantics are unchanged. Migrating
-those requires pending native events and owner completion, not pretending that
-accepting a channel request completes decoding. Original adapters remain subject
-to docs/NATIVE_ADAPTERS.md acceptance rules.
-
-Final mixing, output/device queuing, scratch allocation, voice/resource disposal
-and pool shutdown retain owner/synchronous boundaries. HRTF and propagation
-preparation already use separate workers, but this is not a hard realtime mixer,
-complete audio async migration, reflection/reverb implementation, new VN opcode
-profile or complete game boot. No GPU/device/Windows/Linux behavior is inferred
-from offline PCM tests.

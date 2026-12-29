@@ -2,15 +2,26 @@
 
 [Engine Wiki](../README.md) · Adapter ID: `qlie`
 
+A new profile can [import PC progress](../../../crates/crysirror-qlie/README.md)
+from a read-only game asset. The adapter identifies settings by variable name
+and script declarations. A game using custom names may need additional rules.
+
 ## Game status
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| QLIE-5 test installation | [Save / load](../../validation/qlie-saves-effects-2026-11-06.md) | Reached dialogue, saved, loaded and continued across scenes. The report does not establish the game's VNDB identity. |
+| QLIE-5 test installation | Save / load | Reached dialogue, saved, loaded and continued across scenes. The report does not establish the game's VNDB identity. |
 
 [PR #82](https://github.com/xmoezzz/CrySirror/pull/82) covers generated-script jumps and checkpoint tests. These checks do not establish progress in individual games.
 
-[Issue #24 integration checks](../../validation/qlie-issue-24-2026-12-17.md) cover QLIE scripts, local overrides, save callbacks, snapshots and output recovery with generated inputs.
+[Issue #24](https://github.com/xmoezzz/CrySirror/issues/24) covers QLIE scripts,
+local overrides, save callbacks, snapshots and output recovery with generated
+inputs. See [script and display compatibility](../../../crates/crysirror-qlie/README.md#script-and-display-compatibility)
+for include order, font settings, rule masks and media limits. Native precedence
+for duplicate labels across both include kinds still needs game verification.
+
+[Fan translation settings](../../../crates/crysirror-qlie/README.md#fan-translations)
+enable CP932-delimited GBK and relaxed ruby tags independently for a game.
 
 <!-- vndb:begin -->
 
@@ -117,6 +128,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-qlie/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/qlie.rs)
 
-## Validation
-
-- [Qlie issue24 (2026-12-12)](../../validation/qlie-issue24-2026-12-12.md)

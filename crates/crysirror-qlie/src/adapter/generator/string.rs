@@ -60,7 +60,7 @@ pub(super) fn parse(source: &str, seed: u32, now: u64) -> Result<BTreeMap<u8, Ge
         };
         let target = match s("target", "position").to_ascii_lowercase().as_str() {
             "position" => 0,
-            "zoom" => 1,
+            "zoom" | "size" => 1,
             "rotate" => 2,
             name => bail!("unsupported QLIE generator target {name}"),
         };
@@ -90,4 +90,28 @@ pub(super) fn parse(source: &str, seed: u32, now: u64) -> Result<BTreeMap<u8, Ge
         waves.insert(index as u8 + 4, generator);
     }
     Ok(waves)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_size_aliases_zoom() {
+        let zoom = parse(
+            "mode:sin,cycle:1000,fade:out,time:0,delay:0,infinity:true,target:zoom,x:1,y:1,z:0",
+            1,
+            0,
+        )
+        .unwrap();
+        let size = parse(
+            "mode:sin,cycle:1000,fade:out,time:0,delay:0,infinity:true,target:size,x:1,y:1,z:0",
+            1,
+            0,
+        )
+        .unwrap();
+        assert_eq!(zoom[&4].target, 1);
+        assert_eq!(size[&4].target, 1);
+        assert_eq!(size[&4].amplitude, zoom[&4].amplitude);
+    }
 }

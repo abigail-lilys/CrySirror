@@ -15,8 +15,8 @@ test = false
 doctest = false
 
 [features]
-nfs = ["dep:game-network", "game-network/nfs"]
-smb = ["dep:game-network", "game-network/smb"]
+nfs = ["game-network/nfs"]
+smb = ["game-network/smb"]
 default = ["host-audio"]
 host-audio = []
 vita-gxm = ["host-audio"]
@@ -30,7 +30,7 @@ name = "stream_shutdown"
 path = "tests/stream_shutdown.rs"
 
 [dependencies]
-game-network = { package = "crysirror-network", path = "../crysirror-network", optional = true, default-features = false }
+game-network = { package = "crysirror-network", path = "../crysirror-network", default-features = false }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -73,3 +73,11 @@ web-time = "1.1"
 
 [lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(feature, values("desktop", "device-audio"))'] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+pal-vm = { git = "https://github.com/xmoezzz/softpal-rs", default-features = false, features = ["embedded"] }
+pal-asset = { git = "https://github.com/xmoezzz/softpal-rs", default-features = false }
+pal-script = { git = "https://github.com/xmoezzz/softpal-rs", default-features = false }
+crysirror-wgpu = { path = "../crysirror-wgpu" }
+wgpu.workspace = true
+pollster = "0.3"

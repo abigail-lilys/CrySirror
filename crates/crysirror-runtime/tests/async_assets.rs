@@ -191,6 +191,80 @@ fn renderer_image_and_model_import_use_background_common_cache() {
     assert!(!model.meshes.is_empty());
     assert!(a.tasks_inspect()["io"]["completed"].as_u64().unwrap() >= 2);
 }
+
+#[cfg(feature = "arc-formats")]
+#[test]
+fn tlg_and_webp_metadata_prefetch_and_visible_lookup_share_prepared_pixels() {
+    use crysirror_core::service::HostServices;
+
+    struct ImageSource {
+        encoded: Vec<u8>,
+        reads: AtomicUsize,
+    }
+
+    impl ClientStorage for ImageSource {
+        fn read(&self, _: &VfsPath) -> crysirror_core::Result<Vec<u8>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            Ok(self.encoded.clone())
+        }
+        fn list(&self, _: Mount, _: &str) -> crysirror_core::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn write_atomic(&self, _: &VfsPath, _: &[u8]) -> crysirror_core::Result<()> {
+            Err(Error::ReadOnly)
+        }
+        fn remove(&self, _: &VfsPath) -> crysirror_core::Result<()> {
+            Err(Error::ReadOnly)
+        }
+    }
+
+    fn tlg(blue: u8, alpha: u8) -> Vec<u8> {
+        let mut encoded = b"TLG5.0\0raw\x1a\x04".to_vec();
+        for value in [1u32, 1, 1, 0] {
+            encoded.extend(value.to_le_bytes());
+        }
+        for value in [blue, 2, 1, alpha] {
+            encoded.extend([1, 1, 0, 0, 0, value]);
+        }
+        encoded
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    let project = dir.path().join("project.json");
+    std::fs::write(&project, br#"{"schema":2,"name":"shared image cache","content_revision":"1","canvas":[16,16],"assets":"assets","clients":[{"name":"a","adapter":"crysirror-script-v1","game":"a"}]}"#).unwrap();
+    let mut runtime = Runtime::load(&project, &dir.path().join("state")).unwrap();
+    let client = ClientId(1);
+    // A lossless 1x1 WebP with RGBA [3, 2, 5, 127], generated for this test.
+    let webp = b"RIFF\x22\x00\x00\x00WEBPVP8L\x15\x00\x00\x00\x2f\x00\x00\x00\x10\x07\x50\x01\x85\x00\x02\xa0\xa0\x69\x41\xff\x62\x44\x44\xff\x03\x00";
+    let meta = runtime.host.image_metadata(client).unwrap();
+    for (path, prefetch_first, encoded, pixels) in [
+        ("picture.TLG", false, tlg(3, 255), [3, 2, 5, 255]),
+        ("picture.TLG", true, tlg(6, 127), [3, 2, 8, 127]),
+        ("picture.WebP", false, webp.to_vec(), [3, 2, 5, 127]),
+        ("picture.WebP", true, webp.to_vec(), [3, 2, 5, 127]),
+    ] {
+        let source = Arc::new(ImageSource { encoded, reads: AtomicUsize::new(0) });
+        runtime.assets.refresh_storage(client, source.clone()).unwrap();
+        runtime.assets.set_nonblocking(true);
+        if prefetch_first {
+            assert!(runtime.assets.prefetch_image(client, path).unwrap());
+        }
+        let started = Instant::now();
+        while !meta.prepare_metadata(path).unwrap() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        assert_eq!(meta.size(path).unwrap(), [1, 1]);
+        assert_eq!(meta.opaque(path).unwrap(), pixels[3] == 255);
+        assert_eq!(meta.fingerprint(path).unwrap(), *blake3::hash(&source.encoded).as_bytes());
+        assert!(runtime.assets.prefetch_image(client, path).unwrap());
+        let image = runtime.assets.image_for(client, path).unwrap().unwrap();
+        assert_eq!(image.rgba, pixels);
+        assert_eq!(source.reads.load(Ordering::Relaxed), 1);
+        assert_eq!(runtime.assets.tasks_inspect()["resident_bytes"], 4);
+    }
+}
 #[test]
 fn cancelling_running_asset_prevents_publication() {
     let t = tempfile::tempdir().unwrap();
@@ -581,7 +655,15 @@ fn generated_upload_releases_only_exclusive_mips_and_can_reimport() {
     }
     glb.extend_from_slice(b"JSON");
     glb.extend_from_slice(&json);
+    assert!(!a.prefetch_generated_model(client, path));
     a.register_generated(client, path, glb).unwrap();
+    assert!(!a.prefetch_generated_model(client, uri));
+    assert!(!a.prefetch_generated_model(ClientId(99), path));
+    a.set_nonblocking(true);
+    assert!(!a.prefetch_generated_model(client, path));
+    a.set_nonblocking(false);
+    assert!(a.prefetch_generated_model(client, path));
+    assert!(a.prefetch_generated_model(client, path));
     let mut model = a.model_for(client, path).unwrap().unwrap();
     let mip = Arc::downgrade(&model.images[0]);
     let other = model.clone();

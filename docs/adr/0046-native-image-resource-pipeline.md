@@ -1,7 +1,6 @@
 # 0046 — Native image resources through the shared engine
 
-Date: 2026-10-25. Status: implementations and integration verified; individual
-variant limits remain recorded in the support ledger.
+Status: accepted.
 
 ## Implementation
 
@@ -40,43 +39,9 @@ The reflected Resources class adds `imageFormats`, `probeImage` and
 the same pipeline. TypeScript declarations and machine-readable API docs are
 generated from this live registry.
 
-## Compilation and behavior evidence
-
-Group implementation, source/hash lists, compiler outcomes, exact external
-commands and variant-specific behavior are recorded separately in:
-
-- [A21](../arc-images-a.json): AliceSoft, Kaguya, RealLive, SPB, TLG, PRT/SOTES,
-  PB3 and ERI.
-- [B37](../arc-images-b.json): standard wrappers, Crowd, FC01, ActiveSoft,
-  TwilightFrontier and other compressed formats.
-- [C32](../arc-images-c.json): Majiro, PGD, FVP, Leaf, LIAR, ELG, WBM and others.
-- [D5](../arc-images-d.json): GLib PGX/JPEG-PGX and GIM/GTF/XTX texture layouts.
-
-The groups report 88 ordinary image tests. Seven explicitly run external tests
-compare 177 image outputs against the upstream expected PNGs: 174 RGBA arrays
-match exactly; three AJP/JPEG/WebP comparisons have quantified shared lossy-codec
-rounding differences. External fixture binaries remain outside the deliverable.
-The support ledger links every decoder to its real implementation and evidence;
-registration strings alone cannot change a pending entry to supported.
-
-Three engine integration tests generate their own resources: SAR-to-QNT/TEYL
-through Bitmap and Resources, scoped MCG keys, RCT base/mask permission and
-corruption behavior, failed-write atomicity, and complete glTF geometry with
-native material images and exact sRGB/linear mip pixels. Common registry tests
-cover specificity, ambiguity, cyclic dependencies, path escapes and errors.
-
-An actual Apple M5 Metal run loads self-authored TEYL, PGX and NVSG data from a
-generated SAR through `Resources.mount`, then the ordinary retained-layer
-renderer. All three 128×128 native regions match the PNG-reference region
-pixel-for-pixel (49,152 native pixels); 16 interior samples also equal their
-declared source RGBA. Reproduction is documented in [RESOURCES.md](../RESOURCES.md)
-and the capture is [native-image-registry.png](../../images/native-image-registry.png).
-This is one local GPU run, separate from ignored GPU suites or commercial-game
-compatibility.
-
 ## Remaining boundaries
 
-The per-format [support ledger](../arc-image-support.json) is authoritative.
+The per-format [support ledger](../../tools/data/arc-image-support.json) is authoritative.
 It includes ASCII-only filename-derived BJR/Cronus keys, scoped dependency
 discovery limits, explicit unsupported headers/flags, and the reused CBG
 decoder's evidence boundary. Original unsafe partial reads and uninitialized

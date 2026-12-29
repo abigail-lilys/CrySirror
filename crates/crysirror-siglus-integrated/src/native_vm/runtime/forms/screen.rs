@@ -539,7 +539,7 @@ fn get_or_set_effect_scalar(
     }
 }
 
-fn initial_state(ctx: &CommandContext) -> ScreenFormState {
+pub(crate) fn initial_state(ctx: &CommandContext) -> ScreenFormState {
     let mut state = ScreenFormState::default();
     state.ensure_effect_len(super::stage::configured_effect_count(ctx));
     state
@@ -571,8 +571,9 @@ pub fn dispatch(ctx: &mut CommandContext, args: &[Value]) -> Result<bool> {
             if chain.len() == 3 {
                 match chain[2] {
                     EFFECTLIST_RESIZE_OP => {
-                        st.ensure_effect_len(
-                            args.first().and_then(as_i64).unwrap_or(0).max(0) as usize
+                        st.effect_list.resize_with(
+                            args.first().and_then(as_i64).unwrap_or(0).max(0) as usize,
+                            ScreenEffectState::default,
                         );
                         ctx.stack.push(Value::Int(0));
                         return Ok(true);

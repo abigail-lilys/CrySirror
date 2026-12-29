@@ -4,7 +4,7 @@
 //! ID, `StageEnum` (Normal, Lewdness, Weakness), `GroupEnum`, the voice
 //! bundle and asset, `Override` and `FaceParams`).
 //!
-//! SATD-amanatsu-port: `HVoiceCtrl` chooses groups through per-state voice
+//! TODO: `HVoiceCtrl` chooses groups through per-state voice
 //! updaters that are not reproduced; the H scene uses LoopWait for Idle,
 //! `Loop{gauge third}` with `_S` (weak loop), `_F` (strong loop) or `_C`
 //! (a finish available), and the finish groups for the finishes. The

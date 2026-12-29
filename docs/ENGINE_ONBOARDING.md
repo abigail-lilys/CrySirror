@@ -1,16 +1,12 @@
 # Engine onboarding
 
 [ADR 0102](adr/0102-engine-adoption-and-runtime-integration.md) defines two
-accepted modes. This guide describes the required implementation and evidence;
-it does not assert that existing adapters already meet every item.
+accepted modes. This guide describes what an engine integration needs.
 
 ## Find the relevant contract
 
 Start with the [Engine Wiki](wiki/README.md) for an existing adapter. For an
 unfamiliar game, identify the edition and build from the installation.
-The [local tool setup](../.agents/skills/crysirror-reverse-engineering/references/tool-setup.md)
-and [first analysis guide](../.agents/skills/crysirror-reverse-engineering/references/first-analysis.md)
-are optional starting points; existing tools and evidence are fine.
 
 | Changing | Read |
 | --- | --- |
@@ -25,15 +21,14 @@ are optional starting points; existing tools and evidence are fine.
 Use matching official material where it exists, then the shipped program and
 data for undocumented behavior. Old notes and unofficial ports are leads.
 Record the exact disagreement and distinguish an intentional compatibility
-extension from behavior of the original. Static inspection does not authorize
-running native code. Keep original assets and private analysis data out of
-the repository.
+extension from behavior of the original. Keep original assets and private
+analysis data out of the repository.
 
 ## Choose and record the boundary
 
 | Question | `adopt` | `integrated` |
 | --- | --- | --- |
-| Starting point | New implementation from reviewed native evidence, or maintainable original VM/parser source | Existing runtime maintained within workspace crates |
+| Starting point | New implementation from reviewed native evidence, or maintainable original VM/parser source | Existing runtime behind a workspace adapter |
 | VM policy | Original opcodes, values, syscalls, waits and saves | Original runtime semantics and session policy |
 | Rendering/text/UI/effects | Shared CrySirror capabilities with thin native mappings | Native composition may remain internal; declared frame output goes to the host |
 | Audio | Shared engine decoding/mixing/channel capabilities | Native audio may remain internal; declared PCM output goes to managed engine audio |
@@ -55,9 +50,7 @@ profile across releases where their contracts are compatible. Keep distinct
 encodings or semantics behind explicit versioned profiles. Then recover and
 document opcode, operand, syscall and subselector semantics and map the
 reviewed contracts to existing capabilities. Assess API compatibility
-before extending shared services. The
-[semantics skill](../.agents/skills/crysirror-engine-semantics/SKILL.md)
-provides the workflow. Integrated engines retain their complete dispatch
+before extending shared services. Integrated engines retain their complete dispatch
 catalogues and host seam while following the same contract-first analysis.
 
 Inspect complete relevant dispatchers and helper/lifecycle bodies at the
@@ -80,11 +73,10 @@ and dependencies. Evidence-backed aliases, no-ops and reserved entries retain
 their original behavior. Report unresolved and partial entries as open until
 their contracts are covered. Measure game exercise coverage separately.
 
-Each syscall must implement its full native contract before entering normal
-dispatch. Track incomplete experiments and existing gaps under
-[ADR 0105](adr/0105-self-admitted-technical-debt.md), including the history of
-partial progress and code moves. Remove a record after implementing and
-verifying its entire scope.
+Partial implementations are allowed. Mark what is still missing with a short
+comment at the code (what is missing and what completes it), and list the
+engine's unimplemented items on its [wiki page](wiki/README.md). Do not keep a
+separate debt or adjudication ledger.
 
 Present the inventory as a readable API table: native API/opcode, purpose,
 profile, corresponding CrySirror API, connected behavior and remaining gap.
@@ -100,7 +92,7 @@ Each developer reference must include:
 | Shared services | Native operation family, corresponding CrySirror service and completion boundary. |
 | Implementation tables | Opcode/syscall/export IDs or names, purpose, source implementation, argument guards and explicit gaps. |
 | Dynamic dispatch | Receiver/class/module scope, overloads, conditional ranges, aliases, registration loops and caller-defined namespaces. |
-| Evidence | Source identities separately from compilation and exercised behavior. Unknown native totals remain explicit. |
+| Provenance | Source and binary identities. Unknown native totals remain explicit. |
 
 Maintain the ABI/service contract above each reference's generated marker.
 Regenerate source tables after dispatch changes. Preserve full guards and
@@ -111,17 +103,13 @@ their incoming links and retain source provenance, licence notices and native
 findings beside the code. Current reference material must not depend on a
 handoff log.
 
-Authorized reverse engineering uses the
-[onboarding skill](../.agents/skills/crysirror-engine-onboarding/SKILL.md).
-Static inspection is the default. Preserve user originals and keep derived
-outputs private and ignored. Analysis permissions do not authorize execution of
-an original EXE/DLL, emulator, debugger target or shader compiler. Existing
-explicit authorization for a specific action remains valid.
+Preserve user originals and keep derived outputs private and ignored.
 
 ## Integrated runtime contracts
 
-Maintain native runtime modules within workspace crates, with a documented host
-seam. Remove standalone launcher/device ownership from the default integration
+Maintain the adapter in the workspace, with a documented host seam.
+The [four desktop integrations](INTEGRATED_ENGINES.md) use upstream embedded
+libraries pinned by Cargo.lock. Retain platform ports inside workspace crates. Remove standalone launcher/device ownership from the default integration
 path. Define these contracts at that seam:
 
 | Area | Required contract |
@@ -136,8 +124,7 @@ path. Define these contracts at that seam:
 | Saves | Original-save and framework-snapshot support separately; reconstruct pending resources, audio, motion and input before publishing the restored session. |
 
 Opaque native frames/audio are permitted for this mode; they do not count as
-newly extracted shared APIs. Shared migration needs separate implementation
-and evidence. Unsupported output paths fail before boot or at the actual
+newly extracted shared APIs. Unsupported output paths fail before boot or at the actual
 operation; they cannot silently become ignored commands.
 
 The default integrated player must use GPU composition. CPU asset decoding and
@@ -150,20 +137,15 @@ per-frame GPU readback as integration work in the version/change table.
 Use the [memory contract](MEMORY_MANAGEMENT.md) and source-specific
 [PS Vita](../platform/psv/PLATFORM.md) / [Switch](../platform/switch/PLATFORM.md)
 notes for memory domains, shader/backend limitations and completion ownership.
-Configured heaps, theoretical capacity and emulator observations are distinct
-from a measured application budget or real-device acceptance.
-
-Maintain one table in the adapter README for targets affected by the task.
-Include unimplemented targets as explicit gaps. Distinguish `not connected`,
-`source implemented`, `release compiled` and `behavior observed` per cell.
-Unavailable SDKs are not evidence that a backend works.
+Maintain one table in the adapter README for targets affected by the task,
+including unimplemented targets as explicit gaps.
 
 | Target | Review separately |
 | --- | --- |
 | Windows / Linux / macOS | Build/link dependencies, storage, winit lifecycle, GPU backend, audio output, dialogs, encoding and save locations. One OS does not validate the other two. |
 | iOS / Android | Native packaging, view generations, touch, suspend/audio interruption, surface/device replacement, storage permissions and process-death/save policy. Keep desktop dialogs/winit assumptions outside portable runtime code. |
 | Browser | wasm dependencies, injected resources, asynchronous reads, workers/atomics, audio activation and GPU/readback limits. Native threads, local paths and dynamic libraries do not automatically translate. |
-| Vita / Switch | Native GXM/deko3d rendering, audio, storage and task backends. Track implementation, compilation and device behavior separately. No desktop GL/wgpu/window assumption or desktop RT guarantee. |
+| Vita / Switch | Native GXM/deko3d rendering, audio, storage and task backends. No desktop GL/wgpu/window assumption or desktop RT guarantee. |
 
 An initial scoped implementation need not claim every target. Keep platform
 code behind host/backend boundaries so missing services can be connected
@@ -171,9 +153,8 @@ deliberately. Record real canvas, memory, codec, thread and rendering limits.
 
 ## Documentation ownership
 
-`UPSTREAM.md` is reserved for the four engines maintained in separate upstream
-repositories: Siglus, BGI, SoftPAL and RFVP. Each integrated crate records its
-upstream revision and retained host changes there. Adopted VMs and shared
+Integrated crates record upstream revisions and host changes in
+`UPSTREAM.md`. Adopted VMs and shared
 components use source comments, `SOURCE.json` or focused `SOURCE_NOTES.md` for
 native findings and attribution; they do not maintain an `UPSTREAM.md`.
 
@@ -181,7 +162,7 @@ For integrated engines, maintain a concise upstream-version and local-change
 table in [the integration reference](INTEGRATED_ENGINES.md). Record the complete
 base commit, later selected imports and files changed for the host. State the
 actual default rendering path: GPU composition, CPU composition or GPU readback.
-Keep update instructions separate from dated execution logs. Do not describe
+Do not describe
 uploading a CPU-composed screen as GPU composition.
 
 | Location | Maintained content |
@@ -189,46 +170,16 @@ uploading a CPU-composed screen as GPU composition.
 | Adapter `README.md` | Current mode, module entry points, launch/configuration, host contracts, platform matrix and actual gaps. |
 | `SOURCE.json`, licence/notice files | Source URL/revision/digest, provenance, adopted parts and local changes; no invented pins or proprietary payloads. |
 | Source comments / focused module notes | Native call/field mappings, original no-op evidence, assumptions and unresolved branches beside their implementation. |
-| `docs/validation/<topic>.md` | Dated commands, exact binary/profile/environment, implementation versus compilation versus behavior, failures and unexercised boundaries. Private data and large raw traces stay ignored. |
 | Shared API reference / ADR / guide | Public contracts, architectural decisions and user-facing operation. Regenerate docs/api and its fingerprint log when the public API changes. |
 
 Use the [Engine Wiki](wiki/README.md) to route readers to the owning crate,
-native reference and dated evidence. Keep each fact in its owning document
+native reference and known gaps. Keep each fact in its owning document
 rather than restating it in a global log. Remove contradicted current claims,
 repair links when retiring a document, and preserve provenance and licences.
 
-## Validation and completion
+## Verification
 
-Use local release checks appropriate to the changed boundary and existing
-authorization. Do not add superficial tests, run unrelated whole-workspace
+Use local release checks appropriate to the changed boundary. Do not add superficial tests, run unrelated whole-workspace
 regressions or create debug artifacts. For a new
 risky semantic/output boundary, choose the smallest check capable of exposing
 an incorrect state transition or lifetime; existing fixtures may suffice.
-
-Finish the supported profiles' reverse analysis and implementation before the
-full game acceptance pass. Use synthetic checks while implementing individual
-families. For desktop acceptance, use the normal GUI player and renderer with
-no window or audio device:
-
-```sh
-./target/release/crysirror play "$game_dir" --headless --no-audio \
-  --data-dir "$isolated_state" --input-track "$replay" --frames "$frame_limit" \
-  --capture "$capture"
-```
-
-1. If the game has a title screen, exercise settings and other reachable
-   menus first. Open, change, apply and cancel options where available,
-   confirm persistence across restart, and check return/navigation paths.
-   Cover accessible load/save, extras/gallery and exit/reset interactions.
-2. Replay the complete game flow, including relevant choices, routes and
-   endings. Exercise native saves with separate writable state. Include
-   unlock-dependent menus after reaching their required game state.
-3. Check the expected UI or VM state, representative captured frames and
-   the actual route ending or native halt. Use the frame budget as a
-   watchdog. Record any limit exhaustion before the expected state and any
-   runtime error with its native opcode and PC.
-
-Record implementation, compilation and behavior separately. Headless
-evidence covers the GUI canvas, input routing and progression actually
-exercised. Record physical OS menu interactions, audio output fidelity,
-mobile lifecycle and console hardware as separate evidence when relevant.

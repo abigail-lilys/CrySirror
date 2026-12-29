@@ -92,10 +92,7 @@ pub fn dispatch(ctx: &mut CommandContext, args: &[Value]) -> Result<bool> {
 
             let wait = op == mov_op::PLAY_WAIT || op == mov_op::PLAY_WAIT_KEY;
             let key_skip = op == mov_op::PLAY_WAIT_KEY;
-            if let Some(id) = ctx.globals.mov.audio_id.take() {
-                ctx.movie.stop_audio(id);
-            }
-            ctx.movie.stop();
+            ctx.close_global_movie_runtime();
             let info = ctx.movie.play(name, wait, key_skip)?;
             // C++ C_elm_mov::play starts native playback immediately and MOV_WAIT observes
             // is_playing().  Do not synchronously decode the whole movie here: doing so makes
@@ -130,11 +127,7 @@ pub fn dispatch(ctx: &mut CommandContext, args: &[Value]) -> Result<bool> {
             Ok(true)
         }
         mov_op::STOP => {
-            if let Some(id) = ctx.globals.mov.audio_id.take() {
-                ctx.movie.stop_audio(id);
-            }
-            ctx.globals.mov.stop();
-            ctx.movie.stop();
+            ctx.close_global_movie_runtime();
             Ok(true)
         }
         _ => {

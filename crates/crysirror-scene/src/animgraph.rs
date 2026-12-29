@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Animation state machines, blend spaces and montages (ADR 0014).
+//! Animation state machines, blend spaces and montages.
 //! Definitions live in the world; instances are part of the entity's
 //! AnimationState and resolve every fixed step to weighted clip layers, which
 //! the renderer already skins. Notifies become events for gameplay.

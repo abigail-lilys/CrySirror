@@ -17,7 +17,7 @@
 pub mod inertia;
 pub mod modulation;
 pub mod motion;
-pub use eluna::emote_key_from_header;
+pub use eluna::{derive_emote_key, emote_key_from_body, emote_key_from_header};
 use anyhow::{bail, ensure, Context, Result};
 use crysirror_puppet::{FramePart, MotionInfo, ParameterInfo, PartBlend, PlayOptions, PuppetFrame, PuppetSource};
 use eluna::{EmoteDrawPass, EmoteStaticScene, EmoteStaticSprite, TimelinePlayMode};
@@ -266,6 +266,7 @@ fn append_empty_stencil(parts: &mut Vec<FramePart>) -> usize {
         id: "__empty_stencil".into(), texture: 0, positions: Vec::new(), uvs: Vec::new(),
         indices: Vec::new(), colors: Vec::new(), blend: PartBlend::Normal, masks: Vec::new(),
         screen: Vec::new(),
+        alpha_transfer: None,
         invert_mask: false, visible: false,
     });
     index
@@ -302,9 +303,22 @@ fn stencil_sources(
     layer_infos: &HashMap<&[u64], &eluna::EmoteDrawFrameInfo>,
     sprite: &EmoteStaticSprite,
 ) -> (Vec<Vec<u64>>, Vec<Vec<u64>>, bool) {
-    let mut empty_inside = false;
-    let mut inside = Vec::new();
-    let mut outside = Vec::new();
+    let (groups,empty_inside)=stencil_groups(scene,layer_infos,sprite);
+    let mut inside=Vec::new();
+    let mut outside=Vec::new();
+    for (invert,keys) in groups{
+        if invert{outside.extend(keys)}else{inside.extend(keys)}
+    }
+    (inside,outside,empty_inside)
+}
+
+fn stencil_groups(
+    scene:&EmoteStaticScene,
+    layer_infos:&HashMap<&[u64],&eluna::EmoteDrawFrameInfo>,
+    sprite:&EmoteStaticSprite,
+)->(Vec<(bool,Vec<Vec<u64>>)>,bool){
+    let mut groups=Vec::new();
+    let mut empty_inside=false;
     let mut cursor = stencil_parent(&sprite.draw_frame_info, layer_infos);
     let mut visited = HashSet::new();
     while let Some(key) = cursor {
@@ -322,11 +336,11 @@ fn stencil_sources(
             } else {
                 vec![info.native_draw_key.clone()]
             };
-            if info.stencil_phase == 1 { inside.extend(sources) } else { outside.extend(sources) }
+            if !sources.is_empty(){groups.push((info.stencil_phase==2,sources));}
         }
         cursor = stencil_parent(info, layer_infos);
     }
-    (inside, outside, empty_inside)
+    (groups,empty_inside)
 }
 
 fn part_id(s: &EmoteStaticSprite) -> String {
@@ -367,24 +381,30 @@ fn bilerp(c: &[[f32; 4]; 4], u: f32, v: f32) -> [f32; 4] {
 fn blend(mode: u32) -> PartBlend {
     // siglus_scene_vm native_blend_index / native_blend_state.
     match mode & 0xFF0F {
-        1 => PartBlend::Add,
-        2 | 5 => PartBlend::Subtract,
-        3 => PartBlend::Multiply,
-        4 => PartBlend::Screen,
         // Buffered mode 0x108 takes the per-channel minimum against the
         // existing puppet colour and uses texture alpha as its strength.
         0x108 => PartBlend::Darken,
         0x102 => PartBlend::Overlay,
         0x103 => PartBlend::HardLight,
         0x105 => PartBlend::ColorDodge,
-        _ => PartBlend::Normal,
+        // Unrecognized buffer flags use the native low-nibble operation.
+        _ => match mode & 15 {
+            1 => PartBlend::Add,
+            2 | 5 => PartBlend::Subtract,
+            3 => PartBlend::Multiply,
+            4 => PartBlend::Screen,
+            _ => PartBlend::Normal,
+        },
     }
 }
 fn frame_blend(mode: u32, parameter: f32) -> Result<PartBlend> {
     if mode & 0xFF0F == 0x10c {
-        ensure!(parameter.is_finite() && parameter >= 1. && f64::from(parameter) <= f64::from(u32::MAX)
-            && parameter.fract() == 0., "unsupported E-mote mosaic grid density {parameter}");
-        let columns = std::num::NonZeroU32::new(parameter as u32).context("empty mosaic grid")?;
+        ensure!(
+            parameter.is_finite(),
+            "nonfinite E-mote mosaic grid density"
+        );
+        let columns = std::num::NonZeroU32::new(parameter.round() as u32)
+            .unwrap_or(std::num::NonZeroU32::MIN);
         Ok(PartBlend::Pixelate { columns })
     } else {
         Ok(blend(mode))
@@ -426,6 +446,10 @@ fn sprite_part(s: &EmoteStaticSprite, texture: u32) -> Result<FramePart> {
         blend: frame_blend(s.blend_mode, s.blend_parameter)?,
         masks: Vec::new(),
         screen: Vec::new(),
+        alpha_transfer: s.draw_frame_info.stencil_wipe_enabled.then_some([
+            s.draw_frame_info.stencil_wipe_scale,
+            s.draw_frame_info.stencil_wipe_bias,
+        ]),
         invert_mask: false,
         visible: true,
     })

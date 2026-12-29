@@ -104,6 +104,7 @@ impl Data {
                         class_id: 4,
                         script: PPtr::default(),
                         pptr: false,
+                        custom: 0,
                         curves: if attribute == 2 { 4 } else { 3 },
                     },
                     channels,
@@ -132,6 +133,7 @@ impl Data {
                 class_id: class,
                 script: PPtr::default(),
                 pptr: false,
+                custom: 0,
                 curves: 1,
             };
             let mut first = 0;
@@ -153,10 +155,8 @@ impl Data {
                     _ => return Err(host(format!("unsupported legacy Transform channel {name}"))),
                 };
                 binding.curves = if binding.attribute == 2 { 4 } else { 3 };
-            } else if class == 114 || binding.ugui(0).is_none() {
-                return Err(host(format!(
-                    "unsupported legacy scalar binding {class}:{name}"
-                )));
+            } else {
+                (binding.attribute, binding.custom) = crate::native::bind::animation::slots::named(class, name);
             }
             let raw = tr
                 .fields("curve")

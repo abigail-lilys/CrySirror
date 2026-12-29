@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Original Linux Mono typed GameObject AddComponent. Scope: ordinary scene
-//! MonoBehaviours, plus reuse of already-attached requirements. Unsupported
+//! MonoBehaviours, Canvas components and their dependencies. Unsupported
 //! native component construction deliberately remains distinct.
 use super::{create_attached_component, modern_gameobject_activation::game_object};
 use crate::native::{
@@ -180,7 +180,12 @@ impl Entry {
             .ok_or_else(|| host("Unity AttributeHelperEngine returned no value"))
     }
 
-    fn requires(&self, vm: &mut Runtime, ty: &TypeHandle) -> R<Vec<TypeHandle>> {
+    fn requires(&self, e: &Engine, vm: &mut Runtime, ty: &TypeHandle) -> R<Vec<TypeHandle>> {
+        if !vm.type_assignable(ty, &self.mono)? {
+            // AttributeHelperEngine stops at MonoBehaviour. Engine types
+            // instead inherit Component directly, so use native metadata.
+            return super::required_components(e, vm, ty);
+        }
         let list = self.helper(vm, self.p.require, ty)?;
         if list.is_null() {
             return Ok(Vec::new());
@@ -196,6 +201,26 @@ impl Entry {
     }
 
     fn uniqueness(&self, vm: &mut Runtime, ty: &TypeHandle) -> R<Option<TypeHandle>> {
+        if !vm.type_assignable(ty, &self.mono)? {
+            let mut cursor = ty.clone();
+            let mut parent = None;
+            for _ in 0..MAX_COMPONENT_PLAN {
+                let a = vm.assembly(cursor.assembly)?;
+                if a.custom_attributes_for(cursor.token).any(|attr| {
+                    a.custom_attribute_type_name(attr).ok().as_deref()
+                        == Some("UnityEngine.DisallowMultipleComponent")
+                }) {
+                    parent = Some(cursor.clone());
+                }
+                if cursor == self.component {
+                    return Ok(parent);
+                }
+                let base = a.type_def(cursor.token)?.extends
+                    .ok_or_else(|| host("AddComponent: missing Component base"))?;
+                cursor = vm.resolve_type(cursor.assembly, base, &cursor.generic_args, &[])?;
+            }
+            return Err(host("AddComponent: invalid component hierarchy"));
+        }
         let v = self.helper(vm, self.p.disallow, ty)?;
         if v.is_null() {
             return Ok(None);
@@ -219,6 +244,26 @@ impl Entry {
                 ));
             }
             if vm.type_assignable(ty, &self.component)? {
+                // Canvas components have real native state, including the
+                // RectTransform prerequisite. Require the owning engine
+                // modules, then run the same dependency plan as scripts.
+                if matches!(
+                    n.as_str(),
+                    "UnityEngine.Canvas"
+                        | "UnityEngine.CanvasGroup"
+                        | "UnityEngine.CanvasRenderer"
+                        | "UnityEngine.RectTransform"
+                ) && let Some(ui) = super::super::ui::canvas_abi::for_core(vm, self.asm)
+                    && ty.assembly
+                        == if n == "UnityEngine.RectTransform" {
+                            self.asm
+                        } else {
+                            ui
+                        }
+                    && ty.generic_args.is_empty()
+                {
+                    return Ok(None);
+                }
                 // Never map an unsupported native component to a generic
                 // script or substitute an unverified native initialization.
                 return Err(host(format!(
@@ -303,6 +348,7 @@ impl Plan {
     fn add(
         &mut self,
         entry: &Entry,
+        e: &Engine,
         vm: &mut Runtime,
         ty: &TypeHandle,
         name: &str,
@@ -321,9 +367,9 @@ impl Plan {
             return Ok(Some(reason));
         }
         self.visiting.push(ty.clone());
-        for req in entry.requires(vm, ty)? {
+        for req in entry.requires(e, vm, ty)? {
             if !self.has(vm, &req)? {
-                if let Some(reason) = self.add(entry, vm, &req, name)? {
+                if let Some(reason) = self.add(entry, e, vm, &req, name)? {
                     return Ok(Some(reason));
                 }
             }
@@ -382,7 +428,7 @@ fn run(entry: &Entry, e: &Engine, vm: &mut Runtime, args: &[Value]) -> R<Option<
         order: Vec::new(),
         visiting: Vec::new(),
     };
-    if let Some(reason) = plan.add(entry, vm, &ty, &name)? {
+    if let Some(reason) = plan.add(entry, e, vm, &ty, &name)? {
         return rejected(reason);
     }
     let mut result = None;
@@ -395,7 +441,7 @@ fn run(entry: &Entry, e: &Engine, vm: &mut Runtime, args: &[Value]) -> R<Option<
             order: Vec::new(),
             visiting: Vec::new(),
         };
-        for req in entry.requires(vm, &next)? {
+        for req in entry.requires(e, vm, &next)? {
             if !current.has(vm, &req)? {
                 return Err(host(
                     "AddComponent: a required component retired before publication",

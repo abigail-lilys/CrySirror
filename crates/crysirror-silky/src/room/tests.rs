@@ -65,6 +65,48 @@ fn room_checkpoint_checks_the_suspended_call_before_replacing_a_live_choice() ->
 }
 
 #[test]
+fn sk02_preserves_optional_seed_and_checks_each_variable_bank() -> Result<()> {
+    let (script, library, live) = action_fixture()?;
+    let original = live.checkpoint()?;
+    let mut saved = Room::decode_checkpoint(&original)?;
+    assert_eq!(saved.vm.random_seed, None);
+    assert!(
+        serde_json::to_value(&saved.vm)?
+            .get("random_seed")
+            .is_none()
+    );
+
+    saved.vm.random_seed = Some(5489);
+    let mut banks = serde_json::to_value(&saved.vm.vars)?;
+    banks["extended_bytes"] = serde_json::json!({"16383": 1, "16384": 2, "65535": 255});
+    banks["bytes"]["16383"] = 42.into();
+    saved.vm.vars = serde_json::from_value(banks.clone())?;
+    let data = saved.checkpoint()?;
+    let copy = Room::decode_checkpoint(&data)?;
+    copy.validate(&script, &library)?;
+    assert_eq!(copy.vm.random_seed, Some(5489));
+    assert_eq!(serde_json::to_value(&copy.vm.vars)?, banks);
+    assert_eq!(copy.checkpoint()?, data);
+
+    let mut negative = banks.clone();
+    negative["extended_bytes"]["-1"] = 1.into();
+    assert!(serde_json::from_value::<crate::mes::machine::Variables>(negative).is_err());
+    for (bank, index) in [
+        ("extended_bytes", "65536"),
+        ("bytes", "16384"),
+        ("words", "16384"),
+    ] {
+        let mut invalid = banks.clone();
+        invalid[bank][index] = 1.into();
+        saved.vm.vars = serde_json::from_value(invalid)?;
+        let detached = Room::decode_checkpoint(&saved.checkpoint()?)?;
+        assert!(detached.validate(&script, &library).is_err());
+    }
+    assert_eq!(live.checkpoint()?, original);
+    Ok(())
+}
+
+#[test]
 fn room_label_must_own_the_suspended_instruction_even_with_a_valid_digest() -> Result<()> {
     let (script, library, mut room) = action_fixture()?;
     room.vm.label = Some(crate::story::MESSAGES as i32 - 1);

@@ -4,6 +4,8 @@
 //! programs resolved from the native PSV GXP catalog. See `gxm` for the
 //! driver boundary and `library` for the shader index.
 pub mod library;
+#[cfg(any(test,target_os="vita"))]
+mod spatial;
 #[cfg(target_os = "vita")]
 pub mod gxm;
 

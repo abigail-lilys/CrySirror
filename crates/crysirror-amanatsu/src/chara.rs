@@ -9,7 +9,7 @@
 //! The body bone prefab adds the chest/hip/arm/leg/belly/waist MagicaCloth
 //! springs and `cf_hit_*` colliders, tuned by the card's softness values.
 //!
-//! SATD-amanatsu-port: accessory swing/hide states, face/body shape values
+//! TODO: accessory swing/hide states, face/body shape values
 //! (`customshape`), makeup/paint/eye layers of the `LIF/*` texture creation,
 //! clothing body cut-outs (`body_upper/lower/onepi` types), blend shapes
 //! and poses are not applied.
@@ -377,7 +377,7 @@ impl Place {
 /// highlight at its own placement), nose (`mt_nose`, uv2: R), lip and lip
 /// highlight (`mt_lip` R with the B highlight, uv3), as the
 /// `AL/skin_head` forward program mixes them (`HumanFace.ChangeSettingCheek*`
-/// write the card values to the material unchanged). SATD-amanatsu-port:
+/// write the card values to the material unchanged). not ported:
 /// the nose gloss (A), eye shadow (eyelid layer), face detail
 /// and paint and moles are not drawn; highlights are added to the base
 /// texture instead of lit. The expression flush is `flush_layer`.
@@ -417,7 +417,7 @@ fn face_makeup(lists: &Lists, face: &Value, makeup: Option<&Value>) -> Vec<Makeu
 /// The `AL/hair` colour (decompiled forward program; the mask in uv0,
 /// TEXCOORD0 → `v6.zw`): `_Main_color`, then `_Sub_color_02` by the mask's
 /// G and `_Sub_color_01` by its B (each × its alpha), mixed in linear
-/// space. SATD-amanatsu-port: `_Add_skin_color` (md_02 A), the `Ex` hair
+/// space. not ported: `_Add_skin_color` (md_02 A), the `Ex` hair
 /// colours and the shadow tint are not applied.
 pub fn hair_colors(mask: &ImageSurface, main: [f32; 4], start: [f32; 4], end: [f32; 4]) -> ImageSurface {
     let lin = |c: [f32; 4]| [srgb_decode(c[0]), srgb_decode(c[1]), srgb_decode(c[2])];
@@ -443,7 +443,7 @@ pub fn hair_colors(mask: &ImageSurface, main: [f32; 4], start: [f32; 4], end: [f
 /// _hilightmove3)` with `k = 2.5 − 1.2 · _LightLength`; its R strokes mix
 /// `glossColor` by `R · min(a, 0.9) · sat(r + g + b)`; its B band lifts
 /// the saturation (`(c − lum) · 2 + lum`) by `B · _HairHigh2Multiply`
-/// (linear space). SATD-amanatsu-port: the
+/// (linear space). not ported: the
 /// view-dependent shift (normal × `_hilightmove`/`_hilightmove2`, view
 /// parallax), the fresnel weight and card `glossSize` are not applied: the
 /// band is fixed on the hair.
@@ -947,7 +947,7 @@ impl Human {
         // list's), the card's two corrections on `N_move`/`N_move2`
         // (`UpdateAccessoryMoveFromInfo`: position × 0.1, Euler degrees,
         // scale) and the card colours through the material's colour mask.
-        // SATD-amanatsu-port: `DynamicBone` swing, hide categories, visible
+        // TODO: `DynamicBone` swing, hide categories, visible
         // timings, patterns, gloss/metallic and hair-coloured accessories
         // are not applied.
         let acs = crysirror_unity::msgpack::decode(coord.block("Accessory").context("coordinate Accessory")?)?;
@@ -1027,7 +1027,7 @@ pub fn motion_controller(female: bool) -> (String, &'static str) {
 impl Human {
     /// A controller state's motion as glTF tracks: the state's height
     /// blend tree (`_S`/`_M`/`_L` clips) at the card's height, nearest
-    /// child (SATD-amanatsu-port: no blending between the three).
+    /// child (not ported: no blending between the three).
     pub fn state_tracks(&self, unity: &mut Unity, state: &str) -> Result<crysirror_unity::world6::ClipTracks> {
         let (bundle, name) = motion_controller(self.female);
         self.controller_tracks(unity, &bundle, name, state)
@@ -1462,7 +1462,7 @@ impl SceneAssets for CharaAssets<'_> {
                                 // (card values in `_Eye_position`); the pupil
                                 // `(uv + off − 0.5) · _Pipil_size + 0.5`; highlight N
                                 // `(uv + off + 0.5 · H.zw − 0.5) · H.xy · _Eye_position_add.xy + 0.5`.
-                                // SATD-amanatsu-port: `_rotation`, parallax,
+                                // TODO: `_rotation`, parallax,
                                 // `_Eye_open`, the gradation and the highlights'
                                 // unfollow terms are not applied.
                                 let add = m.colors.get("_Eye_position_add").copied().unwrap_or([0.5, 0.5, 0., 0.]);
@@ -1526,7 +1526,7 @@ impl SceneAssets for CharaAssets<'_> {
         let outline = look.outline.unwrap_or([0.25, 0.18, 0.18, 1.]);
         // The material's `_Lamp` ramp (G: shadow amount over the half
         // Lambert term) between the full colour and a shadow tone. The AL
-        // shaders' forward programs (DXBC, see the validation note) shade
+        // shaders' forward programs (DXBC) shade
         // `base · mix(tone, 1, max(lit, 1 − sat(_Shadow_power · 0.4 + 0.5)))`
         // with `tone` the base colour's HSV shade, or `_Shade_color` with
         // `_UseShadowColor`, under the key light clamped to 1. The skin
@@ -1535,7 +1535,7 @@ impl SceneAssets for CharaAssets<'_> {
         // `sat((n·l − 0.05) · 5)`, mix the base shade with the ambient tone
         // and light it with a fixed bluish unlit-side colour
         // (`ToonShading::shadow_light`).
-        // SATD-amanatsu-port: the skin base pre-grade (an overlay layer that
+        // TODO: the skin base pre-grade (an overlay layer that
         // warms and lifts mid tones), SSS, shine and rim terms are not drawn.
         // `HumanGraphic.ChangeRampTexture`: the card's ramp replaces the
         // material's `_Lamp`.
@@ -1558,7 +1558,7 @@ impl SceneAssets for CharaAssets<'_> {
             // Skin derives the tone from its base colour; hair and clothes
             // from the ambient light (`HSV(SH · 0.7 + 0.3)` with the
             // saturation × 1.5: grey for the engine's scalar ambient).
-            // SATD-amanatsu-port: the ambient's hue is not available here.
+            // TODO: the ambient's hue is not available here.
             // (A linear factor; the ramp multiplies display-referred colour.)
             let ambient = (!skin).then(|| [srgb_encode(self.ambient * 0.7 + 0.3); 3]);
             // The programs (checked on their DXBC) mix a base shade with the
@@ -1919,7 +1919,7 @@ pub fn flush_layer(base: &ImageSurface, map: &ImageSurface, st: [f32; 4], color:
 /// Shadow amount of the AL skin programs at 256 steps of the engine's half
 /// Lambert coordinate `u = n·l · 0.4951 + 0.5`: `_Lamp` blue at
 /// `sat((n·l + 0.6) / 1.6)`, the lit part gated by `sat((n·l − 0.05) · 5)`.
-/// SATD-amanatsu-port: the md layers' shift of the lamp coordinate.
+/// TODO: the md layers' shift of the lamp coordinate.
 pub fn skin_ramp_curve(lamp: Option<&ImageSurface>) -> [f32; 256] {
     std::array::from_fn(|x| {
         let nl = (x as f32 / 255. - 0.5) / 0.4951;
@@ -1982,7 +1982,7 @@ pub fn hsv_shade(c: [f32; 3]) -> [f32; 3] {
 /// `lerp(_mdGIntensity, 0.5, B)`. As a toon shadow layer: colour
 /// `base · k · mix(tone, 1, floor)` in linear space (tone: `_Shade_color` or
 /// the HSV shade),
-/// amount the md value. SATD-amanatsu-port: the original shifts the `_Lamp`
+/// amount the md value. not ported: the original shifts the `_Lamp`
 /// coordinate by this amount and light terms (not decoded); the layer
 /// applies it at a fixed 1.5× strength.
 /// A material/card colour (sRGB, alpha linear) in linear space.
@@ -2045,7 +2045,7 @@ fn md_shadow_layer(base: &ImageSurface, md: &ImageSurface, srgb: bool, k: f32, t
 /// 0.31) − (R − md2.B))`, amount `(1 − r) / clamp(1 − 0.5 · _mdGPower ·
 /// (1 − B), 0.5, 1) · lerp(_mdGIntensity, 0.5, B)` (G marks the outer face
 /// and neck, R and the md2 oval cancel in the face centre).
-/// SATD-amanatsu-port: the nose/lip `_spmap` maxima and the `_Lamp`
+/// TODO: the nose/lip `_spmap` maxima and the `_Lamp`
 /// coordinate shift are not applied (fixed strength as for the body).
 fn face_md_layer(base: &ImageSurface, md: &ImageSurface, md2: Option<&ImageSurface>, k: f32, floor: f32, m: &UnityMaterial) -> ImageSurface {
     let get = |n: &str, d: f32| m.floats.get(n).copied().unwrap_or(d);
@@ -2064,7 +2064,7 @@ fn face_md_layer(base: &ImageSurface, md: &ImageSurface, md2: Option<&ImageSurfa
 /// programs): `sat(G / clamp(1 − 0.5 · _mdGPower, 0.5, 1)) · _mdGIntensity`
 /// of the (linearised) md texture in uv0, as a 256² shadow layer (every
 /// clothing variant carries one).
-/// SATD-amanatsu-port: the `_Lamp` coordinate shift is not applied (fixed
+/// TODO: the `_Lamp` coordinate shift is not applied (fixed
 /// strength as for the body).
 fn green_md_layer(base: &ImageSurface, md: &ImageSurface, k: f32, tone: Option<[f32; 3]>, floor: f32, m: &UnityMaterial) -> ImageSurface {
     let get = |n: &str, d: f32| m.floats.get(n).copied().unwrap_or(d);

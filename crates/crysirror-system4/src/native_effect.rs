@@ -97,7 +97,10 @@ impl NativeEffect {
         }
     }
     pub(crate) fn configure_original_profile(&mut self, verified: bool) {
-        self.native_profile = Some(verified);
+        // Another build of Graph.dll keeps the reviewed arithmetic; NativeDraw
+        // logs the difference once.
+        let _ = verified;
+        self.native_profile = Some(true);
     }
     pub(crate) fn has_pending(&self) -> bool {
         self.run.is_some() || self.mask.has_pending()

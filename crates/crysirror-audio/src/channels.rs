@@ -17,8 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) fn asset(
     input: AudioAsset,
     gain: f32,
-    storage: &dyn ClientStorage,
-    prepared_bank: Option<&crate::synth::midi::Bank>,
+    storage: &std::sync::Arc<dyn ClientStorage>,
+    banks: &crate::synth::midi::Banks,
+    client: u32,
 ) -> Result<Box<dyn AudioSource>> {
     ensure!(
         input.path.mount() == Mount::Asset,
@@ -32,13 +33,11 @@ pub(super) fn asset(
         reader.len().map_err(|e| anyhow::anyhow!("{e}"))? <= 512 * 1024 * 1024,
         "encoded stream size limit"
     );
-    let source=if extension.is_some_and(|v|v.eq_ignore_ascii_case("mid") || v.eq_ignore_ascii_case("midi")){
-        let font = match prepared_bank {
-            Some(bank) => bank.font()?,
-            None => crate::synth::midi::read_bank(storage)?,
-        };
-        crate::synth::midi::open(reader.as_ref(), font)?
-    }else{crate::decoder::open_asset(reader,extension)?};
+    let source = if extension.is_some_and(|v| v.eq_ignore_ascii_case("mid") || v.eq_ignore_ascii_case("midi")) {
+        crate::synth::midi::open(reader.as_ref(), banks.get(client, storage).font()?)?
+    } else {
+        crate::decoder::open_asset(reader, extension)?
+    };
     wrap_source(
         source,
         input.frame_limit,
@@ -321,7 +320,7 @@ pub(super) fn prepare(
     })
 }
 pub struct ChannelAudio {
-    pub(super) midi_banks: BTreeMap<u32, std::sync::Weak<crate::synth::midi::Bank>>,
+    pub(super) midi_banks: std::sync::Arc<crate::synth::midi::Banks>,
     /// Message queues of live MIDI channels (`PlayMidiStream`).
     pub(super) live_midi: BTreeMap<(u32, u32), std::sync::Arc<crate::synth::midi::LiveMidiQueue>>,
     /// Shared frames of writable PCM ring channels (`PlayPcmRing`).
@@ -367,13 +366,7 @@ impl Default for ChannelAudio {
 impl ChannelAudio {
     pub fn midi_bank(&mut self, client: u32, storage: std::sync::Arc<dyn ClientStorage>)
         -> std::sync::Arc<dyn crysirror_core::service::MidiBankPreparation> {
-        self.midi_banks.retain(|_, bank| bank.strong_count() > 0);
-        if let Some(bank) = self.midi_banks.get(&client).and_then(std::sync::Weak::upgrade) {
-            return bank;
-        }
-        let bank = std::sync::Arc::new(crate::synth::midi::Bank::new(storage));
-        self.midi_banks.insert(client, std::sync::Arc::downgrade(&bank));
-        bank
+        self.midi_banks.get(client, &storage)
     }
 
     pub fn set_channel_retirement(&mut self, client: u32, channel: u32, retire: bool) -> Result<bool> {
@@ -407,6 +400,14 @@ impl ChannelAudio {
             }
         }
         Ok(())
+    }
+    /// Inspect the live channel's incoming transport envelope in output frames.
+    pub fn fade_in_frames(&self, client: u32, channel: u32) -> Result<Option<u64>> {
+        self.voices
+            .get(&(client, channel))
+            .filter(|h| self.mixer.is_playing(client, **h))
+            .map(|h| self.mixer.fade_in_frames(client, *h))
+            .transpose()
     }
     pub fn playback_info(
         &self,

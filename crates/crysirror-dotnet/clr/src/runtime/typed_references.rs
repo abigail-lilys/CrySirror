@@ -24,7 +24,7 @@ impl Runtime {
                 ),
                 (
                     FieldHandle::new(usize::MAX, TYPE, ty),
-                    Value::Token(RuntimeToken::Type(element)),
+                    Value::Token(RuntimeToken::Type(element.into())),
                 ),
             ]),
         })))
@@ -49,7 +49,7 @@ impl Runtime {
             .get(&FieldHandle::new(usize::MAX, TYPE, record.ty.clone()));
         match (address, ty) {
             (Some(Value::ByRef(address)), Some(Value::Token(RuntimeToken::Type(ty)))) => {
-                Ok((address.clone(), ty.clone()))
+                Ok((address.clone(), ty.as_ref().clone()))
             }
             _ => Err(managed(
                 "System.NullReferenceException",
@@ -96,12 +96,12 @@ impl Runtime {
                     Ok(Some(self.box_for_type(value, &element)?))
                 }
                 "GetTargetType" if self.base_type_name(&returned)? == "System.Type" => Ok(Some(
-                    Value::Object(self.reflection_object(RuntimeToken::Type(element))?),
+                    Value::Object(self.reflection_object(RuntimeToken::Type(element.into()))?),
                 )),
                 "TargetTypeToken"
                     if self.base_type_name(&returned)? == "System.RuntimeTypeHandle" =>
                 {
-                    Ok(Some(Value::Token(RuntimeToken::Type(element))))
+                    Ok(Some(Value::Token(RuntimeToken::Type(element.into()))))
                 }
                 _ => Err(unsupported().into()),
             }

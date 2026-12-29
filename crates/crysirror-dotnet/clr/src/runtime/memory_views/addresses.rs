@@ -54,18 +54,8 @@ impl Runtime {
     ) -> Result<()> {
         match address {
             ManagedByRef::Native { address, .. } => self.native_memory_validate(*address, count),
-            ManagedByRef::MemoryView {
-                owner,
-                source_element,
-                byte_offset,
-                ..
-            } => self.memory_view_range(*owner, source_element, *byte_offset, count),
-            ManagedByRef::Reinterpreted {
-                base,
-                source_element,
-                byte_offset,
-                ..
-            } => {
+            ManagedByRef::MemoryView(view) => { let MemoryView { owner, source_element, byte_offset, .. } = &**view; self.memory_view_range(*owner, source_element, *byte_offset, count) },
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, source_element, byte_offset, .. } = &**view;
                 let size = self.cached_memory_view_layout(source_element)?.layout.size;
                 let offset = usize::try_from(*byte_offset)
                     .map_err(|_| invalid("negative managed byte offset"))?;
@@ -88,39 +78,27 @@ impl Runtime {
                 element,
                 read_only: false,
             },
-            ManagedByRef::MemoryView {
-                owner,
-                source_element,
-                target_element,
-                byte_offset,
-                ..
-            } => ManagedByRef::MemoryView {
+            ManagedByRef::MemoryView(view) => { let MemoryView { owner, source_element, target_element, byte_offset, .. } = *view; ManagedByRef::from(MemoryView {
                 owner,
                 source_element,
                 target_element,
                 byte_offset,
                 read_only: false,
-            },
-            ManagedByRef::Reinterpreted {
-                base,
-                source_element,
-                target_element,
-                byte_offset,
-                ..
-            } => ManagedByRef::Reinterpreted {
-                base: Box::new(self.writable_address(*base)),
+            }) },
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, source_element, target_element, byte_offset, .. } = *view; ManagedByRef::from(Reinterpreted {
+                base: self.writable_address(base),
                 source_element,
                 target_element,
                 byte_offset,
                 read_only: false,
-            },
-            ManagedByRef::StringElement { string, index } => ManagedByRef::MemoryView {
+            }) },
+            ManagedByRef::StringElement { string, index } => ManagedByRef::from(MemoryView {
                 owner: string,
                 source_element: TypeHandle::builtin(3),
                 target_element: TypeHandle::builtin(3),
                 byte_offset: index * 2,
                 read_only: false,
-            },
+            }),
             ManagedByRef::StructField { parent, field } => ManagedByRef::StructField {
                 parent: Box::new(self.writable_address(*parent)),
                 field,
@@ -136,7 +114,7 @@ impl Runtime {
         Ok(match owner {
             Value::Null => ManagedByRef::Native {
                 address: 0,
-                element: element.clone(),
+                element: element.clone().into(),
                 read_only: false,
             },
             Value::Object(owner) => {
@@ -171,14 +149,12 @@ impl Runtime {
             ManagedByRef::Native { address, .. } => Ok((
                 ManagedByRef::Native {
                     address: 0,
-                    element: TypeHandle::builtin(5),
+                    element: TypeHandle::builtin(5).into(),
                     read_only: false,
                 },
                 *address as isize,
             )),
-            ManagedByRef::MemoryView {
-                owner, byte_offset, ..
-            } => Ok((ManagedByRef::Boxed(*owner), *byte_offset as isize)),
+            ManagedByRef::MemoryView(view) => { let MemoryView { owner, byte_offset, .. } = &**view; Ok((ManagedByRef::Boxed(*owner), *byte_offset as isize)) },
             ManagedByRef::ArrayElement { array, index } => {
                 let ObjectData::Array { element_type, .. } = self.heap.get(*array)? else {
                     return Err(invalid("address identity array"));
@@ -198,9 +174,7 @@ impl Runtime {
                     .checked_mul(2)
                     .ok_or_else(|| invalid("address identity overflow"))? as isize,
             )),
-            ManagedByRef::Reinterpreted {
-                base, byte_offset, ..
-            } => {
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, byte_offset, .. } = &**view;
                 let (base, offset) = self.address_identity(base)?;
                 Ok((base, offset.wrapping_add(*byte_offset)))
             }
@@ -211,16 +185,32 @@ impl Runtime {
     pub(crate) fn address_is_readonly(address: &ManagedByRef) -> bool {
         match address {
             ManagedByRef::StringElement { .. } => true,
-            ManagedByRef::MemoryView { read_only, .. } | ManagedByRef::Native { read_only, .. } => {
-                *read_only
-            }
-            ManagedByRef::Reinterpreted {
-                base, read_only, ..
-            } => *read_only || Self::address_is_readonly(base),
+            ManagedByRef::MemoryView(view) => view.read_only,
+            ManagedByRef::Native { read_only, .. } => *read_only,
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, read_only, .. } = &**view; *read_only || Self::address_is_readonly(base) },
             ManagedByRef::StructField { parent, .. } => Self::address_is_readonly(parent),
             ManagedByRef::Static(field) => field.owner.is_builtin(),
             _ => false,
         }
+    }
+
+    /// The operands of a comparison: a managed pointer beside a native one,
+    /// or two managed ones being ordered, compare as native addresses.
+    pub(crate) fn comparable(&mut self, x: Value, b: Value, equality: bool) -> Result<(Value, Value)> {
+        let native = |vm: &mut Self, v: &Value| -> Result<Value> {
+            Ok(match v {
+                Value::ByRef(address) => Value::NativeInt(vm.byref_to_native(address)? as isize),
+                other => other.clone(),
+            })
+        };
+        Ok(match (&x, &b) {
+            // A managed pointer is never null here; it needs no address.
+            (Value::ByRef(_), Value::NativeInt(0)) => (Value::NativeInt(1), b),
+            (Value::NativeInt(0), Value::ByRef(_)) => (x, Value::NativeInt(1)),
+            (Value::ByRef(_), Value::NativeInt(_)) | (Value::NativeInt(_), Value::ByRef(_)) => (native(self, &x)?, native(self, &b)?),
+            (Value::ByRef(_), Value::ByRef(_)) if !equality => (native(self, &x)?, native(self, &b)?),
+            _ => (x, b),
+        })
     }
 
     /// CIL pointer arithmetic uses byte offsets while preserving the managed owner.
@@ -228,6 +218,11 @@ impl Runtime {
         let element = self.address_element_type(&address)?;
         let offset = if subtract { offset.wrapping_neg() } else { offset };
         Ok(Value::ByRef(self.address_view(address, &element, &element, offset, false)?))
+    }
+
+    pub(crate) fn has_byte_layout(&mut self, ty: &TypeHandle) -> Result<bool> {
+        Ok(self.memory_view_layouts.contains_key(ty)
+            || !self.type_contains_references(ty, &mut HashSet::default())?)
     }
 
     pub(crate) fn address_view(
@@ -240,15 +235,20 @@ impl Runtime {
     ) -> Result<ManagedByRef> {
         self.memory_view_layout(source)?;
         self.memory_view_layout(target)?;
-        if let ManagedByRef::StructField { parent, field } = &address {
-            let parent_type = self.address_element_type(parent)?;
+        // A field of a struct that holds references is its own storage: the
+        // struct has no byte layout, and pointers into a fixed buffer of it
+        // stay within the field.
+        if let ManagedByRef::StructField { parent, field } = &address
+            && let parent_type = self.address_element_type(parent)?
+            && self.has_byte_layout(&parent_type)?
+        {
             let layout = self.memory_view_layout(&parent_type)?;
             let NativeValueKind::Fields(fields) = &layout.layout.kind else {
                 return Err(invalid("struct byte field parent"));
             };
             let offset = fields
                 .iter()
-                .find(|(candidate, ..)| candidate == field)
+                .find(|(candidate, ..)| *candidate == **field)
                 .map(|(_, offset, _)| *offset)
                 .ok_or_else(|| invalid("struct byte field offset"))?;
             let offset = isize::try_from(offset)
@@ -277,22 +277,16 @@ impl Runtime {
                 address, read_only, ..
             } => ManagedByRef::Native {
                 address: address.wrapping_add_signed(delta),
-                element: target.clone(),
+                element: target.clone().into(),
                 read_only: readonly || read_only,
             },
-            ManagedByRef::MemoryView {
-                owner,
-                source_element,
-                byte_offset,
-                read_only,
-                ..
-            } => ManagedByRef::MemoryView {
+            ManagedByRef::MemoryView(view) => { let MemoryView { owner, source_element, byte_offset, read_only, .. } = *view; ManagedByRef::from(MemoryView {
                 owner,
                 source_element,
                 target_element: target.clone(),
                 byte_offset: add(byte_offset)?,
                 read_only: readonly || read_only,
-            },
+            }) },
             ManagedByRef::ArrayElement { array, index } => {
                 let ObjectData::Array { element_type, .. } = self.heap.get(array)? else {
                     return Err(invalid("byte reference owner is not array"));
@@ -304,13 +298,13 @@ impl Runtime {
                 let offset = index
                     .checked_mul(width)
                     .ok_or_else(|| invalid("array byte offset overflow"))?;
-                ManagedByRef::MemoryView {
+                ManagedByRef::from(MemoryView {
                     owner: array,
                     source_element: source.clone(),
                     target_element: target.clone(),
                     byte_offset: add(offset)?,
                     read_only: readonly,
-                }
+                })
             }
             ManagedByRef::StringElement { string, index } => {
                 if source != &TypeHandle::builtin(3) {
@@ -319,21 +313,15 @@ impl Runtime {
                 let offset = index
                     .checked_mul(2)
                     .ok_or_else(|| invalid("string byte offset overflow"))?;
-                ManagedByRef::MemoryView {
+                ManagedByRef::from(MemoryView {
                     owner: string,
                     source_element: source.clone(),
                     target_element: target.clone(),
                     byte_offset: add(offset)?,
                     read_only: true,
-                }
+                })
             }
-            ManagedByRef::Reinterpreted {
-                base,
-                source_element,
-                byte_offset,
-                read_only,
-                ..
-            } => ManagedByRef::Reinterpreted {
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, source_element, byte_offset, read_only, .. } = *view; ManagedByRef::from(Reinterpreted {
                 base,
                 source_element,
                 target_element: target.clone(),
@@ -341,14 +329,14 @@ impl Runtime {
                     .checked_add(delta)
                     .ok_or_else(|| invalid("byte address offset overflow"))?,
                 read_only: readonly || read_only,
-            },
-            other => ManagedByRef::Reinterpreted {
-                base: Box::new(other),
+            }) },
+            other => ManagedByRef::from(Reinterpreted {
+                base: other,
                 source_element: source.clone(),
                 target_element: target.clone(),
                 byte_offset: delta,
                 read_only: readonly,
-            },
+            }),
         })
     }
 
@@ -358,19 +346,9 @@ impl Runtime {
         count: usize,
     ) -> Result<Vec<u8>> {
         match address {
-            ManagedByRef::MemoryView {
-                owner,
-                source_element,
-                byte_offset,
-                ..
-            } => self.memory_view_read_bytes(*owner, source_element, *byte_offset, count),
+            ManagedByRef::MemoryView(view) => { let MemoryView { owner, source_element, byte_offset, .. } = &**view; self.memory_view_read_bytes(*owner, source_element, *byte_offset, count) },
             ManagedByRef::Native { address, .. } => self.native_memory_snapshot(*address, count),
-            ManagedByRef::Reinterpreted {
-                base,
-                source_element,
-                byte_offset,
-                ..
-            } => {
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, source_element, byte_offset, .. } = &**view;
                 let layout = self.cached_memory_view_layout(source_element)?;
                 let start = usize::try_from(*byte_offset)
                     .map_err(|_| invalid("negative managed byte offset"))?;
@@ -396,19 +374,9 @@ impl Runtime {
             return Err(invalid("byte write through readonly reference"));
         }
         match address {
-            ManagedByRef::MemoryView {
-                owner,
-                source_element,
-                byte_offset,
-                ..
-            } => self.memory_view_write_bytes(*owner, source_element, *byte_offset, input),
+            ManagedByRef::MemoryView(view) => { let MemoryView { owner, source_element, byte_offset, .. } = &**view; self.memory_view_write_bytes(*owner, source_element, *byte_offset, input) },
             ManagedByRef::Native { address, .. } => self.native_memory_write(*address, input),
-            ManagedByRef::Reinterpreted {
-                base,
-                source_element,
-                byte_offset,
-                ..
-            } => {
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, source_element, byte_offset, .. } = &**view;
                 let layout = self.memory_view_layout(source_element)?;
                 let start = usize::try_from(*byte_offset)
                     .map_err(|_| invalid("negative managed byte offset"))?;
@@ -430,7 +398,7 @@ impl Runtime {
     pub(crate) fn extended_address_read(&self, address: &ManagedByRef) -> Result<Value> {
         let ty = match address {
             ManagedByRef::Native { element, .. } => element,
-            ManagedByRef::Reinterpreted { target_element, .. } => target_element,
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { target_element, .. } = &**view; target_element },
             _ => return Err(invalid("invalid extended address")),
         };
         let layout = self.cached_memory_view_layout(ty)?;
@@ -447,7 +415,7 @@ impl Runtime {
     ) -> Result<()> {
         let ty = match address {
             ManagedByRef::Native { element, .. } => element,
-            ManagedByRef::Reinterpreted { target_element, .. } => target_element,
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { target_element, .. } = &**view; target_element },
             _ => return Err(invalid("invalid extended address")),
         };
         let layout = self.memory_view_layout(ty)?;

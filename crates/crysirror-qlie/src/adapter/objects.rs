@@ -76,6 +76,23 @@ fn set_name_value(o: &mut Object, name: &str, value: &str) {
     }
     o.table.insert(name.to_ascii_lowercase(), value.into());
 }
+/// Object method arguments evaluated via native 6E9000 (raw `@@...` label
+/// bypasses calculator tokenization): `timer \l` (arg 0), `sys` scene/reset/
+/// request methods (`sr`, `srr`, `rsr`, `r`, `c`, `h`, `l`, `m`, `s`, `qs`,
+/// `ql`, `rr`, `ee`, arg 0), and `sys \eve` (arg 1).
+fn is_native_label_arg(kind: &str, op: &str, index: usize) -> bool {
+    matches!(
+        (kind, op, index),
+        ("timer", "l", 0)
+            | (
+                "sys",
+                "sr" | "srr" | "rsr" | "r" | "c" | "h" | "l" | "m" | "s" | "qs" | "ql" | "rr"
+                    | "ee",
+                0
+            )
+            | ("sys", "eve", 1)
+    )
+}
 pub(super) fn native_key(code: i32) -> Result<u64> {
     use crysirror_core::service::buttons as B;
     match code & 0xffff {
@@ -391,11 +408,42 @@ impl QlieVm {
             "show" => "theora".to_owned(),
             other => other.to_owned(),
         };
+        m.disarm_result_clear();
         let a = ins
             .args
             .iter()
-            .map(|s| m.eval(s))
+            .enumerate()
+            .map(|(i, s)| {
+                if is_native_label_arg(&kind, ins.op.as_str(), i) {
+                    m.eval_label(s).map(Value::Text)
+                } else if kind == "misc"
+                    && ins.op == "fsha"
+                    && i == 0
+                    && s.trim().eq_ignore_ascii_case("self")
+                {
+                    // Native 6F04DC compares the raw argument against "self"
+                    // before expression evaluation so bare `self` denotes ParamStr(0).
+                    Ok(Value::Text("self".into()))
+                } else {
+                    m.eval(s)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
+        m.arm_result_clear();
+        let result = self.dispatch_object_method(h, m, id, kind, ins, a);
+        m.disarm_result_clear();
+        result
+    }
+    fn dispatch_object_method(
+        &mut self,
+        h: &mut dyn HostServices,
+        m: &mut Machine,
+        id: String,
+        kind: String,
+        ins: &Instruction,
+        a: Vec<Value>,
+    ) -> Result<bool> {
+        let op = ins.op.as_str();
         let n = |i: usize| {
             a.get(i)
                 .map(Value::integer)
@@ -403,7 +451,6 @@ impl QlieVm {
                 .map(|n| n.unwrap_or(0))
         };
         let s = |i: usize| a.get(i).map(Value::text).unwrap_or_default();
-        let op = ins.op.as_str();
         if matches!(kind.as_str(), "file" | "path") {
             return self.file_method(h, m, &id, &kind, op, &a);
         }
@@ -628,7 +675,7 @@ impl QlieVm {
                     target.table = table;
                 }
                 "sort" => {
-                    object.lines.sort_by_key(|v| v.to_lowercase());
+                    strings::sort_lines(object);
                     reindex(object);
                 }
                 "bpos" => {
@@ -653,15 +700,7 @@ impl QlieVm {
                     }
                 }
                 "brep" => {
-                    let mut text = s(0);
-                    for line in object.lines.iter().rev() {
-                        if let Some((key, value)) = line.split_once('=') {
-                            if !key.is_empty() {
-                                text = text.replace(key, value);
-                                ensure!(text.len() <= 1024 * 1024, "QLIE table replacement output");
-                            }
-                        }
-                    }
+                    let text = strings::batch_replace(object, s(0))?;
                     m.result_text(0, text);
                 }
                 "idx" | "idxn" => {
@@ -1976,8 +2015,7 @@ impl QlieVm {
                 }
                 "gbc" | "gsc" => {
                     ensure!(a.is_empty(), "QLIE native input receipt ABI");
-                    m.thread_globals_mut()
-                        .insert("resultobj[0]".into(), Value::Int(0));
+                    m.result_obj(0, Value::Int(0));
                     let poll_thread = self.input_thread();
                     let selected = if op == "gbc" {
                         // Poll only ordinary `btn` subtrees: `sbtn` clicks dispatch
@@ -2031,8 +2069,7 @@ impl QlieVm {
                         } else {
                             "bar/pending_change"
                         });
-                        m.thread_globals_mut()
-                            .insert("resultobj[0]".into(), Value::Text(selected));
+                        m.result_obj(0, Value::Text(selected));
                         for index in 0..4 {
                             m.result_text(
                                 index,
@@ -2621,7 +2658,7 @@ impl QlieVm {
                             self.client,
                             AudioRequest::Stop {
                                 channel,
-                                fade_ms: n(0)?.max(0) as f32,
+                                fade_ms: (n(0)?.max(0) as f32).min(600_000.),
                             },
                         )?;
                     }
@@ -2704,7 +2741,7 @@ impl QlieVm {
                             AudioRequest::SetPan {
                                 channel,
                                 pan: (n(0)? as f32 / 512. + 0.5).clamp(0., 1.),
-                                fade_ms: n(1)?.max(0) as f32,
+                                fade_ms: (n(1)?.max(0) as f32).min(600_000.),
                             },
                         )?;
                     }
@@ -3186,7 +3223,7 @@ impl QlieVm {
                 }
                 "v" if kind == "snd" => {
                     let o = self.objects.get_mut(&id).unwrap();
-                    o.gain = n(0)? as f32 / 256.;
+                    o.gain = (n(0)? as f32 / 256.).clamp(0., 4.);
                     o.properties.insert("v".into(), a.clone());
                     if o.channel != 0 {
                         h.submit_audio(
@@ -3194,7 +3231,7 @@ impl QlieVm {
                             AudioRequest::SetGain {
                                 channel: o.channel,
                                 gain: o.gain,
-                                fade_ms: n(1)?.max(0) as f32,
+                                fade_ms: (n(1)?.max(0) as f32).min(600_000.),
                             },
                         )?;
                     }
@@ -3544,13 +3581,14 @@ impl QlieVm {
                         .unwrap_or(0)
                         .max(0) as u64,
                     gain: o.gain,
-                    fade_ms: o
+                    fade_ms: (o
                         .properties
                         .get("v")
                         .and_then(|v| v.get(1))
                         .and_then(|v| v.integer().ok())
                         .unwrap_or(0)
-                        .max(0) as f32,
+                        .max(0) as f32)
+                        .min(600_000.),
                     mix_group,
                     bus: if group == 0 {
                         PcmBus::Music
@@ -3601,6 +3639,7 @@ pub(super) mod cfg_query_tests {
             parameters: Vec::new(),
             executable: None,
             loose_overrides: Vec::new(),
+            pc_system_data_path: None,
         };
         let mut vm = QlieVm::new(ClientId(1), config).unwrap();
         let program = Program::parse_text(script, "").unwrap();
@@ -3666,6 +3705,132 @@ pub(super) mod cfg_query_tests {
         let mut vm = vm();
         assert_eq!(query(&mut vm, "?zz"), 0);
         assert!(vm.unavailable.contains("cfg/zz"));
+    }
+
+    #[test]
+    fn query_commands_clear_stale_result_banks_while_preserving_inputs_and_non_queries() {
+        let script = "\
+@@top
+\\gvar,table,cfg_tbl
+\\scp,cfg_tbl
+\\v,\"flag\",\"0\"
+\\v,\"num\",\"123\"
+\\?v,\"flag\"
+\\cal,ResultInt[1]=42
+\\scp,sys
+\\?skp
+";
+        let program = Arc::new(crate::program::Program::parse("startup.s", script.as_bytes()).unwrap());
+        let mut machine = Machine::new(
+            BTreeMap::from([("startup.s".into(), program)]),
+            "startup.s",
+        )
+        .unwrap();
+        let mut vm1 = vm();
+        let mut host = Host;
+        while let Some(ins) = machine.current().unwrap() {
+            if !machine.control(&ins).unwrap() {
+                assert!(vm1.native(&mut host, &mut machine, &ins).unwrap());
+                machine.frame.pc += 1;
+            }
+        }
+        assert_eq!(machine.value("resultstr[0]").unwrap().text(), "");
+        assert_eq!(machine.value("resultint[0]").unwrap().integer().unwrap(), 0);
+        assert_eq!(machine.value("resultint[1]").unwrap().integer().unwrap(), 0);
+        assert_eq!(machine.value("resultobj[0]").unwrap().integer().unwrap(), 0);
+
+        // Table ?c clears stale ResultStr[0]; non-query \i preserves ResultStr[0];
+        // \stid reads ResultStr[0] before clearing the string bank.
+        let script2 = "\
+@@top
+\\gvar,table,tbl
+\\gvar,int,after_i_ok,stid_val
+\\scp,tbl
+\\v,\"flag\",\"0\"
+\\v,\"num\",\"123\"
+\\?v,\"flag\"
+\\?c
+\\if,ResultStr[0]==\"\" && ResultInt[0]==2\\then
+\\cal,after_i_ok=1
+\\end
+\\?v,\"num\"
+\\i
+\\if,ResultStr[0]==\"123\"\\then
+\\cal,after_i_ok=after_i_ok+10
+\\end
+\\stid,ResultStr[0],99
+\\cal,stid_val=ResultInt[0]
+";
+        let program2 = Arc::new(crate::program::Program::parse("startup.s", script2.as_bytes()).unwrap());
+        let mut machine2 = Machine::new(
+            BTreeMap::from([("startup.s".into(), program2)]),
+            "startup.s",
+        )
+        .unwrap();
+        let mut vm2 = vm();
+        while let Some(ins) = machine2.current().unwrap() {
+            if !machine2.control(&ins).unwrap() {
+                assert!(vm2.native(&mut host, &mut machine2, &ins).unwrap());
+                machine2.frame.pc += 1;
+            }
+        }
+        assert_eq!(machine2.value("after_i_ok").unwrap().integer().unwrap(), 11);
+        assert_eq!(machine2.value("stid_val").unwrap().integer().unwrap(), 123);
+        assert_eq!(machine2.value("resultstr[0]").unwrap().text(), "");
+    }
+
+    #[test]
+    fn blank_line_nt_query_clears_stale_table_string_before_if_resultstr_check() {
+        let script = "\
+@@top
+\\gvar,table,settings
+\\gvar,int,reached_after
+\\scp,settings
+\\v,\"mode\",\"0\"
+\\scp,rep
+\\nt,\"\\subp,@@!Flush\"
+\\scp,sys
+\\?sr
+
+\\if,ResultStr[0]!=\"\"\\then
+\\ret
+\\end
+\\cal,reached_after=1
+\\jmp,@@!Done
+@@!Flush
+\\scp,settings
+\\?v,\"mode\"
+\\if,ResultInt[0]==0\\then
+\\scp,sys
+\\?skp
+\\end
+\\ret
+@@!Done
+";
+        let program = Arc::new(crate::program::Program::parse("startup.s", script.as_bytes()).unwrap());
+        let mut machine = Machine::new(
+            BTreeMap::from([("startup.s".into(), program)]),
+            "startup.s",
+        )
+        .unwrap();
+        let mut vm = vm();
+        let mut host = Host;
+        for _ in 0..200 {
+            match machine.current().unwrap() {
+                Some(ins) => {
+                    if !machine.control(&ins).unwrap() {
+                        assert!(vm.native(&mut host, &mut machine, &ins).unwrap());
+                        machine.frame.pc += 1;
+                    }
+                }
+                None => {
+                    if !machine.return_call().unwrap() {
+                        break;
+                    }
+                }
+            }
+        }
+        assert_eq!(machine.value("reached_after").unwrap().integer().unwrap(), 1);
     }
 }
 
@@ -3864,6 +4029,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -3957,6 +4123,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -4053,6 +4220,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -4157,6 +4325,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -4297,6 +4466,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -4388,6 +4558,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -4629,6 +4800,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -4748,6 +4920,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -4945,6 +5118,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -5058,6 +5232,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -5211,6 +5386,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -5467,6 +5643,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -5803,6 +5980,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -5900,6 +6078,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -6024,6 +6203,7 @@ mod mix_group_tests {
                 parameters: Vec::new(),
                 executable: None,
                 loose_overrides: Vec::new(),
+                pc_system_data_path: None,
             },
         )
         .unwrap();
@@ -6129,6 +6309,7 @@ mod optional_argument_tests {
             parameters: Vec::new(),
             executable: None,
             loose_overrides: Vec::new(),
+            pc_system_data_path: None,
         };
         let mut vm = QlieVm::new(ClientId(1), config).unwrap();
         let mut host = Host;
@@ -6184,6 +6365,7 @@ mod optional_argument_tests {
             parameters: Vec::new(),
             executable: None,
             loose_overrides: Vec::new(),
+            pc_system_data_path: None,
         };
         let mut vm = QlieVm::new(ClientId(1), config).unwrap();
         let mut host = Host;
@@ -6197,5 +6379,193 @@ mod optional_argument_tests {
             .unwrap();
         assert!(machine.value("_EventBgWait[2]").is_err());
         assert!(machine.global_array_extent("_eventbgwait").is_none());
+    }
+
+    #[test]
+    fn table_sort_orders_by_key_name_so_prefix_digit_keys_expand_before_shorter_keys() {
+        let src = b"@@top
+\t\\gvar,table,tpl
+\t\\scp,tpl
+\t\\v,\"$fade\",\"vol:0,dur:$t_base\"
+\t\\v,\"$fade_long\",\"vol:0,dur:$t_long\"
+\t\\v,\"$fade_long2500\",\"vol:0,dur:$t_long2500\"
+\t\\v,\"$t_base\",\"1000\"
+\t\\v,\"$t_long\",\"1500\"
+\t\\v,\"$t_long2500\",\"2500\"
+\t\\v,\"$ev\",\"pri:0\"
+\t\\v,\"$ev2\",\"pri:910\"
+\t\\sort
+\t\\brep,\"0,$fade_long2500,$EV2\"
+\t\\brep,ResultStr[0]
+";
+        let program = Arc::new(crate::program::Program::parse("startup.s", src).unwrap());
+        let mut machine = Machine::new(
+            BTreeMap::from([("startup.s".into(), program.clone())]),
+            "startup.s",
+        )
+        .unwrap();
+        let config = Config {
+            script: "startup.s".into(),
+            canvas: [800, 600],
+            assets: BTreeMap::new(),
+            parameters: Vec::new(),
+            executable: None,
+            loose_overrides: Vec::new(),
+            pc_system_data_path: None,
+        };
+        let mut vm = QlieVm::new(ClientId(1), config).unwrap();
+        let mut host = Host;
+
+        for stmt in &program.code {
+            match stmt.op.as_str() {
+                "gvar" => assert!(machine.control(stmt).unwrap()),
+                "scp" => assert!(vm.native(&mut host, &mut machine, stmt).unwrap()),
+                _ => assert!(vm.object_method(&mut host, &mut machine, stmt).unwrap()),
+            }
+        }
+        assert_eq!(
+            machine.eval("ResultStr[0]").unwrap(),
+            Value::Text("0,vol:0,dur:2500,pri:910".into())
+        );
+
+        let table_id = machine.scope.clone();
+        let keys: Vec<&str> = vm.objects[&table_id]
+            .lines
+            .iter()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                "$ev",
+                "$ev2",
+                "$fade",
+                "$fade_long",
+                "$fade_long2500",
+                "$t_base",
+                "$t_long",
+                "$t_long2500",
+            ]
+        );
+    }
+
+    #[test]
+    fn table_brep_replaces_case_insensitively_and_once_when_value_contains_key() {
+        let mut table = Object {
+            kind: "table".into(),
+            ..Default::default()
+        };
+        strings::install_text(&mut table, "$k=pre_$K_post\r\n$x=val\r\n").unwrap();
+        strings::sort_lines(&mut table);
+        assert_eq!(
+            strings::batch_replace(&table, "$k $K $x $X".into()).unwrap(),
+            "pre_$K_post $K val val"
+        );
+    }
+
+    #[test]
+    fn table_brep_enforces_budget_even_without_a_match() {
+        let mut table = Object { kind: "table".into(), ..Default::default() };
+        strings::install_text(&mut table, "x=y").unwrap();
+        assert!(strings::batch_replace(&table, "a".repeat(1024 * 1024 + 1)).is_err());
+    }
+
+    #[test]
+    fn sound_fade_durations_clamp_to_shared_mixer_limit() {
+        #[derive(Default)]
+        struct AudioCaptureHost {
+            requests: Vec<AudioRequest>,
+        }
+        impl crysirror_core::service::FileSystem for AudioCaptureHost {
+            fn read(
+                &mut self,
+                _: ClientId,
+                _: &crysirror_core::path::VfsPath,
+            ) -> crysirror_core::Result<Vec<u8>> {
+                Err(Error::NotFound)
+            }
+            fn write_atomic(
+                &mut self,
+                _: ClientId,
+                _: &crysirror_core::path::VfsPath,
+                _: &[u8],
+            ) -> crysirror_core::Result<()> {
+                Ok(())
+            }
+        }
+        impl HostServices for AudioCaptureHost {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+            fn submit(
+                &mut self,
+                _: ClientId,
+                _: &[crysirror_core::state::Command],
+            ) -> crysirror_core::Result<()> {
+                Ok(())
+            }
+            fn submit_audio(&mut self, _: ClientId, request: AudioRequest) -> crysirror_core::Result<()> {
+                self.requests.push(request);
+                Ok(())
+            }
+        }
+
+        let src = b"@@top
+\t\\v,256,15002500,0
+\t\\pan,0,900000
+\t\\s,900000
+";
+        let program = Arc::new(crate::program::Program::parse("startup.s", src).unwrap());
+        let mut machine = Machine::new(
+            BTreeMap::from([("startup.s".into(), program.clone())]),
+            "startup.s",
+        )
+        .unwrap();
+        let config = Config {
+            script: "startup.s".into(),
+            canvas: [800, 600],
+            assets: BTreeMap::new(),
+            parameters: Vec::new(),
+            executable: None,
+            loose_overrides: Vec::new(),
+            pc_system_data_path: None,
+        };
+        let mut vm = QlieVm::new(ClientId(1), config).unwrap();
+        vm.objects.insert(
+            "s0".into(),
+            Object {
+                kind: "snd".into(),
+                channel: 7,
+                gain: 1.0,
+                ..Default::default()
+            },
+        );
+        machine.object_types.insert("s0".into(), "snd".into());
+        machine.frame.selection = vec!["s0".into()];
+        machine.scope = "s0".into();
+        let mut host = AudioCaptureHost::default();
+        assert!(vm.object_method(&mut host, &mut machine, &program.code[0]).unwrap());
+        assert!(vm.object_method(&mut host, &mut machine, &program.code[1]).unwrap());
+        assert!(vm.object_method(&mut host, &mut machine, &program.code[2]).unwrap());
+
+        assert!(matches!(
+            host.requests.as_slice(),
+            [
+                AudioRequest::SetGain {
+                    channel: 7,
+                    fade_ms: 600_000.0,
+                    ..
+                },
+                AudioRequest::SetPan {
+                    channel: 7,
+                    fade_ms: 600_000.0,
+                    ..
+                },
+                AudioRequest::Stop {
+                    channel: 7,
+                    fade_ms: 600_000.0,
+                }
+            ]
+        ));
     }
 }

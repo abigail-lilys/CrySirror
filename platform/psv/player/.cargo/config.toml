@@ -1,0 +1,6 @@
+# VitaSDK newlib has no mmap. CrySirror uses private DB pages and memory journals.
+[env]
+LIBSQLITE3_FLAGS = "SQLITE_CUSTOM_INCLUDE=../../../include/crysirror_sqlite_newlib.h"
+C_INCLUDE_PATH = { value = "include", relative = true }
+# Host ar on macOS can silently drop the ARM objects from bundled C libraries.
+AR_armv7_sony_vita_newlibeabihf = "arm-vita-eabi-ar"

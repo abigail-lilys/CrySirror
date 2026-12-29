@@ -254,6 +254,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared, allocator: Allocator) {
                     _ => return Err(host("unsupported Unity LogType")),
                 };
                 e.warn(format!("Debug.{kind}: {message}"));
+                super::super::runtime::log_callbacks::notify(&e, vm, &message, "", *level)?;
                 Ok(None)
             },
         );

@@ -56,7 +56,7 @@ const MAX_EXPRESSION_TERMS: usize = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VmProfile {
     Cvns20040515X86,
-    // SATD-cmvs-20070119-profile covers behavior beyond the verified startup path.
+    // 20070119 profile covers behavior beyond the verified startup path.
     Pc20070119X86,
     Pc20160201X64,
     Pc20211007X64,

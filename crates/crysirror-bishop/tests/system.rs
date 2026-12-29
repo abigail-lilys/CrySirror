@@ -115,8 +115,8 @@ fn bishop_inventory_has_no_partial_rows() {
             }
             Status::Open => {
                 assert!(
-                    row.gap.starts_with("SATD-bishop-"),
-                    "{} is Open without a SATD key",
+                    !row.gap.is_empty(),
+                    "{} is Open without a gap",
                     row.id
                 );
                 let error = format!(
@@ -259,37 +259,6 @@ fn bishop_native_inventory_has_unique_ids() {
     assert_eq!(statuses.get(&Status::OriginalNoop), None);
 }
 
-/// Every `Open` row's gap key has a section in `SATD.md`, and every numbered
-/// SATD section is pointed at by at least one row.
-#[test]
-fn bishop_open_api_is_registered_in_satd() {
-    const SATD: &str = include_str!("../SATD.md");
-    let registered: BTreeSet<&str> = open_rows().map(|row| row.gap).collect();
-    assert_eq!(registered.len(), 10, "{registered:?}");
-
-    for key in &registered {
-        let heading = format!("## {key}");
-        assert!(SATD.contains(&heading), "SATD.md has no `{heading}` section");
-    }
-    let mut numbered = 0;
-    for line in SATD
-        .lines()
-        .filter(|line| line.starts_with("## SATD-bishop-0"))
-    {
-        numbered += 1;
-        let key = line
-            .trim_start_matches("## ")
-            .split_whitespace()
-            .next()
-            .unwrap_or_default();
-        assert!(
-            registered.contains(key),
-            "SATD.md registers `{key}` but no Open row points at it"
-        );
-    }
-    assert_eq!(numbered, registered.len(), "SATD.md has stale numbered sections");
-}
-
 /// An id outside the inventory, and an id that is listed but `Open`, both fail
 /// with the id in the message; matching is exact, not by prefix.
 #[test]
@@ -309,7 +278,7 @@ fn bishop_unlisted_native_call_fails_with_name() {
             .expect_err("a listed Open id must fail")
     );
     assert!(error.contains("global:LoadExScript"), "{error}");
-    assert!(error.contains("SATD-bishop-010"), "{error}");
+    assert!(error.contains("script-named host call"), "{error}");
 
     assert!(
         call_native(&mut machine, &mut host, "native:201ab", &[]).is_err(),
@@ -323,13 +292,12 @@ fn bishop_unlisted_native_call_fails_with_name() {
 ///
 /// Every subset row names its criterion, location and `adopt` boundary, and
 /// the reference mirrors it. A finished row's inventory ids dispatch through
-/// `call_native`; an unfinished row carries a registered SATD key and every
+/// `call_native`; an unfinished row carries a gap and every
 /// id it names fails with the id and that row's key. No census row is
 /// promoted: the minimal-path arrival set is unproven (D3).
 #[test]
 fn bishop_native_subset_maps_to_shared_capabilities() {
     const DOC: &str = include_str!("../../../docs/native-api/bishop.md");
-    const SATD: &str = include_str!("../SATD.md");
     let (mut machine, mut host) = machine();
 
     let mut statuses = BTreeMap::new();
@@ -383,14 +351,8 @@ fn bishop_native_subset_maps_to_shared_capabilities() {
             }
             SubsetStatus::Pending | SubsetStatus::Open => {
                 assert!(
-                    row.gap.starts_with("SATD-bishop-"),
-                    "`{}` is unfinished without a SATD key",
-                    row.item
-                );
-                assert!(
-                    SATD.contains(&format!("## {}", row.gap)),
-                    "SATD.md has no `## {}` section for `{}`",
-                    row.gap,
+                    !row.gap.is_empty(),
+                    "`{}` is unfinished without a gap",
                     row.item
                 );
                 for id in row.api {
@@ -481,7 +443,7 @@ fn bishop_native_subset_maps_to_shared_capabilities() {
 }
 
 /// Anchor: an unlisted binding, an unreached census target and an unfinished
-/// subset row all fail by name, with the row's SATD key.
+/// subset row all fail by name, with the row's gap.
 #[test]
 fn bishop_native_subset_gap_fails_by_name() {
     let (mut machine, mut host) = machine();
@@ -493,11 +455,11 @@ fn bishop_native_subset_gap_fails_by_name() {
 
     // Unreached or unimplemented bindings name the id and the row's key.
     for (id, gap) in [
-        ("native:1ff724", "SATD-bishop-001"),
-        ("native:1ffbf0", "SATD-bishop-006"),
-        ("native:21f764", "SATD-bishop-002"),
-        ("dynamic:cb184f", "SATD-bishop-009"),
-        ("global:LoadExScript", "SATD-bishop-010"),
+        ("native:1ff724", "win32 import layer"),
+        ("native:1ffbf0", "unclassified helper body"),
+        ("native:21f764", "Delphi string-header operation"),
+        ("dynamic:cb184f", "dynamic target"),
+        ("global:LoadExScript", "script-named host call"),
     ] {
         let error = format!(
             "{:#}",

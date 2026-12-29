@@ -824,7 +824,7 @@ fn c1() -> [f32; 4] {
 fn maxp() -> u32 {
     512
 }
-/// A CPU particle emitter (ADR 0014). The spec is saved; particle state is a
+/// A CPU particle emitter. The spec is saved; particle state is a
 /// visual simulation rebuilt by the renderer and never saved.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -336,6 +336,9 @@ fn blend_layers(
 
 /// Global node matrices of the default scene for the given local transforms.
 pub fn global_pose(model: &PbrModel, local: &[Trs]) -> Vec<Mat4> {
+    if let Some(rig) = &model.joint_rig {
+        return crate::rig::global_pose(model, rig, local);
+    }
     let mut global = vec![Mat4::IDENTITY; local.len()];
     let mut stack: Vec<(usize, Mat4)> = model.roots.iter().map(|r| (*r, Mat4::IDENTITY)).collect();
     let mut guard = 0;

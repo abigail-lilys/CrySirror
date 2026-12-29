@@ -17,6 +17,12 @@
 #define CRYSIRROR_ROOT "sdmc:/switch/CrySirror"
 #define CRYSIRROR_LOG CRYSIRROR_ROOT "/crysirror.log"
 
+// Ryujinx inspects the libnx thread pointer as a native thread record when
+// scheduling IPC. Keep its name lookup in zeroed storage, ahead of Rust's
+// nonzero .tdata initializers. Link main.o before the Rust archive.
+static _Thread_local unsigned char tls_prefix[0x200]
+    __attribute__((section(".tdata"), aligned(16))) = {0};
+
 enum {
     AudioBufferFrames = 960,
     AudioBufferCount = 6,
@@ -211,12 +217,25 @@ static void exit_audio(void) {
     if (audio_renderer_initialized) audrenExit();
 }
 
+static void log_memory(const char *stage) {
+    u64 total, used;
+    Result rc = svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    if (R_SUCCEEDED(rc)) rc = svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    if (R_FAILED(rc)) { log_result("process memory", rc); return; }
+    char message[128];
+    snprintf(message, sizeof(message), "memory %s: process used=%llu total=%llu\n",
+             stage, (unsigned long long)used, (unsigned long long)total);
+    append_log(message);
+}
+
 int main(void) {
     publish_thread_pointer();
+    __asm__ volatile("" :: "r"(tls_prefix)); // Keep the prefix under --gc-sections.
     Result rc = romfsMountSelf("romfs");
     log_result("romfsMountSelf", rc);
     if (R_FAILED(rc)) { show_error("Could not mount the NRO resources. Copy crysirror.nro again."); return 1; }
 
+    log_memory("boot");
     siglus_gpu_init();
     if (file_exists(CRYSIRROR_ROOT "/disable-audio")) append_log("crysirror: audio disabled by marker\n");
     else initialize_audio();
@@ -234,6 +253,7 @@ int main(void) {
         return 1;
     }
 
+    log_memory("open");
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
@@ -283,6 +303,7 @@ int main(void) {
             break;
         }
         pump_audio(player);
+        if (frame_count == 59) log_memory("frame 60");
         if (++frame_count % 600 == 0) {
             const uint64_t now = armGetSystemTick();
             char message[96];

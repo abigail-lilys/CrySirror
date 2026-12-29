@@ -15,7 +15,7 @@ use crysirror_core::{
 };
 use crysirror_video::mgv;
 use crysirror_video::{
-    amv, asf, avi, cmv, imoavi, isobmff, theora, webm,
+    amv, asf, avi, cmv, flv, imoavi, isobmff, theora, webm,
     mpeg::{self, VideoFrame},
 };
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
@@ -34,8 +34,10 @@ pub const MAX_MEDIA_RESOURCES: usize = 32;
 pub const MAX_MEDIA_PER_CLIENT: usize = 16;
 pub const VIDEO_QUEUE_FRAMES: usize = 4;
 pub const MAX_ENCODED_BYTES: u64 = 1024 * 1024 * 1024;
-pub const MAX_QUEUED_VIDEO_BYTES: usize = 128 * 1024 * 1024;
-pub const MAX_AUDIO_SAMPLES: usize = 16 * 1024 * 1024;
+pub const MAX_QUEUED_VIDEO_BYTES: usize = 256 * 1024 * 1024;
+/// Interleaved input bound for a full stereo PCM allocation. The frame and
+/// shared retained-byte limits also apply independently of channel count.
+pub const MAX_AUDIO_SAMPLES: usize = 2 * crysirror_core::service::MAX_PCM_FRAMES;
 pub const MAX_RETAINED_AUDIO_BYTES: usize = 128 * 1024 * 1024;
 
 /// Presentation time source. External samples select a caller-owned monotonic
@@ -54,6 +56,9 @@ pub struct MediaOptions {
     /// Top colour/bottom green-channel alpha packed pictures. Disabled by
     /// default; applies before publication and survives seek/loop/restart.
     pub packed_alpha: bool,
+    /// Left colour/right blue-channel alpha pictures; exclusive with
+    /// `packed_alpha`.
+    pub side_alpha: bool,
     pub looping: bool,
     pub audio: bool,
     pub gain: f32,
@@ -68,6 +73,7 @@ impl Default for MediaOptions {
     fn default() -> Self {
         Self {
             packed_alpha: false,
+            side_alpha: false,
             looping: false,
             audio: true,
             gain: 1.,
@@ -79,6 +85,7 @@ impl Default for MediaOptions {
 impl MediaOptions {
     fn display_size(&self, mut size: [u32; 2]) -> [u32; 2] {
         if self.packed_alpha { size[1] /= 2; }
+        if self.side_alpha { size[0] /= 2; }
         size
     }
     fn validate(&self) -> Result<()> {
@@ -86,6 +93,7 @@ impl MediaOptions {
             self.gain.is_finite() && (0. ..=4.).contains(&self.gain),
             "media gain must be finite and 0..4"
         );
+        ensure!(!(self.packed_alpha && self.side_alpha), "one alpha picture layout per stream");
         Ok(())
     }
 }
@@ -137,6 +145,27 @@ pub struct MediaUpdates {
 /// N2 trial 472B80/473AB0: colour is the top half of a top-down decoded
 /// picture; the lower half's green component supplies straight alpha. The
 /// original DirectShow DIB is bottom-up; shared decoder frames are top-down.
+/// Left half colour, alpha from the blue byte of the right half's pixel on
+/// the same row (layerExMovie `alpha=true`).
+fn unpack_side_alpha_picture(frame: &mut VideoFrame) -> Result<()> {
+    ensure!(frame.width >= 2 && frame.width % 2 == 0, "side-alpha video width must be positive and even");
+    let pixels = (frame.width as usize).checked_mul(frame.height as usize)
+        .context("side-alpha video dimensions")?;
+    ensure!(pixels.checked_mul(4) == Some(frame.rgba.len()), "side-alpha video pixel extent");
+    let (w, half) = (frame.width as usize, frame.width as usize / 2);
+    for y in 0..frame.height as usize {
+        for x in 0..half {
+            let (src, alpha) = ((y * w + x) * 4, (y * w + half + x) * 4 + 2);
+            let dst = (y * half + x) * 4;
+            let a = frame.rgba[alpha];
+            frame.rgba.copy_within(src..src + 3, dst);
+            frame.rgba[dst + 3] = a;
+        }
+    }
+    frame.rgba.truncate(pixels * 2);
+    frame.width /= 2;
+    Ok(())
+}
 fn unpack_alpha_picture(frame: &mut VideoFrame) -> Result<()> {
     ensure!(frame.height >= 2 && frame.height % 2 == 0, "packed-alpha video height must be positive and even");
     let pixels = (frame.width as usize).checked_mul(frame.height as usize)
@@ -213,13 +242,29 @@ impl Seek for AssetCursor {
 struct ByteBudget {
     used: AtomicUsize,
     limit: usize,
+    retained_pictures: AtomicUsize,
+    wait_lock: Mutex<()>,
+    freed: Condvar,
 }
 impl ByteBudget {
     fn new(limit: usize) -> Arc<Self> {
         Arc::new(Self {
             used: AtomicUsize::new(0),
             limit,
+            retained_pictures: AtomicUsize::new(0),
+            wait_lock: Mutex::new(()),
+            freed: Condvar::new(),
         })
+    }
+    fn notify_all(&self) {
+        let _guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.freed.notify_all();
+    }
+    fn release(&self, bytes: usize) {
+        if bytes > 0 {
+            self.used.fetch_sub(bytes, Ordering::AcqRel);
+            self.notify_all();
+        }
     }
     fn acquire(&self, bytes: usize) -> Result<()> {
         self.used
@@ -235,6 +280,37 @@ impl ByteBudget {
             budget: self.clone(),
             bytes,
         })
+    }
+    /// Queued pictures will drain as the clock advances. Published pictures
+    /// can instead retain the entire budget until their replacements arrive.
+    fn reserve_wait(
+        self: &Arc<Self>,
+        bytes: usize,
+        stop: &AtomicBool,
+    ) -> Result<Option<Reservation>> {
+        use std::time::{Duration, Instant};
+        ensure!(bytes <= self.limit, "media retained decoder memory budget exceeded");
+        let mut blocked_since = None;
+        let mut guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !stop.load(Ordering::Acquire) {
+            if let Ok(lease) = self.reserve(bytes) {
+                return Ok(Some(lease));
+            }
+            // Allow short-lived host copies to drop. Only time out when even
+            // draining every queued frame would leave no room for this one.
+            if self.retained_pictures.load(Ordering::Acquire) > self.limit - bytes {
+                let start = blocked_since.get_or_insert_with(Instant::now);
+                ensure!(
+                    start.elapsed() < Duration::from_secs(1),
+                    "media video budget pinned by retained pictures"
+                );
+            } else {
+                blocked_since = None;
+            }
+            (guard, _) = self.freed.wait_timeout(guard, Duration::from_millis(20))
+                .unwrap_or_else(|e| e.into_inner());
+        }
+        Ok(None)
     }
 }
 struct Reservation {
@@ -253,14 +329,28 @@ impl Reservation {
     }
     fn shrink_to(&mut self, bytes: usize) {
         if bytes < self.bytes {
-            self.budget.used.fetch_sub(self.bytes - bytes, Ordering::AcqRel);
+            self.budget.release(self.bytes - bytes);
             self.bytes = bytes;
         }
     }
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.budget.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        self.budget.release(self.bytes);
+    }
+}
+/// Tracks the subset of video reservations held by published MediaFrame
+/// copies, including those retained outside the slot after a stop.
+struct RetainedPicture(Reservation);
+impl RetainedPicture {
+    fn new(lease: Reservation) -> Self {
+        lease.budget.retained_pictures.fetch_add(lease.bytes, Ordering::AcqRel);
+        Self(lease)
+    }
+}
+impl Drop for RetainedPicture {
+    fn drop(&mut self) {
+        self.0.budget.retained_pictures.fetch_sub(self.0.bytes, Ordering::AcqRel);
     }
 }
 struct QueuedFrame {
@@ -378,6 +468,7 @@ struct Workers {
     video: Receiver<QueuedFrame>,
     audio: Option<Receiver<Option<AudioTrack>>>,
     cancel: Arc<AtomicBool>,
+    video_budget: Arc<ByteBudget>,
     journal: Arc<Mutex<Journal>>,
     decoded: Arc<AtomicUsize>,
     frame_ms: Arc<AtomicU64>,
@@ -386,13 +477,17 @@ struct Workers {
 impl Drop for Workers {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
+        self.video_budget.notify_all();
     }
 }
 impl Workers {
     fn new(
         source: Arc<MediaInput>,
         audio: bool,
+        audio_stream: u32,
+        seek_ms: u64,
         packed_alpha: bool,
+        side_alpha: bool,
         video_budget: Arc<ByteBudget>,
         audio_budget: Arc<ByteBudget>,
         worker_budget: Arc<ByteBudget>,
@@ -429,6 +524,7 @@ impl Workers {
         let metadata = Arc::new(Mutex::new(None));
         let stream_metadata = metadata.clone();
         let mgv_source = source.clone();
+        let workers_video_budget = video_budget.clone();
         std::thread::Builder::new()
             .name("crysirror-media-video".into())
             .spawn(move || {
@@ -447,6 +543,7 @@ impl Workers {
                     let publish_metadata = |info: crysirror_video::VideoMetadata| -> Result<()> {
                         crysirror_image::rgba_len(info.size[0], info.size[1])?;
                         ensure!(!packed_alpha || (info.size[1] >= 2 && info.size[1] % 2 == 0), "packed-alpha video height must be positive and even");
+                        ensure!(!side_alpha || (info.size[0] >= 2 && info.size[0] % 2 == 0), "side-alpha video width must be positive and even");
                         if let Some(ms) = info.frame_ms {
                             ensure!(ms.is_finite() && ms > 0. && ms <= 10000., "media header frame duration");
                             frame_duration.store(ms.round().max(1.) as u64, Ordering::Release);
@@ -458,11 +555,18 @@ impl Workers {
                         if stop.load(Ordering::Acquire) {
                             return Ok(false);
                         }
-                        // Include source/output overlap if shrinking reallocates.
-                        let reservation = video_budget.reserve(frame.rgba.capacity() + if packed_alpha { frame.rgba.len()/2 } else {0})?;
-                        if packed_alpha {
-                            unpack_alpha_picture(&mut frame)?;
+                        // Include source/output overlap if shrinking reallocates;
+                        // backpressure when concurrent streams fill the shared
+                        // video queue budget rather than failing the stream.
+                        let needed = frame.rgba.capacity()
+                            + if packed_alpha || side_alpha { frame.rgba.len() / 2 } else { 0 };
+                        let Some(mut reservation) = video_budget.reserve_wait(needed, &stop)? else {
+                            return Ok(false);
+                        };
+                        if packed_alpha || side_alpha {
+                            if packed_alpha { unpack_alpha_picture(&mut frame)?; } else { unpack_side_alpha_picture(&mut frame)?; }
                             frame.rgba.shrink_to_fit();
+                            reservation.shrink_to(frame.rgba.capacity());
                         }
                         counter.fetch_add(1, Ordering::Relaxed);
                         Ok(video_tx
@@ -521,8 +625,26 @@ impl Workers {
                     } else if avi::stream::is_input(&mut video_reader)? {
                         let mut movie = avi::stream::Movie::open(video_reader)?;
                         publish_metadata(movie.metadata())?;
+                        // The first picture sets the common video/PCM time origin.
+                        if seek_ms != 0 && let Some(first) = movie.next_picture(|| stop.load(Ordering::Acquire))? {
+                            if !publish(first)? { return Ok(()); }
+                            movie.skip_to_keyframe(seek_ms, || stop.load(Ordering::Acquire))?;
+                        }
                         while let Some(frame) = movie.next_picture(|| stop.load(Ordering::Acquire))? {
                             if !publish(frame)? { break; }
+                        }
+                    } else if flv::is_input(&mut video_reader)? {
+                        let mut stream = flv::FlvStream::new(video_reader, || stop.load(Ordering::Acquire))?;
+                        publish_metadata(stream.metadata())?;
+                        while let Some(frame) = stream.next_picture(|| stop.load(Ordering::Acquire))? {
+                            if !publish(VideoFrame {
+                                pts_ms: i64::try_from(frame.pts_ms)?,
+                                width: frame.width,
+                                height: frame.height,
+                                rgba: frame.rgba,
+                            })? {
+                                break;
+                            }
                         }
                     } else if webm::is_input(&mut video_reader)? {
                         webm::decode_video_with_metadata(video_reader,
@@ -567,6 +689,7 @@ impl Workers {
             video: video_rx,
             audio: None,
             cancel,
+            video_budget: workers_video_budget,
             journal,
             decoded,
             frame_ms,
@@ -586,6 +709,7 @@ impl Workers {
                             return Ok(());
                         }
                         let mut reader = AssetCursor::new(source.reader()?)?;
+                        ensure!(audio_stream == 0 || avi::stream::is_input(&mut reader)?, "audio stream selection requires AVI");
                         // MP4 and WebM sound tracks go through the shared
                         // container audio decoder (AAC, Vorbis, Opus).
                         let mut container = None;
@@ -641,6 +765,12 @@ impl Workers {
                         };
                         if let Some(container) = container {
                             crysirror_audio::movie_audio::decode(source.reader()?, container, || stop.load(Ordering::Acquire), |c| accept(c.pts_ms, c.sample_rate, c.channels, DecodedSamples::F32(c.samples)))?;
+                        } else if flv::is_input(&mut reader)? {
+                            crysirror_audio::movie_audio::decode_flv(
+                                reader,
+                                || stop.load(Ordering::Acquire),
+                                |c| accept(c.pts_ms, c.sample_rate, c.channels, DecodedSamples::F32(c.samples)),
+                            )?;
                         } else if mgv::is_input(&mut reader)? {
                             if let Some((offset, length)) = mgv::Layout::read(&mut reader)?.audio {
                                 let range = crysirror_resource::subrange(source.reader()?, offset, length)?;
@@ -652,7 +782,9 @@ impl Workers {
                                 theora::decode_audio(AssetCursor::new(range)?, || stop.load(Ordering::Acquire), |c| accept(c.pts_ms, c.sample_rate, c.channels, DecodedSamples::F32(c.samples)))?;
                             }
                         } else if avi::stream::is_input(&mut reader)? {
-                            avi::stream::Movie::open(reader)?.pcm(|| stop.load(Ordering::Acquire), |pts, rate, ch, pcm| accept(pts, rate, ch, DecodedSamples::I16(pcm)))?;
+                            let mut movie = avi::stream::Movie::open(reader)?;
+                            if audio_stream != 0 { movie.select_audio(audio_stream as usize)?; }
+                            movie.pcm(|| stop.load(Ordering::Acquire), |pts, rate, ch, pcm| accept(pts, rate, ch, DecodedSamples::I16(pcm)))?;
                         } else if asf::is_asf(&mut reader)? {
                             asf::decode_audio(reader, || stop.load(Ordering::Acquire), |c| accept(c.pts_ms,c.sample_rate,c.channels,DecodedSamples::F32(c.samples)))?;
                         } else if theora::is_input(&mut reader)? {
@@ -664,12 +796,10 @@ impl Workers {
                             return Ok(());
                         }
                         let track = if let Some(builder) = builder {
-                            // Arc conversion may coexist with the staging allocation.
-                            // The final lease follows mixer/update clones, not the slot.
-                            let final_reservation = audio_budget.reserve(builder.byte_len())?;
+                            // PcmAudio takes ownership of the builder's frame buffer.
+                            // Transfer its lease to the mixer/update clones with it.
                             let mut pcm = builder.finish()?;
-                            pcm.retain_storage(Arc::new(final_reservation));
-                            drop(reservation);
+                            pcm.retain_storage(Arc::new(reservation));
                             Some(AudioTrack { pcm, first_pts_ms })
                         } else {
                             None
@@ -711,6 +841,7 @@ struct Slot {
     paused_at: Option<u64>,
     /// Stream position the next decode run starts presenting at (`seek`).
     seek_ms: u64,
+    audio_stream: u32,
     /// After a seek, pictures already behind the clock are decoded but not
     /// published, so the target appears without a fast-forward flash.
     catching_up: bool,
@@ -779,6 +910,7 @@ impl Slot {
             current: None,
             paused_at: None,
             seek_ms: 0,
+            audio_stream: 0,
             catching_up: false,
             rate: 1.,
             preserve_pitch: true,
@@ -786,6 +918,8 @@ impl Slot {
         }
     }
     fn fail(&mut self, error: String) -> anyhow::Error {
+        self.pending = None;
+        self.current = None;
         self.status.state = MediaState::Failed;
         self.status.error = Some(error.clone());
         self.workers = None;
@@ -822,6 +956,40 @@ impl MediaManager {
     pub fn has_client_resources(&self,client:ClientId)->bool {
         self.slots.keys().any(|(owner,_)|*owner==client)
             || self.pending_audio.iter().any(|update|update.client==client)
+    }
+    /// Whether a starting resource still waits for its first frame or its
+    /// audio track. Received results are kept for the next tick, which
+    /// starts the resource exactly as if they had arrived during it; a
+    /// disconnected worker counts as settled (the tick reports it).
+    pub fn has_loading(&mut self) -> bool {
+        let mut waiting = false;
+        for slot in self.slots.values_mut() {
+            if slot.status.state != MediaState::Loading || slot.start_ms.is_some() {
+                continue;
+            }
+            let Some(workers) = &mut slot.workers else { continue };
+            if !slot.audio_ready
+                && let Some(rx) = &workers.audio
+            {
+                match rx.try_recv() {
+                    Ok(track) => {
+                        slot.track = track;
+                        slot.audio_ready = true;
+                        workers.audio = None;
+                    }
+                    Err(TryRecvError::Empty) => waiting = true,
+                    Err(TryRecvError::Disconnected) => {}
+                }
+            }
+            if slot.pending.is_none() && !slot.eof {
+                match workers.video.try_recv() {
+                    Ok(frame) => slot.pending = Some(frame),
+                    Err(TryRecvError::Empty) => waiting = true,
+                    Err(TryRecvError::Disconnected) => {}
+                }
+            }
+        }
+        waiting
     }
     pub fn has_active(&self) -> bool {
         self.slots
@@ -900,7 +1068,10 @@ impl MediaManager {
         let workers = Workers::new(
             reader.clone(),
             options.audio,
+            0,
+            0,
             options.packed_alpha,
+            options.side_alpha,
             self.video_budget.clone(),
             self.audio_budget.clone(),
             self.worker_budget.clone(),
@@ -1045,6 +1216,16 @@ impl MediaManager {
         }
         Ok(())
     }
+    pub(crate) fn select_audio_stream(&mut self, client: ClientId, id: u32, stream: u32, now_ms: u64) -> Result<()> {
+        let slot = self.slots.get_mut(&(client, id)).context("media handle not found in client scope")?;
+        ensure!(slot.options.audio && stream < 100, "invalid media audio stream");
+        if slot.audio_stream == stream { return Ok(()); }
+        let position = slot.start_ms.map_or(slot.seek_ms, |start| slot.position(start, slot.clock_ms(now_ms)));
+        slot.audio_stream = stream;
+        slot.stretched = None;
+        self.seek(client, id, position, now_ms)
+    }
+
     /// Restart decoding from the beginning and present from `position_ms`;
     /// earlier pictures are decoded and dropped. Stopped and ended media
     /// restart; a paused resource stays paused at the new position.
@@ -1068,7 +1249,10 @@ impl MediaManager {
         slot.workers = Some(Workers::new(
             slot.source.clone(),
             slot.options.audio,
+            slot.audio_stream,
+            position_ms,
             slot.options.packed_alpha,
+            slot.options.side_alpha,
             self.video_budget.clone(),
             self.audio_budget.clone(),
             self.worker_budget.clone(),
@@ -1085,6 +1269,7 @@ impl MediaManager {
         slot.status.frame_pts_ms = None;
         slot.eof = false;
         slot.seek_ms = position_ms;
+        slot.status.position_ms = position_ms;
         slot.catching_up = position_ms > 0;
         if slot.paused_at.is_some() {
             slot.paused_at = Some(now_ms);
@@ -1359,14 +1544,28 @@ impl MediaManager {
                 slot.catching_up = behind;
                 !behind
             });
-            if let Some(frame) = presented {
+            if let Some(mut frame) = presented {
                 slot.status.published_frames += 1;
-                let lease=self.video_budget.reserve(frame.frame.rgba.len())?;
-                let mut retained=crysirror_core::service::MediaFrame::new(
-                    [frame.frame.width,frame.frame.height],frame.frame.rgba.clone(),
-                    slot.status.published_frames,frame.frame.pts_ms).map_err(|e|anyhow!("{e}"))?;
-                retained.retain_storage(Arc::new(lease));
-                slot.current=Some(retained);
+                // Drop the previous retained picture before transferring the
+                // queued frame's existing budget lease so presentation never
+                // double-charges or fails the tick when the shared video budget
+                // is saturated by concurrent streams.
+                slot.current = None;
+                let exact = frame.frame.rgba.len();
+                if frame._reservation.bytes > exact {
+                    frame._reservation.shrink_to(exact);
+                } else if frame._reservation.bytes < exact {
+                    frame._reservation.grow(exact - frame._reservation.bytes)?;
+                }
+                let mut retained = crysirror_core::service::MediaFrame::new(
+                    [frame.frame.width, frame.frame.height],
+                    frame.frame.rgba.clone(),
+                    slot.status.published_frames,
+                    frame.frame.pts_ms,
+                )
+                .map_err(|e| anyhow!("{e}"))?;
+                retained.retain_storage(Arc::new(RetainedPicture::new(frame._reservation)));
+                slot.current = Some(retained);
                 updates.frames.push(MediaFrameUpdate {
                     client: *client,
                     id: *id,
@@ -1414,7 +1613,10 @@ impl MediaManager {
                     match Workers::new(
                         slot.source.clone(),
                         slot.options.audio,
+                        slot.audio_stream,
+                        0,
                         slot.options.packed_alpha,
+                        slot.options.side_alpha,
                         self.video_budget.clone(),
                         self.audio_budget.clone(),
                         self.worker_budget.clone(),
@@ -1566,6 +1768,48 @@ mod tests {
             assert!(published > 0);
             assert_eq!(manager.status(ClientId(4), 9).unwrap().decoded_frames, 5);
             assert!(manager.take_audio().is_empty());
+        }
+    }
+
+    #[test]
+    fn flv_uses_scoped_shared_probe_and_media_players() {
+        for (id, bytes) in [
+            (13, &include_bytes!("../../crysirror-video/tests/fixtures/flv1_mp3.flv")[..]),
+            (14, &include_bytes!("../../crysirror-video/tests/fixtures/flv1_aac.flv")[..]),
+        ] {
+            use crysirror_core::service::MemoryAssetReader;
+            let owner = ClientId(4);
+            let probe = probe::probe_reader(owner, Arc::new(MemoryAssetReader(bytes.into()))).unwrap();
+            assert_eq!(probe.container, "flv");
+            assert_eq!(probe.video_decoder, "sorenson-spark");
+            assert_eq!(probe.size, [48, 32]);
+            assert_eq!(probe.has_audio, Some(true));
+            let mut manager = MediaManager::default();
+            // Dispatch depends on content, not the intentionally mismatched .mpg name.
+            manager.play(owner, id, Arc::new(Storage(bytes.to_vec())), &path(), MediaOptions::default(), 0).unwrap();
+            assert!(manager.status(ClientId(5), id).is_none());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let (mut sound, mut video, mut now) = (false, false, 0);
+            loop {
+                now += 5;
+                let updates = manager.tick(now).unwrap();
+                sound |= updates.audio.iter().any(|u| matches!(&u.request,
+                    AudioRequest::PlayPcm { .. }));
+                for frame in &updates.frames {
+                    assert_eq!((frame.client, frame.id), (owner, id));
+                    assert_eq!((frame.frame.width, frame.frame.height), (48, 32));
+                    video = true;
+                }
+                let status = manager.status(owner, id).unwrap();
+                assert!(status.error.is_none(), "{id}: {:?}", status.error);
+                if status.state == MediaState::Ended {
+                    assert_eq!(status.decoded_frames, 4);
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{id} never reached EOF: {status:?}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(sound && video, "{id} sound={sound} video={video}");
         }
     }
 
@@ -2118,6 +2362,24 @@ mod tests {
         );
     }
     #[test]
+    fn side_alpha_pictures_take_alpha_from_the_right_half_blue_byte() {
+        // 4x2: left pixels colour, right pixels carry alpha in blue.
+        let mut frame = VideoFrame {
+            pts_ms: 0,
+            width: 4,
+            height: 2,
+            rgba: vec![
+                1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 10, 255, 0, 0, 20, 255, //
+                7, 8, 9, 255, 10, 11, 12, 255, 9, 9, 30, 255, 9, 9, 40, 255,
+            ],
+        };
+        unpack_side_alpha_picture(&mut frame).unwrap();
+        assert_eq!((frame.width, frame.height), (2, 2));
+        assert_eq!(frame.rgba, vec![1, 2, 3, 10, 4, 5, 6, 20, 7, 8, 9, 30, 10, 11, 12, 40]);
+        let mut odd = VideoFrame { pts_ms: 0, width: 3, height: 1, rgba: vec![0; 12] };
+        assert!(unpack_side_alpha_picture(&mut odd).is_err());
+    }
+    #[test]
     fn prepared_pcm_preserves_pts_lead_delay_and_late_owner_sample_skips() {
         // Audio starts 20 ms before video, on time, or 20 ms after video.
         // In the last case the owner next visits at 35 ms and must skip 15 ms.
@@ -2140,6 +2402,7 @@ mod tests {
                 video: rx,
                 audio: None,
                 cancel: Arc::new(AtomicBool::new(false)),
+                video_budget: manager.video_budget.clone(),
                 journal: Arc::new(Mutex::new(Journal::default())),
                 decoded: Arc::new(AtomicUsize::new(1)),
                 frame_ms: Arc::new(AtomicU64::new(34)),
@@ -2383,6 +2646,9 @@ mod tests {
     #[test]
     fn media_pcm_reservation_follows_published_voice_past_resource_stop() {
         let mut manager = MediaManager::default();
+        // Enough for one stereo track from the fixture, but not two.
+        // Publication must transfer the decoder's lease to the PCM.
+        manager.audio_budget = ByteBudget::new(160 * 1024);
         manager
             .play(
                 ClientId(1),
@@ -2411,8 +2677,8 @@ mod tests {
         };
         manager.stop(ClientId(1), 1).unwrap();
         assert!(
-            budget.used.load(Ordering::Acquire) > 0,
-            "queued PCM lost its receipt"
+            budget.used.load(Ordering::Acquire) > budget.limit / 2,
+            "queued PCM must retain the fixture's single sample allocation"
         );
         let mut audio = crysirror_audio::channels::ChannelAudio::default();
         for play in plays {
@@ -2549,6 +2815,130 @@ mod tests {
                 Instant::now() < deadline,
                 "decoder states did not settle: {broken:?} / {healthy:?}"
             );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn presenting_frame_transfers_reservation_without_tripping_full_budget() {
+        let mut manager = MediaManager::default();
+        // Exact budget for 2 frames: one currently retained and one queued.
+        // Previously tick() reserved a third lease before dropping the old
+        // current frame or the queued frame's reservation, aborting the tick.
+        manager.video_budget = ByteBudget::new(8);
+        let (tx, rx) = mpsc::sync_channel(2);
+        for (pts_ms, pixel) in [(0, [255, 0, 0, 255]), (33, [0, 255, 0, 255])] {
+            tx.send(QueuedFrame {
+                frame: VideoFrame {
+                    pts_ms,
+                    width: 1,
+                    height: 1,
+                    rgba: pixel.to_vec(),
+                },
+                _reservation: manager.video_budget.reserve(4).unwrap(),
+                decode_ms: 0,
+            })
+            .unwrap();
+        }
+        assert_eq!(manager.video_budget.used.load(Ordering::Acquire), 8);
+        let workers = Workers {
+            indexed: None,
+            video: rx,
+            audio: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            video_budget: manager.video_budget.clone(),
+            journal: Arc::new(Mutex::new(Journal::default())),
+            decoded: Arc::new(AtomicUsize::new(2)),
+            frame_ms: Arc::new(AtomicU64::new(33)),
+            metadata: Arc::new(Mutex::new(None)),
+        };
+        let input = Arc::new(MediaInput {
+            source: MediaSource::Asset {
+                storage: fixture(),
+                path: path(),
+            },
+            reader: OnceLock::new(),
+        });
+        let slot = Slot::new(input, options(), workers, None);
+        manager.slots.insert((ClientId(1), 1), slot);
+
+        // Present frame 0 while frame 1 still occupies the remaining 4 bytes.
+        let first = manager.tick(0).expect("frame 0 must reuse queued lease");
+        assert_eq!(first.frames.len(), 1);
+        assert_eq!(manager.video_budget.used.load(Ordering::Acquire), 8);
+
+        // Present frame 1 with 0 free bytes: old current is dropped and frame 1
+        // transfers its lease cleanly.
+        let second = manager.tick(40).expect("frame 1 must not exceed budget");
+        assert_eq!(second.frames.len(), 1);
+        assert_eq!(manager.status(ClientId(1), 1).unwrap().published_frames, 2);
+        assert_eq!(manager.video_budget.used.load(Ordering::Acquire), 4);
+        drop(tx);
+    }
+
+    #[test]
+    fn one_frame_budget_reports_pinned_picture_and_releases_the_slot_lease() {
+        let mut manager = MediaManager::default();
+        manager.video_budget = ByteBudget::new(64 * 48 * 4);
+        let client = ClientId(1);
+        manager.play(client, 1, fixture(), &path(), options(), 0).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut now = 0;
+        while Instant::now() < deadline {
+            manager.tick(now).unwrap();
+            let status = manager.status(client, 1).unwrap();
+            if status.state == MediaState::Failed {
+                assert!(status.error.unwrap().contains("budget pinned"));
+                assert_eq!(manager.video_budget.used.load(Ordering::Acquire), 0);
+                return;
+            }
+            now += 40;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let status = manager.status(client, 1).unwrap();
+        manager.stop(client, 1).unwrap();
+        panic!("no progress or explicit failure: {status:?}");
+    }
+
+    #[test]
+    fn concurrent_video_workers_backpressure_under_tight_budget_and_cancel_cleanly() {
+        let mut manager = MediaManager::default();
+        // red_blue.mpg is 64x48 (12,288 RGBA bytes/frame). A 3-frame total budget
+        // is far smaller than 2 streams * (VIDEO_QUEUE_FRAMES + 1) = 10 frames;
+        // workers must wait for consumption instead of failing either stream.
+        const FRAME_BYTES: usize = 64 * 48 * 4;
+        const TIGHT_BUDGET: usize = 3 * FRAME_BYTES;
+        manager.video_budget = ByteBudget::new(TIGHT_BUDGET);
+        let c = ClientId(1);
+        manager.play(c, 1, fixture(), &path(), options(), 0).unwrap();
+        manager.play(c, 2, fixture(), &path(), options(), 0).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut now_ms = 0u64;
+        loop {
+            manager
+                .tick(now_ms)
+                .expect("tight video budget must not abort tick");
+            assert!(manager.video_budget.used.load(Ordering::Acquire) <= TIGHT_BUDGET);
+            let s1 = manager.status(c, 1).unwrap();
+            let s2 = manager.status(c, 2).unwrap();
+            assert_ne!(s1.state, MediaState::Failed, "stream 1 failed: {:?}", s1.error);
+            assert_ne!(s2.state, MediaState::Failed, "stream 2 failed: {:?}", s2.error);
+            if s1.published_frames >= 4 && s2.published_frames >= 4 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "streams stalled: {s1:?} / {s2:?}");
+            now_ms += 40;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Stopping must promptly wake any worker waiting on reserve_wait and
+        // release every retained byte.
+        manager.stop(c, 1).unwrap();
+        manager.stop(c, 2).unwrap();
+        let cancel_deadline = Instant::now() + Duration::from_secs(2);
+        while manager.video_budget.used.load(Ordering::Acquire) > 0 {
+            assert!(Instant::now() < cancel_deadline, "budget not released after stop");
             std::thread::sleep(Duration::from_millis(1));
         }
     }

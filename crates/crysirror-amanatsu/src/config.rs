@@ -18,7 +18,7 @@
 //! `Text/WindowAlpha`, `GameSystem/AutoSaveMode`, `HScene/Visible` and
 //! `Graphic/Bloom`/`Fog` (re-applied to the map when the window closes).
 //!
-//! SATD-amanatsu-port: the other values (camera, the other graphics
+//! TODO: the other values (camera, the other graphics
 //! switches, H draw options, read skip) are stored but not applied; keys absent from the shipped file (`Urine`,
 //! `UrineDraw`, `Ambient`, `SelfShadow`, `SSR`, `ReflectionProbe`,
 //! `SunShaft`, `Rain`) use their field names; the screen dropdowns, colour

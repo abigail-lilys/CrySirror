@@ -152,7 +152,7 @@ pub(crate) fn draw(e: &Engine, vm: &mut Runtime, size: Vec2) -> R<Vec<DrawPart>>
     Ok(out)
 }
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2019.4.9f1" {
+    if e.since(2019, 1) {
         // The installed public Stop method sends every value other than
         // FadeOut to the cancel icall (UnityPlayer 970210 -> 65fe30).
         // Ending playback also invalidates a draw queued earlier this frame.
@@ -202,7 +202,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             start: e.clock()?.realtime,
             ..Default::default()
         };
-        if e.unity_version == "2019.4.9f1" && stock_preview(&f) {
+        if e.since(2019, 1) && stock_preview(&f) {
             s.stock_preview_2019 = true;
         }
         if f.bool("m_ShowUnitySplashScreen").unwrap_or(false) {

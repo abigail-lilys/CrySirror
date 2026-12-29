@@ -336,6 +336,19 @@ fn outline_layout_and_position_simple_filter_non_layout_control_chars() {
 }
 
 #[test]
+fn precomputed_advances_use_native_pixels_and_enforce_the_face_size() {
+    let text = TextSystem::default();
+    let alias = "__font/1/pre";
+    text.publish_font(ClientId(1), alias, minimal_precomputed_tft(24))
+        .unwrap();
+    let view = text.for_client(ClientId(1));
+    assert_eq!(view.glyph_advances(alias, 24., 1).unwrap(), [2., 0.]);
+    assert_eq!(view.glyph_advances(alias, 24., 2).unwrap(), [4., 0.]);
+    assert!(view.glyph_advances(alias, 24., 0).is_err());
+    assert!(view.glyph_advances(alias, 25., 2).is_err());
+}
+
+#[test]
 fn precomputed_font_layout_and_position_simple_filter_control_chars() {
     let text = TextSystem::default();
     let alias = "__font/1/pre";
@@ -392,4 +405,46 @@ fn rich_layout_and_simple_layout_skip_control_chars_consistently() {
         dirty.glyphs.iter().map(|g| g.position).collect::<Vec<_>>(),
         clean.glyphs.iter().map(|g| g.position).collect::<Vec<_>>()
     );
+}
+
+fn check_wrapped_placements(view: &TextSystem, font: &str) {
+    use crysirror_core::service::TextMeasurement;
+    let text = "A\tB\u{0008}\nAB";
+    for [width, height] in [[256, 128], [4, 128], [256, 24]] {
+        let run = text_run(font, text, width, height, SIMPLE_TEXT_LAYOUT);
+        let glyphs = view.layout_glyphs(&run).unwrap();
+        let placements = view
+            .position_wrapped(font, 24, text, [width, height])
+            .unwrap();
+        assert_eq!(placements.len(), glyphs.len());
+        let chars: String = placements.iter().map(|p| p.character).collect();
+        assert_eq!(chars, if height == 24 { "AB" } else { "ABAB" });
+        for (p, g) in placements.iter().zip(&glyphs) {
+            assert_eq!(
+                p.baseline.map(|v| (v * 64.).round() as i32),
+                [g.x_26_6, g.y_26_6]
+            );
+        }
+        assert_eq!(
+            placements[1].baseline[1] > placements[0].baseline[1],
+            width == 4
+        );
+    }
+    assert!(view.position_wrapped(font, 24, text, [0, 24]).is_err());
+}
+
+#[test]
+fn outline_wrapped_placements_follow_simple_layout() {
+    let mut system = TextSystem::default();
+    system.add_font("fixture", minimal_outline_font()).unwrap();
+    check_wrapped_placements(&system, "fixture");
+}
+
+#[test]
+fn precomputed_wrapped_placements_follow_simple_layout() {
+    let text = TextSystem::default();
+    let alias = "__font/1/pre";
+    text.publish_font(ClientId(1), alias, minimal_precomputed_tft(24))
+        .unwrap();
+    check_wrapped_placements(&text.for_client(ClientId(1)), alias);
 }

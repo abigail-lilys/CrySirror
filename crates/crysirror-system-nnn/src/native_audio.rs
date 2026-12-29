@@ -747,7 +747,7 @@ impl NativeAudioPlan {
         fn infinite(n: &crysirror_core::service::AudioPlaylistNode) -> bool {
             use crysirror_core::service::AudioPlaylistNode as N;
             match n {
-                N::Clip(_) => false,
+                N::Clip(_) | N::ClipWithGain { .. } => false,
                 N::Sequence(v) => v.iter().any(infinite),
                 N::Repeat { count, body } => count.is_none() || body.iter().any(infinite),
             }

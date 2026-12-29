@@ -3,58 +3,6 @@
 use super::*;
 
 impl QlieVm {
-    pub(super) fn file_hash(
-        &mut self,
-        h: &mut dyn HostServices,
-        m: &mut Machine,
-        args: &[String],
-    ) -> Result<bool> {
-        ensure!(args.len() == 1, "QLIE file SHA256 ABI");
-        //6EF018 compares the raw token with self before expression evaluation.
-        //It denotes ParamStr(0), not the current scenario or a copied engine
-        //EXE. This semantic adapter has no such native executable component.
-        if args[0].eq_ignore_ascii_case("self") {
-            m.result_text(0, "");
-            return Ok(true);
-        }
-        let name = m.eval(&args[0])?.text();
-        let path = self
-            .resolve(m, &name)
-            .or_else(|_| crate::program::canonical(&name))?;
-        if self.file_hash.is_none() {
-            let storage = h.storage(self.client)?;
-            let source = path.clone();
-            self.file_hash = Some((
-                path.clone(),
-                self.pool.spawn(move |cancel| {
-                    cancel.check()?;
-                    if storage
-                        .metadata(Mount::Asset, &source)?
-                        .is_none_or(|m| m.is_directory)
-                    {
-                        return Ok(None);
-                    }
-                    let reader = storage.open_read(&VfsPath::new(Mount::Asset, &source)?)?;
-                    let hash = crysirror_resource::checksum::sha256_reader(
-                        reader.as_ref(),
-                        256 * 1024 * 1024,
-                    )?;
-                    cancel.check()?;
-                    Ok(Some(
-                        hash.iter().map(|v| format!("{v:02X}")).collect::<String>(),
-                    ))
-                })?,
-            ));
-        }
-        let (expected, job) = self.file_hash.as_mut().unwrap();
-        ensure!(expected == &path, "QLIE file SHA256 continuation identity");
-        let Some(value) = job.try_take()? else {
-            return Ok(false);
-        };
-        self.file_hash = None;
-        m.result_text(0, value.unwrap_or_default());
-        Ok(true)
-    }
     pub(super) fn math_method(
         &mut self,
         m: &mut Machine,

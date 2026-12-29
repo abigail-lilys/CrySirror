@@ -260,6 +260,13 @@ pub(super) fn animation_clips(e: &Engine, key: Asset) -> R<Vec<Asset>> {
         .collect())
 }
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    on(vm, e, CLASS, &["ShouldHideDuplicateOriginalClips"], 0, false, |e, _, a| {
+        let key = owner(e, &a[0])?;
+        init(e, key)?;
+        let state = e.animators()?;
+        let mut seen = std::collections::HashSet::new();
+        Ok(crate::native::math::boolean(state.overrides[&key].originals.iter().any(|v| !seen.insert(*v))))
+    });
     on(
         vm,
         e,
@@ -302,6 +309,22 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         },
     );
+    if e.unity_version.starts_with("4.") || e.unity_version.starts_with("5.") {
+        for (name, overrides) in [("GetOriginalClips", false), ("GetOverrideClips", true)] {
+            on(vm, e, CLASS, &[name], 0, false, move |e, vm, a| {
+                let key = owner(e, &a[0])?;
+                let len = e.animators()?.overrides[&key].originals.len();
+                let mut clips = Vec::with_capacity(len);
+                for i in 0..len {
+                    let original = at_index(e, vm, key, i)?;
+                    let entry = if overrides { get(e, key, original, false)? } else { original };
+                    clips.push(wrap(entry, e, vm)?);
+                }
+                let ty = e.managed_type(vm, "UnityEngine.AnimationClip")?;
+                Ok(Some(Value::Object(vm.new_array(ty, clips)?)))
+            });
+        }
+    }
     on(
         vm,
         e,

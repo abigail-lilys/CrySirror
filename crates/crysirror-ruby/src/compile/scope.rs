@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! Local variable tables. The parser has already decided which names are variables; this
 //! pass decides which scope owns each one and in what register order, the way Prism's
 //! `locals` lists do for the reference code generator.

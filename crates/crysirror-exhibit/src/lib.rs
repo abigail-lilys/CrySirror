@@ -1405,7 +1405,7 @@ impl Script {
                 let n = |i: usize| native_numbers::integer2011(f[i]);
                 let flags = u32::from_str_radix(std::str::from_utf8(f[3])?, 16).context("ExHibit 2011 blur flags")?;
                 // Flags 2/4 take the CG surface, 0x20 its clip and 0x10 write
-                // the result back; all are the CG blur here (SATD).
+                // the result back; all are the CG blur here.
                 ensure!(n(1) == -1 && n(2) >= 0 && flags != 0 && flags & !0x37 == 0 && (0..=4).contains(&n(4)),
                     "unsupported ExHibit 2011 blur layer, time, flags {flags:#x} or kernel");
                 Action::MidoriBlur { ms: n(2) as u32, radius: n(4) as u32 }
@@ -1432,8 +1432,7 @@ impl Script {
             // selects the HQ resample of the settled frame (0x8cab0). A
             // positive blur (0..=16) blends each animated frame with the
             // previous output (TmAsyncMagnify 0x11f00, 0x8bb80); the host has
-            // no frame feedback, so the motion itself plays without that trail
-            // (SATD-exhibit-rld).
+            // no frame feedback, so the motion itself plays without that trail.
             // Flags 0x400/0x800 mirror the rectangle inside the CG, as for a
             // flipped draw (enterClip 0x397c0).
             (op @ (0x50 | 0x51), 0, [x, y, w, h, ms, blur, mode, flags])
@@ -2514,7 +2513,7 @@ struct Vm {
     midori_actor_fade_ms: u64,
     block_message: Option<Vec<u8>>,
     /// Late autosaves whose system-bank flush was skipped because the late
-    /// system bank is not read at startup (SATD-exhibit-native-save).
+    /// system bank is not read at startup.
     deferred_native_system_flushes: u32,
     native_guard: native_save::Guard,
     native_load: Option<Task<native_save::Loaded>>,
@@ -2689,7 +2688,7 @@ impl Vm {
                 }
                 // Late action254 (0x138350) on the message layer (-2): window
                 // transparency of the slider/explicit modes; the printer draws
-                // its frames opaque here (SATD-exhibit-rld).
+                // its frames opaque here.
                 Directive::Action { code: 254, args: [_, _, -2, _], .. } if late => {}
                 Directive::Action { code: 338, text, .. } => {
                     let mut raw = b"338,-1,0,0,0,0,".to_vec();
@@ -3214,7 +3213,7 @@ impl Vm {
     ) -> Result<()> {
         let script = self.script.as_ref().context("missing ExHibit transfer source")?;
         // The 2011 transfer checkpoint needs every live owner serialized;
-        // when one cannot be (SATD-exhibit-native-save) the transfer itself
+        // when one cannot be the transfer itself
         // still happens, without the checkpoint the save path would read.
         let capturable = self.seeds.is_some_and(|s| s.resident == profile::Resident::Midori2011 && s.checkpoint_layout)
             && midori_sound_capture::SoundCapture::from_owners(&self.midori_music, &self.midori_ambient).is_some()
@@ -3222,7 +3221,7 @@ impl Vm {
         if !capturable {
             // cmdChangeScenario of the late residents (0x167e80): the same
             // destination forms; the scene checkpoint written on the way is
-            // not reproduced (SATD-exhibit-native-save).
+            // not reproduced.
             let mut registers = self.registers.for_transfer();
             let destination = command.destination(&self.registers, &registers)?;
             if command.reset_scene_flags {
@@ -3773,7 +3772,7 @@ impl Vm {
             // The slot is validated and detached; the live state is intact.
             // Native loadRequest restarts treg 2 in liteExec load mode and
             // replays it to R5 under a cover, which needs RLD v3 skip-mode
-            // execution of every record (SATD-exhibit-native-save).
+            // execution of every record.
             bail!(
                 "ExHibit native load of {} to record {} (data version {}) needs the RLD v3 load-mode replay, which is not implemented",
                 String::from_utf8_lossy(loaded.scenario()), loaded.record(), loaded.version,
@@ -4404,7 +4403,7 @@ impl Vm {
                 }
                 Action::MidoriClearMessage(_ms) => {
                     // The planes clear at once; the native fade time of the
-                    // clearing printer is not reproduced (SATD-exhibit-rld).
+                    // clearing printer is not reproduced.
                     self.midori_areas.clear_text(h, self.client)?;
                     0
                 }
@@ -6428,7 +6427,7 @@ impl Vm {
                     return Ok(VmYield::BudgetExhausted);
                 }
                 // Each say draws its own page here, so the break that would
-                // join the next say on this page has no pixels (SATD).
+                // join the next say on this page has no pixels.
                 Action::RetMessage(_) => 0,
                 Action::MidoriChart(mode, arg) => {
                     if self.chart.as_ref().is_none_or(|c| c.pc != pc) {
@@ -6741,8 +6740,8 @@ impl Vm {
                                     ).context("ExHibit sound scene is changing")?
                                 },
                             };
-                            // saveLayer of live printer/actor layers is not serialized
-                            // (SATD-exhibit-native-save): such a block is entered
+                            // saveLayer of live printer/actor layers is not serialized:
+                            // such a block is entered
                             // without the checkpoint; the count is in diagnostics.
                             match scene.capture(&self.registers, flag, block.checkpoint_skip.is_some()) {
                                 Ok(capture) => self.registers.checkpoint_v3(id, title, block.checkpoint_skip, capture)?,

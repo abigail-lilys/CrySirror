@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("krkrpocket.dll");
+class PocketHost extends Window {
+    function PocketHost() { super.Window(); visible=true; }
+    function onMouseDown(x,y,b,flags) {
+        global.overlay.buttons=PocketUI.BUTTON_DOWN;
+        global.overlay.setPointer(x,y,true);
+        global.overlay.post("pressed");
+        global.overlay.tick();
+        if(global.overlay.receive()!="pressed64:"+x || global.surface.getMainPixel(11,7)!=0xff0000 ||
+           global.surface.getMaskPixel(12,7)!=0 || global.surface.getMaskPixel(11,8)!=0)
+            throw new Exception("PocketUI input or layout");
+        Debug.message("pocket-pressed="+x+":"+y);
+    }
+    function onMouseUp(x,y,b,flags) {
+        global.overlay.buttons=0;
+        global.overlay.setPointer(x,y,false);
+        global.overlay.tick();
+        if(global.overlay.receive()!="worker=65" || global.surface.getMainPixel(0,0)!=0x00ff00)
+            throw new Exception("PocketUI worker or repaint");
+        Debug.message("pocket-released="+x+":"+y);
+    }
+}
+var host=new PocketHost(),surface=new Layer(host,null);
+surface.visible=true;
+surface.setPos(0,0,640,360);
+surface.setImageSize(640,360);
+var overlay=new PocketUI(surface,"app.pkb","");
+overlay.transparent=true;

@@ -13,6 +13,7 @@
 //! that deep behind the skinned vertex along its normal; acceleration
 //! scaling, continuous collision and collision mass scaling are not
 //! modelled; virtual particles are used only when set by scripts.
+mod interactive;
 use super::{on, props};
 use crate::managed::{self, Fields};
 use crate::native::{Engine, R, Shared, gfx::MeshData, host, math::{bool_arg, f32_arg, put}, world::Kind};
@@ -26,6 +27,7 @@ pub(crate) const CLASS_CLOTH: i32 = 183;
 const C: &str = "UnityEngine.Cloth";
 
 struct State {
+    interactive: Option<interactive::Interaction>,
     renderer: i32,
     mesh: i32,
     sim: Cloth,
@@ -99,7 +101,8 @@ fn weld(positions: &[Vec3]) -> (Vec<Vec3>, Vec<u32>, Vec<u32>) {
 fn renderer_of(e: &Engine, id: i32) -> R<Option<i32>> {
     let w = e.world()?;
     let go = w.owner(id)?;
-    Ok(w.go(go)?.components.iter().copied().find(|&c| w.obj(c).is_ok_and(|o| o.class == super::renderer::CLASS_SKINNED_MESH_RENDERER)))
+    let class = if w.obj(id)?.class == 160 {161} else {super::renderer::CLASS_SKINNED_MESH_RENDERER};
+    Ok(w.go(go)?.components.iter().copied().find(|&c| w.obj(c).is_ok_and(|o| o.class == class)))
 }
 
 fn create(e: &Engine, vm: &mut Runtime, id: i32) -> R<Option<State>> {
@@ -109,7 +112,9 @@ fn create(e: &Engine, vm: &mut Runtime, id: i32) -> R<Option<State>> {
     let (particles, map, firsts) = weld(&data.positions);
     let triangles: Vec<[u32; 3]> = data.submeshes.iter().flat_map(|s| s.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|v| map.get(v as usize).copied().unwrap_or(0)))).collect();
     let (f, _) = props::component_fields(e, id)?;
+    let interactive = (e.world()?.obj(id)?.class == 160).then(|| interactive::Interaction::new(&particles, &triangles));
     let coefficients = match coefficients(&f, particles.len()) {
+        None if interactive.is_some() => vec![Coefficient::default(); particles.len()],
         Some(c) => c,
         None => {
             e.warn(format!("Cloth {id}: {} coefficients for {} welded vertices; all vertices are pinned", f.array("m_Coefficients").map_or(0, <[_]>::len), particles.len()));
@@ -122,7 +127,7 @@ fn create(e: &Engine, vm: &mut Runtime, id: i32) -> R<Option<State>> {
     base.skin = None;
     let virtual_indices = uints(&f, "m_VirtualParticleIndices");
     let virtual_weights = f.array("m_VirtualParticleWeights").unwrap_or_default().iter().filter_map(|v| props::floats(Some(v), 3).map(|c| Vec3::new(c[0], c[1], c[2]))).collect();
-    let mut state = State { renderer, mesh, sim, map, firsts, base, render: None, revision: 0, last_world: None, coefficients, fading: None, virtual_indices, virtual_weights };
+    let mut state = State { interactive, renderer, mesh, sim, map, firsts, base, render: None, revision: 0, last_world: None, coefficients, fading: None, virtual_indices, virtual_weights };
     apply_virtual(&mut state);
     Ok(Some(state))
 }
@@ -236,15 +241,20 @@ fn step(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
     let colliders = colliders(e, vm, id, to_local)?;
     let clock = e.clock()?;
     let revision = e.gfx()?.revision();
+    let mut reactions = Vec::new();
+    let transforms = interactive::matrices(e, k)?;
     with_states(|s| {
         let Some(st) = s.get_mut(&k) else { return };
-        let targets: Vec<Vec3> = st.firsts.iter().map(|&v| baked.positions.get(v as usize).copied().unwrap_or(Vec3::ZERO)).collect();
+        let mut targets: Vec<Vec3> = st.firsts.iter().map(|&v| baked.positions.get(v as usize).copied().unwrap_or(Vec3::ZERO)).collect();
         let normals: Vec<Vec3> = st.firsts.iter().map(|&v| baked.normals.get(v as usize).copied().unwrap_or(Vec3::ZERO)).collect();
         match st.last_world {
             None => st.sim.teleport(&targets),
             Some(prev) => st.sim.move_frame(to_local * prev, params.world_velocity_scale),
         }
         st.last_world = Some(world);
+        if let Some(i) = &mut st.interactive {
+            i.advance(&mut st.sim, &mut targets, &mut st.coefficients, &f, world, &transforms, clock.delta, params.solver_frequency, &mut reactions);
+        }
         st.sim.step(clock.delta, &params, &targets, &normals, &st.coefficients, &colliders);
         // Fading blends between the skinned and the simulated pose.
         let mut blend = 1.0f32;
@@ -271,6 +281,9 @@ fn step(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
         st.revision = revision;
         st.render = Some(Arc::new(out));
     })?;
+    for (collider, impulse, point) in reactions {
+        super::physics::body::cloth_reaction(e, vm, collider, impulse, point)?;
+    }
     Ok(())
 }
 
@@ -283,7 +296,7 @@ pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<()> {
             .filter_map(|&id| {
                 let o = w.objects.get(&id)?;
                 let Kind::Component(c) = &o.kind else { return None };
-                (o.class == CLASS_CLOTH).then(|| (id, c.fields.bool("m_Enabled").unwrap_or(c.enabled) && w.active_in_hierarchy(c.go)))
+                matches!(o.class, CLASS_CLOTH | 160 | 163).then(|| (id, c.fields.bool("m_Enabled").unwrap_or(c.enabled) && w.active_in_hierarchy(c.go)))
             })
             .collect()
     };
@@ -373,6 +386,7 @@ fn pptr_of(e: &Engine, v: &Value) -> R<managed::Value> {
 }
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
+    interactive::install(vm, e);
     on(vm, e, C, &["get_vertices"], 0, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         let p = read(e, vm, id, |s| s.sim.positions.clone())?.unwrap_or_default();

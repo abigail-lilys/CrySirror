@@ -185,7 +185,9 @@ pub(in crate::native::bind) fn install(vm: &mut Runtime, e: &Shared, elements: &
         let ty = match name {
             "System.Int32" | "System.UInt16" => vm.builtin(name),
             "UnityEngine.Material"
+            | "UnityEngine.Rendering.GlobalKeyword"
             | "UnityEngine.Matrix4x4"
+            | "UnityEngine.MeshLodRange"
             | "UnityEngine.BoneWeight"
             | "UnityEngine.Vector2"
             | "UnityEngine.Vector3"

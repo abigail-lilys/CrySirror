@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! `user32.dll` window and cursor imports of the Illusion Mono players
+//! `user32.dll` window and cursor imports of Mono and IL2CPP players
 //! (`GameCursor` in EC, AI, AI's studio and KKS). The game window is the
 //! CrySirror view: one handle, its client area at the screen origin, no
 //! frame. Screen coordinates are top-left pixels of that view; Unity's
@@ -9,6 +9,34 @@ use super::super::{Engine, R, Shared};
 use crysirror_dotnet::clr::value::{FieldHandle, ManagedByRef};
 use crysirror_dotnet::clr::{Error, Runtime, Value};
 use glam::Vec2;
+
+#[cfg(feature = "il2cpp-guest")]
+pub(crate) mod guest;
+
+fn mouse_buttons(e: &Engine, flags: i32) -> R<()> {
+    let mut input = e.input()?;
+    for (bit, button, down) in [
+        (MOUSEEVENTF_LEFTDOWN, 0, true), (MOUSEEVENTF_LEFTUP, 0, false),
+        (MOUSEEVENTF_RIGHTDOWN, 1, true), (MOUSEEVENTF_RIGHTUP, 1, false),
+        (MOUSEEVENTF_MIDDLEDOWN, 2, true), (MOUSEEVENTF_MIDDLEUP, 2, false),
+    ] {
+        if flags & bit != 0 {
+            input.inject_button(button, down);
+        }
+    }
+    Ok(())
+}
+
+fn cursor(e: &Engine) -> R<[i32; 2]> {
+    let mouse = e.input()?.mouse;
+    Ok([mouse.x.round() as i32, (screen(e).1 - mouse.y).round() as i32])
+}
+
+fn set_cursor(e: &Engine, x: i32, y: i32) -> R<()> {
+    let (_, h) = screen(e);
+    e.input()?.warp(Vec2::new(x as f32, h - y as f32));
+    Ok(())
+}
 
 /// The handle GetForegroundWindow and FindWindow return for the game window.
 const WINDOW: isize = 0x0001_0010;
@@ -42,7 +70,7 @@ fn screen(e: &Engine) -> (f32, f32) {
 fn put_fields(vm: &mut Runtime, out: &Value, values: &[(&str, i32)]) -> R<()> {
     for &(name, value) in values {
         let (r, field) = field_ref(vm, out, name)?;
-        vm.write_byref(&ManagedByRef::StructField { parent: Box::new(r), field }, Value::I32(value))?;
+        vm.write_byref(&ManagedByRef::StructField { parent: Box::new(r), field: field.into() }, Value::I32(value))?;
     }
     Ok(())
 }
@@ -94,29 +122,18 @@ pub(crate) fn install(vm: &mut Runtime, engine: &Shared) {
     bind("ClientToScreen", |_, _, a| Ok(bool32(is_window(&a[0]))));
     bind("ScreenToClient", |_, _, a| Ok(bool32(is_window(&a[0]))));
     bind("GetCursorPos", |e, vm, a| {
-        let mouse = e.input()?.mouse;
-        let (_, h) = screen(e);
-        put_fields(vm, &a[0], &[("X", mouse.x.round() as i32), ("Y", (h - mouse.y).round() as i32)])?;
+        let [x, y] = cursor(e)?;
+        put_fields(vm, &a[0], &[("X", x), ("Y", y)])?;
         Ok(bool32(true))
     });
     bind("SetCursorPos", |e, _, a| {
         let (x, y) = (a[0].as_i32()?, a[1].as_i32()?);
-        let (_, h) = screen(e);
-        e.input()?.warp(Vec2::new(x as f32, h - y as f32));
+        set_cursor(e, x, y)?;
         Ok(None)
     });
     bind("mouse_event", |e, _, a| {
         let flags = a[0].as_i32()?;
-        let mut input = e.input()?;
-        for (bit, button, down) in [
-            (MOUSEEVENTF_LEFTDOWN, 0, true), (MOUSEEVENTF_LEFTUP, 0, false),
-            (MOUSEEVENTF_RIGHTDOWN, 1, true), (MOUSEEVENTF_RIGHTUP, 1, false),
-            (MOUSEEVENTF_MIDDLEDOWN, 2, true), (MOUSEEVENTF_MIDDLEUP, 2, false),
-        ] {
-            if flags & bit != 0 {
-                input.inject_button(button, down);
-            }
-        }
+        mouse_buttons(e, flags)?;
         Ok(None)
     });
 }

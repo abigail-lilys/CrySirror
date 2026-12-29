@@ -9,7 +9,7 @@ use crate::{
 mod ext;
 mod native_save;
 use ext::{ExtState, WhileFrame};
-pub use native_save::{NativeCall, NativeExtControl, NativePosition};
+pub use native_save::{NativeCall, NativeExtControl, NativeLoop, NativePosition};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum DebugLevel {
@@ -89,6 +89,10 @@ pub trait KagHost {
             storage: storage.to_owned(),
         })
     }
+
+    /// File-backed ExtKAGParser hosts may replace a scenario during a call.
+    /// In-memory hosts keep their explicitly installed scenario text.
+    fn reload_caller_on_return(&self) -> bool { false }
 
     fn on_scenario_load(&mut self, _event: ScenarioLoadEvent<'_>) -> Result<Option<String>> {
         Ok(None)
@@ -284,7 +288,9 @@ pub struct ParserSnapshot {
     cursor: Cursor,
     current_label: Option<String>,
     call_stack: Vec<CallFrame>,
-    macros: BTreeMap<String, MacroDefinition>,
+    // Per-item retry checkpoints and saved positions share their definitions
+    // until a script changes the macro table.
+    macros: Arc<BTreeMap<String, MacroDefinition>>,
     macro_stack: Vec<ExpansionFrame>,
     macro_params: Vec<Attribute>,
     condition_stack: Vec<ConditionFrame>,
@@ -313,7 +319,13 @@ impl ParserSnapshot {
     pub fn to_persistent_string(&self) -> String {
         let mut writer = SnapshotWriter::new();
         writer.bytes(Self::PERSISTENT_MAGIC);
-        writer.u32(if self.ext.is_some() {
+        let np = self.ext.as_ref().is_some_and(|e| e.enable_np);
+        let aliases = self.ext.as_ref().is_some_and(|e| !e.attribute_aliases.is_empty());
+        writer.u32(if aliases {
+            4
+        } else if np {
+            3
+        } else if self.ext.is_some() {
             2
         } else {
             Self::PERSISTENT_VERSION
@@ -329,10 +341,22 @@ impl ParserSnapshot {
         writer.bool(self.interrupted);
         if let Some(ext) = &self.ext {
             writer.ext_state(ext, &self.call_stack);
+            if aliases {
+                writer.bool(np);
+                writer.usize(ext.attribute_aliases.len());
+                for (key, target) in &ext.attribute_aliases {
+                    writer.string(key);
+                    writer.string(target);
+                }
+            }
         }
         format!(
             "{}{}",
-            if self.ext.is_some() {
+            if aliases {
+                "kag-snapshot-v4:"
+            } else if np {
+                "kag-snapshot-v3:"
+            } else if self.ext.is_some() {
                 "kag-snapshot-v2:"
             } else {
                 Self::PERSISTENT_PREFIX
@@ -345,6 +369,8 @@ impl ParserSnapshot {
         let encoded = value
             .strip_prefix(Self::PERSISTENT_PREFIX)
             .or_else(|| value.strip_prefix("kag-snapshot-v2:"))
+            .or_else(|| value.strip_prefix("kag-snapshot-v3:"))
+            .or_else(|| value.strip_prefix("kag-snapshot-v4:"))
             .ok_or_else(|| KagError::host("invalid KAGParser snapshot encoding"))?;
         let bytes = hex_decode(encoded)?;
         let mut reader = SnapshotReader::new(&bytes);
@@ -352,7 +378,7 @@ impl ParserSnapshot {
             return Err(KagError::host("invalid KAGParser snapshot header"));
         }
         let version = reader.u32()?;
-        if version != Self::PERSISTENT_VERSION && version != 2 {
+        if version != Self::PERSISTENT_VERSION && !(2..=4).contains(&version) {
             return Err(KagError::host(format!(
                 "unsupported KAGParser snapshot version {version}"
             )));
@@ -364,15 +390,25 @@ impl ParserSnapshot {
             },
             current_label: reader.opt_string()?,
             call_stack: reader.call_frames()?,
-            macros: reader.macros()?,
+            macros: Arc::new(reader.macros()?),
             macro_stack: reader.expansion_frames()?,
             macro_params: reader.attributes()?,
             condition_stack: reader.condition_frames()?,
             interrupted: reader.bool()?,
             ext: None,
         };
-        if version == 2 {
-            snapshot.ext = Some(reader.ext_state(&mut snapshot.call_stack)?);
+        if version >= 2 {
+            let mut ext = reader.ext_state(&mut snapshot.call_stack)?;
+            ext.enable_np = version == 3;
+            if version == 4 {
+                ext.enable_np = reader.bool()?;
+                let count = reader.usize()?;
+                if count > 4096 { return Err(KagError::host("Exb saved attribute alias limit")); }
+                for _ in 0..count {
+                    ext.attribute_aliases.insert(reader.string()?, reader.string()?);
+                }
+            }
+            snapshot.ext = Some(ext);
         }
         reader.finish()?;
         Ok(snapshot)
@@ -384,7 +420,7 @@ impl ParserSnapshot {
         N: Into<String>,
         S: Into<String>,
     {
-        self.macros = definitions
+        self.macros = Arc::new(definitions
             .into_iter()
             .map(|(name, source)| {
                 (
@@ -394,7 +430,7 @@ impl ParserSnapshot {
                     },
                 )
             })
-            .collect();
+            .collect());
     }
 
     pub fn from_krkr2_compatible<I, N, S>(
@@ -434,7 +470,7 @@ impl ParserSnapshot {
                     },
                 )
                 .collect(),
-            macros: macros
+            macros: Arc::new(macros
                 .into_iter()
                 .map(|(name, source)| {
                     (
@@ -444,7 +480,7 @@ impl ParserSnapshot {
                         },
                     )
                 })
-                .collect(),
+                .collect()),
             macro_stack: Vec::new(),
             macro_params: Vec::new(),
             condition_stack: condition_state.to_frames(),
@@ -859,6 +895,14 @@ fn hex_value(value: u8) -> Result<u8> {
     }
 }
 
+// Both plugins store ordered [name, value, ...] arrays. Only Biscrat
+// implements attribute aliases; wamsoft has its own continuation grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PairDialect {
+    Wamsoft,
+    Biscrat,
+}
+
 #[derive(Clone, Debug)]
 pub struct KagParser {
     options: ParserOptions,
@@ -868,12 +912,15 @@ pub struct KagParser {
     cursor: Cursor,
     current_label: Option<String>,
     call_stack: Vec<CallFrame>,
-    macros: BTreeMap<String, MacroDefinition>,
+    macros: Arc<BTreeMap<String, MacroDefinition>>,
     macro_stack: Vec<ExpansionFrame>,
     macro_params: Vec<Attribute>,
     condition_stack: Vec<ConditionFrame>,
     interrupted: bool,
     ext: Option<ExtState>,
+    fuzzy_return: bool,
+    return_error_storage: String,
+    pair_dialect: Option<PairDialect>,
 }
 
 impl Default for KagParser {
@@ -896,12 +943,15 @@ impl KagParser {
             cursor: Cursor::default(),
             current_label: None,
             call_stack: Vec::new(),
-            macros: BTreeMap::new(),
+            macros: Arc::new(BTreeMap::new()),
             macro_stack: Vec::new(),
             macro_params: Vec::new(),
             condition_stack: Vec::new(),
             interrupted: false,
             ext: None,
+            fuzzy_return: false,
+            return_error_storage: String::new(),
+            pair_dialect: None,
         }
     }
 
@@ -974,6 +1024,8 @@ impl KagParser {
         self.condition_stack = source.condition_stack.clone();
         self.interrupted = source.interrupted;
         self.ext = source.ext.clone();
+        self.fuzzy_return = source.fuzzy_return;
+        self.return_error_storage.clone_from(&source.return_error_storage);
         if let (Some((multi_line, numeric_arguments, special, interrupted)), Some(ext)) =
             (owner_options, self.ext.as_mut())
         {
@@ -1114,7 +1166,7 @@ impl KagParser {
         N: Into<String>,
         S: Into<String>,
     {
-        self.macros = definitions
+        self.macros = Arc::new(definitions
             .into_iter()
             .map(|(name, source)| {
                 (
@@ -1124,7 +1176,12 @@ impl KagParser {
                     },
                 )
             })
-            .collect();
+            .collect());
+    }
+
+    /// Whether these parser copies still share their macro definitions.
+    pub fn shares_macro_definitions(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.macros, &other.macros)
     }
 
     pub fn macro_names(&self) -> impl Iterator<Item = &str> {
@@ -1155,7 +1212,7 @@ impl KagParser {
             cursor: self.cursor,
             current_label: self.current_label.clone(),
             call_stack: self.call_stack.clone(),
-            macros: self.macros.clone(),
+            macros: Arc::clone(&self.macros),
             macro_stack: self.macro_stack.clone(),
             macro_params: self.macro_params.clone(),
             condition_stack: self.condition_stack.clone(),
@@ -1333,7 +1390,7 @@ impl KagParser {
             }
             RawItem::Label(label) => {
                 let storage = self.current_storage_name()?.to_owned();
-                if self.ext.is_some()
+                if !self.uses_parameter_pairs() && self.ext.is_some()
                     && (!self.condition_stack.is_empty()
                         || self.local_variables_depth() != self.local_scope_base())
                 {
@@ -1613,6 +1670,19 @@ impl KagParser {
                 if suppress_newline {
                     continue;
                 }
+                // ExtKAGParser 0.1.4.3 replaces the empty line with [np]
+                // plus a continuation. Pass through ordinary macro dispatch.
+                if self.enable_np() {
+                    let (source, _) = self.active_source_parts()?;
+                    if matches!(char_at_in(source, span.end), Some('\r' | '\n')) {
+                        let end = newline_end_in(source, span.end);
+                        self.set_active_offset(end);
+                        return Ok(RawItem::Tag(Tag::new(
+                            "np", Vec::new(), TagOrigin::Newline,
+                            SourceSpan::new(offset, end), location,
+                        )));
+                    }
+                }
                 return Ok(RawItem::Tag(Tag::newline(span, location)));
             }
 
@@ -1885,7 +1955,7 @@ impl KagParser {
             }
             "erasemacro" => {
                 let name = self.required_attr_string(&tag, "name", host)?;
-                if self.macros.remove(&name).is_none() {
+                if Arc::make_mut(&mut self.macros).remove(&name).is_none() {
                     return Err(self.parse_error(tag.span, format!("unknown macro {name:?}")));
                 }
                 Ok(true)
@@ -1937,7 +2007,7 @@ impl KagParser {
             })?
             .to_lowercase();
         let mut source = String::new();
-        if self.is_ext_kag() {
+        if self.is_ext_kag() && !self.is_ex() {
             for attribute in &tag.attributes {
                 if let Attribute::Named { name, value } = attribute {
                     if name == "name" || name == "tagname" {
@@ -1954,7 +2024,7 @@ impl KagParser {
             }
         }
         source.push_str(&self.capture_macro_body(&tag)?);
-        self.macros.insert(name, MacroDefinition { source });
+        Arc::make_mut(&mut self.macros).insert(name, MacroDefinition { source });
         Ok(())
     }
 
@@ -1970,7 +2040,7 @@ impl KagParser {
                     return Err(self.parse_error(label.span, "label cannot be used inside a macro"));
                 }
                 RawItem::ScriptStart { script_start, span } => {
-                    if !self.is_ext_kag() {
+                    if !self.is_ext_kag() || self.is_ex() {
                         return Err(self.parse_error(span, "iscript cannot be used inside a macro"));
                     }
                     let (script, _) = self.collect_script_block_from(script_start, span)?;
@@ -2030,11 +2100,27 @@ impl KagParser {
     }
 
     fn recorded_macro_fragment(&self, tag: &Tag) -> Result<String> {
+        // Ex records the joined logical line. A physical newline left in
+        // the expansion would skip the next tag and the final macropop.
+        if self.is_ex() && self.multi_line_tag_enabled()
+            && matches!(tag.origin, TagOrigin::CommandLine | TagOrigin::Bracket)
+        {
+            let raw = self.active_slice(tag.span)?;
+            if raw.contains(['\r', '\n']) {
+                let joined = raw.replace("\\\r\n;", "").replace("\\\r;", "").replace("\\\n;", "");
+                return Ok(if tag.origin == TagOrigin::CommandLine {
+                    format!("[{}]", &joined[1..])
+                } else {
+                    joined
+                });
+            }
+        }
         match tag.origin {
             TagOrigin::CommandLine => {
                 let raw = self.active_slice(tag.span)?;
                 Ok(format!("[{}]", &raw[1..]))
             }
+            TagOrigin::Newline if tag.tagname == "np" => Ok("[np]".to_owned()),
             TagOrigin::Newline => Ok("[r eol=true]".to_owned()),
             _ => Ok(self.active_slice(tag.span)?.to_owned()),
         }
@@ -2137,6 +2223,15 @@ impl KagParser {
                 .as_deref()
                 .is_some_and(|value| !value.trim().is_empty());
 
+        if !explicit_target && self.is_ext_kag() && !self.uses_parameter_pairs() && host.reload_caller_on_return() {
+            if !self.refresh_native_caller(host)? {
+                // The error scenario runs with the call still on the stack.
+                // An explicit return from it can choose a replacement target.
+                let storage = self.return_error_storage.clone();
+                self.load_scenario_from_host(&storage, host)?;
+                return Ok(());
+            }
+        }
         let frame = self.call_stack.pop().ok_or(KagError::ReturnStackEmpty)?;
         if let Some(ext) = &mut self.ext {
             ext.local_depth = frame.resume.local_depth;
@@ -2180,7 +2275,9 @@ impl KagParser {
             },
         });
         if let Some(ext) = &mut self.ext {
-            ext.local_depth += 1;
+            if self.pair_dialect.is_none() {
+                ext.local_depth += 1;
+            }
             ext.while_stack.clear();
         }
         Ok(())
@@ -3222,6 +3319,23 @@ mod tests {
 
     fn next_with(parser: &mut KagParser, host: &mut TestHost) -> Tag {
         parser.next_tag_with(host).unwrap().unwrap()
+    }
+
+    #[test]
+    fn retry_checkpoints_share_stable_macros_and_restore_their_own_definitions() {
+        let mut parser = KagParser::new();
+        parser.load_scenario_text("main.ks", "@macro name=first\nA\n@endmacro\n@out\n@macro name=second\nB\n@endmacro\n@out\n").unwrap();
+        assert_eq!(next(&mut parser).tagname, "out");
+        let checkpoint = parser.store();
+        assert!(Arc::ptr_eq(&checkpoint.macros, &parser.macros));
+        let encoded = checkpoint.to_persistent_string();
+        assert_eq!(next(&mut parser).tagname, "out");
+        assert!(parser.macros.contains_key("second"));
+        assert!(!checkpoint.macros.contains_key("second"));
+        parser.restore(checkpoint).unwrap();
+        assert_eq!(parser.store().to_persistent_string(), encoded);
+        assert_eq!(next(&mut parser).tagname, "out");
+        assert!(parser.macros.contains_key("second"));
     }
 
     #[test]

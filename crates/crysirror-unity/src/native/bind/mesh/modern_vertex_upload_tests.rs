@@ -228,6 +228,15 @@ fn original_mesh_vertex_upload_changes_real_stream_bytes_and_positions() -> anyh
     vm.invoke(seal, &[m.clone(), Value::I32(1)])?;
     assert!(write(float, &mut vm, values, [0, 0, 1, 0, 0]).is_err());
     assert_eq!(super::super::mesh(&e, id)?.positions, expected);
+    let colors = vm.find_type(asm, "UnityEngine.Color32")?;
+    let raw = vec![99, 99, 99, 99, 1, 0, 3, 255, 5, 6, 128, 8, 9, 10, 11, 12];
+    let rgba = Value::Object(vm.array_from_native_image(&colors, &[4], raw)?);
+    super::super::set_channel(&e, &mut vm, id, 3, &rgba, 2, 1)?;
+    let scale = 1.0f32 / 255.;
+    assert_eq!(super::super::mesh(&e, id)?.colors, vec![
+        [scale, 0., 3. * scale, 1.],
+        [5. * scale, 6. * scale, 128. * scale, 8. * scale],
+    ]);
     println!(
         "{version}: original Mesh CIL writes live byte windows across position records and packed color stream; rejected input leaves existing revision unchanged"
     );

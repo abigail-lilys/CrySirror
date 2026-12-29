@@ -16,7 +16,7 @@ use crate::mesh::Loaded;
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Mat4, Quat, Vec3};
 
-const UC1_MAGIC: u32 = 0x4a48_0109;
+pub(crate) const UC1_MAGIC: u32 = 0x4a48_0109;
 pub const MAGIC: u32 = 0x4a48_010a;
 
 #[derive(Clone, Debug)]
@@ -35,6 +35,8 @@ pub struct Skeleton {
     pub inverse_bind: Vec<[f32; 16]>,
     /// Animation-default local transforms (translation, rotation, scale).
     pub rest: Vec<(Vec3, Quat, Vec3)>,
+    /// ICE joint-hierarchy programs (JH 1.10) on joint indices.
+    pub rig: Option<std::sync::Arc<crysirror_asset::rig::JointRig>>,
 }
 
 /// Original UC1 scalar channel registration, independent of the joint
@@ -188,7 +190,12 @@ pub fn read(p: &Loaded, payload: usize) -> Result<Skeleton> {
             *local = (translation, rotation.normalize(), scale);
         }
     }
-    let mut skeleton = Skeleton { animation_bank: p.u32(payload+0x1c)?, hash, names, parents, animated, inverse_bind, rest };
+    let rig = {
+        let size = p.u32(jh + 8)? as usize;
+        let block = p.data.get(jh..jh + size).context("ND joint hierarchy block")?;
+        crate::joint_rig::from_hierarchy(block).context("ND joint hierarchy programs")?.map(std::sync::Arc::new)
+    };
+    let mut skeleton = Skeleton { animation_bank: p.u32(payload+0x1c)?, hash, names, parents, animated, inverse_bind, rest, rig };
     skeleton.bind_constraint_roots(p, jh, &world)?;
     for j in 0..count {
         let mut at = j;

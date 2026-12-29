@@ -29,7 +29,7 @@ fn parse_bytecode_inner(bytes: &[u8], verify: bool) -> Result<BytecodeFile> {
     reader.expect_tag(b"DATA")?;
     let data_chunk_size = reader.read_i32_nonnegative("DATA chunk size")?;
     let data_payload_start = reader.pos;
-    let data_payload_end = checked_add(data_payload_start, data_chunk_size - 8)?;
+    let data_payload_end = checked_add(data_payload_start, data_chunk_size.checked_sub(8).ok_or_else(|| TjsError::bytecode("short chunk header"))?)?;
     if data_payload_end > bytes.len() {
         return Err(TjsError::bytecode("DATA chunk overruns file"));
     }
@@ -39,7 +39,7 @@ fn parse_bytecode_inner(bytes: &[u8], verify: bool) -> Result<BytecodeFile> {
     reader.expect_tag(b"OBJS")?;
     let objs_chunk_size = reader.read_i32_nonnegative("OBJS chunk size")?;
     let objs_payload_start = reader.pos;
-    let objs_payload_end = checked_add(objs_payload_start, objs_chunk_size - 8)?;
+    let objs_payload_end = checked_add(objs_payload_start, objs_chunk_size.checked_sub(8).ok_or_else(|| TjsError::bytecode("short chunk header"))?)?;
     if objs_payload_end != bytes.len() {
         return Err(TjsError::bytecode(
             "OBJS chunk does not end at file boundary",

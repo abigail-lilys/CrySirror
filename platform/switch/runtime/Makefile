@@ -9,14 +9,22 @@ BUILD := build
 ROMFS ?= romfs
 # Personal program packages must never be carried over to a release build.
 # Use a separate RomFS and output, and re-cook when the input set changes.
-ifneq ($(strip $(SWITCH_PROGRAM_DIR)),)
+override CAPTURE_DIR := $(BUILD)/capture
+ifneq ($(strip $(SWITCH_PROGRAM_DIR) $(SWITCH_CANVAS_DIR)),)
 ifneq ($(CI),)
-$(error SWITCH_PROGRAM_DIR is for local builds only)
+$(error SWITCH_PROGRAM_DIR and SWITCH_CANVAS_DIR are for local builds only)
 endif
 override ROMFS := $(BUILD)/program-romfs
 override TARGET := $(BUILD)/crysirror-local
+override CAPTURE_DIR := $(BUILD)/capture-local
+ifneq ($(strip $(SWITCH_PROGRAM_DIR)),)
 export PROGRAM_INPUT := $(SWITCH_PROGRAM_DIR)
 PROGRAM_ARG := "$$PROGRAM_INPUT"
+endif
+ifneq ($(strip $(SWITCH_CANVAS_DIR)),)
+export CANVAS_INPUT := $(SWITCH_CANVAS_DIR)
+CANVAS_ARG := "$$CANVAS_INPUT"
+endif
 .PHONY: force-local-programs
 PROGRAM_FORCE := force-local-programs
 endif
@@ -71,15 +79,19 @@ SHADERS := $(foreach n,$(SIGLUS_SHADERS),$(ROMFS)/shaders/$(n)_vsh.dksh $(ROMFS)
 all: $(TARGET).nro
 
 rust: $(LIBC_DIR)/.patched $(STD_LIBC_DIR)/.patched $(RUST_SRC)/.patched
+	python3 ../../console-sqlite/prepare.py $(BUILD)/console-sqlite
 	+cd $(WORKSPACE) && \
 	CC_aarch64_switch=$(DEVKITA64)/bin/aarch64-none-elf-gcc AR_aarch64_switch=$(DEVKITA64)/bin/aarch64-none-elf-ar \
 	CXX_aarch64_switch=$(DEVKITA64)/bin/aarch64-none-elf-g++ \
 	CFLAGS_aarch64_switch="$(CFLAGS) -D__SWITCH__" CXXFLAGS_aarch64_switch="$(CFLAGS) -D__SWITCH__" \
+	C_INCLUDE_PATH="$(CURDIR)/../../include" LIBSQLITE3_FLAGS="SQLITE_CUSTOM_INCLUDE=crysirror_sqlite_newlib.h" \
 	__CARGO_TESTS_ONLY_SRC_ROOT=$(CURDIR)/$(RUST_SRC)/library \
-	CARGO_TARGET_DIR=target/switch RUSTFLAGS='--cfg getrandom_backend="custom"' \
+	CARGO_TARGET_DIR="$(abspath $(RUST_TARGET_DIR))" RUSTFLAGS='--cfg getrandom_backend="custom"' \
 	cargo +$(TOOLCHAIN) build --release -p crysirror-console-player --lib $(CONSOLE_FEATURE_ARGS) \
 	  --target platform/switch/rust/aarch64-switch.json -Zbuild-std=std,panic_abort -Zjson-target-spec \
-	  --config 'patch.crates-io.libc.path="platform/switch/runtime/$(LIBC_DIR)"'
+	  --config 'patch.crates-io.libc.path="platform/switch/runtime/$(LIBC_DIR)"' \
+	  --config 'patch.crates-io.rustix.path="platform/switch/runtime/$(BUILD)/console-sqlite/rustix-1.1.6"' \
+	  --config 'patch.crates-io.turso_core.path="platform/switch/runtime/$(BUILD)/console-sqlite/turso_core-0.6.1"'
 
 $(RUST_SRC)/.patched: $(STD_LIBC_DIR)/.patched
 	mkdir -p $(RUST_SRC)
@@ -135,7 +147,9 @@ ICON_BACKGROUND := \#2d2d2d
 CAPTURE_PROJECTS := examples/desktop/project.json examples/desktop/arena.json examples/desktop/systems.json \
 	examples/desktop/glyph-effects.json examples/materials/project.json examples/shader-effects/project.json \
 	examples/engine/project.json
-CAPTURE_SOURCES := $(wildcard $(WORKSPACE)/crates/crysirror-shaders/wgsl/*.wgsl) \
+CAPTURE_SOURCES := $(wildcard $(WORKSPACE)/crates/crysirror-shaders/src/kzgpu/*) \
+	$(wildcard $(WORKSPACE)/crates/crysirror-shaders/src/*.rs) \
+	$(wildcard $(WORKSPACE)/crates/crysirror-shaders/wgsl/*.wgsl) \
 	$(wildcard $(WORKSPACE)/crates/crysirror-wgpu/src/*.rs) \
 	$(wildcard $(WORKSPACE)/crates/crysirror-shader-tools/src/*.rs) \
 	$(WORKSPACE)/crates/crysirror-wgpu/src/program/depth_copy.wgsl \
@@ -145,12 +159,14 @@ CAPTURE_SOURCES := $(wildcard $(WORKSPACE)/crates/crysirror-shaders/wgsl/*.wgsl)
 	$(WORKSPACE)/crates/crysirror-effekseer/src/shaders.rs \
 	$(addprefix $(WORKSPACE)/,$(CAPTURE_PROJECTS))
 $(ROMFS)/wgsl/index.json: Makefile $(PROGRAM_FORCE) $(CAPTURE_SOURCES) | $(ROMFS)/shaders
-	rm -rf $(BUILD)/capture $(ROMFS)/wgsl
+	rm -rf $(CAPTURE_DIR) $(ROMFS)/wgsl
 	+cd $(WORKSPACE) && for p in $(CAPTURE_PROJECTS); do \
-	  cargo run --release -q -p crysirror-wgpu-deko3d --example capture -- platform/switch/runtime/$(BUILD)/capture $$p || exit 1; done
-	+cd $(WORKSPACE) && cargo run --release -q -p crysirror-wgpu-deko3d --example capture -- platform/switch/runtime/$(BUILD)/capture --effekseer-programs
+	  cargo run --release -q -p crysirror-wgpu-deko3d --example capture -- platform/switch/runtime/$(CAPTURE_DIR) $$p || exit 1; done
+	+cd $(WORKSPACE) && cargo run --release -q -p crysirror-wgpu-deko3d --example capture -- platform/switch/runtime/$(CAPTURE_DIR) --effekseer-programs
+	+cd $(WORKSPACE) && cargo run --release -q -p crysirror-shader-tools -- canvas-glsl \
+	  platform/switch/runtime/$(CAPTURE_DIR) $(CANVAS_ARG)
 	+cd $(WORKSPACE) && UAM=$(UAM) cargo run --release -q -p crysirror-shader-tools -- cook-switch \
-	  platform/switch/runtime/$(BUILD)/capture platform/switch/runtime/$(ROMFS)/wgsl $(PROGRAM_ARG)
+	  platform/switch/runtime/$(CAPTURE_DIR) platform/switch/runtime/$(ROMFS)/wgsl $(PROGRAM_ARG)
 
 $(BUILD)/icon.jpg: ../../../icon/crysirror.svg Makefile | $(BUILD)
 	rsvg-convert -w 256 -h 256 -b '$(ICON_BACKGROUND)' $< -o $(BUILD)/icon.png

@@ -25,6 +25,7 @@ fn frame(texture: String, color: [f32; 4]) -> Arc<PuppetFrame> {
             blend: PartBlend::Normal,
             masks: vec![],
             screen: Vec::new(),
+            alpha_transfer: None,
             invert_mask: false,
             visible: true,
         }],

@@ -4,7 +4,7 @@
 //! restores as JSON in the client's save mount: the current task subnode,
 //! every subnode's completion record word (subnode +0x1c, 3 complete),
 //! the player's weapons, held weapon, difficulty, statistics and the game
-//! state the natives write (SATD-nd-retail-runtime).
+//! state the natives write.
 use crate::ss::Runtime;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

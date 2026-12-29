@@ -228,3 +228,70 @@ fn unity_mono_canvas_sort_real_cil_draw_and_owned_negatives() -> anyhow::Result<
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires original instance Canvas accessors in UnityEngine.UIModule"]
+fn original_canvas_raycast_order() -> anyhow::Result<()> {
+    let dir = PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let mut vm = Runtime::with_game_config(Default::default());
+    for module in [
+        "mscorlib",
+        "netstandard",
+        "UnityEngine.SharedInternalsModule",
+        "UnityEngine.CoreModule",
+    ] {
+        let file = dir.join(format!("{module}.dll"));
+        if file.is_file() {
+            vm.load_assembly(&std::fs::read(file)?)?;
+        }
+    }
+    let ui = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.UIModule.dll"))?)?;
+    let engine = crate::native::session::empty_engine(&version, [640, 360]);
+    crate::native::bind::install(&mut vm, &engine);
+    let scene = engine.world()?.new_scene("Buttons", "Buttons.unity", 0);
+    engine.world()?.active_scene = scene;
+    let ty = vm.find_type(ui, OWNER)?;
+    let mut add = |name: &str| -> anyhow::Result<_> {
+        let go = create_game_object(&engine, &mut vm, None, name, true)?;
+        let id = add_component(&engine, &mut vm, go, &ty)?;
+        let w = engine.world()?;
+        Ok((w.transform_of(go)?, id, w.wrapper(id)?))
+    };
+    let (parent, _, root) = add("Root")?;
+    let (child, id, nested) = add("Panel")?;
+    let (grandchild, _, leaf) = add("Button")?;
+    let get = vm.find_method(ui, OWNER, "get_sortingOrder", 0)?;
+    let set = vm.find_method(ui, OWNER, "set_sortingOrder", 1)?;
+    let toggle = vm.find_method(ui, OWNER, "set_overrideSorting", 1)?;
+    let check = |vm: &mut Runtime, n: i32| -> anyhow::Result<()> {
+        for value in [&nested, &leaf] {
+            assert_eq!(
+                vm.invoke(get.clone(), std::slice::from_ref(value))?,
+                Some(Value::I32(n))
+            );
+        }
+        Ok(())
+    };
+    vm.invoke(set.clone(), &[root.clone(), Value::I32(97)])?;
+    vm.invoke(set.clone(), &[nested.clone(), Value::I32(10)])?;
+    {
+        let mut w = engine.world()?;
+        w.set_parent(child, Some(parent), false)?;
+        w.set_parent(grandchild, Some(child), false)?;
+    }
+    check(&mut vm, 97)?;
+    // Writing the inherited order must not destroy the retained override.
+    vm.invoke(set.clone(), &[nested.clone(), Value::I32(-4)])?;
+    check(&mut vm, 97)?;
+    assert_eq!(sort_state(&*engine.world()?, id)?, (false, 10));
+    vm.invoke(toggle.clone(), &[nested.clone(), Value::I32(1)])?;
+    check(&mut vm, 10)?;
+    vm.invoke(set.clone(), &[nested.clone(), Value::I32(65534)])?;
+    check(&mut vm, -2)?;
+    vm.invoke(set, &[root, Value::I32(4)])?;
+    check(&mut vm, -2)?;
+    vm.invoke(toggle, &[nested.clone(), Value::I32(0)])?;
+    check(&mut vm, 4)?;
+    Ok(())
+}

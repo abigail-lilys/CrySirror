@@ -1,9 +1,6 @@
 # 0029: 2D deformable puppets (engine rig format, PuppetSource, eluna bridge)
 
-Date: 2026-10-25. Status: implemented synthetic-rig profile. At that checkpoint,
-the eluna bridge had no real-file acceptance. Later native motion-player and
-CatSystem2 character work uses real E-mote data; see dated [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) entries.
-Those later runs do not establish full E-mote masks/actions/physics parity.
+Status: accepted.
 
 ## Context
 
@@ -85,38 +82,6 @@ puppet capability.
     pass with a cleared stencil starts after 255 references.
   - A resolve pass un-premultiplies into the layer's sRGB texture, so the
     existing compositor, filters and transitions apply unchanged.
-
-## Validation (2026-10-25, Apple M5 / Metal)
-
-- `crysirror-puppet` unit tests (6):
-  - JSON round trip and rejection of broken references, cycles, PSB
-    textures and wrong offset counts.
-  - Deformer rotation matches the analytic value, and mask indices and
-    order are correct.
-  - Motions loop, fade and end, and scripted overrides ease, hold and
-    release.
-  - The pendulum overshoots and then settles; the state round-trips
-    exactly.
-  - Baking the evaluator through `PuppetSource`: single-parameter poses
-    agree within 0.5 px (nine samples over ±15° rotation), two combined
-    parameters agree within 2 px, and the blink motion bakes to an
-    `eye_open` curve.
-- `crysirror-puppet-eluna` unit tests (2): the blend mapping matches
-  `native_blend_state`, and invalid PSB input fails visibly.
-- Engine `tests/puppets.rs`:
-  - Unknown names and non-puppet layers fail at the call.
-  - A motion plus a scripted head turn moves the extracted meshes, and the
-    pendulum follows.
-  - The state is saved in `layers.puppets` and validates after a round
-    trip.
-  - Release returns a parameter to its default; replacing the paint drops
-    the state; PSB layers are rejected.
-- GPU `puppet_layers_render_meshes_with_masks_blends_and_deformation`:
-  - Exact pixels for the masked dot, the inverted-mask ring, the face and
-    the transparent background.
-  - A 90° deformer rotation moves the arm (`dist/puppet-test.png`,
-    `dist/puppet-turned-test.png`).
-- Python: packaging includes the rig and its textures and refuses PSB.
 
 ## Gaps
 

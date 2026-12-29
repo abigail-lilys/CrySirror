@@ -175,7 +175,10 @@ fn post(
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2017.4.24f1" {
+    let five = e.unity_version.starts_with("5.");
+    let early = e.unity_version.starts_with("4.")
+        || (five && matches!(e.unity_version.split('.').nth(1), Some("0" | "1" | "2")));
+    if !early && !five && e.unity_version != "2017.4.24f1" {
         return;
     }
     on(
@@ -183,9 +186,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         e,
         "UnityEngine.Avatar",
         &["INTERNAL_CALL_GetZYRoll"],
-        4,
+        if early { 3 } else { 4 },
         true,
-        |e, vm, a| {
+        move |e, vm, a| {
             let id = e.world()?.id(&a[0])?;
             let (fields, _) = props::component_fields(e, id)?;
             let q = if let Some(axes) = axes(&fields, a[1].as_i32()?) {
@@ -198,6 +201,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             } else {
                 Quat::IDENTITY
             };
+            if early { return Ok(Some(e.layouts.new_quat(vm, q)?)); }
             e.layouts.put_quat(vm, &a[3], q)?;
             Ok(None)
         },
@@ -207,9 +211,9 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         e,
         "UnityEngine.Avatar",
         &["INTERNAL_CALL_GetZYPostQ"],
-        5,
+        if early { 4 } else { 5 },
         true,
-        |e, vm, a| {
+        move |e, vm, a| {
             let id = e.world()?.id(&a[0])?;
             let (fields, _) = props::component_fields(e, id)?;
             let q = if let Some(axes) = axes(&fields, a[1].as_i32()?) {
@@ -229,6 +233,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             } else {
                 Quat::IDENTITY
             };
+            if early { return Ok(Some(e.layouts.new_quat(vm, q)?)); }
             e.layouts.put_quat(vm, &a[4], q)?;
             Ok(None)
         },

@@ -62,7 +62,7 @@ pub(super) fn call(
         }
         let Some(ty) = vm.runtime_type_handle_value(&args[0])? else { return Ok(Some(Value::Null)); };
         return Ok(Some(Value::Object(
-            vm.reflection_object(RuntimeToken::Type(ty))?,
+            vm.reflection_object(RuntimeToken::Type(ty.into()))?,
         )));
     }
     if e.name == "GetMethodFromHandle" && !e.signature.has_this && args.len() == 1 {
@@ -138,7 +138,7 @@ pub(super) fn call(
             }
             "get_IsValueType" if args.len() == 1 => Ok(boolean(vm.is_value_type(&ty)?)),
             "get_BaseType" if args.len() == 1 => Ok(Some(match vm.reflection_base_type(&ty)? {
-                Some(parent) => Value::Object(vm.reflection_object(RuntimeToken::Type(parent))?),
+                Some(parent) => Value::Object(vm.reflection_object(RuntimeToken::Type(parent.into()))?),
                 None => Value::Null,
             })),
             "get_IsEnum" if args.len() == 1 => {
@@ -169,10 +169,10 @@ pub(super) fn call(
                         managed("System.InvalidOperationException", "type is not generic").into(),
                     );
                 }
-                let mut definition = ty;
+                let mut definition = TypeHandle::clone(&ty);
                 definition.generic_args.clear();
                 Ok(Some(Value::Object(
-                    vm.reflection_object(RuntimeToken::Type(definition))?,
+                    vm.reflection_object(RuntimeToken::Type(definition.into()))?,
                 )))
             }
             "GetGenericArguments" if args.len() == 1 => {
@@ -183,9 +183,9 @@ pub(super) fn call(
                     .into());
                 }
                 let mut values = Vec::with_capacity(ty.generic_args.len());
-                for argument in ty.generic_args {
+                for argument in ty.generic_args.clone() {
                     values.push(Value::Object(
-                        vm.reflection_object(RuntimeToken::Type(argument))?,
+                        vm.reflection_object(RuntimeToken::Type(argument.into()))?,
                     ));
                 }
                 let element = vm.builtin_type("System.Type");
@@ -210,9 +210,9 @@ pub(super) fn call(
                     )
                     .into());
                 }
-                let byref = vm.compound_type(ty, CompoundTypeKind::ByRef)?;
+                let byref = vm.compound_type(std::sync::Arc::unwrap_or_clone(ty), CompoundTypeKind::ByRef)?;
                 Ok(Some(Value::Object(
-                    vm.reflection_object(RuntimeToken::Type(byref))?,
+                    vm.reflection_object(RuntimeToken::Type(byref.into()))?,
                 )))
             }
             "IsAssignableFrom" if args.len() == 2 => {
@@ -232,7 +232,7 @@ pub(super) fn call(
             "GetElementType" if args.len() == 1 => {
                 if let Some((element, _)) = vm.compound_elements.get(&ty).cloned() {
                     Ok(Some(Value::Object(
-                        vm.reflection_object(RuntimeToken::Type(element))?,
+                        vm.reflection_object(RuntimeToken::Type(element.into()))?,
                     )))
                 } else {
                     Ok(Some(Value::Null))
@@ -275,7 +275,7 @@ pub(super) fn call(
                     vm.reflect_find_method_flags(&ty, &name, parameters.as_deref(), flags)?;
                 Ok(Some(match method {
                     Some(method) => {
-                        Value::Object(vm.reflection_object(RuntimeToken::Method(method))?)
+                        Value::Object(vm.reflection_object(RuntimeToken::Method(method.into()))?)
                     }
                     None => Value::Null,
                 }))
@@ -292,7 +292,7 @@ pub(super) fn call(
                 let mut values = Vec::with_capacity(methods.len());
                 for method in methods {
                     values.push(Value::Object(
-                        vm.reflection_object(RuntimeToken::Method(method))?,
+                        vm.reflection_object(RuntimeToken::Method(method.into()))?,
                     ));
                 }
                 let element_type = vm.builtin_type("System.Reflection.MethodInfo");
@@ -312,7 +312,7 @@ pub(super) fn call(
                 Ok(Some(
                     match vm.reflect_find_field_flags(&ty, &name, flags)? {
                         Some(field) => {
-                            Value::Object(vm.reflection_object(RuntimeToken::Field(field))?)
+                            Value::Object(vm.reflection_object(RuntimeToken::Field(field.into()))?)
                         }
                         None => Value::Null,
                     },
@@ -330,14 +330,14 @@ pub(super) fn call(
                 let mut values = Vec::with_capacity(fields.len());
                 for field in fields {
                     values.push(Value::Object(
-                        vm.reflection_object(RuntimeToken::Field(field))?,
+                        vm.reflection_object(RuntimeToken::Field(field.into()))?,
                     ));
                 }
                 let element_type = vm.builtin_type("System.Reflection.FieldInfo");
                 Ok(Some(Value::Object(vm.make_array(element_type, values)?)))
             }
             "Equals" if args.len() == 2 => Ok(boolean(
-                vm.reflected_type(&args[1]).is_ok_and(|other| other == ty),
+                vm.reflected_type(&args[1]).is_ok_and(|other| other == std::sync::Arc::unwrap_or_clone(ty)),
             )),
             // RuntimeType.GetMembers concatenates methods, constructors,
             // properties, events, fields and nested types, each filtered by
@@ -354,7 +354,7 @@ pub(super) fn call(
                 let members = (|| -> VmResult<Vec<Value>> {
                 let mut members = Vec::new();
                 for method in vm.reflect_methods(&ty, flags, None)? {
-                    members.push(Value::Object(vm.reflection_object(RuntimeToken::Method(method))?));
+                    members.push(Value::Object(vm.reflection_object(RuntimeToken::Method(method.into()))?));
                     vm.transient_roots.push(members[members.len() - 1].clone());
                 }
                 let mut constructors = e.clone();
@@ -386,7 +386,7 @@ pub(super) fn call(
                     other => other?,
                 };
                 for field in fields {
-                    members.push(Value::Object(vm.reflection_object(RuntimeToken::Field(field))?));
+                    members.push(Value::Object(vm.reflection_object(RuntimeToken::Field(field.into()))?));
                     vm.transient_roots.push(members[members.len() - 1].clone());
                 }
                 members.extend(vm.reflection_nested_types(&ty, flags.0)?);
@@ -426,7 +426,7 @@ pub(super) fn call(
                 ("get_DeclaringType" | "get_ReflectedType", 1) => {
                     let ty = vm.reflection_method_owner(&method, &definition);
                     Ok(Some(Value::Object(
-                        vm.reflection_object(RuntimeToken::Type(ty))?,
+                        vm.reflection_object(RuntimeToken::Type(ty.into()))?,
                     )))
                 }
                 ("get_ReturnType", 1) => {
@@ -442,7 +442,7 @@ pub(super) fn call(
                         )?
                     };
                     Ok(Some(Value::Object(
-                        vm.reflection_object(RuntimeToken::Type(ty))?,
+                        vm.reflection_object(RuntimeToken::Type(ty.into()))?,
                     )))
                 }
                 ("GetParameters", 1) => {
@@ -487,7 +487,7 @@ pub(super) fn call(
                                 ),
                                 (
                                     synthetic(&parameter_type, PARAMETER_TYPE),
-                                    Value::Token(RuntimeToken::Type(ty)),
+                                    Value::Token(RuntimeToken::Type(ty.into())),
                                 ),
                                 (synthetic(&parameter_type, PARAMETER_NAME), name),
                                 (
@@ -529,11 +529,11 @@ pub(super) fn call(
                 // Field objects do not record the type they were obtained
                 // through; ReflectedType reports the declaring type.
                 ("get_DeclaringType" | "get_ReflectedType", 1) => Ok(Some(Value::Object(
-                    vm.reflection_object(RuntimeToken::Type(field.owner.clone()))?,
+                    vm.reflection_object(RuntimeToken::Type(field.owner.clone().into()))?,
                 ))),
                 ("get_FieldType", 1) if vm.emit_declared_field_type(&field).is_some() => {
                     let ty = vm.emit_declared_field_type(&field).unwrap();
-                    Ok(Some(Value::Object(vm.reflection_object(RuntimeToken::Type(ty))?)))
+                    Ok(Some(Value::Object(vm.reflection_object(RuntimeToken::Type(ty.into()))?)))
                 }
                 ("get_FieldType", 1) => {
                     let ty = vm.resolve_sig(
@@ -543,7 +543,7 @@ pub(super) fn call(
                         &[],
                     )?;
                     Ok(Some(Value::Object(
-                        vm.reflection_object(RuntimeToken::Type(ty))?,
+                        vm.reflection_object(RuntimeToken::Type(ty.into()))?,
                     )))
                 }
                 ("GetValue", 2) => {

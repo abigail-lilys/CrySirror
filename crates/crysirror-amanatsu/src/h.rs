@@ -197,7 +197,7 @@ impl Posture {
     /// `HScene.Resource.FindPosture.Check`: unlocked, the exhaustion
     /// variant only while weak (service has none), usable at the place,
     /// and an H does not start standing.
-    /// SATD-amanatsu-port: `HPointLimit` exclusions are not read.
+    /// TODO: `HPointLimit` exclusions are not read.
     pub fn usable(&self, weak: bool, place: i32, lv: [i32; 4], first: bool) -> bool {
         if !release_phase_ok(self.release_phase, lv) {
             return false;

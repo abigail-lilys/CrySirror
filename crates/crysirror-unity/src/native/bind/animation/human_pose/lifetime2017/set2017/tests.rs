@@ -352,7 +352,7 @@ fn installed_ec_2017_set_pose_matches_stock_and_rejects_unsupported_before_write
             let _root = vm.root(obj)?;
             let target = |name: &str| ManagedByRef::StructField {
                 parent: Box::new(ManagedByRef::Boxed(obj)),
-                field: fields[name].clone(),
+                field: (fields[name].clone()).into(),
             };
             e.layouts.put_vec3(
                 &mut vm,

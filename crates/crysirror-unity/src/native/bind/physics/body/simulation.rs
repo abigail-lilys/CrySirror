@@ -17,7 +17,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             1 + usize::from(scene),
             true,
             move |e, vm, a| {
-                if scene && member(vm, &a[0], "m_Handle")?.as_i32()? != 0 {
+                if scene && crate::native::bind::physics::scene_index(vm, &a[0])? != 0 {
                     return Err(host("simulation requires the default physics scene"));
                 }
                 let dt = f32_arg(&a[usize::from(scene)])?;
@@ -28,6 +28,18 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             },
         );
     }
+    // 2022.3 and later: (scene, step, stages, options). Only the run stage
+    // (2) advances bodies; results are published with it.
+    on(vm, e, PHYS, &["Simulate_Internal"], 4, true, |e, vm, a| {
+        if crate::native::bind::physics::scene_index(vm, &a[0])? != 0 {
+            return Err(host("simulation requires the default physics scene"));
+        }
+        let dt = f32_arg(&a[1])?;
+        if dt > 0. && a[2].as_i32()? & 2 != 0 && !auto::physics_flag(e, vm, "m_AutoSimulation", true)? {
+            simulate(e, vm, dt)?;
+        }
+        Ok(None)
+    });
     on(vm, e, PHYS, &["SyncTransforms"], 0, true, |e, vm, _| {
         let mut slot = lock(e)?;
         if slot.is_some() || !e.world()?.rigidbodies.is_empty() {
@@ -35,21 +47,16 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
         Ok(None)
     });
-    on(
-        vm,
-        e,
-        COL,
-        &["get_attachedRigidbody"],
-        0,
-        false,
-        |e, _, a| {
+    for (name, articulation) in [("get_attachedRigidbody", false), ("get_attachedArticulationBody", true)] {
+        on(vm, e, COL, &[name], 0, false, move |e, _, a| {
             let w = e.world()?;
             let id = w.id(&a[0])?;
             let go = w.owner(id)?;
-            let owner = scene::owning_body(&w, w.transform_of(go)?)?;
+            let owner = scene::owning_body(&w, w.transform_of(go)?)?
+                .filter(|b| w.objects.get(b).is_some_and(|o| (o.class == crate::native::world::ARTICULATION) == articulation));
             Ok(Some(w.wrapper_opt(owner)))
-        },
-    );
+        });
+    }
     on(vm, e, PHYS, &["IgnoreCollision"], 3, true, |e, _, a| {
         let (c1, c2) = { let w = e.world()?; (w.id(&a[0])?, w.id(&a[1])?) };
         super::ignore_collision(e, c1, c2, bool_arg(&a[2])?)?;

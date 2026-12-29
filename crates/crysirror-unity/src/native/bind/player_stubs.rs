@@ -14,11 +14,15 @@
 //! Rows apply to the versions in their bit mask (1: 2017.4, 2: 2018.2,
 //! 4: 2019.4) and never replace a binding that already exists, so they
 //! are installed after every other module.
+//! A release without its own table takes the constants of its neighbours:
+//! 2018.1 those 2017.4 and 2018.2 share, and 2018.3 onwards those of 2019.4.
+//! Only constants carry over; "not registered" is specific to one player.
 use super::on;
 use crate::native::Shared;
 use crysirror_dotnet::clr::{Runtime, Value};
 
 mod rows;
+mod runtime_undo;
 mod unavailable174;
 mod unavailable562;
 mod unavailable_early17;
@@ -57,17 +61,105 @@ fn version_bit(version: &str) -> u8 {
     }
 }
 
+// Win64 standalone, never an Android backend. The 153 signatures of
+// AndroidJNIModule match the 2019.4 table. UnityPlayer registers the
+// same integer/void/byte/float leaves at 96180/90130/95b30/309680
+// (2019.2) and ae3d0/86660/adf30/30ae90 (2019.3). The six string
+// getters each pass the empty literal, not a null object.
+fn win64_jni_2019(vm: &Runtime, e: &Shared) -> bool {
+    if e.build_target != Some(19) {
+        return false;
+    }
+    let id = match e.unity_version.as_str() {
+        "2019.2.23f1" => [0x98, 0x55, 0x6a, 0xd5, 0xe7, 0x54, 0x99, 0x47, 0xaa, 0x8d, 0x8d, 0xec, 0x81, 0xaf, 0xa4, 0x40],
+        "2019.3.17f1" => [0x8c, 0x00, 0xb1, 0x47, 0xca, 0xb8, 0xdb, 0x49, 0x9e, 0x31, 0x81, 0x85, 0xb1, 0xb7, 0xa9, 0x41],
+        _ => return false,
+    };
+    vm.assemblies().any(|(_, asm)| {
+        asm.module_name == "UnityEngine.AndroidJNIModule.dll" && asm.module_version_id == id
+    })
+}
+
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     unavailable_early17::install(vm, e);
+    runtime_undo::install(vm, e);
+    // Nondevelopment Win64 Mono 2019.1.15f1 registers this exact
+    // CoreModule icall at UnityPlayer RVA 94150 (ret 0). In particular
+    // it does *not* call FinalizeSnapshot: the managed pending request
+    // remains installed and a second request takes the cancellation path.
+    // This is not a snapshot writer. Do not infer the same for other ABIs.
+    if e.build_target == Some(19) && e.unity_version == "2019.1.15f1"
+        && vm.assemblies().any(|(_, asm)| {
+            asm.module_name == "UnityEngine.CoreModule.dll"
+                && asm.module_version_id == [0x62, 0xf2, 0x08, 0x93, 0xf0, 0xec, 0x54, 0x43,
+                    0x87, 0x54, 0x99, 0x57, 0x29, 0xae, 0x17, 0x7c]
+        })
+    {
+        on(vm, e, "UnityEngine.Profiling.Memory.Experimental.MemoryProfiler",
+            &["TakeSnapshotInternal"], 2, true, |_, _, _| Ok(None));
+    }
+    // Exact standalone Win64 name/function tables. These paths are player
+    // constants, not editor capabilities. PreviewCullingLayer getter RVAs
+    // in version order: 3267e0, 338a90, 346990, 359440, 391f70.
+    if e.build_target == Some(19) && matches!(e.unity_version.as_str(),
+        "5.0.4f1" | "5.1.5f1" | "5.2.5f1" | "5.3.8f2" | "5.4.6f3" | "5.5.6f1" | "5.6.2f1" | "5.6.7f1")
+    {
+        on(vm,e,"UnityEngine.Camera",&["get_PreviewCullingLayer"],0,true,|_,_,_| Ok(Some(Value::I32(31))));
+        // Both Motion entries share xor al,al; ret at 165cf0, 7150,
+        // 61be70, c6a360, 28a590 respectively.
+        for (name,n) in [("ValidateIfRetargetable",1),("get_isAnimatorMotion",0)] {
+            on(vm,e,"UnityEngine.Motion",&[name],n,false,|_,_,_| Ok(Some(Value::I32(0))));
+        }
+        // CheckVariant returns directly (230ec0/166060/bb5d0/68a8d0/299080).
+        on(vm,e,"UnityEngine.ShaderVariantCollection+ShaderVariant",&["Internal_CheckVariant"],3,true,|_,_,_| Ok(None));
+        // Win64 player-only behavior from the matching public symbols.
+        // 5.5/5.6.2/5.6.7 Preview: 35ad00/7dd7f0/7dfb50, Motion:
+        // 299e50/cdd500/76d4d0, CheckVariant: 5321a0/828730/9b2b10.
+        if !matches!(e.unity_version.as_str(), "5.0.4f1"|"5.1.5f1"|"5.2.5f1"|"5.3.8f2") {
+            // 6f92f0/73ca10/3d22b0/5e8430: mov al,1; ret.
+            on(vm,e,"UnityEngine.DrivenRectTransformTracker",&["CanRecordModifications"],0,true,
+                |_,_,_| Ok(Some(Value::I32(1))));
+            // No editor transport in these nondevelopment players. Only
+            // 5.5 marshals the path (35e8d0), then returns without sending.
+            const CONNECTION: &str = "UnityEngine.Diagnostics.PlayerConnection";
+            on(vm,e,CONNECTION,&["get_connected"],0,true,|_,_,_| Ok(Some(Value::I32(0))));
+            on(vm,e,CONNECTION,&["SendFile"],2,true,|e,vm,a| {
+                if e.unity_version == "5.5.6f1" && a[0] != Value::Null {
+                    let _ = crate::native::text(vm, &a[0])?;
+                }
+                Ok(None)
+            });
+        }
+        if matches!(e.unity_version.as_str(),"5.0.4f1" | "5.1.5f1") {
+            // 94a670 and 6447c0: xor eax,eax; ret. Later players
+            // actually load a queue pointer and must not take this path.
+            on(vm,e,"UnityEngine.UnityEventQueueSystem",&["GetGlobalEventQueue"],0,true,|_,_,_| Ok(Some(Value::NativeInt(0))));
+        }
+    }
+    // Nondevelopment Win64 UnityAdsInternal, not a simulated ad service.
+    // 5.2/3/4 CanShowAds & Show: 61be70/c6a360/28a590 (xor al,al;ret).
+    // Other four methods: bb5d0/68a8d0/299080 (ret), no callback.
+    if e.build_target == Some(19) && matches!(e.unity_version.as_str(), "5.2.5f1"|"5.3.8f2"|"5.4.6f3") {
+        const ADS: &str = "UnityEngine.Advertisements.UnityAdsInternal";
+        for (name, n) in [("CanShowAds",1), ("Show",3)] {
+            on(vm,e,ADS,&[name],n,true,|_,_,_| Ok(Some(Value::I32(0))));
+        }
+        for (name,n) in [("RegisterNative",0),("Init",4),("SetCampaignDataURL",1),("SetLogLevel",1)] {
+            on(vm,e,ADS,&[name],n,true,|_,_,_| Ok(None));
+        }
+    }
     for (owner, name, arity, is_static) in unavailable562::keys(vm, e) {
         vm.bind_named(&owner, &name, usize::from(arity), is_static, |_, _| {
             Err(retail_unavailable())
         });
     }
-    let bit = version_bit(&e.unity_version);
+    let sampled = version_bit(&e.unity_version);
+    let bit = if sampled == 0 && e.since(2018, 3) { 4 } else { sampled };
+    let shared = sampled == 0 && e.unity_version.starts_with("2018.1.");
     // 2019.4 347820/347840/347860: the string-returning JNI calls build a
     // managed string from an empty literal rather than returning null.
-    if bit == 4 {
+    let jni = win64_jni_2019(vm, e);
+    if bit == 4 || jni {
         const JNI: &str = "UnityEngine.AndroidJNI";
         for (names, arity) in [
             (&["CallStringMethod", "CallStaticStringMethod"][..], 3),
@@ -78,7 +170,14 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         }
     }
     for &(mask, ty, name, arity, is_static, stub) in rows::ROWS {
-        if mask & bit == 0 || vm.has_any_binding(ty, name, usize::from(arity), is_static) {
+        let mask_bit = if jni && matches!(ty, "UnityEngine.AndroidJNI" | "UnityEngine.AndroidJNIHelper") {
+            4
+        } else {
+            bit
+        };
+        let applies = if shared { mask & 3 == 3 } else { mask & mask_bit != 0 };
+        let carried = sampled == 0 && !jni;
+        if !applies || (carried && matches!(stub, Stub::Missing)) || vm.has_any_binding(ty, name, usize::from(arity), is_static) {
             continue;
         }
         on(vm, e, ty, &[name], usize::from(arity), is_static, move |_, _, _| {
@@ -121,5 +220,49 @@ pub(crate) fn known_native_unavailable(
     unavailable_early17::contains(e, module, mvid, token)
         || unavailable174::contains(e, module, mvid, token)
         || (unavailable562::in_profile(e, module, mvid)
-            && unavailable562::TOKENS.binary_search(&token).is_ok())
+            && unavailable562::tokens(&e.unity_version).binary_search(&token).is_ok())
+}
+
+#[test]
+#[ignore = "2019.2 and 2019.3 standalone Win64 managed modules"]
+fn managed_2019_win64_jni_platform_results() -> anyhow::Result<()> {
+    use crysirror_dotnet::clr::metadata::TypeSig;
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_MODULES_2019")?);
+    let version = std::env::var("UNITY_TEST_VERSION")?;
+    let mut vm = Runtime::with_game_config(Default::default());
+    for name in ["mscorlib", "UnityEngine.CoreModule"] {
+        vm.load_assembly(&std::fs::read(dir.join(format!("{name}.dll")))?)?;
+    }
+    let module = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.AndroidJNIModule.dll"))?)?;
+    let engine = |target| crate::native::session::empty_engine_for_target(&version, [64, 64], Some(target));
+    assert!(!win64_jni_2019(&vm, &engine(13)));
+    let e = engine(19);
+    assert!(win64_jni_2019(&vm, &e));
+    crate::native::bind::install(&mut vm, &e);
+    let mut seen = 0;
+    for ty in ["UnityEngine.AndroidJNI", "UnityEngine.AndroidJNIHelper"] {
+        let tokens = vm.assembly(module)?.type_def(vm.find_type(module, ty)?.token)?.methods.clone();
+        for token in tokens {
+            let method = vm.assembly(module)?.method(token)?;
+            if method.impl_flags & 0x1000 == 0 { continue; }
+            let (name, sig) = (method.name.clone(), method.signature.clone());
+            let mut args = vec![];
+            for p in &sig.params {
+                let t = vm.signature_type(module, p, &[], &[])?;
+                args.push(vm.default_value(&t)?);
+            }
+            let result = vm.invoke(crysirror_dotnet::clr::value::MethodHandle::new(module, token), &args)?;
+            match sig.return_type {
+                TypeSig::Void => assert_eq!(result, None, "{name}"),
+                TypeSig::String => assert_eq!(crate::native::text(&vm, &result.unwrap())?, "", "{name}"),
+                ref ret => {
+                    let t = vm.signature_type(module, ret, &[], &[])?;
+                    assert_eq!(result, Some(vm.default_value(&t)?), "{name}");
+                }
+            }
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 153);
+    Ok(())
 }

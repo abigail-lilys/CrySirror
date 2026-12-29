@@ -345,6 +345,12 @@ fn filtered(in: Out) -> vec4<f32> {
             color.a=f32(alpha)/255.0;
         } else if i32(f.i.x)==16 {
             color.a=f32(tint_bytes.a)/255.0;
+        } else if i32(f.i.x)==22 {
+            // Byte tables carry their own 0..256 opacity: the coverage is
+            // the texel alpha times the paint alpha only (layer opacity 255).
+            var alpha=source_bytes.a;
+            if tint_bytes.a<255 { alpha=(alpha*tint_bytes.a+127)/255; }
+            color.a=f32(alpha)/255.0;
         } else if i32(f.i.x)==17 || i32(f.i.x)==18 {
             // Paint colour alpha belongs to the source (including solids).
             // RGB-only profiles take their independent layer weight here.
@@ -478,12 +484,93 @@ fn stored_channel(d:i32,s:i32,a:i32,mode:i32,mask_weight:i32)->i32 {
     }
     return clamp(value,0,255);
 }
+// Integer equivalents of crysirror_image::rgb_lut::byte_table::value
+// (T[source][destination]); op is ByteTableBlend::index().
+fn table_mul255(a:i32,b:i32)->i32 {return (a*b)/255;}
+fn table_soft_high(n:i32)->i32 {
+    var r=i32(sqrt(f32(n)));
+    if r*r>n {r-=1;}
+    if (r+1)*(r+1)<=n {r+=1;}
+    return 16384-select(r+1,r,r*r==n);
+}
+fn table_value(op:i32,s:i32,d:i32)->i32 {
+    var v=d;
+    switch op {
+        case 0: {v=min(s+d,255);}
+        case 1: {v=max(s-d,0);}
+        case 2: {v=table_mul255(s,d);}
+        case 3: {if d==0 {v=min(255*s,255);} else {v=min(255*s/d,255);}}
+        case 4: {v=s+d-table_mul255(s,d);}
+        case 5: {v=max(s,d);}
+        case 6: {v=min(s,d);}
+        case 7: {v=abs(s-d);}
+        case 8: {v=(s+d-2*table_mul255(s,d))&255;}
+        case 9: {
+            if d<128 {v=table_mul255(s,2*d);}
+            else if d==128 {v=s;}
+            else {v=(table_mul255(s,512-2*d)+2*d-1)&255;}
+        }
+        case 10: {v=min(256*d/(256-s),255);}
+        case 11: {v=max(255-(65280-256*d)/(s+1),0);}
+        case 12: {v=clamp(s+d-255,0,255);}
+        case 13: {
+            if s<128 {v=table_mul255(d,2*s)&255;}
+            else if s==128 {v=d;}
+            else {v=(table_mul255(d,512-2*s)-(512-2*s)+255)&255;}
+        }
+        case 14: {
+            var low=array<i32,33>(4096,4247,4399,4549,4700,4850,4999,5148,5297,5445,5593,5740,5887,
+                6033,6179,6324,6469,6613,6757,6900,7043,7186,7328,7469,7610,7751,7891,8030,8169,8308,
+                8446,8584,8721);
+            var k=table_soft_high(256-d);
+            var shift=15u;
+            if s>=128 {
+                if d<=32 {k=low[d];} else {shift=16u;}
+            }
+            v=clamp(d+((s*k-128*k)>>shift),0,255);
+        }
+        case 15: {
+            if s<128 {
+                if s==0 {v=0;} else {v=max((510*s-65025+255*d)/(2*s),0)&255;}
+            } else if s==255 {v=255;}
+            else {v=min(255*d/(510-2*s),255);}
+        }
+        case 16: {v=clamp(2*s+d-256,0,255);}
+        case 17: {if s<128 {v=min(d,2*s);} else {v=max(d,2*s-255);}}
+        default: {}
+    }
+    return v;
+}
+fn table_channel(op:i32,d:i32,s:i32,w:i32)->i32 {
+    return d+((w*(table_value(op,s,d)-d))>>8u);
+}
+fn stored_table(f:LayerFilter,source:vec4<f32>,destination:vec4<f32>)->vec4<f32> {
+    let payload=i32(round(fract(f.i.x)*32768.0));
+    let op=payload&31; let opacity=(payload>>5u)&511; let alpha_channel=((payload>>14u)&1)!=0;
+    let s=vec4<i32>(vec3<i32>(round(to_gamma(source.rgb)*255.0)),i32(round(source.a*255.0)));
+    let d=vec4<i32>(vec3<i32>(round(to_gamma(destination.rgb)*255.0)),i32(round(destination.a*255.0)));
+    var out=d;
+    if alpha_channel {
+        var w=s.a+1;
+        if opacity<256 {w=(opacity+opacity*s.a)>>8u;}
+        out=vec4<i32>(table_channel(op,d.r,s.r,w),table_channel(op,d.g,s.g,w),table_channel(op,d.b,s.b,w),d.a);
+    } else {
+        for (var c=0;c<4;c++) {
+            if opacity>=256 {out[c]=table_value(op,s[c],d[c]);}
+            else if op==7 {out[c]=d[c]+(opacity*(table_value(op,s[c],d[c])-d[c]))/256;}
+            else {out[c]=table_channel(op,d[c],s[c],opacity);}
+        }
+    }
+    let rgb=vec3<f32>(clamp(out.rgb,vec3<i32>(0),vec3<i32>(255)))/255.0;
+    return vec4<f32>(to_linear(rgb),f32(clamp(out.a,0,255))/255.0);
+}
 @fragment fn fs_stored(in:Out)->@location(0) vec4<f32> {
     let f=filters[in.filter_index];
     let source=filtered(in);
     let size=vec2<i32>(textureDimensions(destination_image,0));
     let at=clamp(vec2<i32>(floor(in.position.xy))-vec2<i32>(f.i.yz),vec2<i32>(0),size-vec2<i32>(1));
     let destination=textureLoad(destination_image,at,0);
+    if i32(f.i.x)==22 {return stored_table(f,source,destination);}
     let s=vec3<i32>(round(to_gamma(source.rgb)*255.0));
     let d=vec3<i32>(round(to_gamma(destination.rgb)*255.0));
     let alpha=i32(round(source.a*255.0));

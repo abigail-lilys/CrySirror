@@ -21,16 +21,13 @@
 //! names its own class through the type tag its `load` reads, and
 //! [`crate::event::Machine`] runs one enter or move call per frame. The page list
 //! is accepted by its own structure ([`crate::event::locate_page_list`]) because
-//! the fixed sequence of data-class lists before it is not decoded yet; that
-//! residual is recorded in `SATD.md`. The page starts as the opening event once
+//! the fixed sequence of data-class lists before it is not decoded yet. The page starts as the opening event once
 //! the battle-setup entry returns, and its frame runs in the event layer — the
 //! native third draw (`0x404E4A`) — which draws the `MessageShow` line through
 //! the frame's draw state. While a record runs, the session publishes it as the
 //! top scene record and as the object `root.getEventCommandObject()` answers. A
 //! page whose list ended, or that reached a command `game.exe` implements alone,
 //! returns the stack to the base record.
-//! `docs/validation/srpgstudio.md` records what is observed and what stays
-//! unobserved.
 
 use std::{
     cell::RefCell,
@@ -74,15 +71,15 @@ use crate::{
 /// Engine id of this port, as the launch plan and the registry spell it.
 pub const ENGINE_ID: &str = "srpgstudio";
 
-/// Debt id: the range and seed of `root.getRandomNumber`'s stream.
-pub const SATD_RANDOM: &str = "SATD-srpgstudio-random-number";
+/// Gap: the range and seed of `root.getRandomNumber`'s stream.
+pub const GAP_RANDOM: &str = "random number";
 
 /// The port's frame cadence: one boundary per 60 Hz frame.
 const FRAME_MS: u64 = 16;
 /// How long one tick may spend on boot phases before it hands the frame back.
 const SLICE: Duration = Duration::from_millis(4);
 /// Start of the session's random stream. Fixed so a run is reproducible; the
-/// retail seed is not observable ([`SATD_RANDOM`]).
+/// retail seed is not observable ([`GAP_RANDOM`]).
 const STREAM_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// What the launch plan says about one installed copy.
@@ -177,7 +174,7 @@ const BACKGROUND_VISIBLE: i32 = 0x64;
 /// One field per member whose handler loads `[0x503270]+offset`, so the offsets
 /// are the addressing evidence and the field names are the reading. The record
 /// itself is not decoded yet, so every field starts at the value a zeroed
-/// record would hold; that gap is `SATD-srpgstudio-project-fields`.
+/// record would hold; that gap is `project fields`.
 #[derive(Debug, Default)]
 struct Project {
     /// `+0x6B0` / `+0x6B4`: the large-face portrait size.
@@ -203,8 +200,7 @@ struct Project {
 /// Each field names the native storage its handler body loads or stores, so a
 /// row's [`host_api::Dependency`] can be traced back to a byte range. The
 /// values the port cannot read yet (the project record and the game.ini flags)
-/// start at the value a zeroed engine field would hold and are registered in
-/// `SATD.md`.
+/// start at the value a zeroed engine field would hold.
 #[derive(Debug)]
 struct Session {
     /// Pointer position of the host's last admitted input frame (`[0x510550]`).
@@ -450,7 +446,7 @@ impl Session {
         });
     }
 
-    /// One value of the session stream ([`SATD_RANDOM`]).
+    /// One value of the session stream ([`GAP_RANDOM`]).
     ///
     /// The native handler at `0x426F40` advances `[0x503118]` with the C
     /// library's linear congruential step, `state = state * 0x343FD + 0x269EC3`,
@@ -1339,7 +1335,7 @@ impl SrpgVm {
     /// `_messageView` only once `enterEventCommandCycle` built it and not while
     /// `MessageViewControl.isHidden()`. The port's machine is that manager's
     /// container, and the class body's view (`FaceView`, `MessageLayout`) is
-    /// `SATD-srpgstudio-event-command-body`'s gap, so the layer runs the
+    /// `event command body`'s gap, so the layer runs the
     /// machine's cycle call (the command's per-frame move, which the native
     /// takes in `ScriptCall_Move`'s event branch) and draws the record's line
     /// through the frame's draw state ([`draw::DrawState::draw_message_text`]).
@@ -1630,7 +1626,7 @@ impl SrpgVm {
     /// (`EventChecker.moveEventChecker` → `event.startEvent()` →
     /// `0x46EF50(0x0A, command)`), and the map event records it walks are not
     /// decoded (the map list keeps their elements; the event machine's command
-    /// classes are `SATD-srpgstudio-event-command-body`); the opening flow that
+    /// classes are `event command body`); the opening flow that
     /// would run them sits
     /// behind the battle-setup entry. The port therefore starts the page it
     /// addressed at boot once that entry returns, which is where the native
@@ -1704,7 +1700,7 @@ impl SrpgVm {
         ensure!(
             row.status != Status::Open,
             "srpgstudio: ScriptCall_{name} is Open ({}); the port cannot call it",
-            row.satd
+            row.gap
         );
         ensure!(
             values.len() == row.args.len(),
@@ -1741,7 +1737,7 @@ fn port(error: anyhow::Error) -> Error {
 /// or zero and `0` when it is non-zero, so a missing or unreadable file leaves
 /// the restart path disabled exactly as the API's `-1` default does. Only this
 /// key is read; the others under `[game]` stay with
-/// `SATD-srpgstudio-project-fields`. Keys and values are ASCII, so a copy whose
+/// `project fields`. Keys and values are ASCII, so a copy whose
 /// comments are Shift_JIS still parses.
 fn read_script_error_restart(game_dir: &Path) -> bool {
     let path = game_dir.join("game.ini");
@@ -2130,7 +2126,7 @@ impl RootSurface {
     ///
     /// `SceneManager.setEffectAllRange` (`scene\scene-title.js` enter) calls
     /// `setAlpha`/`setRange` on it; the full-screen fade has no `Visual`
-    /// variant in the port (ADR 0105), so the object stores the request.
+    /// variant in the port, so the object stores the request.
     fn screen_effect(&self, ctx: &mut ScriptContext) -> Result<JsValue> {
         let row = host_api::root_member("getScreenEffect")
             .context("srpgstudio: getScreenEffect is not in ROOT_MEMBERS")?;
@@ -2181,7 +2177,7 @@ impl RootSurface {
     ///
     /// New-install state: no clear point, no registered unit, no active save
     /// file, an empty env namespace. The on-disk user-data exchange and the
-    /// env writers are the save leaf's work (SATD-srpgstudio-user-data).
+    /// env writers are the save leaf's work.
     fn external_data(&self, ctx: &mut ScriptContext) -> Result<JsValue> {
         let row = host_api::root_member("getExternalData")
             .context("srpgstudio: getExternalData is not in ROOT_MEMBERS")?;
@@ -2198,7 +2194,7 @@ impl RootSurface {
     /// A state container many plugin units read and write (gold, variable and
     /// switch tables, difficulty, the `global` scratch map). The port keeps it
     /// in-memory with new-session defaults; user-data persistence is the save
-    /// leaf's work (SATD-srpgstudio-user-data).
+    /// leaf's work.
     fn meta_session(&self, ctx: &mut ScriptContext) -> Result<JsValue> {
         let row = host_api::root_member("getMetaSession")
             .context("srpgstudio: getMetaSession is not in ROOT_MEMBERS")?;
@@ -2241,8 +2237,7 @@ impl RootSurface {
     /// list is not addressed and the record table is not decoded. The project scene table is not
     /// decoded either, so the background answer is null — the stock
     /// `ScrollBackground` null branch draws nothing, and the title's own panel
-    /// visuals still commit. The remaining session entry points fail by name
-    /// (SATD-srpgstudio-scene-table).
+    /// visuals still commit. The remaining session entry points fail by name.
     fn scene_controller(&self, ctx: &mut ScriptContext) -> Result<JsValue> {
         let row = host_api::root_member("getSceneController")
             .context("srpgstudio: getSceneController is not in ROOT_MEMBERS")?;
@@ -2305,8 +2300,7 @@ impl RootSurface {
     /// the map `SceneController.newGame` installed (if any) and hands it to the
     /// session object, whose `getCurrentMapInfo` answers it; with no map the
     /// member answers null, `root.openMap` answers false, so the demo entry
-    /// degrades to `NotEnter` and the map layer draws nothing
-    /// (`SATD-srpgstudio-map-scene`).
+    /// degrades to `NotEnter` and the map layer draws nothing.
     fn current_session(&self, ctx: &mut ScriptContext) -> Result<JsValue> {
         let row = host_api::root_member("getCurrentSession")
             .context("srpgstudio: getCurrentSession is not in ROOT_MEMBERS")?;
@@ -2328,7 +2322,7 @@ impl RootSurface {
     /// The handler copies the interface at `[0x5032B4]`. The stock Setup
     /// wrappers pre-build material images through it; the material tables are
     /// not decoded, so `createImage` answers an opaque handle and the voice
-    /// entry points fail by name (SATD-srpgstudio-material-voice).
+    /// entry points fail by name.
     fn material_manager(&self, ctx: &mut ScriptContext) -> Result<JsValue> {
         let row = host_api::root_member("getMaterialManager")
             .context("srpgstudio: getMaterialManager is not in ROOT_MEMBERS")?;
@@ -2345,7 +2339,7 @@ impl RootSurface {
     ///
     /// The handlers build a decoration through the project factory; the port
     /// models the object's configuration half and presents no map to rasterise
-    /// it into (`SATD-srpgstudio-map-scene`). The declared argument shape is
+    /// it into. The declared argument shape is
     /// enforced here because the object path bypasses [`host_api::call_root`].
     fn decoration(
         &self,
@@ -2471,7 +2465,7 @@ impl RootSurface {
     /// `menu_selectCursor` resolves to no record and answers null, exactly as
     /// `0x48E740`'s search does. A resolved record builds the picture object
     /// the port can name; its measure and draw members fail by name until the
-    /// runtime pool division is measured (`SATD-srpgstudio-project-graphics`).
+    /// runtime pool division is measured.
     fn query_ui(&self, args: &[JsValue], ctx: &mut ScriptContext) -> Result<JsValue> {
         let row = host_api::root_member("queryUI")
             .context("srpgstudio: queryUI is not in ROOT_MEMBERS")?;
@@ -3010,7 +3004,7 @@ impl Session {
             // `0x426F20`: the immediate `0x524`.
             "getScriptVersion" => number(0x524),
             // `0x427B40`: no map scene exists in the port; the demo entry
-            // reads false and returns NotEnter (SATD-srpgstudio-map-scene).
+            // reads false and returns NotEnter.
             "openMap" => flag(false),
             // `0x425CB0`: the input device's held state for one engine key.
             // The engine's `InputType` ids map onto the host button word;
@@ -3177,7 +3171,7 @@ impl Session {
             "getChainEventCount" => number(self.chain_slots.wrapping_sub(1)),
             // `0x426810`: the event layer is the screen effect and the async
             // event list. The port models neither (the fade has no Visual
-            // variant, ADR 0105; no async event is registered), so the call
+            // variant; no async event is registered), so the call
             // draws nothing and answers Undefined.
             "drawAsyncEventData" => Ok(Variant::Undefined),
             // `0x426120`: the background state against `0x64`.

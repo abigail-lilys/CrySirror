@@ -1,9 +1,6 @@
 # 0049: Bounded engine workers and asynchronous resources
 
-Date: 2026-10-26. Status: implemented **stage one only**; compilation/behavior
-evidence is recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). [ADR 0050](0050-engine-wide-async-execution.md)
-requires asynchronous/multithreaded support across the entire engine. This
-worker/asset/pose implementation does not complete that requirement.
+Status: accepted.
 
 ## Ownership
 
@@ -75,13 +72,3 @@ if (status.state === "failed") throw new Error(String(status.error));
 lifetime and worker counters. Polling handles are not JavaScript Promises;
 Rust task Futures are awaitable. Inspection includes worker queue/running,
 completion/cancellation/panic/rejection counters and owned resource states.
-
-## Remaining work
-
-This does not introduce a general frame dependency graph or overlap the entire
-simulation frame with rendering. GPU uploads/pipeline compilation, cluster-LOD
-construction, collision cooking, HDR environment/probe loading, custom shader
-reads, some material/puppet paths and native synchronous service calls still
-have synchronous work. Animation jobs have an explicit frame barrier. There
-is no GPU upload-time budget, task priority scheduling, broad World parallelism,
-or claim of whole-engine frame-rate improvement from these structural changes.

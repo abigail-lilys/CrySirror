@@ -87,7 +87,7 @@ pub fn choose(candidates: &[Asset], random: &mut dyn FnMut(usize) -> usize) -> O
 impl AdvAssets {
     /// `GetTalkAsset` / `GetListenAsset`: the general assets, the
     /// favourability asset from LV 4, the map's and the time zone's assets
-    /// (talk adds the food/tourism/leisure topics). SATD-amanatsu-port: the
+    /// (talk adds the food/tourism/leisure topics). not ported: the
     /// heroine-motion assets (`Sleeping`, `Reading`, …) and `WaterGunAfter`
     /// need action motions and the water gun.
     pub fn talk(&self, group: &str, ctx: &Context) -> Vec<Asset> {
@@ -112,7 +112,7 @@ impl AdvAssets {
 
     /// `GetHTopicQuestionAsset` / `GetHTopicAsset` (a 50% choice between
     /// them): the three questions/topics (and the favourability/curiosity
-    /// ones from LV 4). SATD-amanatsu-port: the `*_Fin` assets after H acts.
+    /// ones from LV 4). not ported: the `*_Fin` assets after H acts.
     pub fn h_topic(&self, question: bool, favorability_lv: i32, curiosity_lv: i32) -> Vec<Asset> {
         let mut c = Vec::new();
         let prefix = if question { "Question" } else { "Topic" };
@@ -201,7 +201,7 @@ impl AdvAssets {
 
     /// The `_end` assets: `DoNothing` (priority 0) when no command was
     /// played, `Exhaustion` without cost, else the general ends by
-    /// favourability. SATD-amanatsu-port: the H-after, water-gun-only and
+    /// favourability. not ported: the H-after, water-gun-only and
     /// move-map ends.
     pub fn end(&self, played: bool, exhausted: bool, favorability_lv: i32) -> Vec<Asset> {
         if !played {

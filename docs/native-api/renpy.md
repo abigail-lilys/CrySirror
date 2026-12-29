@@ -32,4 +32,4 @@ ordinary scripts.
 Native calls are Python module members, constructors and dynamically registered
 statements. This profile has no independent numbered syscall table. Registered
 or parsed classes alone give no execution coverage count. See the
-[macOS validation record](../validation/renpy.md) for exercised paths.
+macOS validation record for exercised paths.

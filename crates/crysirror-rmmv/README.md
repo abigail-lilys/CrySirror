@@ -129,7 +129,7 @@ contexts, as effekseer.wasm does.
 
 | Platform | State |
 | --- | --- |
-| Desktop (wgpu) | Implemented and run headless (see the validation note). |
+| Desktop (wgpu) | Implemented and run headless. |
 | iOS, Android, browser | Same Rust and script code; not run. |
 | PS Vita (GXM), Switch (deko3d) | The console player does not include this adapter. Both backends map WGSL to precompiled programs. Layer programs and Effekseer material programs are generated at run time and are not available there. The Switch build cooks Effekseer's fixed unlit/lit mesh programs (`--effekseer-programs` capture). Vita programs need the platform's own compiler, which is not available here. Not run. |
 
@@ -153,8 +153,7 @@ contexts, as effekseer.wasm does.
   clipboard and `nw.Window` resizing of the host window.
 - Bold/italic faces are requested as `<family> Bold`/`Italic` aliases; no
   synthetic emboldening. `strokeText` fills the dilated glyph coverage.
-- Original MV/MZ games have not been run on this machine (none are present);
-  see the [validation note](../../docs/validation/rmmv-2026-12-08.md).
+- Original MV/MZ games have not been run on this machine (none are present).
 
 Tests: `cargo test --release -p crysirror-rmmv`; authored projects and
 player replays: `python3 -I tests/fixtures/replay.py <crysirror> <mv corescript> <mz corescript> <out>`

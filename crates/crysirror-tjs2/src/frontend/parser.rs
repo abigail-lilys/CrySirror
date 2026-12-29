@@ -8,6 +8,27 @@ pub fn parse(source: &str) -> Result<Program> {
     Parser::new(lex(source)?).parse_program()
 }
 
+// Native data readers use only the const-literal grammar, never a script
+// evaluation. Limit nesting before entering the recursive parser.
+pub(crate) fn const_data(source: &str) -> Result<Expr> {
+    if source.len() > 4 << 20 { return Err(TjsError::runtime("constant input limit")); }
+    let tokens = lex(source)?;
+    let mut depth = 0usize;
+    if tokens.len() > 262144 { return Err(TjsError::runtime("constant token limit")); }
+    for token in &tokens {
+        match token.kind {
+            TokenKind::LeftBracket => depth += 1,
+            TokenKind::RightBracket => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth > 64 { return Err(TjsError::runtime("constant nesting limit")); }
+    }
+    let mut parser = Parser::new_with_mode(tokens, ParseMode::Expression);
+    let expr = parser.parse_const_literal_expr()?;
+    parser.expect(&TokenKind::Eof)?;
+    Ok(expr)
+}
+
 pub fn parse_script(
     name: impl Into<String>,
     source: impl AsRef<str>,

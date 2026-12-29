@@ -54,18 +54,18 @@
 //! exactly: every read is the next write point of the table above, and a
 //! mismatch (odd text length, short section, missing list word) fails by name.
 //! Two structurally complete segments are refused instead of silently picking
-//! one. The residual is registered as [`SATD_PROJECT_CONFIG`].
+//! one. The residual is registered as [`GAP_PROJECT_CONFIG`].
 
 use anyhow::{Result, bail};
 
 use crate::event::DataSection;
 
-/// Debt id: the undecoded class lists before the project block, the unnamed
+/// Gap: the undecoded class lists before the project block, the unnamed
 /// extension words and the structures walked only to advance the cursor.
-pub const SATD_PROJECT_CONFIG: &str = "SATD-srpgstudio-project-config";
-/// Debt id: the project UI/text-UI records whose picture (graphics list) and
+pub const GAP_PROJECT_CONFIG: &str = "project config";
+/// Gap: the project UI/text-UI records whose picture (graphics list) and
 /// font references are not decoded yet.
-pub const SATD_PROJECT_UI: &str = "SATD-srpgstudio-project-ui";
+pub const GAP_PROJECT_UI: &str = "project UI";
 
 /// Upper bound on one text field, matching [`crate::event`]'s bound.
 const MAX_TEXT_BYTES: u32 = 1 << 20;
@@ -433,7 +433,7 @@ pub fn decode_project_config(section: &DataSection, tag: u32) -> Result<ProjectC
                 "srpgstudio project: no complete project config segment in the {}-byte data \
                  section (the scan starts at {start:#x}); the class lists before the segment \
                  are not decoded, so the segment must match the loader grammar exactly \
-                 ({SATD_PROJECT_CONFIG}). The cursor attempt failed with: {first:#}",
+                 ({GAP_PROJECT_CONFIG}). The cursor attempt failed with: {first:#}",
                 bytes.len()
             )
         }
@@ -444,7 +444,7 @@ pub fn decode_project_config(section: &DataSection, tag: u32) -> Result<ProjectC
                 .collect();
             bail!(
                 "srpgstudio project: {} structurally complete project config segments at {}; \
-                 the port refuses to pick one ({SATD_PROJECT_CONFIG})",
+                 the port refuses to pick one ({GAP_PROJECT_CONFIG})",
                 found.len(),
                 offsets.join(", ")
             )
@@ -904,7 +904,7 @@ pub fn decode_project_ui(section: &DataSection) -> Result<ProjectUi> {
         0 => bail!(
             "srpgstudio project: no complete UI/text-UI table pair in the {}-byte data \
              section; the records are addressed by the class-0x2BF/0x2C0 loaders' grammar \
-             ({SATD_PROJECT_UI})",
+             ({GAP_PROJECT_UI})",
             bytes.len()
         ),
         _ => {
@@ -914,7 +914,7 @@ pub fn decode_project_ui(section: &DataSection) -> Result<ProjectUi> {
                 .collect();
             bail!(
                 "srpgstudio project: {} structurally complete UI/text-UI table pairs at {}; \
-                 the port refuses to pick one ({SATD_PROJECT_UI})",
+                 the port refuses to pick one ({GAP_PROJECT_UI})",
                 found.len(),
                 offsets.join(", ")
             )
@@ -1045,9 +1045,9 @@ fn ui_key(key: &str) -> bool {
     key.len() <= 128 && units.all(|unit| unit.is_ascii_alphanumeric() || unit == '_')
 }
 
-/// Debt id: the project graphics-list records whose picture measures and
+/// Gap: the project graphics-list records whose picture measures and
 /// `runtime.rts` division addressing are not established.
-pub const SATD_PROJECT_GRAPHICS: &str = "SATD-srpgstudio-project-graphics";
+pub const GAP_PROJECT_GRAPHICS: &str = "project graphics";
 
 /// One record of a project graphics list (`project+0x520`/`+0x55C`, class
 /// `0x12E`).

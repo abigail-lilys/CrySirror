@@ -10,7 +10,7 @@
 //! sky and bounce) is not established. The coefficients are treated as
 //! radiance in the standard real SH basis (y up) and convolved with the
 //! cosine lobe; this interpretation and the resulting brightness are not
-//! calibrated against the original renderer (SATD-nd-retail-runtime).
+//! calibrated against the original renderer.
 use crate::mesh::Loaded;
 use anyhow::{Context, Result, ensure};
 use std::collections::HashMap;

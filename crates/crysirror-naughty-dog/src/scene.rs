@@ -742,7 +742,7 @@ pub(crate) fn document_layers(name: &str, main: Layer<'_>, cloth: Option<Layer<'
 
             // The upper layer: a sampler, or the light grey the
             // `cliffwall-snow` programs compute (0.5 plus lighting terms;
-            // approximated, SATD-nd-retail-runtime); a height-mask blend
+            // approximated); a height-mask blend
             // also binds its mask.
             let layer = match layers {
                 Some(l) => {
@@ -1655,6 +1655,13 @@ fn add_rig(doc: &mut Document, rig: &Rig, skinned: &[usize], tracked: Option<&[b
             None => doc.roots.push(base + j),
         }
     }
+    // The ICE programs compose these joints (helper drivers, constraints,
+    // segment-scale compensation); one rig per document.
+    if let Some(program) = &skel.rig && doc.joint_rig.is_none() {
+        let mut rig = (**program).clone();
+        rig.nodes = rig.nodes.iter().map(|j| base + j).collect();
+        doc.joint_rig = Some(rig);
+    }
     let mut skin_for = |indices: &[usize]| {
         let i = doc.skins.len();
         doc.skins.push(Skin {
@@ -1851,6 +1858,7 @@ mod palette_tests {
             animated: 300,
             inverse_bind: (0..300).map(|i| Mat4::from_translation(Vec3::X * i as f32).to_cols_array()).collect(),
             rest: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE); 300],
+            rig: None,
         };
         let rig = Rig { skeleton: &skeleton, clips: &[] };
         let library = animation_library(&rig);

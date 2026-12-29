@@ -1,9 +1,8 @@
 # ADR 0085: Owner-clock cue programs and dependency receipts
 
-Date: 2026-10-27
-Status: implemented bounded shared scheduling; native mapping in ADR 0086
+Status: accepted.
 
-## Problem and source evidence
+## Problem
 
 Original Siglus PCMEVENT is a scheduler rather than a looping voice. Its ONESHOT,
 LOOP and RANDOM commands select lines, sample signed millisecond intervals, may
@@ -16,7 +15,7 @@ WAIT_KEY releases the script wait without canceling the event.
 The complete 472-line PCMEVENT source at pinned siglus_rs commit
 5f358ef1360b0439e92aed2b749e8f25d8721954 was read, together with the selected complete
 state, wait, PCMCH event-source and save functions. Blob hashes and scope are in
-[siglus-pcmevent-source-audit.json](../siglus-pcmevent-source-audit.json).
+[siglus-pcmevent-source-audit.json](../../crates/crysirror-audio/audit/siglus-pcmevent-source-audit.json).
 No original PCMEVENT module, sound player, decoder or renderer is imported.
 
 A VM-private timer and random-selection loop would violate capability extraction.
@@ -91,25 +90,3 @@ bytes and keys up to 2048 bytes without control characters. Clock advances are
 days. Uniform total weight, including optional repeat bias, is <= u32::MAX.
 These are validated admission limits, not native format limits or measured RAM.
 Inactive programs still consume capacity until explicitly released.
-
-## Acceptance and remaining mapping
-
-Independent Rust cases cover clocks/dependencies, repeat-biased original RNG draw
-order, uniform draws, reset/carry timing, once completion, bounded malformed loops,
-scope/capacity and stale receipts. Public engine cases exercise the same Host bank,
-restore and frozen observations under real final-DSP capacity backpressure.
-A JS Promise case resolves an emitted cue through shared resource/voice preparation.
-An authored PCM demo checks the sample positions of two actual cues and exports
-sync/worker output for independent decoding. Actual results are recorded separately
-in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md); this ADR is not a test-pass claim.
-
-This phase does **not** map Siglus PCMEVENT dispatch, native channel/source/routing
-policy, native script-global RNG reconciliation, WAIT/CHECK/WAIT_KEY or original/
-runtime save reconstruction. No working native cursor is serialized implicitly.
-Native integration must translate those semantic declarations onto this bank and
-acknowledge actual shared resource durations, with proper async command commit
-and save boundaries. Existing unsupported native forms continue to fail visibly.
-No whole-game, hardware, performance ranking or complete-engine claim follows.
-
-Follow-up: ADR 0086 maps the stated original PCMEVENT profile and adds explicit
-portable cursor capture/restore. The scope above describes this earlier phase.

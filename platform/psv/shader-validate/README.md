@@ -23,9 +23,10 @@ The driver cross-builds optimized C, creates a VPK and a temporary filesystem,
 then runs only this utility. It disables asynchronous pipeline compilation and
 uses a 180-second deadline, bounded logs and a 2 GiB disk floor. Existing games
 and configuration are not changed. Temporary resources are removed after the
-owned process stops. The VPK has title ID `CRYSGXMV1`; the private launch folder
-uses the existing shader compiler's `CRYSHADR1` inventory alias to accommodate
-Vita3K's pre-configuration CLI validation. The installed compiler is untouched.
+owned process stops. The driver launches the
+diagnostic VPK directly with the SDL offscreen video driver and dummy audio.
+It needs no previously installed shader compiler. A crash after the last draw
+fails validation even if the guest has finished writing its report.
 
 | Output | Meaning |
 | --- | --- |

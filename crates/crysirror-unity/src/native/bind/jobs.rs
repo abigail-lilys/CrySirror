@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! User-order transform references stored by UnityEngine.Jobs.TransformAccessArray.
 //! The 2019.4 player (0x7faee0) grows the capacity to twice the new length.
-mod schedule;
+pub(super) mod schedule;
 mod transform;
 
 use super::on;
@@ -68,6 +68,22 @@ fn transform(w: &World, value: &Value) -> R<Option<i32>> {
         w.tr(id)?;
     }
     Ok(id)
+}
+
+/// Populate an existing TransformAccessArray passed by address from a native call.
+/// Only the array handle crosses this boundary, never a host pointer.
+pub(crate) fn populate_transforms(e: &Engine, vm: &mut Runtime, ptr: usize, ids: Vec<Option<i32>>) -> R<()> {
+    vm.check_guest_range(ptr, std::mem::size_of::<isize>())?;
+    let raw = vm.read_native(ptr, std::mem::size_of::<isize>())?;
+    let handle = isize::from_le_bytes(raw.try_into().map_err(|_| host("invalid TransformAccessArray"))?);
+    access(e, &Value::NativeInt(handle), |array| {
+        array.ensure_capacity(ids.len())?;
+        array.ids = ids;
+        Ok(())
+    })
+}
+pub(crate) fn executing_transform(e: &Engine, vm: &mut Runtime, value: &Value) -> R<i32> {
+    schedule::transform_id(e, vm, value)
 }
 
 /// The job struct type of a job reflection-data handle.
@@ -180,6 +196,31 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         })?;
         Ok(None)
     });
+    on(vm, e, TY, &["AddTransformHandle"], 2, true, |e, vm, a| {
+        let id = super::transform_handle::target(e, vm, &a[1])?;
+        access(e, &a[0], |array| {
+            array.ensure_capacity(array.ids.len() + 1)?;
+            array.ids.push(id);
+            Ok(())
+        })?;
+        Ok(None)
+    });
+    on(vm, e, TY, &["AddInstanceId"], 2, true, |e, _, a| {
+        let id = {
+            let w = e.world()?;
+            let id = w.generation_from_instance_id(a[1].as_i32()?);
+            if let Some(id) = id {
+                w.tr(id)?;
+            }
+            id
+        };
+        access(e, &a[0], |array| {
+            array.ensure_capacity(array.ids.len() + 1)?;
+            array.ids.push(id);
+            Ok(())
+        })?;
+        Ok(None)
+    });
     on(vm, e, TY, &["GetTransform"], 2, true, |e, _, a| {
         let id = access(e, &a[0], |array| Ok(array.ids[array.index(&a[1])?]))?;
         Ok(Some(e.world()?.wrapper_opt(id)))
@@ -205,3 +246,4 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
 }
 
 pub(crate) use schedule::flush;
+pub(super) use schedule::{handle, wait};

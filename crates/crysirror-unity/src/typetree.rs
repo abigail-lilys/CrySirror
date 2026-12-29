@@ -8,6 +8,8 @@
 //! (format ≥ 19)]}`, the local string buffer. Offsets with bit 31 set name
 //! Unity's common string table. Meta flag 0x4000 aligns the stream to 4
 //! bytes after the field.
+mod shader_name;
+pub(crate) use shader_name::ShaderName;
 use crate::managed::{Fields, Value};
 use crate::Reader;
 use anyhow::{bail, ensure, Context, Result};
@@ -203,6 +205,11 @@ impl TypeTree {
                     Value::Bytes(r.take(len)?.to_vec())
                 }
                 "ManagedReferencesRegistry" => registry(r, refs)?,
+                // A named wrapper keeps the id apart from inline data.
+                "managedReference" => {
+                    let [id] = self.children(i)[..] else { anyhow::bail!("managed reference without one id") };
+                    Value::Struct(Fields(vec![(MANAGED_REFERENCE.into(), self.value(r, id, refs, legacy)?)]))
+                }
                 t if t.starts_with("PPtr<") => {
                     Value::PPtr(if legacy { r.pptr()? } else { r.pptr64()? })
                 }
@@ -262,6 +269,10 @@ impl TypeTree {
     }
 }
 
+/// The only field of a decoded `[SerializeReference]` value: its id in the
+/// object's `references` registry.
+pub(crate) const MANAGED_REFERENCE: &str = "managed reference";
+
 /// A format ≥ 20 reference type: the managed class and its type tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RefType {
@@ -270,6 +281,23 @@ pub struct RefType {
     pub assembly: String,
     pub tree: std::sync::Arc<TypeTree>,
 }
+
+/// Structured lookup request for stripped players. The caller may be able
+/// to reflect this concrete type from the loaded managed image.
+#[derive(Debug)]
+pub(crate) struct MissingReference {
+    pub class: String,
+    pub namespace: String,
+    pub assembly: String,
+}
+
+impl std::fmt::Display for MissingReference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SerializeReference type {}.{} ({}) has no type tree", self.namespace, self.class, self.assembly)
+    }
+}
+
+impl std::error::Error for MissingReference {}
 
 fn aligned_string(r: &mut Reader) -> Result<String> {
     let len = r.count(1)?;
@@ -298,7 +326,9 @@ fn registry(r: &mut Reader, refs: &[RefType]) -> Result<Value> {
             let t = refs
                 .iter()
                 .find(|t| t.class == class && t.namespace == namespace && t.assembly == assembly)
-                .with_context(|| format!("SerializeReference type {namespace}.{class} ({assembly}) has no type tree"))?;
+                .ok_or_else(|| MissingReference {
+                    class: class.clone(), namespace: namespace.clone(), assembly: assembly.clone()
+                })?;
             let mut fields = Vec::new();
             for k in t.tree.children(0) {
                 fields.push((t.tree.nodes[k].name.clone(), t.tree.value(r, k, refs, false)?));
@@ -307,7 +337,8 @@ fn registry(r: &mut Reader, refs: &[RefType]) -> Result<Value> {
         };
         out.push(Value::Struct(Fields(vec![
             ("rid".into(), Value::Int(rid.unwrap_or(out.len() as i64))),
-            ("class".into(), Value::String(format!("{namespace}.{class}"))),
+            ("class".into(), Value::String(if namespace.is_empty() { class } else { format!("{namespace}.{class}") })),
+            ("assembly".into(), Value::String(assembly)),
             ("data".into(), data),
         ])));
         Ok(true)
@@ -337,3 +368,44 @@ fn unsupported(t: &str) -> Result<Value> {
 #[cfg(feature = "player")]
 #[path = "typetree_inline.rs"]
 mod inline;
+
+#[test]
+fn managed_references_decode_through_the_registry_of_the_object() -> Result<()> {
+    let node = |ty: &str, name: &str, level, is_array| TypeNode {
+        type_name: ty.into(), name: name.into(), byte_size: -1, level, is_array, meta_flag: 0,
+    };
+    let tree = TypeTree { nodes: vec![
+        node("MonoBehaviour", "Base", 0, false),
+        node("vector", "m_List", 1, false),
+        node("Array", "Array", 2, true),
+        node("int", "size", 3, false),
+        node("managedReference", "data", 3, false),
+        node("SInt64", "rid", 4, false),
+        node("ManagedReferencesRegistry", "references", 1, false),
+    ] };
+    let settings = RefType {
+        class: "Settings".into(), namespace: "Game".into(), assembly: "Game.Runtime".into(),
+        tree: std::sync::Arc::new(TypeTree { nodes: vec![node("Game.Settings", "Base", 0, false), node("int", "level", 1, false)] }),
+    };
+    let mut bytes = Vec::new();
+    bytes.extend(2i32.to_le_bytes());
+    for rid in [77i64, 77] { bytes.extend(rid.to_le_bytes()); }
+    bytes.extend(2i32.to_le_bytes());
+    bytes.extend(1i32.to_le_bytes());
+    bytes.extend(77i64.to_le_bytes());
+    for s in ["Settings", "Game", "Game.Runtime"] {
+        bytes.extend((s.len() as i32).to_le_bytes());
+        bytes.extend(s.as_bytes());
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+    }
+    bytes.extend(9i32.to_le_bytes());
+    let fields = tree.decode_with(&bytes, &[settings])?;
+    let reference = Value::Struct(Fields(vec![(MANAGED_REFERENCE.into(), Value::Int(77))]));
+    assert_eq!(fields.array("m_List").unwrap(), [reference.clone(), reference]);
+    let Some([Value::Struct(entry)]) = fields.fields("references").and_then(|r| r.array("RefIds")) else { panic!("one entry") };
+    assert_eq!((entry.int("rid"), entry.string("class"), entry.string("assembly")), (Some(77), Some("Game.Settings"), Some("Game.Runtime")));
+    assert_eq!(entry.fields("data").and_then(|d| d.int("level")), Some(9));
+    // Without the class the object cannot be measured.
+    assert!(tree.decode_with(&bytes, &[]).is_err());
+    Ok(())
+}

@@ -5,7 +5,7 @@ use crysirror_dotnet::clr::{Runtime, TypeHandle, Value, metadata::TypeSig, runti
 pub(in crate::native::bind) use crate::native::bind::matches_static_icall as matches_call;
 
 // Official Mono module MVIDs as little-endian metadata #GUID bytes.
-const VERIFIED_LINUX_CORE_MVIDS: &[(&str, [u8; 16])] = &[
+pub(in crate::native::bind) const VERIFIED_LINUX_CORE_MVIDS: &[(&str, [u8; 16])] = &[
     (
         "2023.1.22f1",
         [
@@ -82,6 +82,16 @@ const VERIFIED_LINUX_CORE_MVIDS: &[(&str, [u8; 16])] = &[
 // Renderer receivers. Do not broaden earlier verified property families.
 pub(in crate::native::bind) fn verified_linux_core(e: &Engine, mvid: [u8; 16]) -> bool {
     e.build_target == Some(24) && VERIFIED_LINUX_CORE_MVIDS.contains(&(e.unity_version.as_str(), mvid))
+}
+
+/// Reject an explicit target that contradicts a known Linux player image.
+/// A target-free managed probe can still use platform-independent wrappers.
+pub(in crate::native::bind) fn conflicting_core_target(vm: &Runtime, e: &Engine) -> bool {
+    e.build_target.is_some_and(|target| target != 24)
+        && vm.assemblies().any(|(_, a)| {
+            a.name == "UnityEngine.CoreModule"
+                && VERIFIED_LINUX_CORE_MVIDS.contains(&(e.unity_version.as_str(), a.module_version_id))
+        })
 }
 
 pub(in crate::native::bind) fn pointer_abi_profile(version: &str, mvid: [u8; 16]) -> bool {

@@ -674,7 +674,7 @@ fn append_call(vm: &mut Runtime, e: &ExternalMethod, args: &[Value],
                             vm.span_view(&ty,
                                 Value::ByRef(ManagedByRef::Native {
                                         address,
-                                        element: TypeHandle::builtin(3),
+                                        element: TypeHandle::builtin(3).into(),
                                         read_only: true,
                                     }), 0, count);
                         vm.span_char_text(&span)?
@@ -1342,7 +1342,7 @@ fn provider_formatter(vm: &mut Runtime, provider: &Value, checked: bool)
     }
     let custom = vm.builtin_type("System.ICustomFormatter");
     let reflection =
-        Value::Object(vm.reflection_object(RuntimeToken::Type(custom.clone()))?);
+        Value::Object(vm.reflection_object(RuntimeToken::Type(custom.clone().into()))?);
     vm.transient_roots.push(reflection.clone());
     let interface = vm.builtin_type("System.IFormatProvider");
     let ty = vm.builtin_type("System.Type");

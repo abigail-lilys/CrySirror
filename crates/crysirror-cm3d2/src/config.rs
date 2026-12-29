@@ -3,7 +3,7 @@
 //! fade, OK) with the `CMSystem` message, model-transparency and sound
 //! sliders. Screen settings (resolution, full screen, anti-aliasing,
 //! shadow/texture quality, bloom, capture size) have no host counterpart in
-//! this port; their buttons are recorded only (SATD-cm3d2-game-logic).
+//! this port; their buttons are recorded only.
 use crate::{adapter::Game, sound::Kind};
 use anyhow::{Context, Result};
 
@@ -181,7 +181,7 @@ impl Game {
                 self.cm_system.sys_button_show_always = handler == "ConfigMgr.OnSysButtonShowAlwaysEnabled";
                 self.shortcut_button_colors()?;
             }
-            other => self.log.push(format!("{other}: no host setting in this port (SATD-cm3d2-game-logic)")),
+            other => self.log.push(format!("{other}: no host setting in this port")),
         }
         Ok(())
     }

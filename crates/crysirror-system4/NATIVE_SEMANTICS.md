@@ -35,4 +35,4 @@ This file records semantic findings, not compilation or game-run results.
 
 Detailed restrictions and every current source route are in the developer
 reference. Historical compilation and observed behavior remain in
-[focused validation](../../docs/validation/system4-shared-native-2026-11-09.md).
+focused validation.

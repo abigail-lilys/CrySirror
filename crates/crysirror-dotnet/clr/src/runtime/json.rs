@@ -309,7 +309,8 @@ fn out_ref(vm: &Runtime, value: &Value, expected: &str) -> Result<ManagedByRef> 
     {
         return Err(invalid("JSON output reference is readonly"));
     }
-    if let ManagedByRef::MemoryView { target_element, .. } = address {
+    if let ManagedByRef::MemoryView(view) = address {
+        let MemoryView { target_element, .. } = &**view;
         if !target_element.is_builtin() || vm.type_name(target_element)? != expected {
             return Err(invalid("JSON output byte-view element type"));
         }

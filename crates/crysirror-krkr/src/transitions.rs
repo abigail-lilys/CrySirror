@@ -61,11 +61,14 @@ pub fn install(rt: &mut Rt) {
     );
 }
 fn begin(rt: &mut Rt, t: Option<ObjectHandle>, args: Vec<Variant>) -> Result<Variant> {
+    let _span = crysirror_tasks::profile::span_current("krkr.transition.prepare");
     let dest = this_of(rt, t, "Layer.beginTransition")?;
     let name = string(&args, 0, "Layer.beginTransition")?;
     let kaicho=matches!(name.as_str(),"blur"|"dim");
     let glitch = matches!(name.as_str(), "glitch" | "fadeglitch" | "loopglitch");
-    if name != "crossfade" && name != "universal" && !kaicho && !glitch {
+    let zoom = name == "zoomfade" && rt.host().loaded_plugins.contains("extnagano.dll");
+    let scanline = scanline_provider(rt, &name);
+    if !matches!(name.as_str(), "crossfade" | "universal" | "scroll") && !kaicho && !glitch && !zoom && !scanline {
         return Err(unsupported(
             &format!("transition {name}"),
             "an engine transition implementation",
@@ -105,6 +108,44 @@ fn begin(rt: &mut Rt, t: Option<ObjectHandle>, args: Vec<Variant>) -> Result<Var
         Some(crate::layer_ex::GlitchStart::Effect { effect, time, .. }) => (Some(effect), Some(time)),
         Some(crate::layer_ex::GlitchStart::Immediate) => (None, None),
         None if kaicho => (Some(crate::kaicho_plugin::effect(rt, &name, options)?), None),
+        None if name == "scroll" => {
+            use crysirror_scene::layer::{ScrollEdge, ScrollInput, SubtreeTransitionEffect};
+            // krkrz fd5c4baa, visual/TransIntf.cpp: tTVPScrollTransHandlerProvider.
+            let from = match rt.resolve_object_member(options, "from")?.to_integer()? {
+                0 => ScrollEdge::Left,
+                1 => ScrollEdge::Top,
+                2 => ScrollEdge::Right,
+                3 => ScrollEdge::Bottom,
+                _ => return Err(TjsError::runtime("invalid scroll direction")),
+            };
+            let stationary = match rt.resolve_object_member(options, "stay")?.to_integer()? {
+                0 => None,
+                1 => Some(ScrollInput::Outgoing),
+                2 => Some(ScrollInput::Incoming),
+                _ => return Err(TjsError::runtime("invalid scroll stay option")),
+            };
+            (Some(SubtreeTransitionEffect::Scroll { from, stationary }), None)
+        }
+        None if scanline => {
+            let program = scanline_program(rt, &name, options, dest, with_children)?;
+            (Some(crysirror_scene::layer::SubtreeTransitionEffect::Scanline { program }), None)
+        }
+        None if zoom => {
+            // extNagano 4b403e2f, zoomfade.cpp StartTransition.
+            let parameter = |rt: &mut Rt, key, default| match rt.resolve_object_member(options, key)? {
+                Variant::Void => Ok(default),
+                value => u32::try_from(value.to_integer()?)
+                    .ok()
+                    .filter(|ratio| *ratio > 0)
+                    .ok_or_else(|| TjsError::runtime(format!("zoomfade {key} must be positive"))),
+            };
+            let before = parameter(rt, "zoom1", 100)?;
+            let after = parameter(rt, "zoom2", 200)?;
+            (Some(crysirror_scene::layer::SubtreeTransitionEffect::ZoomFade {
+                outgoing_percent: before,
+                incoming_percent: after,
+            }), None)
+        }
         None => (None, None),
     };
     // krkrz `callback`: the transition's tick source (GetTransTick calls it
@@ -154,7 +195,7 @@ fn begin(rt: &mut Rt, t: Option<ObjectHandle>, args: Vec<Variant>) -> Result<Var
         None => rt.resolve_object_member(options, "time")?.to_integer()?,
     };
     if kaicho && requested_duration<0 {return Err(TjsError::runtime("negative Kaicho transition duration"));}
-    let duration=if kaicho {requested_duration.max(2)}else{requested_duration};
+    let duration=if kaicho || zoom || scanline || name == "scroll" {requested_duration.max(2)}else{requested_duration};
     if !(1..=600_000).contains(&duration) {
         return Err(TjsError::runtime("transition time must be 1..600000 ms"));
     }
@@ -249,6 +290,99 @@ fn begin(rt: &mut Rt, t: Option<ObjectHandle>, args: Vec<Variant>) -> Result<Var
         "duration_ms":duration,"rule":rule,"external":external}));    }
 
     Ok(Variant::Void)
+}
+/// Names registered by a linked extrans.dll / extNagano.dll provider whose
+/// handler is a shared scanline program.
+fn scanline_provider(rt: &Rt, name: &str) -> bool {
+    let plugins = &rt.host().loaded_plugins;
+    match name {
+        "wave" | "mosaic" | "turn" | "rotatezoom" | "rotatevanish" | "rotateswap" | "ripple" => plugins.contains("extrans.dll"),
+        "scanline" | "rgbfade" | "spin" => plugins.contains("extnagano.dll"),
+        _ => false,
+    }
+}
+/// StartTransition option reading of the extrans (krkr2 dec49af9) and
+/// extNagano (4b403e2f) providers: a void or missing option keeps the default.
+fn scanline_program(
+    rt: &mut Rt,
+    name: &str,
+    options: ObjectHandle,
+    dest: ObjectHandle,
+    with_children: bool,
+) -> Result<crysirror_scene::layer::ScanlineProgram> {
+    use crysirror_scene::layer::{LayerBlend, ScanlineProgram as P};
+    let int = |rt: &mut Rt, key: &str, default: i64| -> Result<i64> {
+        match rt.resolve_object_member(options, key)? {
+            Variant::Void => Ok(default),
+            v => v.to_integer(),
+        }
+    };
+    let real = |rt: &mut Rt, key: &str, default: f64| -> Result<f64> {
+        match rt.resolve_object_member(options, key)? {
+            Variant::Void => Ok(default),
+            v => v.to_real(),
+        }
+    };
+    let layer = rt.host().layer(dest)?.clone();
+    // krkrz LayerIntf.cpp StartTransition passes the rectangle for a
+    // subtree but the main bitmap dimensions for an image-only effect.
+    let (w, h) = if with_children {
+        (layer.width as i64, layer.height as i64)
+    } else {
+        (layer.image_width, layer.image_height)
+    };
+    let color = |v: i64| v as i32 as u32;
+    let program = match name {
+        "wave" => P::Wave {
+            max_h: int(rt, "maxh", 50)? as i32,
+            max_omega: real(rt, "maxomega", 0.2)?,
+            bg1: color(int(rt, "bgcolor1", 0)?),
+            bg2: color(int(rt, "bgcolor2", 0)?),
+            wave_type: int(rt, "wavetype", 0)? as i32,
+            blend: match layer.kind {
+                2 => LayerBlend::Alpha,
+                12 => LayerBlend::AddAlpha,
+                _ => LayerBlend::Opaque,
+            },
+        },
+        "mosaic" => P::Mosaic { max_size: int(rt, "maxsize", 30)? as i32 },
+        "turn" => P::Turn { bg: color(int(rt, "bgcolor", 0)?) },
+        "rotatezoom" | "rotatevanish" => {
+            let zoom = name == "rotatezoom";
+            P::RotateZoom {
+                factor: if zoom { real(rt, "factor", 1.0)? } else { 1.0 },
+                target_factor: if zoom { 1.0 } else { 0.0 },
+                accel: real(rt, "accel", if zoom { 0.0 } else { 2.0 })?,
+                twist: real(rt, "twist", 2.0)?,
+                twist_accel: real(rt, "twistaccel", if zoom { -2.0 } else { 2.0 })?,
+                center: [int(rt, "centerx", w / 2)? as i32, int(rt, "centery", h / 2)? as i32],
+                fix_src1: zoom,
+            }
+        }
+        "rotateswap" => P::RotateSwap { bg: color(int(rt, "bgcolor", 0)?), twist: real(rt, "twist", 1.0)? },
+        "ripple" => P::Ripple {
+            center: [int(rt, "centerx", w >> 1)? as i32, int(rt, "centery", h >> 1)? as i32],
+            width: int(rt, "rwidth", 128)? as i32,
+            roundness: real(rt, "roundness", 1.0)? as f32,
+            speed: real(rt, "speed", 6.0)? as f32,
+            max_drift: int(rt, "maxdrift", 24)? as i32,
+        },
+        "scanline" => P::ScanLine,
+        "rgbfade" => {
+            let mut delay = [0; 4];
+            for (d, key) in delay.iter_mut().zip(["delayR", "delayG", "delayB", "delayA"]) {
+                *d = int(rt, key, 0)?.clamp(0, 255) as i32;
+            }
+            P::RgbFade { delay }
+        }
+        "spin" => P::Spin { type1: int(rt, "type1", 0)? as i32, type2: int(rt, "type2", 1)? as i32 },
+        _ => unreachable!(),
+    };
+    // The providers throw these option errors from StartTransition.
+    program
+        .validate([w.clamp(1, 16384) as u32, h.clamp(1, 16384) as u32])
+        .map_err(|e| TjsError::runtime(e.to_string()))?;
+    Ok(program)
 }
 fn finish(rt: &mut Rt, dest: ObjectHandle) -> Result<()> {
     let Some(source) = rt.host_mut().transitions.0.remove(&dest.0) else {

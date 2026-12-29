@@ -269,7 +269,7 @@ impl Ctx<'_> {
         let node = self.tree.nm(n);
         for d in [WIDTH, HEIGHT] {
             let s = &node.style;
-            node.resolved_dimensions[d] = if s.max_dimensions[d].is_defined() && s.max_dimensions[d].same(&s.min_dimensions[d]) { s.max_dimensions[d] } else { s.dimensions[d] };
+            node.resolved_dimensions[d] = if !matches!(s.max_dimensions[d].unit, Unit::Undefined | Unit::Auto) && s.max_dimensions[d].same(&s.min_dimensions[d]) { s.max_dimensions[d] } else { s.dimensions[d] };
         }
     }
 
@@ -829,8 +829,13 @@ impl Ctx<'_> {
             }
         }
 
+        // Space between the items of a line and between lines.
+        let gap = |ctx: &Self, axis: Axis, size: f32| fmax(ctx.s(node).gap[dim(axis)].resolve(size), 0.0);
+        let (gap_main, gap_cross) = (gap(self, main, inner_main), gap(self, cross, inner_cross));
+
         // STEP 3: flex basis for each item.
         let mut total_outer_flex_basis = 0.0;
+        let mut flow_items = 0u32;
         let mut absolute_children = Vec::new();
         for &c in &children {
             if self.s(c).display == Display::None {
@@ -859,6 +864,10 @@ impl Ctx<'_> {
                 self.compute_flex_basis_for_child(node, c, inner_width, width_mode, inner_height, inner_width, inner_height, height_mode, direction);
             }
             total_outer_flex_basis += self.l(c).computed_flex_basis + self.margin_for_axis(c, main, inner_width);
+            if flow_items > 0 {
+                total_outer_flex_basis += gap_main;
+            }
+            flow_items += 1;
         }
         let flex_basis_overflows = if mode_main == MeasureMode::Undefined { false } else { total_outer_flex_basis > inner_main };
         if wrap && flex_basis_overflows && mode_main == MeasureMode::AtMost {
@@ -893,11 +902,12 @@ impl Ctx<'_> {
                     let with_max = fmin(cs.max_dimensions[dim(main)].resolve(main_parent), self.l(c).computed_flex_basis);
                     let with_min_max = fmax(cs.min_dimensions[dim(main)].resolve(main_parent), with_max);
                     // A wrapping line ends when the next item overflows it.
-                    if size_consumed_with_min + with_min_max + child_margin_main > inner_main && wrap && items_on_line > 0 {
+                    let gap = if items_on_line > 0 { gap_main } else { 0.0 };
+                    if size_consumed_with_min + with_min_max + child_margin_main + gap > inner_main && wrap && items_on_line > 0 {
                         break;
                     }
-                    size_consumed_with_min += with_min_max + child_margin_main;
-                    size_consumed += with_min_max + child_margin_main;
+                    size_consumed_with_min += with_min_max + child_margin_main + gap;
+                    size_consumed += with_min_max + child_margin_main + gap;
                     items_on_line += 1;
                     if self.is_flex(c) {
                         total_flex_grow += self.resolve_flex_grow(c);
@@ -1057,6 +1067,10 @@ impl Ctx<'_> {
                     Justify::Center => leading_main_dim = remaining_free_space / 2.0,
                     Justify::FlexEnd => leading_main_dim = remaining_free_space,
                     Justify::SpaceBetween => between_main_dim = if items_on_line > 1 { fmax(remaining_free_space, 0.0) / (items_on_line - 1) as f32 } else { 0.0 },
+                    Justify::SpaceEvenly => {
+                        between_main_dim = remaining_free_space / (items_on_line + 1) as f32;
+                        leading_main_dim = between_main_dim;
+                    }
                     Justify::SpaceAround => {
                         // Edges get half the space between items.
                         between_main_dim = remaining_free_space / items_on_line as f32;
@@ -1067,6 +1081,7 @@ impl Ctx<'_> {
             }
             let mut main_dim = leading_pb_main + leading_main_dim;
             let mut cross_dim = 0.0f32;
+            let mut gap = 0.0;
             for &c in &children[start_of_line..end_of_line] {
                 if self.s(c).display == Display::None {
                     continue;
@@ -1078,6 +1093,7 @@ impl Ctx<'_> {
                         self.lm(c).position[pos(main)] = v;
                     }
                 } else if self.s(c).position_type == PositionType::Relative {
+                    main_dim += std::mem::replace(&mut gap, gap_main);
                     if self.margin_leading_value(c, main).unit == Unit::Auto {
                         main_dim += remaining_free_space / auto_margins as f32;
                     }
@@ -1112,6 +1128,10 @@ impl Ctx<'_> {
                 cross_dim = inner_cross;
             }
             cross_dim = self.bound_axis(node, cross, cross_dim + pb_cross, cross_parent, parent_width) - pb_cross;
+
+            if line_count > 0 {
+                total_line_cross_dim += gap_cross;
+            }
 
             // STEP 7: cross-axis alignment (skipped when only measuring).
             if perform_layout {
@@ -1275,7 +1295,7 @@ impl Ctx<'_> {
                         Align::Auto | Align::SpaceBetween | Align::SpaceAround => {}
                     }
                 }
-                current_lead += line_height;
+                current_lead += line_height + gap_cross;
             }
         }
 

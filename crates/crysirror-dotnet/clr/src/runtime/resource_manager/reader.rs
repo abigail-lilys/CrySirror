@@ -214,7 +214,7 @@ impl Runtime {
                     "System.Resources.ResourceWriter"
                 });
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(ty))?,
+                    self.reflection_object(RuntimeToken::Type(ty.into()))?,
                 )))
             }
             _ => Err(unsupported(e)),

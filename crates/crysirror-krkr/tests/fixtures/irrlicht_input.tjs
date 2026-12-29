@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MPL-2.0
+Plugins.link("krrlicht.dll");
+class Host extends Window {
+ function Host(){super.Window();visible=true;}
+ function onMouseDown(x,y,b,flags){Debug.message("parent="+x+":"+y);}
+}
+var host=new Host(),root=new Layer(host,null);
+root.visible=true;root.setPos(0,0,640,480);
+var view=new Irrlicht.Window(host,30,20,96,64);
+view.eventMask=127;
+var camera=view.sceneManager.addCameraSceneNode(null,new Irrlicht.vector3df(0,0,-5),new Irrlicht.vector3df(0,0,0),7);
+camera.onEvent=function(e){
+ if(e.EventType==1&&e.MouseInput.Event==0)Debug.message("camera-press");
+ return true;
+};
+view.onEvent=function(self,e){
+ if(e.EventType==2){
+  Debug.message("key="+e.KeyInput.Key+":"+e.KeyInput.PressedDown);
+  if(!e.KeyInput.PressedDown)self.transparentEvent=true;
+  return true;
+ }
+ var mouse=e.MouseInput;
+ if(mouse.Event==0||mouse.Event==3) Debug.message("child="+mouse.Event+":"+mouse.X+":"+mouse.Y);
+ return mouse.Event!=0;
+};
+Debug.message("input-ready");
+var start=new Irrlicht.position2di(2,6),end=new Irrlicht.position2di(90,6);
+var tint=new Irrlicht.SColor(0xff00ff00);
+view.onAfterGUI=function(self){self.videoDriver.draw2DLine(start,end,tint);};

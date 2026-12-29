@@ -12,7 +12,7 @@
 #include <math.h>
 #define ROOT "ux0:data/crysirror_shader_validation"
 #define W 64
-#define MAX_PROGRAMS 256
+#include "catalog.h"
 unsigned int _newlib_heap_size_user = 128 * 1024 * 1024;
 typedef struct {
     char name[128];
@@ -74,6 +74,20 @@ static int load(void) {
     fclose(index);return 0;
 }
 static const char *paired(const char *name) {
+    for(unsigned i=0;canvas_pairs[i].fragment;i++)
+        if(!strcmp(canvas_pairs[i].fragment,name))return canvas_pairs[i].vertex;
+    if(strstr(name,"shared_smaa_"))return "shared_smaa_vs_main_v";
+    if(strstr(name,"shared_dof_"))return "shared_dof_vs_main_v";
+    if(strstr(name,"shared_fog_pattern_"))return "shared_fog_pattern_vs_main_v";
+    if(strstr(name,"shared_lines_"))return "shared_lines_vs_line_v";
+    if(strstr(name,"shared_vfx_heat_displacement_"))return "shared_vfx_heat_displacement_vs_v";
+    if(strstr(name,"shared_vfx_heat_source_"))return "shared_vfx_heat_source_vs_v";
+    if(strstr(name,"shared_vfx_composite_"))return "shared_vfx_composite_vs_v";
+    if(strstr(name,"shared_vfx_render_"))return "shared_vfx_render_vs_sprite_v";
+    if(strstr(name,"shared_sun_shadow_mask_"))return "shared_sun_shadow_mask_vs_shadow_mask_v";
+    if(strstr(name,"shared_pbr_fs_outline"))return "shared_pbr_vs_outline_v";
+    if(strstr(name,"shared_pbr_fs_main"))return "shared_pbr_vs_main_v";
+    if(strstr(name,"shared_pbr_"))return "shared_pbr_vs_screen_light_v";
     if(strstr(name,"shared_quad_"))return "shared_quad_vs_main_v";
     if(strstr(name,"shared_wipe_"))return "shared_wipe_vs_main_v";
     if(strstr(name,"shared_puppet_fs_unpremultiply"))return "shared_puppet_vs_full_v";

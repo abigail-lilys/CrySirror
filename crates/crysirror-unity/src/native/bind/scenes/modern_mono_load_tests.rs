@@ -122,6 +122,8 @@ fn serialized_lifecycle(quit: bool) -> anyhow::Result<()> {
         phase,
     });
     let setup = session::Setup {
+        host_font: None,
+        script_aliases: Default::default(),
         catalog: Default::default(),
         storage,
         registry,

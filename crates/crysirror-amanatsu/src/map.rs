@@ -47,7 +47,7 @@ pub struct MapInfo {
 /// character-layer directional light with the `CameraLightCtrl` intensity
 /// (`CharaLightInfo.SetIntensity(true)`). The direction is in the
 /// prefab's parent space, i.e. Unity camera space.
-/// SATD-amanatsu-port: the 0.2 s intensity fades of a camera change and
+/// TODO: the 0.2 s intensity fades of a camera change and
 /// further lights of the prefab are not applied.
 pub fn camera_light(unity: &mut Unity, map: i32, zone: i32) -> Result<Option<SceneLight>> {
     let bundles: Vec<String> = unity.bundle_files().into_iter().filter_map(|k| k.strip_prefix("bundle:").and_then(|r| r.split_once('#')).map(|(b, _)| b.to_owned())).filter(|b| b.starts_with("lib/ma/lis/")).collect();
@@ -311,7 +311,7 @@ pub fn view(scene: &Scene6, node: usize, lens: Option<&crysirror_unity::managed:
 /// hour angle at the latitude (declination 0); the glow sits toward the
 /// map's key light.
 ///
-/// SATD-amanatsu-port: Azure's Rayleigh/Mie scattering integral, clouds,
+/// TODO: Azure's Rayleigh/Mie scattering integral, clouds,
 /// moon and stars are not evaluated; zenith/horizon radiances are a fit
 /// scaled by the gradient tints.
 pub fn azure_sky(azure: &crysirror_unity::managed::Fields, sun: Option<&SceneLight>) -> crysirror_asset::sky::GradientSky {
@@ -369,7 +369,7 @@ fn map_particles(unity: &mut Unity, key: &str, scene: &Scene6, log: &mut Vec<Str
     for (n, p) in particles::scene_particles(scene).iter().enumerate() {
         let name = scene.path(p.node);
         if name.contains("/AzureCoreSystem/") {
-            // SATD-amanatsu-port: Azure weather (rain, storm, ripples).
+            // TODO: Azure weather (rain, storm, ripples).
             continue;
         }
         let material = p.renderer.and_then(particles::renderer_material).and_then(|m| {
@@ -477,7 +477,7 @@ pub fn load_with_budget(unity: &mut Unity, info: &MapInfo, time_zone: i32, textu
     // The key light: the brightest enabled directional light that lights
     // the Default layer.
     let sun = world6::scene_lights(&scene).into_iter().filter(|l| l.kind == 1 && l.culling_mask & 1 != 0 && l.intensity > 0.01).max_by(|a, b| a.intensity.total_cmp(&b.intensity));
-    // SATD-amanatsu-port: further character-layer directional lights
+    // TODO: further character-layer directional lights
     // (`Directional Light C`, a weaker top fill) are not applied.
     let chara_light = world6::scene_lights(&scene).into_iter().filter(|l| l.kind == 1 && l.culling_mask & CHARA_LAYER != 0 && l.intensity > 0.01).max_by(|a, b| a.intensity.total_cmp(&b.intensity));
     log.push(format!("character light: {:?}", chara_light.as_ref().map(|l| (scene.path(l.node), l.intensity))));
@@ -485,7 +485,7 @@ pub fn load_with_budget(unity: &mut Unity, info: &MapInfo, time_zone: i32, textu
     let lights: Vec<SceneLight> = world6::scene_lights(&scene).into_iter().filter(|l| matches!(l.kind, 0 | 2) && l.culling_mask & MAP_LAYERS != 0 && l.intensity > 0.01 && l.range > 0.).collect();
     log.push(format!("{} local lights", lights.len()));
     let roots = scene.roots.clone();
-    // SATD-amanatsu-port: one texture budget for the map; characters and
+    // TODO: one texture budget for the map; characters and
     // the rest of the session share the player's prepared-asset budget.
     let options = GlbOptions { max_texture: 1024, texture_budget, spring_unit: 10., morph_targets: false };
     let (chunks, report) = world6::scene_glb_with_lightmaps(&scene, &key, &roots, unity, &options, "CrySirror AmanatsuLocation map importer", &lightmaps)?;
@@ -590,7 +590,7 @@ impl MapWorld {
             let d = mirror_point(l.direction);
             json!({"direction": d, "color": l.color.map(|c| c.clamp(0., 4.)), "intensity": l.intensity.clamp(0., 8.), "shadow_strength": 0.6})
         });
-        // SATD-amanatsu-port: Beautify sharpen, depth of field, film grain,
+        // TODO: Beautify sharpen, depth of field, film grain,
         // chromatic aberration, vignette and ShadowsMidtonesHighlights are
         // not converted.
         let p = &self.post;

@@ -14,8 +14,7 @@
 //!
 //! `{"level": NAME}` without a task opens the free-camera level viewer
 //! (WASD/QE move, arrows turn, Page Down/Up switch `pak22.txt` levels).
-//! Native animation, collision, AI and saves are not executed
-//! (SATD-nd-retail-runtime).
+//! Native animation, collision, AI and saves are not executed.
 use crate::{
     dc::sid,
     game::Game,
@@ -285,7 +284,7 @@ impl Camera {
 
 /// The archive path of a declared package: the exact name, else its only
 /// numbered sibling (`con-1-start-ingame` → `con-1-start-ingame10.pak`).
-/// The native variant rule is unknown (SATD-nd-retail-runtime).
+/// The native variant rule is unknown.
 fn package_path(mount: &ArchiveMount, name: &str) -> Option<String> {
     let exact = format!("{name}.pak");
     if mount.exists(&exact) {
@@ -10219,7 +10218,7 @@ fn player_clip_packages(actors: &ArchiveMount) -> Vec<String> {
 /// The world environment: the level's directional light and ambient term
 /// when known. Native intensities (0.9–19 on the installed levels) are
 /// clamped to the renderer's sun range; the mapping is not calibrated
-/// against the original renderer (SATD-nd-retail-runtime).
+/// against the original renderer.
 fn environment(light: Option<&scene::LevelLight>, sky: Option<&VfsPath>) -> serde_json::Value {
     let mut env = match light {
         None => json!({"op": "set_environment", "environment": {"show_sky": true, "intensity": 1.0, "ambient": [0.55, 0.55, 0.55], "sun": {"direction": [0.3, -0.8, -0.4], "color": [1.0, 0.97, 0.9], "intensity": 0.6, "shadow_strength": 0.0}}}),
@@ -13405,7 +13404,7 @@ impl NaughtyDogVm {
     /// Offset a `set_camera` op by the running camera animations: sample
     /// each camera channel relative to its first frame, in camera
     /// space (+z forward, +y up), weighted by its blend (inferred
-    /// application, SATD-nd-retail-runtime).
+    /// application).
     fn animate_camera(session: &mut Session, op: &mut serde_json::Value) {
         let now = session.stage.now;
         let v3 = |v: &serde_json::Value| v.as_array().map(|a| glam::Vec3::new(a[0].as_f64().unwrap_or(0.) as f32, a[1].as_f64().unwrap_or(0.) as f32, a[2].as_f64().unwrap_or(0.) as f32));
@@ -19625,7 +19624,7 @@ impl NaughtyDogVm {
     /// The edge a hanging player can jump to: above (`toward` up: 0.4–2.5 m
     /// higher, within 0.8 m sideways) or to a side (0.5–2.5 m along
     /// `toward`, within 1 m of the height), facing the same way. Distances
-    /// are not native (SATD-nd-retail-runtime).
+    /// are not native.
     fn leap_target(ground: &Ground, grip: Grip, toward: glam::Vec3) -> Option<Grip> {
         let edge = ground.edge(grip.body, grip.edge)?;
         let frame = edge_frame(&edge, grip.s);
@@ -21470,7 +21469,7 @@ impl NaughtyDogVm {
             };
             // Cover (Ctrl): the nearest cover point within 1.2 m on the
             // ground; Ctrl or a jump leaves it. The cover key is not the
-            // native control scheme (SATD-nd-retail-runtime).
+            // native control scheme.
             use crate::ss::player_natives as pn;
             let setting = |id: u32| session.game.as_ref().and_then(|g| g.rt.setting_at(id, session.stage.now));
             let collapsing_building = setting(0x00f5_052e).is_some();

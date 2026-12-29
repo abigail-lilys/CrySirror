@@ -108,6 +108,17 @@ impl<'a> Arithmetic<'a> {
         Ok(symbol)
     }
 }
+/// Decode the plain ERISA-N stream of a Cotopha context record. The SDK
+/// switches to an uncompressed record for larger contexts.
+pub fn decode_cotopha_context(payload: &[u8]) -> Result<Vec<u8>> {
+    let (header, stream) = payload.split_at_checked(4).context("missing context size")?;
+    let size = u32::from_le_bytes(header.try_into()?) as usize;
+    ensure!((64..=0x40000).contains(&size), "invalid compressed context size");
+    let decoded = erisan(stream, size)?;
+    ensure!(decoded.len() == size, "truncated context");
+    Ok(decoded)
+}
+
 pub(super) fn erisan(b: &[u8], size: usize) -> Result<Vec<u8>> {
     let mut arithmetic = Arithmetic::new(b)?;
     let mut models = vec![Model::new()];

@@ -7,12 +7,20 @@ use crate::ImageSurface;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 /// CPU pixel limit bounds scratch memory independently of the decoder budget.
-pub const MAX_EFFECT_PIXELS: u64 = 4_194_304;
+/// 12 MP accommodates 1.5x-1080p (2880x1620) and 4K (3840x2160) CGs with
+/// filter canvas margins while staying below the 16 MP resource decode cap.
+pub const MAX_EFFECT_PIXELS: u64 = 12 * 1024 * 1024;
 /// Reusable image operations. All channels are straight RGBA bytes; RGB-only
 /// transforms preserve alpha. Effects never silently select a different effect.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ImageEffect {
+    /// Replace alpha by RGB inequality. An omitted key uses the first row.
+    ColorKey { rgb: Option<[u8; 3]> },
+    /// Select a transparent source index before palette information is lost.
+    PaletteKey { index: u8 },
+    /// Composite straight alpha on a constant opaque color in byte space.
+    AlphaMatte { rgb: [u8; 3] },
     /// Remove alpha-marked border and resize nine retained image cells.
     NinePatch {width:u32,height:u32},
     /// Import bounded monochrome coverage or packed BGRA glyph bytes.
@@ -234,6 +242,10 @@ pub enum ImageEffect {
     StoredMaskBlend {
         spec: crate::stored_mask::StoredMaskBlend,
     },
+    /// Integer bitmap filters of the YU-RIS 0.555 CGACT family.
+    BitmapFilter {
+        spec: crate::bitmap_filter::BitmapFilterSpec,
+    },
     /// Exact stored-channel bitmap kernels over two immutable resources.
     IntegerRaster {
         spec: crate::integer_raster::IntegerRaster,
@@ -265,13 +277,20 @@ pub enum ImageEffect {
     SpriteAlpha {
         spec: crate::sprite_alpha::SpriteAlpha,
     },
-    /// Two-input whole-pixel row copy; preserves uncovered destination pixels.
     /// Midpoint-circle discs copied from the raster source (second input).
     DiscCopies {
         spec: crate::disc_copy::DiscCopies,
     },
+    /// Two-input whole-pixel row copy, preserving uncovered pixels.
     SineRowCopy {
         spec: crate::row_copy::SineRowCopy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<[u32; 4]>,
+    },
+    /// One-input, left-to-right row copy with overlapping reads and writes.
+    SineRowCopyInPlace {
+        spec: crate::row_copy::SineRowCopy,
+        clip: [u32; 4],
     },
     /// Two-input clipped coverage multiplication with optional exterior clear.
     AlphaClipRect {
@@ -291,6 +310,8 @@ pub enum ImageEffect {
     StitchWrappedCopy { spec: crate::layer_ex::StitchWrappedCopy },
     /// Two-input block/line displacement with channel splitting (GlitchEffect).
     GlitchCopy { spec: crate::layer_ex::GlitchCopy },
+    /// Two-input fixed-point area-average reduction (layerExAreaAverage).
+    StretchCopyAa { spec: crate::area_average::StretchCopyAa },
     /// Two-input block glitch with per-channel horizontal offsets.
     ChannelShiftBlocks { spec: crate::channel_shift::ChannelShiftBlocks },
     /// Three immutable inputs, two independent masks and exact14bit products.
@@ -304,6 +325,22 @@ pub enum ImageEffect {
     /// Engine vector path on the existing image with source-over composition.
     Vector {
         path: crate::vector::VectorPath,
+    },
+    /// Shared vector scene nodes drawn over the existing image (source-over;
+    /// untouched pixels keep their bytes). No bitmap/texture brushes.
+    VectorScene {
+        nodes: Vec<crate::vector_scene::VectorNode>,
+    },
+    /// Two-input vector scene: the second input is bitmap id 0 for bitmap and
+    /// texture brushes (image draws, texture fills).
+    VectorScenePair {
+        nodes: Vec<crate::vector_scene::VectorNode>,
+    },
+    /// Two-input perspective copy: map `source` (x, y, w, h) of the second
+    /// input onto the destination quad (top-left, top-right, bottom-right,
+    /// bottom-left) and composite it over the destination.
+    PerspectiveCopy {
+        spec: crate::warp::PerspectiveCopy,
     },
     /// Stored RGBA integer DDA strokes with explicit signed half-bias rounding.
     IntegerLines { lines:Vec<crate::integer_lines::IntegerLine> },
@@ -337,6 +374,9 @@ pub enum ImageEffect {
         hue: i32,
         saturation: i32,
         luminance: i32,
+        /// Pixel rectangle [x, y, width, height]. Omit it for the whole image.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rect: Option<[u32; 4]>,
     },
     /// Grey white noise replacing RGB; alpha is unchanged.
     WhiteNoise {
@@ -366,12 +406,19 @@ pub enum ImageEffect {
     GaussianBlur {
         sigma: f32,
     },
+    /// Strength of the difference from a smoothed copy. Alpha is preserved.
+    UnsharpMask { radius: f32, amount: f32 },
+    /// Exclusive right and bottom edges in source pixel coordinates.
+    RedEyeCorrection { areas: Vec<[i32; 4]> },
     /// Deterministic signed uniform RGB noise. Alpha is unchanged.
     Noise {
         seed: u32,
         amplitude: u8,
         monochrome: bool,
     },
+    /// Sample a seeded neighbour independently for every destination pixel.
+    /// Each coordinate is bounded by the radius and clamped to the image.
+    PixelScatter { radius: u16, seed: u32 },
     Flip {
         horizontal: bool,
         vertical: bool,
@@ -384,6 +431,21 @@ pub enum ImageEffect {
     Resize {
         width: u32,
         height: u32,
+    },
+    /// Resample the sub-pixel source rectangle `[x, y, width, height]`
+    /// (edge-clamped) to `width`×`height`. `filter` selects nearest
+    /// (default), `bilinear` (centre-aligned), `linear_aligned` (first and
+    /// last samples on the range ends), `bicubic` (cubic convolution,
+    /// a = -1) or `lanczos2` (sinc·sinc(x/2), widened when shrinking,
+    /// mirrored edges); the last three map ends to ends.
+    ResizeRegion {
+        source: [f64; 4],
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        bilinear: bool,
+        #[serde(default)]
+        filter: Option<String>,
     },
     /// Clockwise quarter turns; 90 and 270 swap width and height.
     Rotate {
@@ -398,6 +460,15 @@ pub enum ImageEffect {
     },
 }
 impl ImageEffect {
+    /// Maximum image extent for worker admission and application. Gray and
+    /// gamma are pointwise and can operate on a full decoded backing surface.
+    pub fn max_pixel_count(&self) -> u64 {
+        match self {
+            Self::Gamma { .. } | Self::Grayscale | Self::ColorKey { .. } | Self::AlphaMatte { .. } => (crate::MAX_DECODED_BYTES / 4) as u64,
+            _ => MAX_EFFECT_PIXELS,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::NinePatch{width,height}=>{crate::rgba_len(*width,*height)?;ensure!(u64::from(*width)*u64::from(*height)<=MAX_EFFECT_PIXELS,"nine-patch output");},
@@ -471,6 +542,7 @@ impl ImageEffect {
             Self::AlphaStamps { spec } => spec.validate()?,
             Self::RowDeform { spec } => spec.validate()?,
             Self::IntegerRaster { spec } => spec.validate()?,
+            Self::BitmapFilter { spec } => spec.validate()?,
             Self::ByteRaster { spec } => spec.validate()?,
             Self::StoredGradientSpans{spec}=>spec.validate()?,
             Self::StoredWordSpans{spec}=>spec.validate()?,
@@ -491,10 +563,11 @@ impl ImageEffect {
             Self::PiecewiseResample { spec } => spec.validate()?,
             Self::StripeReveal { spec } => spec.validate()?,
             Self::SpriteAlpha { spec } => spec.validate()?,
-            Self::SineRowCopy { .. } => (),
+            Self::SineRowCopy { .. } | Self::SineRowCopyInPlace { .. } => (),
             Self::DiscCopies { spec } => spec.validate()?,
             Self::AlphaClipRect { spec } => spec.validate()?,
             Self::ShrinkCopy { spec } => spec.validate()?,
+            Self::StretchCopyAa { spec } => spec.validate()?,
             Self::ShrinkFast { spec } => ensure!(spec.step[0] > 0 && spec.step[1] > 0, "shrink factor"),
             Self::BlueToAlpha { .. } | Self::FillAlpha { .. } | Self::OverwrapRect { .. } | Self::StitchWrappedCopy { .. } | Self::GlitchCopy { .. } => {}
             Self::ChannelShiftBlocks { spec } => spec.validate()?,
@@ -504,6 +577,12 @@ impl ImageEffect {
             Self::MaskedPairBlend { spec } => spec.validate()?,
             Self::Transition { spec } => spec.validate()?,
             Self::Vector { path } => path.validate()?,
+            Self::VectorScene { nodes } => {
+                crysirror_core::vector_scene::validate_nodes(nodes, &Default::default())
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            Self::VectorScenePair { .. } => {}
+            Self::PerspectiveCopy { spec } => spec.validate()?,
             Self::IntegerLines { lines } => crate::integer_lines::validate(lines)?,
             Self::Perspective { quad } => crate::warp::validate_quad(quad)?,
             Self::Gamma {
@@ -537,6 +616,7 @@ impl ImageEffect {
                 hue,
                 saturation,
                 luminance,
+                ..
             } => ensure!(
                 [hue, saturation, luminance]
                     .iter()
@@ -556,9 +636,28 @@ impl ImageEffect {
                     && u64::from(*width) * u64::from(*height) <= MAX_EFFECT_PIXELS,
                 "resize extent"
             ),
+            Self::ResizeRegion { source, width, height, filter, .. } => ensure!(
+                filter.as_deref().is_none_or(|f| matches!(f, "nearest" | "bilinear" | "linear_aligned" | "bicubic" | "lanczos2"))
+                    && *width > 0
+                    && *height > 0
+                    && u64::from(*width) * u64::from(*height) <= MAX_EFFECT_PIXELS
+                    && source.iter().all(|v| v.is_finite() && v.abs() <= 1e6)
+                    && source[2] > 0.
+                    && source[3] > 0.,
+                "resize region"
+            ),
             Self::Rotate { degrees } => ensure!(
                 matches!(degrees, 90 | 180 | 270),
                 "rotation must be a quarter turn"
+            ),
+            Self::PixelScatter { radius, .. } => ensure!(*radius <= 1024, "pixel scatter radius"),
+            Self::UnsharpMask { radius, amount } => ensure!(
+                (0.0..=255.).contains(radius) && (0.0..=1.).contains(amount),
+                "unsharp mask parameters"
+            ),
+            Self::RedEyeCorrection { areas } => ensure!(
+                areas.len() <= 1024 && areas.iter().all(|[x, y, r, b]| r >= x && b >= y),
+                "red-eye areas"
             ),
             Self::GaussianBlur { sigma } => ensure!(
                 sigma.is_finite() && (0.0..=16.).contains(sigma),
@@ -593,10 +692,27 @@ impl ImageSurface {
         self.validate()?;
         effect.validate()?;
         ensure!(
-            u64::from(self.width) * u64::from(self.height) <= MAX_EFFECT_PIXELS,
+            u64::from(self.width) * u64::from(self.height) <= effect.max_pixel_count(),
             "image effect pixel budget"
         );
         check()?;
+        if let ImageEffect::ColorKey { rgb } = effect {
+            let key = match rgb {
+                Some(key) => *key,
+                None => adaptive_color(&self.rgba[..self.width as usize * 4]),
+            };
+            let mut image = self.clone();
+            for row in image.rgba.chunks_exact_mut(self.width as usize * 4) {
+                check()?;
+                for p in row.chunks_exact_mut(4) {
+                    p[3] = if p[..3] == key { 0 } else { 255 };
+                }
+            }
+            return Ok(image);
+        }
+        if matches!(effect, ImageEffect::PaletteKey { .. }) {
+            anyhow::bail!("palette key needs the original indexed bytes");
+        }
         if let ImageEffect::GradientOverlay { spec } = effect {
             return spec.apply(self, check);
         }
@@ -626,6 +742,9 @@ impl ImageSurface {
         }
         if let ImageEffect::NearestCellSample { spec } = effect {
             return spec.apply(self, check);
+        }
+        if let ImageEffect::SineRowCopyInPlace { spec, clip } = effect {
+            return self.sine_copy_region(None, spec, *clip, check);
         }
         if let ImageEffect::CelConvert { spec } = effect {
             return spec.apply(self, check);
@@ -667,6 +786,9 @@ impl ImageSurface {
                 | ImageEffect::DiscCopies { .. }
                 | ImageEffect::AlphaClipRect { .. }
                 | ImageEffect::ShrinkCopy { .. }
+                | ImageEffect::StretchCopyAa { .. }
+                | ImageEffect::VectorScenePair { .. }
+                | ImageEffect::PerspectiveCopy { .. }
                 | ImageEffect::OverwrapRect { .. }
                 | ImageEffect::StitchWrappedCopy { .. }
                 | ImageEffect::GlitchCopy { .. }
@@ -806,6 +928,9 @@ impl ImageSurface {
         if let ImageEffect::Vector { path } = effect {
             return self.draw_vector(path, check);
         }
+        if let ImageEffect::VectorScene { nodes } = effect {
+            return crate::vector_scene::draw_onto(self, nodes, &Default::default(), check);
+        }
         if let ImageEffect::FloatingLines{lines}=effect{return self.floating_lines(lines,check);}
         if let ImageEffect::NeighborRelief{spec}=effect{return spec.apply(self,check);}
         if let ImageEffect::CircularOffset{spec}=effect{return spec.apply(self,check);}
@@ -831,8 +956,19 @@ impl ImageSurface {
         if let ImageEffect::NinePatch{width,height}=effect{return crate::nine_patch::resize(self,[*width,*height],check);}
         if let ImageEffect::CoverageBitmap{spec}=effect{return spec.apply(check);}
         if let ImageEffect::GlyphCoverageBlur{radius,level}=effect{return crate::coverage_blur::blur_image(self,*radius,*level,check);}
+        if let ImageEffect::BitmapFilter { spec } = effect {
+            return spec.apply(self, check);
+        }
         if let ImageEffect::Resize { width, height } = effect {
             return self.resized(*width, *height, check);
+        }
+        if let ImageEffect::ResizeRegion { source, width, height, bilinear, filter } = effect {
+            return match filter.as_deref() {
+                Some(kind @ ("linear_aligned" | "bicubic" | "lanczos2")) => self.resized_kernel(*source, *width, *height, kind, check),
+                Some("bilinear") => self.resized_region(*source, *width, *height, true, check),
+                Some(_) => self.resized_region(*source, *width, *height, false, check),
+                None => self.resized_region(*source, *width, *height, *bilinear, check),
+            };
         }
         if let ImageEffect::Rotate { degrees } = effect {
             return self.rotated(*degrees, check);
@@ -842,6 +978,52 @@ impl ImageSurface {
         }
         if let ImageEffect::TriangularBlur { spec } = effect {
             return spec.apply(self, check);
+        }
+        if let ImageEffect::UnsharpMask { radius, amount } = effect {
+            if *radius == 0. || *amount == 0. {
+                return Ok(self.clone());
+            }
+            let mut out = crate::box_blur_clamped::BoxBlurClamped {
+                radii: [radius.ceil() as u16; 2],
+                passes: 1,
+            }
+            .apply(self, check)?;
+            for (src, dst) in self.rgba.chunks(65536).zip(out.rgba.chunks_mut(65536)) {
+                check()?;
+                for (p, q) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+                    for c in 0..3 {
+                        let v = f32::from(p[c]);
+                        q[c] = (v + *amount * (v - f32::from(q[c])))
+                            .round()
+                            .clamp(0., 255.) as u8;
+                    }
+                    q[3] = p[3];
+                }
+            }
+            return Ok(out);
+        }
+        if let ImageEffect::RedEyeCorrection { areas } = effect {
+            let mut out = self.clone();
+            let mut work = 0u64;
+            for &[x, y, r, b] in areas {
+                let x = x.clamp(0, self.width as i32) as usize;
+                let y = y.clamp(0, self.height as i32) as usize;
+                let r = r.clamp(0, self.width as i32) as usize;
+                let b = b.clamp(0, self.height as i32) as usize;
+                work += ((r - x) * (b - y)) as u64;
+                ensure!(work <= MAX_EFFECT_PIXELS * 4, "red-eye work limit");
+                for row in y..b {
+                    check()?;
+                    let base = row * self.width as usize;
+                    for p in out.rgba[(base + x) * 4..(base + r) * 4].chunks_exact_mut(4) {
+                        let green_blue = u16::from(p[1]) + u16::from(p[2]);
+                        if p[3] > 0 && 4 * u16::from(p[0]) > 3 * green_blue + 80 {
+                            p[0] = (green_blue / 2) as u8;
+                        }
+                    }
+                }
+            }
+            return Ok(out);
         }
         if let ImageEffect::GaussianBlur { sigma } = effect {
             return self.gaussian(*sigma, check);
@@ -858,7 +1040,9 @@ impl ImageSurface {
         let w = self.width as usize;
         let h = self.height as usize;
         let mut seed = match effect {
-            ImageEffect::Noise { seed, .. } | ImageEffect::WhiteNoise { seed } => *seed,
+            ImageEffect::Noise { seed, .. }
+            | ImageEffect::WhiteNoise { seed }
+            | ImageEffect::PixelScatter { seed, .. } => *seed,
             _ => 0,
         };
         if seed == 0 {
@@ -896,9 +1080,18 @@ impl ImageSurface {
                 }
             }
         }
-        for y in 0..h {
+        let [x0, y0, x1, y1] = match effect {
+            ImageEffect::HslModulate { rect: Some([x, y, width, height]), .. } => [
+                (*x as usize).min(w),
+                (*y as usize).min(h),
+                (x.saturating_add(*width) as usize).min(w),
+                (y.saturating_add(*height) as usize).min(h),
+            ],
+            _ => [0, 0, w, h],
+        };
+        for y in y0..y1 {
             check()?;
-            for x in 0..w {
+            for x in x0..x1 {
                 let at = (y * w + x) * 4;
                 let p = &self.rgba[at..at + 4];
                 match effect {
@@ -929,6 +1122,7 @@ impl ImageSurface {
                         hue,
                         saturation,
                         luminance,
+                        ..
                     } => {
                         let v = crate::cximage::modulate(
                             [p[0], p[1], p[2]],
@@ -947,6 +1141,14 @@ impl ImageSurface {
                             ((u32::from(p[0]) * 54 + u32::from(p[1]) * 183 + u32::from(p[2]) * 19)
                                 >> 8) as u8;
                         out.rgba[at..at + 3].fill(v);
+                    }
+                    ImageEffect::AlphaMatte { rgb } => {
+                        for c in 0..3 {
+                            let base = i32::from(rgb[c]);
+                            let delta = i32::from(p[c]) - base;
+                            out.rgba[at+c] = (base + ((delta * i32::from(p[3])) >> 8)) as u8;
+                        }
+                        out.rgba[at+3] = 255;
                     }
                     ImageEffect::Invert => {
                         for c in 0..3 {
@@ -972,6 +1174,15 @@ impl ImageSurface {
                             }
                             out.rgba[at + c] = (i32::from(p[c]) + noise).clamp(0, 255) as u8;
                         }
+                    }
+                    ImageEffect::PixelScatter { radius, .. } => {
+                        let radius = i64::from(*radius);
+                        let span = (2 * radius + 1) as u32;
+                        let offset = |word| i64::from(word % span) - radius;
+                        let sx = (x as i64 + offset(random())).clamp(0, w as i64 - 1) as usize;
+                        let sy = (y as i64 + offset(random())).clamp(0, h as i64 - 1) as usize;
+                        let from = (sy * w + sx) * 4;
+                        out.rgba[at..at + 4].copy_from_slice(&self.rgba[from..from + 4]);
                     }
                     ImageEffect::Flip {
                         horizontal,
@@ -1028,6 +1239,125 @@ impl ImageSurface {
             height,
             rgba: out,
         })
+    }
+    fn resized_region(&self, source: [f64; 4], width: u32, height: u32, bilinear: bool, check: &dyn Fn() -> Result<()>) -> Result<Self> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (nw, nh) = (width as usize, height as usize);
+        let mut out = vec![0u8; nw * nh * 4];
+        if w == 0 || h == 0 {
+            return Ok(Self { width, height, rgba: out });
+        }
+        let axis = |at: usize, new: usize, origin: f64, span: f64, old: usize| {
+            if bilinear {
+                let s = (origin + (at as f64 + 0.5) * span / new as f64 - 0.5).clamp(0., (old - 1) as f64);
+                let low = s.floor() as usize;
+                (low, (low + 1).min(old - 1), s - low as f64)
+            } else {
+                let s = (origin + at as f64 * span / new as f64).floor().clamp(0., (old - 1) as f64) as usize;
+                (s, s, 0.)
+            }
+        };
+        for y in 0..nh {
+            check()?;
+            let (y0, y1, fy) = axis(y, nh, source[1], source[3], h);
+            for x in 0..nw {
+                let (x0, x1, fx) = axis(x, nw, source[0], source[2], w);
+                let to = (y * nw + x) * 4;
+                for c in 0..4 {
+                    let sample = |sy: usize, sx: usize| f64::from(self.rgba[(sy * w + sx) * 4 + c]);
+                    let top = sample(y0, x0) * (1. - fx) + sample(y0, x1) * fx;
+                    let bottom = sample(y1, x0) * (1. - fx) + sample(y1, x1) * fx;
+                    out[to + c] = (top * (1. - fy) + bottom * fy + 0.5) as u8;
+                }
+            }
+        }
+        Ok(Self { width, height, rgba: out })
+    }
+    /// Separable kernel resampling with end-aligned coordinates
+    /// (`x * (span - 1) / (new - 1)` from the range origin).
+    fn resized_kernel(&self, source: [f64; 4], width: u32, height: u32, kind: &str, check: &dyn Fn() -> Result<()>) -> Result<Self> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (nw, nh) = (width as usize, height as usize);
+        if w == 0 || h == 0 {
+            return Ok(Self { width, height, rgba: vec![0; nw * nh * 4] });
+        }
+        fn sinc(x: f64) -> f64 {
+            if x.abs() < 1e-9 { 1. } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) }
+        }
+        let kernel = |x: f64| -> f64 {
+            let a = x.abs();
+            match kind {
+                "linear_aligned" => (1. - a).max(0.),
+                "bicubic" => {
+                    if a <= 1. { a * a * a - 2. * a * a + 1. } else if a < 2. { -a * a * a + 5. * a * a - 8. * a + 4. } else { 0. }
+                }
+                _ => if a >= 2. { 0. } else { sinc(a) * sinc(a / 2.) },
+            }
+        };
+        let radius = match kind { "linear_aligned" => 1., _ => 2. };
+        // Per output index: (first source index, weights) along one axis.
+        let taps = |new: usize, origin: f64, span: f64, old: usize| -> Vec<(i64, Vec<f64>)> {
+            let step = if new > 1 { (span - 1.) / (new as f64 - 1.) } else { 0. };
+            let scale = if kind == "lanczos2" && step > 1. { step } else { 1. };
+            (0..new)
+                .map(|i| {
+                    let centre = origin + i as f64 * step;
+                    let reach = radius * scale;
+                    let first = (centre - reach).floor() as i64;
+                    let last = (centre + reach).ceil() as i64;
+                    let mut weights: Vec<f64> = (first..=last).map(|s| kernel((s as f64 - centre) / scale)).collect();
+                    let sum: f64 = weights.iter().sum();
+                    if sum.abs() > 1e-12 {
+                        weights.iter_mut().for_each(|v| *v /= sum);
+                    }
+                    let _ = old;
+                    (first, weights)
+                })
+                .collect()
+        };
+        let mirror = |s: i64, n: usize| -> usize {
+            let n = n as i64;
+            let mut s = s;
+            if s < 0 { s = -s - 1; }
+            if s >= n { s = 2 * n - s - 1; }
+            s.clamp(0, n - 1) as usize
+        };
+        let xs = taps(nw, source[0], source[2], w);
+        let ys = taps(nh, source[1], source[3], h);
+        // Horizontal pass into f64 rows, then vertical.
+        let mut mid = vec![0f64; nw * h * 4];
+        for y in 0..h {
+            check()?;
+            for (x, (first, weights)) in xs.iter().enumerate() {
+                let mut acc = [0f64; 4];
+                for (k, wgt) in weights.iter().enumerate() {
+                    let sx = mirror(first + k as i64, w);
+                    let at = (y * w + sx) * 4;
+                    for c in 0..4 {
+                        acc[c] += f64::from(self.rgba[at + c]) * wgt;
+                    }
+                }
+                mid[(y * nw + x) * 4..(y * nw + x) * 4 + 4].copy_from_slice(&acc);
+            }
+        }
+        let mut out = vec![0u8; nw * nh * 4];
+        for (y, (first, weights)) in ys.iter().enumerate() {
+            check()?;
+            for x in 0..nw {
+                let mut acc = [0f64; 4];
+                for (k, wgt) in weights.iter().enumerate() {
+                    let sy = mirror(first + k as i64, h);
+                    let at = (sy * nw + x) * 4;
+                    for c in 0..4 {
+                        acc[c] += mid[at + c] * wgt;
+                    }
+                }
+                for c in 0..4 {
+                    out[(y * nw + x) * 4 + c] = acc[c].round().clamp(0., 255.) as u8;
+                }
+            }
+        }
+        Ok(Self { width, height, rgba: out })
     }
     fn rotated(&self, degrees: u16, check: &dyn Fn() -> Result<()>) -> Result<Self> {
         let (w, h) = (self.width as usize, self.height as usize);
@@ -1205,6 +1535,25 @@ mod tests {
     }
 
     #[test]
+    fn pixel_scatter_is_repeatable_and_copies_bounded_original_rgba() {
+        let pixels = (0u8..12).map(|i| [i % 4, i / 4, 88, i + 11]).collect::<Vec<_>>();
+        let image = surface(4, 3, &pixels);
+        let effect = ImageEffect::PixelScatter { radius: 1, seed: 156 };
+        let result = image.apply_effect(&effect).unwrap();
+        assert_ne!(result.rgba, image.rgba);
+        assert_eq!(result.rgba, image.apply_effect(&effect).unwrap().rgba);
+        for (i, pixel) in result.rgba.chunks_exact(4).enumerate() {
+            let x = usize::from(pixel[0]);
+            let y = usize::from(pixel[1]);
+            assert!((i % 4).abs_diff(x) <= 1 && (i / 4).abs_diff(y) <= 1);
+            assert_eq!(pixel, pixels[y * 4 + x]);
+        }
+        let none = ImageEffect::PixelScatter { radius: 0, seed: 156 };
+        assert_eq!(image.rgba, image.apply_effect(&none).unwrap().rgba);
+        assert!(image.apply_effect(&ImageEffect::PixelScatter { radius: 1025, seed: 1 }).is_err());
+    }
+
+    #[test]
     fn box_blur_truncates_the_clipped_window_mean() {
         // 3x1 row, 3x1 window: edge pixels average two neighbours.
         let s = surface(3, 1, &[[0, 0, 0, 255], [9, 30, 100, 255], [20, 0, 0, 255]]);
@@ -1257,4 +1606,34 @@ mod nearest_resize_tests {
         assert_eq!(result.rgba,[row.clone(),row].concat());
         assert!(source.apply_effect(&ImageEffect::ResizeNearest{width:0,height:2}).is_err());
     }
+}
+
+// GraphicsLoaderIntf.cpp (wamsoft/krkrz d54e9bb1): sorted RGB words,
+// black fallback for all-unique rows. The duplicate counter resets only
+// when the reference records a new longest run.
+fn adaptive_color(row: &[u8]) -> [u8; 3] {
+    let mut colors: Vec<_> = row.chunks_exact(4).map(|p| [p[0],p[1],p[2]]).collect();
+    colors.sort_unstable();
+    let (mut best, mut repeats, mut key) = (0, 0, [0;3]);
+    let mut previous = None;
+    for color in colors.into_iter().map(Some).chain([None]) {
+        if color == previous {
+            repeats += 1;
+        } else if repeats > best {
+            key = previous.unwrap_or_default();
+            best = repeats;
+            repeats = 0;
+        }
+        previous = color;
+    }
+    key
+}
+
+#[test]
+fn keyed_alpha_replaces_old_coverage_and_matte_uses_byte_weights() {
+    let src = ImageSurface { width: 3, height: 1, rgba: vec![8,9,10,7, 1,2,3,128, 8,9,10,255] };
+    let keyed = src.apply_effect(&ImageEffect::ColorKey { rgb: None }).unwrap();
+    assert_eq!(keyed.rgba, [8,9,10,0, 1,2,3,255, 8,9,10,0]);
+    let matte = src.apply_effect(&ImageEffect::AlphaMatte { rgb: [255,0,1] }).unwrap();
+    assert_eq!(&matte.rgba[4..8], &[128,1,2,255]);
 }

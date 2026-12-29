@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MPL-2.0
+// Generated from canonical WGSL by crysirror-shader-tools.
+int min(int a,int b){return a<b?a:b;}
+int max(int a,int b){return a>b?a:b;}
+int clamp(int a,int lo,int hi){return min(max(a,lo),hi);}
+int2 min(int2 a,int2 b){return a<b?a:b;}
+int2 max(int2 a,int2 b){return a>b?a:b;}
+int2 clamp(int2 a,int2 lo,int2 hi){return min(max(a,lo),hi);}
+int3 min(int3 a,int3 b){return a<b?a:b;}
+int3 max(int3 a,int3 b){return a>b?a:b;}
+int3 clamp(int3 a,int3 lo,int3 hi){return min(max(a,lo),hi);}
+int4 min(int4 a,int4 b){return a<b?a:b;}
+int4 max(int4 a,int4 b){return a>b?a:b;}
+int4 clamp(int4 a,int4 lo,int4 hi){return min(max(a,lo),hi);}
+
+
+// SGX has no general integer divide. Bias a full-width float estimate
+// below the quotient, refine its small remainder, then correct in integers.
+// The 2^-20 bias dominates f32 conversion/division error (all inputs normal).
+// The refinement quotient is below 2048, so three corrections are sufficient.
+int cg_div_positive(int a,int b){
+ if(b==1)return a;
+ bool negative=a<0;
+ int n=negative?-(a+1):a;
+ float estimate=float(n)/float(b);
+ int q=int(max(floor(estimate-max(estimate*0.00000095367431640625,2.0)),0.0));
+ int r=n-q*b;
+ int correction=max(int(floor(float(r)/float(b)))-2,0);
+ q+=correction;r-=correction*b;
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(negative)return -q-int(r==b-1);
+ return q;
+}
+int cg_div(int a,int b){
+ if(b==0)return a;
+ if(b==(-2147483647-1))return a==b?1:0;
+ if(a==(-2147483647-1)&&b==-1)return a;
+ return b<0?-cg_div_positive(a,-b):cg_div_positive(a,b);
+}
+int2 cg_div(int2 a,int2 b){return int2(cg_div(a.x,b.x),cg_div(a.y,b.y));}
+int3 cg_div(int3 a,int3 b){return int3(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z));}
+int4 cg_div(int4 a,int4 b){return int4(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z),cg_div(a.w,b.w));}
+float4 cg_load(sampler2D tex,int3 p,float4 size){
+ if(any(p.xy<0)||any(p.xy>=int2(size.xy))||p.z!=0)return float4(0,0,0,0);
+ return tex2Dlod(tex,float4((float2(p.xy)+0.5)*size.zw,0,0));
+}
+// Naga uses these for signed/unsigned integer wrapping, never float bitcasts.
+int asint(int v){return int(v);} int2 asint(int2 v){return int2(v);}
+int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
+int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
+int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
+
+struct FsOut {
+    float4 clip_ : WPOS;
+    float2 uv : TEXCOORD0;
+};
+
+static const float PI = 3.1415927;
+static const int2 X = int2(int(1), int(0));
+static const int2 Y = int2(int(0), int(1));
+static const int preset = 1;
+
+uniform sampler2D pixels : TEXUNIT0;
+uniform float4 cg_size_pixels;
+uniform sampler2D lookup : TEXUNIT1;
+uniform float4 cg_size_lookup;
+
+struct FragmentInput_fs_weights {
+    float2 uv : TEXCOORD0;
+    float4 clip_ : WPOS;
+};
+
+
+float4 read(int2 p)
+{
+    float4 _e12 = cg_load(pixels,int3(clamp(p, (int(0)).xx, asint(asuint(int2(int2(cg_size_pixels.xy))) - asuint((int(1)).xx))), int(0)),cg_size_pixels);
+    return _e12;
+}
+
+float edge_at(int2 p_1, int axis)
+{
+    bool local = (bool)0;
+
+    if (!(any((p_1 < (int(0)).xx)))) {
+        local = any((p_1 >= int2(int2(cg_size_pixels.xy))));
+    } else {
+        local = true;
+    }
+    bool _e15 = local;
+    if (_e15) {
+        return 0.0;
+    }
+    float4 _e19 = cg_load(pixels,int3(p_1, int(0)),cg_size_pixels);
+    return _e19[axis];
+}
+
+float cross_code(int2 p_2, int2 normal, int axis_1)
+{
+    const float _e4 = edge_at(asint(asuint(p_2) - asuint(normal)), axis_1);
+    const float _e5 = edge_at(p_2, axis_1);
+    return (_e4 + (3.0 * _e5));
+}
+
+
+float2 area(int2 p_3, int2 along, int2 normal_1, int axis_2)
+{
+    int2 a = (int2)0;
+    int2 b = (int2)0;
+    int k = int(0);
+    bool local_1 = (bool)0;
+    int k_1 = int(0);
+    bool local_2 = (bool)0;
+    float2 weights = (float2)0;
+
+    a = p_3;
+    b = p_3;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e35 = k;
+            k = asint(asuint(_e35) + asuint(int(1)));
+        }
+        loop_init = false;
+        int _e14 = k;
+        if ((_e14 < int(16))) {
+        } else {
+            break;
+        }
+        {
+            int2 _e16 = a;
+            const float _e20 = edge_at(asint(asuint(_e16) - asuint(along)), (1 - axis_2));
+            if (!((_e20 == 0.0))) {
+                int2 _e26 = a;
+                const float _e27 = cross_code(_e26, normal_1, axis_2);
+                local_1 = (_e27 > 0.0);
+            } else {
+                local_1 = true;
+            }
+            bool _e31 = local_1;
+            if (_e31) {
+                break;
+            }
+            int2 _e32 = a;
+            a = asint(asuint(_e32) - asuint(along));
+        }
+    }
+    bool loop_init_1 = true;
+    while(true) {
+        if (!loop_init_1) {
+            int _e61 = k_1;
+            k_1 = asint(asuint(_e61) + asuint(int(1)));
+        }
+        loop_init_1 = false;
+        int _e39 = k_1;
+        if ((_e39 < int(16))) {
+        } else {
+            break;
+        }
+        {
+            int2 _e41 = b;
+            const float _e45 = edge_at(asint(asuint(_e41) + asuint(along)), (1 - axis_2));
+            if (!((_e45 == 0.0))) {
+                int2 _e51 = b;
+                const float _e53 = cross_code(asint(asuint(_e51) + asuint(along)), normal_1, axis_2);
+                local_2 = (_e53 > 0.0);
+            } else {
+                local_2 = true;
+            }
+            bool _e57 = local_2;
+            if (_e57) {
+                break;
+            }
+            int2 _e58 = b;
+            b = asint(asuint(_e58) + asuint(along));
+        }
+    }
+    int2 _e63 = a;
+    const float _e64 = cross_code(_e63, normal_1, axis_2);
+    int2 _e65 = b;
+    const float _e67 = cross_code(asint(asuint(_e65) + asuint(along)), normal_1, axis_2);
+    int2 _e69 = a;
+    int2 _e75 = b;
+    float2 _e82 = sqrt(float2(float(dot(float2(asint(asuint(p_3) - asuint(_e69))), float2(along))), float(dot(float2(asint(asuint(_e75) - asuint(p_3))), float2(along)))));
+    float4 _e95 = tex2Dlod(lookup,float4(((((16.0 * float2(_e64, _e67)) + _e82) + (0.5).xx) / (80.0).xx),0,0.0));
+    weights = _e95.xy;
+    if (false) {
+        float _e107 = ((_e82.x <= _e82.y) ? 1.0 : 0.0);
+        float _e113 = ((_e82.y <= _e82.x) ? 1.0 : 0.0);
+        int2 _e114 = a;
+        const float _e116 = edge_at(asint(asuint(_e114) + asuint(normal_1)), axis_2);
+        int2 _e117 = a;
+        const float _e121 = edge_at(asint(asuint(_e117) - asuint(asint(asuint(int(2)) * asuint(normal_1)))), axis_2);
+        int2 _e123 = b;
+        const float _e126 = edge_at(asint(asuint(asint(asuint(_e123) + asuint(along))) + asuint(normal_1)), axis_2);
+        int2 _e127 = b;
+        const float _e132 = edge_at(asint(asuint(asint(asuint(_e127) + asuint(along))) - asuint(asint(asuint(int(2)) * asuint(normal_1)))), axis_2);
+        float2 _e134 = weights;
+        weights = (_e134 * ((1.0).xx - ((0.75 * ((float2(_e116, _e121) * _e107) + (float2(_e126, _e132) * _e113))) / ((_e107 + _e113)).xx)));
+    }
+    float2 _e147 = weights;
+    return _e147;
+}
+
+int2 naga_f2i32(float2 value) {
+    return int2(clamp(value, -2147483600.0, 2147483500.0));
+}
+
+float4 main(FragmentInput_fs_weights fragmentinput_fs_weights) : COLOR
+{
+    FsOut i = { fragmentinput_fs_weights.clip_, fragmentinput_fs_weights.uv };
+    float2 north = (0.0).xx;
+    float2 west = (0.0).xx;
+
+    int2 _e3 = naga_f2i32(i.clip_.xy);
+    const float4 _e4 = read(_e3);
+    float2 _e5 = _e4.xy;
+    if ((_e5.y > 0.0)) {
+        const float2 _e18 = area(_e3, X, Y, 0);
+        north = _e18;
+    }
+    if ((_e5.x > 0.0)) {
+        const float2 _e25 = area(_e3, Y, X, 1);
+        west = _e25;
+    }
+    float2 _e26 = north;
+    float2 _e27 = west;
+    return float4(_e26, _e27);
+}

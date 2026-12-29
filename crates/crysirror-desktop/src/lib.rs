@@ -70,6 +70,9 @@ struct PlayOptions {
     /// for additional origins. Game/project data cannot grant network access.
     #[arg(long = "allow-http-origin")]
     allow_http_origins: Vec<String>,
+    /// Permit a loopback HTTP listener on this port (0 for OS-assigned only).
+    #[arg(long = "allow-loopback-http-port")]
+    loopback_ports: Vec<u16>,
     /// Explicitly authorize the default audio input device (a microphone)
     /// for the game's capture APIs. Without a grant there is no capture device.
     #[arg(long = "allow-audio-capture")]
@@ -82,6 +85,9 @@ struct PlayOptions {
     game: Option<PathBuf>,
     #[arg(long)]
     data_dir: Option<PathBuf>,
+    /// Seed a new QLIE profile from a read-only SystemData.dat relative to the game folder.
+    #[arg(long = "qlie-pc-system-data", alias = "pc-system-data", value_name = "ASSET_PATH")]
+    qlie_pc_system_data: Option<String>,
     #[arg(long)]
     font: Option<PathBuf>,
     /// Native text encoding override (options depend on the detected engine).
@@ -123,11 +129,24 @@ enum Command {
     /// Detect the engine of an installed game and run it in place: the
     /// game folder (or a file inside it, such as its executable).
     Play(PlayOptions),
+    /// Validate a local Siglus save folder and copy it to a fresh player data directory.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    ImportSiglusSaves {
+        /// Native save folder, for example savedata_zh.
+        source: PathBuf,
+        /// New directory to use with play --data-dir. Its parent must exist.
+        #[arg(long)]
+        data_dir: PathBuf,
+    },
     /// Show the game library launcher for the game folders under ROOT, then
     /// play the chosen game; the launcher returns when the game exits.
     Library {
         /// Folder holding one subfolder per installed game.
         root: PathBuf,
+        /// List explicitly selected games as NAME=PATH; repeat for more games.
+        /// Relative paths are resolved within ROOT.
+        #[arg(long = "entry", value_parser = parse_library_entry)]
+        entries: Vec<LibraryEntry>,
         #[arg(long)]
         data_dir: Option<PathBuf>,
         /// Font for the launcher and games (default: a system CJK font).
@@ -434,11 +453,7 @@ pub(crate) fn boot_headless_game(
         .decoders
         .register("g00", Arc::new(crysirror_siglus::SiglusImageDecoder))?;
     rt.set_audio_nonblocking(false);
-    let font = font.or_else(|| {
-        (!rt.project.fonts.contains_key("default"))
-            .then(detect::system_font)
-            .flatten()
-    });
+    let font = font.or_else(|| installed_game_font(&rt.project));
     app::load_fonts(&mut rt, font.as_deref())?;
     virtual_window::VirtualWindow::new(rt.project.canvas).publish(&mut rt);
     Ok((launch::bootstrap(rt, &plan)?, font))
@@ -472,15 +487,113 @@ fn provider_runtime(
     Runtime::with_disk_storage(project, dir.storage()?, fs, adapter_registry()?)
 }
 
+fn installed_game_font(project: &Project) -> Option<PathBuf> {
+    if project.fonts.contains_key("default") {
+        return None;
+    }
+    // System 4's native DrawGraph needs a regular face for its portable
+    // synthetic bold profile. Hiragino W3 has OS/2 weight 300, W4 has 400.
+    #[cfg(target_os = "macos")]
+    if project.clients.iter().any(|client| client.adapter == "system4") {
+        let regular = PathBuf::from("/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc");
+        if regular.is_file() {
+            return Some(regular);
+        }
+    }
+    let locale = project.clients.iter().find_map(|client| match client.adapter.as_str() {
+        "ai5win" if client.config.get("title")?.as_str()? == "nanpa2" => Some("zh-TW"),
+        "luca" => client.config.get("language")?.as_str(),
+        "krkr" => client.config.get("locale")?.as_str(),
+        "siglus" if client.config.get("scene")?.as_str()?.eq_ignore_ascii_case("SceneZH.pck") => {
+            Some("zh-CN")
+        }
+        _ => None,
+    });
+    detect::system_font_for_locale(locale)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn installed_font_follows_the_game_then_its_native_text_profile() -> Result<()> {
+    let mut project: Project = serde_json::from_value(serde_json::json!({
+        "schema":2, "name":"fixture", "content_revision":"1", "assets":"game", "canvas":[800,600],
+        "clients":[{"name":"fixture", "adapter":"system4", "game":"fixture", "config":{}}]
+    }))?;
+    let regular = PathBuf::from("/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc");
+    if regular.is_file() {
+        assert_eq!(installed_game_font(&project), Some(regular));
+    }
+    project.clients[0].adapter = "siglus".into();
+    project.clients[0].config = serde_json::json!({"scene":"sceneZH.pck"});
+    assert_eq!(installed_game_font(&project), detect::system_font_for_locale(Some("zh-CN")));
+    project.fonts.insert("default".into(), "game.ttf".into());
+    assert_eq!(installed_game_font(&project), None);
+    Ok(())
+}
+
+fn set_qlie_pc_seed(project: &mut serde_json::Value, path: &str) -> Result<()> {
+    use crysirror_core::path::{Mount, VfsPath};
+    let client = project["clients"]
+        .as_array_mut()
+        .and_then(|clients| clients.iter_mut().find(|c| c["adapter"] == "qlie"))
+        .context("--qlie-pc-system-data requires a QLIE game")?;
+    let asset = VfsPath::new(Mount::Asset, &path.replace('\\', "/"))
+        .context("--qlie-pc-system-data expects a game-relative asset path")?;
+    client["config"]["pc_system_data_path"] = asset.relative().into();
+    Ok(())
+}
+
+fn installed_save_identity(project: &Project) -> Result<String> {
+    let mut identity = project.clone();
+    for client in &mut identity.clients {
+        let Some(config) = client.config.as_object_mut() else { continue };
+        match client.adapter.as_str() {
+            "qlie" => {
+                config.remove("pc_system_data_path");
+            }
+            "krkr" => {
+                config.remove("arguments");
+                config.remove("offline_steam_app_id");
+                config.remove("locale");
+            }
+            _ => {}
+        }
+    }
+    identity.fingerprint()
+}
+
+#[test]
+fn qlie_pc_seed_cli_preserves_installed_save_identity() -> Result<()> {
+    let args = Args::try_parse_from([
+        "crysirror", "play", "game", "--qlie-pc-system-data", r"import\PC.dat",
+    ])?;
+    let Some(Command::Play(opts)) = args.command else { panic!("expected play") };
+    let mut plan = serde_json::json!({
+        "schema":2, "name":"fixture", "content_revision":"1", "assets":"game", "canvas":[64,64],
+        "clients":[{"name":"game","game":"fixture","adapter":"qlie","config":{"script":"startup.s"}}]
+    });
+    let before: Project = serde_json::from_value(plan.clone())?;
+    set_qlie_pc_seed(&mut plan, opts.qlie_pc_system_data.as_deref().unwrap())?;
+    assert_eq!(plan["clients"][0]["config"]["pc_system_data_path"], "import/PC.dat");
+    let after: Project = serde_json::from_value(plan.clone())?;
+    assert_eq!(installed_save_identity(&before)?, installed_save_identity(&after)?);
+    assert!(set_qlie_pc_seed(&mut plan, "../file").is_err());
+    plan["clients"][0]["adapter"] = "krkr".into();
+    assert!(set_qlie_pc_seed(&mut plan, "import/PC.dat").is_err());
+    Ok(())
+}
+
 /// `crysirror play`: engine detection, then the ordinary scripted host with
 /// the game folder as the explicit asset root.
 fn play(options: PlayOptions) -> Result<()> {
     let PlayOptions {
         allow_http_origins,
+        loopback_ports,
         allow_audio_capture,
         audio_capture_file,
         game,
         data_dir,
+        qlie_pc_system_data,
         font,
         detect_only,
         start_task,
@@ -506,9 +619,19 @@ fn play(options: PlayOptions) -> Result<()> {
     };
     // Connecting, directory metadata and format probes all stay off the host
     // event thread. The source identity below never contains SMB credentials.
-    let (dir, mut plan) = std::thread::Builder::new()
+    let detection = std::thread::Builder::new()
         .name("crysirror-detect".into())
         .spawn(move || -> Result<_> {
+            // A quoted or escaped ~/ reaches the player literally. Keep
+            // an existing relative path named "~" ahead of the shorthand.
+            let input = if let Ok(rest) = input.strip_prefix("~")
+                && !input.try_exists()?
+                && let Some(home) = std::env::home_dir()
+            {
+                home.join(rest)
+            } else {
+                input
+            };
             let mut dir = source_path::SourcePath::from_input(&input)?;
             let entry = if dir.metadata()?.is_file() {
                 let name = dir.file_name().and_then(|s| s.to_str()).map(str::to_owned);
@@ -521,8 +644,19 @@ fn play(options: PlayOptions) -> Result<()> {
         })
         .context("spawn engine detection worker")?
         .join()
-        .map_err(|_| anyhow::anyhow!("engine detection worker panicked"))??;
+        .map_err(|_| anyhow::anyhow!("engine detection worker panicked"))?;
+    if detect_only
+        && let Err(error) = &detection
+        && let Some(report) = error.downcast_ref::<detect::RecognitionOnly>()
+    {
+        println!("{}", serde_json::to_string_pretty(report)?);
+        return Ok(());
+    }
+    let (dir, mut plan) = detection?;
     log::info!("detected {} game in {}", plan.engine, dir.display());
+    if let Some(path) = qlie_pc_system_data {
+        set_qlie_pc_seed(&mut plan.project, &path)?;
+    }
     if let Some(task) = start_task {
         let client = plan.project["clients"].as_array_mut()
             .and_then(|clients| clients.iter_mut().find(|c| c["adapter"] == "naughty-dog"))
@@ -556,15 +690,7 @@ fn play(options: PlayOptions) -> Result<()> {
             // Player launch options do not change the installed game's save
             // directory. Keep the previous identity while the actual project
             // fingerprint still validates framework snapshots independently.
-            let mut identity_project = project.clone();
-            for client in &mut identity_project.clients {
-                if client.adapter == "krkr" {
-                    if let Some(config) = client.config.as_object_mut() {
-                        config.remove("arguments");
-                    }
-                }
-            }
-            let fingerprint = identity_project.fingerprint()?;
+            let fingerprint = installed_save_identity(&project)?;
             state_dir_base()
                 .join("CrySirror")
                 .join(format!("{}-{folder:016x}", &fingerprint[..8]))
@@ -582,6 +708,11 @@ fn play(options: PlayOptions) -> Result<()> {
         provider_runtime(&dir, project, &state_dir, font.as_deref())?
     };
     desktop_provider::install(&mut rt,false)?;
+    for port in loopback_ports {
+        for index in 0..rt.project.clients.len() {
+            rt.host.grant_loopback_http_port(crysirror_core::state::ClientId((index+1) as u32),port)?;
+        }
+    }
     for origin in &allow_http_origins {
         for index in 0..rt.project.clients.len() {
             rt.host.grant_http_origin(crysirror_core::state::ClientId((index+1) as u32),origin)?;
@@ -610,11 +741,7 @@ fn play(options: PlayOptions) -> Result<()> {
     rt.set_audio_nonblocking(!headless);
     // Prefer a supplied game font to the host fallback. Do not override it
     // merely because a system CJK font happens to exist.
-    let font = font.or_else(|| {
-        (!rt.project.fonts.contains_key("default"))
-            .then(detect::system_font)
-            .flatten()
-    });
+    let font = font.or_else(|| installed_game_font(&rt.project));
     app::load_fonts(&mut rt, font.as_deref())?;
     if headless {
         virtual_window::VirtualWindow::new(rt.project.canvas).publish(&mut rt);
@@ -645,26 +772,75 @@ fn play(options: PlayOptions) -> Result<()> {
         },
     )
 }
+#[derive(Clone)]
+struct LibraryEntry {
+    name: String,
+    path: PathBuf,
+}
+
+fn parse_library_entry(value: &str) -> std::result::Result<LibraryEntry, String> {
+    let (name, path) = value.split_once('=').ok_or("expected NAME=PATH")?;
+    if name.trim().is_empty() || path.trim().is_empty() {
+        return Err("library entry needs both a name and a path".into());
+    }
+    Ok(LibraryEntry { name: name.trim().into(), path: PathBuf::from(path) })
+}
+
 /// The shared library launcher (crysirror-launch `library`) as a desktop
 /// supervisor. winit allows one event loop per process, so the launcher and
 /// each game run as child processes of this binary (`run` / `play`).
-fn library(root: &Path, data_dir: Option<PathBuf>, font: Option<PathBuf>, no_audio: bool) -> Result<()> {
+fn library(
+    root: &Path,
+    explicit: Vec<LibraryEntry>,
+    data_dir: Option<PathBuf>,
+    font: Option<PathBuf>,
+    no_audio: bool,
+) -> Result<()> {
     use crysirror_library::library;
     let base = data_dir.unwrap_or_else(|| state_dir_base().join("CrySirror"));
-    let font = font.or_else(crysirror_launch::detect::system_font);
-    let font_bytes = font.as_deref().map(std::fs::read).transpose()?;
+    // The library's UI fallback is local to the launcher. Only a user
+    // override should take precedence over the selected game's own fonts.
+    let launcher_font = font.clone().or_else(crysirror_launch::detect::system_font);
+    let font_bytes = launcher_font.as_deref().map(std::fs::read).transpose()?;
     let exe = std::env::current_exe()?;
     let project_dir = base.join("launcher");
     let state = base.join("launcher-state");
+    let mut pinned = Vec::with_capacity(explicit.len());
+    let mut names = std::collections::BTreeSet::new();
+    for entry in explicit {
+        anyhow::ensure!(names.insert(entry.name.clone()), "duplicate library entry {}", entry.name);
+        let path = root.join(entry.path);
+        let meta = path.metadata().with_context(|| format!("library entry {}", path.display()))?;
+        let dir = if meta.is_file() {
+            path.parent().context("library entry file without a folder")?
+        } else {
+            anyhow::ensure!(meta.is_dir(), "library entry is neither a directory nor a file");
+            &path
+        };
+        let mut card = library::Entry::folder(dir, Some(&base.join("covers")));
+        card.id.clone_from(&entry.name);
+        card.name = entry.name;
+        pinned.push((card, path));
+    }
     loop {
-        let mut games: Vec<PathBuf> = std::fs::read_dir(root)
-            .with_context(|| format!("list {}", root.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
-            .collect();
-        games.sort();
-        let entries: Vec<library::Entry> = games.iter().map(|dir| library::Entry::folder(dir, Some(&base.join("covers")))).collect();
+        let discovered;
+        let games = if pinned.is_empty() {
+            let mut dirs: Vec<_> = std::fs::read_dir(root)
+                .with_context(|| format!("list {}", root.display()))?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+                .collect();
+            dirs.sort();
+            discovered = dirs.into_iter().map(|dir| {
+                let card = library::Entry::folder(&dir, Some(&base.join("covers")));
+                (card, dir)
+            }).collect::<Vec<_>>();
+            &discovered
+        } else {
+            &pinned
+        };
+        let entries: Vec<_> = games.iter().map(|(entry, _)| entry.clone()).collect();
         let style = library::Style {
             confirm: "Enter",
             cross: false,
@@ -674,15 +850,16 @@ fn library(root: &Path, data_dir: Option<PathBuf>, font: Option<PathBuf>, no_aud
         let mut launcher = std::process::Command::new(&exe);
         launcher.arg("run").arg(project_dir.join("project.json")).arg("--script").arg(project_dir.join("launcher.js"));
         launcher.args(["--script-client", library::CLIENT]).arg("--data-dir").arg(&state).arg("--no-audio");
-        if let Some(font) = &font {
+        if let Some(font) = &launcher_font {
             launcher.arg("--font").arg(font);
         }
         let status = launcher.status().context("start the launcher")?;
         anyhow::ensure!(status.success(), "launcher exited with {status}");
         let Some(id) = library::take_choice(&state) else { return Ok(()) };
-        let Some(dir) = games.iter().find(|g| g.file_name().is_some_and(|n| n.to_string_lossy() == id)) else { continue };
+        let Some((_, path)) = games.iter().find(|(entry, _)| entry.id == id) else { continue };
+        log::info!("launching library entry {} from {}", id, path.display());
         let mut game = std::process::Command::new(&exe);
-        game.arg("play").arg(dir);
+        game.arg("play").arg(path);
         if let Some(font) = &font {
             game.arg("--font").arg(font);
         }
@@ -691,13 +868,17 @@ fn library(root: &Path, data_dir: Option<PathBuf>, font: Option<PathBuf>, no_aud
         }
         let status = game.status().context("start the game")?;
         if !status.success() {
-            log::warn!("{} exited with {status}", dir.display());
+            log::warn!("{} exited with {status}", path.display());
         }
     }
 }
 fn run() -> Result<()> {
     let args = Args::parse();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+    // Cranelift's info log formats the full IR for every JIT function,
+    // including cache hits. Preserve diagnostics and explicit RUST_LOG overrides.
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,cranelift_jit::backend=warn"),
+    )
         .target(env_logger::Target::Stderr)
         .init();
     let command = args
@@ -707,7 +888,13 @@ fn run() -> Result<()> {
         #[cfg(any(target_os="macos",target_os="windows",target_os="linux"))]
         Command::Settings => crysirror_input_settings::native::run(),
         Command::Play(options) => play(options),
-        Command::Library { root, data_dir, font, no_audio } => library(&root, data_dir, font, no_audio),
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        Command::ImportSiglusSaves { source, data_dir } => {
+            let count = crysirror_launch::siglus_saves::import(&source, &data_dir)?;
+            println!("Imported {count} Siglus files into {}", data_dir.display());
+            Ok(())
+        }
+        Command::Library { root, entries, data_dir, font, no_audio } => library(&root, entries, data_dir, font, no_audio),
         Command::Run {
             project,
             data_dir,
@@ -839,6 +1026,7 @@ fn run() -> Result<()> {
             if movie_dir.is_none() && std::env::var_os("CRYSIRROR_CPU_FRAME_HISTORY").is_none() {
                 rt.host.mesh_frame_history = Some(materializer.mesh_frame_history_provider());
             }
+            rt.host.program_device = Some(materializer.program_device_provider());
             let mut materialize =
                 |rt: &mut Runtime| app::materialize_canvases(&mut materializer, rt);
             if script.is_empty() {

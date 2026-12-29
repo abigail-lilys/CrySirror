@@ -49,6 +49,7 @@ fn heavy() -> PbrScene {
     environment.shadow_distance = 200.;
     let emitter: EmitterSpec = from(json!({"rate": 400.0, "burst": 100, "max": 20000}));
     PbrScene {
+        program_blocks: Default::default(),
         vfx: None,
         vfx_epoch: 0,
         vfx_visible: None,

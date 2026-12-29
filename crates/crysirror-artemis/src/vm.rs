@@ -210,7 +210,7 @@ const INTERNAL_GOTO: &str = "\u{b}goto";
 ///
 /// The native appender keeps the `else` and `/if` items themselves, but no
 /// handler reads them; this port drops them after resolving the indices they
-/// anchor (`SATD-artemis-estimate-expression`). `loop`/`/loop` stay untouched
+/// anchor. `loop`/`/loop` stay untouched
 /// and keep their Open route.
 fn link_branches(name: &str, items: Vec<Item>) -> Result<Vec<Item>> {
     struct OpenIf {
@@ -460,7 +460,7 @@ struct Layer {
     handle: u32,
     /// Native draw order: the leading integer of the id path when there is
     /// one (`1.80` → 1, `500.100` → 500), else an adapter order. The native
-    /// tree's sibling order is not established (`SATD-artemis-layer-path`).
+    /// tree's sibling order is not established.
     z: i32,
     /// The submitted node, kept so a property update can be re-published with
     /// `PutVisual`.
@@ -479,7 +479,7 @@ struct Layer {
 /// text printed between them with its ruby annotation (the native buffers
 /// `[engine+0x3574]` and `[engine+0x358c]`, flag `[engine+0x3570]`). The
 /// native fitting call (window vtable `+0xc8`/`+0xd0`) and its overflow
-/// branches stay Open (`SATD-artemis-message-text`).
+/// branches stay Open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessagePart {
     /// Base text drawn on the line.
@@ -540,8 +540,7 @@ pub(crate) struct OpenRuby {
 ///
 /// Values stay the bytes the script passed; consumers parse only the fields
 /// with a shared destination (`lyprop alpha` → sprite tint). The rest stay as
-/// parsed state until a shared transform/text surface exists
-/// (SATD-artemis-layer-and-tween, SATD-artemis-message-text).
+/// parsed state until a shared transform/text surface exists.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PropertySheet {
     values: BTreeMap<String, String>,
@@ -680,7 +679,7 @@ const TWEEN_ATTRIBUTES: &[&str] = &[
 /// `easeout_quad`, which is what the framework's own wrapper substitutes when
 /// the caller omits `ease` (`system/adv/image.lua:493-495`) and what
 /// `title_windows`' `ease="out"` becomes there. The other twenty-eight names
-/// fail by name (`SATD-artemis-tween-easing`).
+/// fail by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum TweenEase {
     /// No shaping: the value moves linearly between `from` and `to`.
@@ -1342,8 +1341,7 @@ const LYPROP_ATTRIBUTES: &[&str] = &[
 /// The leading integer of a native layer id path (`1.80.mw.adv` → 1,
 /// `500.100` → 500, `-273` → -273), via the engine `atoi` (0x6cbcef) on the
 /// first component. `None` when the first component is not integer-led
-/// (`basefont.font01`, `znotify`), whose native draw order is not established
-/// (`SATD-artemis-layer-path`).
+/// (`basefont.font01`, `znotify`), whose native draw order is not established.
 fn leading_index(id: &str) -> Option<i32> {
     let head = id.split('.').next().unwrap_or_default();
     let first = head.as_bytes().first()?;
@@ -1390,7 +1388,7 @@ fn atof(raw: &str) -> f32 {
 /// compares (`[engine+0xacc]`). The `video` and `scenario` predicates engage
 /// the same cell with a deadline of the dispatch moment: their substrates are
 /// Unsupported/Open here, so the native completion test ("not playing", "no
-/// tween") holds at the first tick (`SATD-artemis-wait-predicates`).
+/// tween") holds at the first tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ClockWait {
     /// Absolute host clock the wait resumes at (`[engine+0xacc]`).
@@ -1430,7 +1428,7 @@ pub enum TransitionKind {
 ///
 /// The adapter keeps the request and yields the transition's own window; the
 /// pixel transition itself needs a shared transition surface the workspace
-/// does not have yet (`SATD-artemis-screen-transition`).
+/// does not have yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transition {
     kind: TransitionKind,
@@ -1524,7 +1522,7 @@ pub struct Machine {
     /// (`image/bg/white` for the retail `game_start` mask). The native
     /// handler builds the layer without testing the entry, so the node stays
     /// image-less; the names are kept for diagnostics instead of failing the
-    /// script (`SATD-artemis-image-pack-paths`).
+    /// script.
     image_misses: BTreeSet<String>,
     /// Next adapter-allocated scene handle for a path-keyed node. Integer ids
     /// keep their `atoi` bits; the allocator starts in the negative half so
@@ -1597,8 +1595,7 @@ pub struct Machine {
     /// `csvbtn3` places a button by tagging `lyprop` on the parent
     /// (`500.bt.2 left=339 top=628`, `system/ui/button.lua:63`) whose only
     /// child is the image (`500.bt.2.0`), so the sheet is kept here and read
-    /// back as the ancestor origin of a hit rectangle
-    /// (`SATD-artemis-layer-path`).
+    /// back as the ancestor origin of a hit rectangle.
     detached_sheets: BTreeMap<String, PropertySheet>,
     /// Message-container records that outlived their layer node.
     ///
@@ -1638,7 +1635,7 @@ pub struct Machine {
     /// the `rollout`/`rollover` pair the native pump sends on a hover change.
     hover: Option<String>,
     /// Last `caption data=` title published through the engine log; the host
-    /// has no window-title surface (SATD-artemis-window-caption).
+    /// has no window-title surface.
     caption: String,
     pending_audio: Vec<PendingAudio>,
     pending_fonts: Vec<PendingFont>,
@@ -2568,8 +2565,7 @@ impl Machine {
     /// The `glyph` record of one message container, if a call wrote one.
     ///
     /// The key is the container selection `[engine+0x3450]` the `glyph` call
-    /// ran under; an empty string is the no-container state
-    /// (`SATD-artemis-message-text`).
+    /// ran under; an empty string is the no-container state.
     pub fn glyph(&self, container: &str) -> Option<&GlyphRecord> {
         self.glyphs.get(container)
     }
@@ -2669,7 +2665,7 @@ impl Machine {
     /// True once the stream stopped advancing: a `[stop]` parked it, the
     /// container ran out of items, or the engine exit ran. Only the exit is
     /// terminal for the player; a park keeps the frame services and input
-    /// running (`docs/validation/artemis-title-interaction.md` §1, §4).
+    /// running (the frame drive model in `docs/native-api/artemis.md`).
     pub fn halted(&self) -> bool {
         self.halted
     }
@@ -2723,8 +2719,7 @@ impl Machine {
     /// The native tick (`0x14f510`) only leaves the engine on status 14
     /// (`0x14f7c5`); status 3, which `[stop]` writes at `0x157726`, parks the
     /// stream while the tick keeps walking the frame-update list, firing
-    /// `onEnterFrame` and sampling input (`docs/validation/artemis-title-interaction.md`
-    /// §1, §4). `VmYield::Halted` is the adapter port's terminal yield — the
+    /// `onEnterFrame` and sampling input (the frame drive model in `docs/native-api/artemis.md`). `VmYield::Halted` is the adapter port's terminal yield — the
     /// runtime stops stepping a session that returns it — so a parked stream
     /// yields `WaitForInput` instead: the input pump keeps running and the
     /// `jump` a click enqueues takes the stream off the stop
@@ -2883,7 +2878,7 @@ impl Machine {
         // Input is pumped before the `halted` return for the same reason the
         // frame services are: status 3 parks the stream, not the engine, and a
         // registered `lyevent`/`setonpush` handler is what takes the stream off
-        // a `[stop]` (`docs/validation/artemis-title-interaction.md` §4, §10.4).
+        // a `[stop]` (the frame drive model in `docs/native-api/artemis.md`).
         //
         // The tags those handlers dispatch have to run before the frame ends.
         // The native `e:tag` is an immediate dispatch (0x1c0691 → 0x154e70);
@@ -2943,7 +2938,7 @@ impl Machine {
         // press rang opens a screen whose first tag can be an `@` or a
         // `lyprop` hold. The native tick polls input before it dispatches the
         // script status, so the release belongs to the same frame as the
-        // press (`docs/validation/artemis-title-interaction.md` §1, §18).
+        // press (the frame drive model in `docs/native-api/artemis.md`).
         self.resume_click_wait()?;
         if let Some(yielded) = pumped {
             return Ok(yielded);
@@ -2965,7 +2960,7 @@ impl Machine {
         // A script parked at `[stop]` (status 3) is not a stopped engine: the
         // native tick keeps sampling input, firing `onEnterFrame` and polling
         // the media services, which is how the title screen reacts to a button
-        // (`docs/validation/artemis-title-interaction.md` §1, §4). Only the
+        // (the frame drive model in `docs/native-api/artemis.md`). Only the
         // stream is parked, so the frame services above stay in front of this
         // return, and the yield is the park's `WaitForInput` — a `Halted` here
         // would end the host session instead (`park_yield`).
@@ -2984,7 +2979,7 @@ impl Machine {
         // sets `flg.click` for exactly the span the wait covers, so a wait
         // that resumed without a press would run the whole ADV at one line per
         // frame and no progress would ever depend on the player
-        // (docs/validation/artemis-title-interaction.md §4, §18).
+        // (the frame drive model in `docs/native-api/artemis.md`).
         if !self.resume_click_wait()? && self.click_wait && !self.advance_auto_modes(host)? {
             return Ok(VmYield::WaitForInput);
         }
@@ -3033,8 +3028,7 @@ impl Machine {
             // status and loops back to 0x14f7fa, so the queue empties first and
             // only then does the stream step. Status 3 (stopped) has no such
             // edge, which is why a `[stop]` parks the stream instead of
-            // discarding pending work (`docs/validation/artemis-title-interaction.md`
-            // §2, §4). `[wt]` is the one item that stands aside: it owns the
+            // discarding pending work (the frame drive model in `docs/native-api/artemis.md`). `[wt]` is the one item that stands aside: it owns the
             // frame yield below.
             while !self.next_item_is_wait() && !self.bindings.queue_empty() {
                 if used >= budget {
@@ -3175,7 +3169,7 @@ impl Machine {
     /// (`0x1cd42a`, `{file=…}`), `onLoad` after the `load` tag reads
     /// (`0x1ce3d9`, `{file=…}`) and `onDebugSkipOut` after a `debugSkip`
     /// fast-forward (`0x150f00`). `onInputEvent` has no trigger site in
-    /// `.text` (SATD-artemis-event-callbacks).
+    /// `.text`.
     fn fire_event_with(&mut self, slot: EventSlot, file: Option<&str>) -> Result<()> {
         let Some(name) = self.bindings.event_handler(slot).map(str::to_owned) else {
             return Ok(());
@@ -3335,7 +3329,7 @@ impl Machine {
     ///
     /// `pending` is the queue length before the pump ran. Only what the pump
     /// added is taken: a `[stop]` keeps the stream's queue, as status 3 does
-    /// natively (`docs/validation/artemis-title-interaction.md` §10.1), so the
+    /// natively (the frame drive model in `docs/native-api/artemis.md`), so the
     /// two populations are told apart by arrival. A pumped handler can queue
     /// more in turn — `btn_click`'s `call_lua` queues the `calllua` that runs
     /// `title_click` — so the drain repeats until the pump's work is empty.
@@ -3510,11 +3504,11 @@ impl Machine {
                 }
                 // A jump is a cursor move, and a cursor move is what takes a
                 // script off `[stop]`: `stop` (0x157690) writes status 3 and
-                // never clears it (§4 of `docs/validation/artemis-title-interaction.md`),
+                // never clears it (the frame drive model in `docs/native-api/artemis.md`),
                 // while `jump` (0x1577a0) moves the cursor to another label.
                 // The writer that returns the status cell to 0 was not located
                 // (§9 ❓1), so this resume is the adapter's model and is
-                // registered as `SATD-artemis-script-stop-resume`: without it
+                // registered as `script stop resume`: without it
                 // the title could never leave its stop, which is the whole
                 // point of `title_start`'s `jump` (`system/ui/title.lua:303-308`).
                 if self.halted || self.click_wait {
@@ -3627,7 +3621,7 @@ impl Machine {
                 // cells: `stop` (0x157690) sets 3 at 0x157726, `exit`
                 // (0x157f40) sets 14 at 0x157f82. Only 14 is the tick's exit
                 // arm (0x14f7c5); status 3 parks the stream and the tick keeps
-                // running (§4 of `docs/validation/artemis-title-interaction.md`),
+                // running (the frame drive model in `docs/native-api/artemis.md`),
                 // so the park keeps the `halted` flag and hands the host the
                 // park yield instead of a terminal one.
                 let exiting = tag.name != "stop";
@@ -3693,7 +3687,7 @@ impl Machine {
             // the `autosave allow="2"` resume load; the shipped boot sets
             // `allow="1"` (`system_starting`, `system/init.lua`), so the
             // branch is not reached by this title's flow and stays named here
-            // instead of being implemented off-screen (`SATD-artemis-native-save`).
+            // instead of being implemented off-screen.
             "@" => {
                 tag.only(&[])?;
                 self.halted = false;
@@ -3742,7 +3736,7 @@ impl Machine {
             // reaches the same object at 0x17845e) clearing every name that
             // does not begin with `g.` (0x7d8304) or `s.` (0x7d8308), i.e. the
             // temporary `t.` class. The save slot table is rebuilt from the
-            // Save mount on demand (`SATD-artemis-native-save`); here we reload
+            // Save mount on demand; here we reload
             // `self.boot.script` onto a fresh frame stack, clear transient
             // variables, queued tags and per-scene state while keeping Lua
             // globals (`systemreset`/`androidreset`), `g.*`/`s.*` variables and
@@ -3886,8 +3880,8 @@ impl Machine {
                     format!("{}: tag `lysave`: no layer `{id}` exists", tag.origin())
                 })?;
                 // The prefix capture is a full-frame lease like `takess`; the
-                // native bitmap's consumers are unmodelled
-                // (SATD-artemis-capture-consumer), so the job is polled by
+                // native bitmap's consumers are unmodelled,
+                // so the job is polled by
                 // `poll_captures` and its product dropped instead of being
                 // abandoned (an animation calling `lysave` per frame otherwise
                 // pins one frame texture per call).
@@ -3905,8 +3899,7 @@ impl Machine {
                 // the old literal id was a dangling reference. The job is
                 // polled by `poll_captures` and its product dropped: the
                 // renderer leases one full-frame texture per live reader, and
-                // the native screenshot bitmap has no modelled consumer yet
-                // (SATD-artemis-capture-consumer).
+                // the native screenshot bitmap has no modelled consumer yet.
                 let job = host
                     .begin_frame_capture(self.client)
                     .with_context(|| format!("{}: tag `takess`", tag.origin()))?;
@@ -4842,8 +4835,8 @@ impl Machine {
     ///
     /// An integer id keeps its two's-complement `i32` bits (batch 3's
     /// mapping: the corpus passes `-273` and the shared handle is `u32`); a
-    /// path id gets an adapter-allocated handle
-    /// (`SATD-artemis-layer-path`). Two distinct tree keys whose handles
+    /// path id gets an adapter-allocated handle.
+    /// Two distinct tree keys whose handles
     /// would coincide fail by name — the native tree keys them apart, and the
     /// flat scene handle cannot.
     fn layer_handle(&mut self, tag: &Tag, id: &str) -> Result<u32> {
@@ -4882,7 +4875,7 @@ impl Machine {
     /// Draw order of one node: the leading integer of the id path when there
     /// is one (`1.80.mw.adv` → 1, `500.100` → 500, `-273` → -273), otherwise
     /// the next adapter order. The native tree's sibling order is not
-    /// established (`SATD-artemis-layer-path`).
+    /// established.
     fn layer_z(&mut self, id: &str) -> i32 {
         if let Some(s0) = leading_index(id) {
             let mut parts = id.split('.');
@@ -4982,8 +4975,7 @@ impl Machine {
 
     /// Creates the node for one id on first use, like the native tree lookup
     /// that copies the default container record. Only what the tags write is
-    /// stored; the default record itself is not established
-    /// (`SATD-artemis-message-text`).
+    /// stored; the default record itself is not established.
     fn ensure_layer(&mut self, tag: &Tag, id: &str) -> Result<()> {
         if !self.layers.contains_key(&self.node_key(id)) {
             let handle = self.layer_handle(tag, id)?;
@@ -5020,7 +5012,7 @@ impl Machine {
     /// divides `alpha` by 255.0 at 0x85be00, so the sheet value is 0–255)
     /// and the `TextRun` fields the same sheet names (`left`/`top`/`size`/
     /// `color`/`alpha`/`face`). Everything else is stored verbatim on the
-    /// node (`SATD-artemis-layer-and-tween`).
+    /// node.
     fn apply_layer_properties(
         &mut self,
         host: &mut dyn HostServices,
@@ -5391,7 +5383,7 @@ impl Machine {
     /// for either. A field outside that set fails by name: the adapter does
     /// not drop an animation instruction it has not established; the loop
     /// family (`loop`/`repeat`/`yoyo`/`loopdelay`/`sync`/`delete`) stays
-    /// refused until its timeline is modelled (`SATD-artemis-tween-easing`).
+    /// refused until its timeline is modelled.
     fn begin_tween(&mut self, tag: &Tag) -> Result<()> {
         tag.only(TWEEN_ATTRIBUTES)?;
         let id = tag.required_attr("id")?.into_owned();
@@ -5431,7 +5423,7 @@ impl Machine {
             Some(other) => bail!(
                 "{}: tag `lytween`: `ease=\"{other}\"` is not modelled; the handler compares \
                  thirty curve names at 0x3de59c..0x3de76c and this build states only the \
-                 linear shape and `easeout_quad` (SATD-artemis-tween-easing)",
+                 linear shape and `easeout_quad`",
                 tag.origin()
             ),
         };
@@ -5471,7 +5463,7 @@ impl Machine {
                          has no `handler` to dispatch it through; the native body captures the \
                          command when any of `file`/`label`/`handler` is present \
                          (0x16e828..0x16e8a6), and only the wrapper's `handler='calllua'` \
-                         supplies the tag name (SATD-artemis-tween-completion)",
+                         supplies the tag name",
                         tag.origin()
                     );
                 }
@@ -5666,8 +5658,8 @@ impl Machine {
     /// `flg.btnclick` (`system/ui/button.lua:159-172`) and
     /// `setonpush_calllua` refuses a click key with no `flg.btnclick`
     /// (`system/adv/keyconfig.lua:147-151`), so the layer event has to run
-    /// before the key push. The hit test itself is the pump's model
-    /// (`SATD-artemis-event-callbacks`): the native walk is not located, so a
+    /// before the key push. The hit test itself is the pump's model:
+    /// the native walk is not located, so a
     /// candidate layer contributes the rectangle its sheet states — `clip`'s
     /// width and height at the origin of its nearest ancestor with `left`/`top`.
     fn pump_input(&mut self, host: &mut dyn HostServices) -> Result<bool> {
@@ -5946,8 +5938,8 @@ impl Machine {
     ///
     /// Candidates are the layers with a `lyevent` registration; the topmost is
     /// the one with the greatest draw order and, on a tie, the greatest id.
-    /// The native sibling order of a path tree is not established
-    /// (`SATD-artemis-layer-path`), so a tie is broken by the key instead of
+    /// The native sibling order of a path tree is not established,
+    /// so a tie is broken by the key instead of
     /// guessed at.
     ///
     /// A layer the tree switched off is not a candidate. `title_page`
@@ -6127,7 +6119,7 @@ impl Machine {
         // `500.ex` that exist here only as dotted prefixes. A path that names
         // no node erases nothing. Whether the erase also spans *siblings* of
         // the named node (if the walker collects a chain) is still not
-        // established (`SATD-artemis-layer-path`).
+        // established.
         let key = self.node_key(&id);
         let prefix = format!("{key}.");
         let doomed: Vec<String> = self
@@ -6201,8 +6193,7 @@ impl Machine {
     /// wrapper's input fields, never handler fields, and are accepted here for
     /// that reason. `mode` has four established values — `init` (0x3de518),
     /// `reset` (0x3d8538), `enable` (0x3deb94), `disable` (0x3deb9c) — and only
-    /// the `init` registration is modelled; the other three fail by name
-    /// (`SATD-artemis-event-callbacks`).
+    /// the `init` registration is modelled; the other three fail by name.
     fn register_layer_event(&mut self, tag: &Tag) -> Result<()> {
         tag.only(&[
             "id",
@@ -6350,7 +6341,7 @@ impl Machine {
         // `seplay`'s two registry fields: the handler reads `id` (0x7de38c) and
         // `skippable` (0x7ded6c) into the SE object it plays. The shared mixer
         // has no id-keyed SE registry and no skip-time gate, so the values are
-        // accepted and recorded (`SATD-artemis-audio-record`); refusing them
+        // accepted and recorded; refusing them
         // would fail every framework SE, whose own writer sends `id`
         // (`system/ui/button.lua:202` → `se_active()`).
         for field in ["id", "skippable"] {
@@ -6423,7 +6414,7 @@ impl Machine {
     /// of reproducing that default. `sepan` reads `id`, `time` and `pan` in the
     /// same order and applies the position to the record it looked up; the
     /// shared mixer has no id-keyed SE registry, so `id` is recorded and the
-    /// position targets the one SFX channel (`SATD-artemis-audio-record`). The
+    /// position targets the one SFX channel. The
     /// shared `SetPan` is a no-op on a channel with no playing voice, so a pan
     /// that arrives while the play is still preparing waits on that entry and
     /// is submitted once the voice is live (the native order is play-then-pan
@@ -6697,8 +6688,8 @@ impl Machine {
     /// `sestop` resolves `id` (0x7de38c) in two SE registries
     /// (`[engine+0x3968]` via 0x52bd10, then `[[engine+0x74]+0x3c]` via
     /// 0x57e250) and then reads `time` (0x7de434) as the fade. The shared
-    /// mixer has no id-keyed SE registry, so the id is recorded, not mapped
-    /// (`SATD-artemis-audio-record`), and the stop targets the one SFX channel.
+    /// mixer has no id-keyed SE registry, so the id is recorded, not mapped,
+    /// and the stop targets the one SFX channel.
     ///
     /// `/voice` reads no attribute at all: its body (0x176ec0-0x176f89) copies
     /// the tag into the voice queue and returns.
@@ -6938,7 +6929,7 @@ impl Machine {
     /// framework's `glyph_del` and only clears that byte
     /// (`system/extend/adv_mw.lua:199-201`). No draw path lives in the
     /// handler; the per-frame pointer placement that reads the record stays
-    /// Open (`SATD-artemis-message-text`).
+    /// Open.
     fn record_glyph(&mut self, tag: &Tag) -> Result<()> {
         tag.only(&["layer", "left", "top", "rplayer", "rpleft", "rptop", "homing"])?;
         let key = self.message_layer.clone().unwrap_or_default();
@@ -7511,7 +7502,7 @@ impl Machine {
     ///
     /// `HostServices` publishes no window-title surface, so the adapter
     /// publishes the title through the canonical engine log as the temporary
-    /// equivalent (SATD-artemis-window-caption); the log line keeps the
+    /// equivalent; the log line keeps the
     /// exact text so a host title surface can replace it without changing
     /// this dispatcher.
     fn set_caption(&mut self, host: &mut dyn HostServices, tag: &Tag) -> Result<()> {
@@ -7671,7 +7662,7 @@ impl Machine {
     /// warp), which maps onto `HostServices::warp_pointer`. `hide` and
     /// `autohide` set the cursor policy; the host publishes no
     /// cursor-visibility surface, so those two are adapter state
-    /// ([`SATD-artemis-input-keys`]).
+    /// ([`input keys`]).
     fn move_mouse(&mut self, host: &mut dyn HostServices, tag: &Tag) -> Result<()> {
         tag.only(&["left", "top", "hide", "autohide"])?;
         if let (Some(left), Some(top)) = (tag.int("left")?, tag.int("top")?) {
@@ -7827,7 +7818,7 @@ impl Machine {
     /// The handler parses [`host_map::FONT_ATTRIBUTES`] into the container
     /// record, which is the same native record `lyprop` modifies; the adapter
     /// keeps that one sheet on the container's layer node. The face stack,
-    /// glyph style and draw path stay Open (`SATD-artemis-message-text`).
+    /// glyph style and draw path stay Open.
     fn set_message_font(&mut self, tag: &Tag) -> Result<()> {
         tag.only(host_map::FONT_ATTRIBUTES)?;
         let container = self.message_layer.clone().unwrap_or_default();
@@ -7871,7 +7862,7 @@ impl Machine {
     /// fitting call has two branches — a block that does not fit one line
     /// (message 0x7de448) or a layer overflow (message 0x7de48c, which also
     /// writes `s.overflowed` and queues `@`/`rp`). Both depend on the native
-    /// layout engine and are not modelled (`SATD-artemis-message-text`); the
+    /// layout engine and are not modelled; the
     /// adapter appends the text and draws it through the shared `TextRun`
     /// surface instead of a private renderer.
     fn print_text(&mut self, host: &mut dyn HostServices, tag: &Tag) -> Result<bool> {
@@ -8028,7 +8019,7 @@ impl Machine {
             ensure!(
                 matches!(node.visual, Visual::Text(_)),
                 "{}: tag `{}`: container `{id}` already publishes an image visual; \
-                 text into an image layer is not established (SATD-artemis-message-text)",
+                 text into an image layer is not established",
                 tag.origin(),
                 tag.name
             );
@@ -8269,7 +8260,7 @@ impl Machine {
     ///   13 (0x173287, 0x1731f2).
     ///
     /// The adapter keeps the request and writes the same status. The pixel
-    /// transition has no shared surface (`SATD-artemis-screen-transition`).
+    /// transition has no shared surface.
     /// The timed forms arm no native clock cell — the only `[engine+0xacc]`
     /// write in the body is the instant form's 0x17295c — so they return to
     /// the stream with the status they wrote and no VM wait: the visible
@@ -8277,8 +8268,8 @@ impl Machine {
     /// (`system/extend/image_sys.lua:90`) and the `trans_clear` window
     /// (`...:102`), not this handler's. The transition record stays for the
     /// renderer's pacing. `input=2` gates on engine bytes this machine does
-    /// not keep, so that value fails by name like the `wait` tag's
-    /// (`SATD-artemis-wait-predicates`), and the status 13 skip is unreachable
+    /// not keep, so that value fails by name like the `wait` tag's,
+    /// and the status 13 skip is unreachable
     /// because the adapter never writes 13.
     fn begin_transition(&mut self, host: &mut dyn HostServices, tag: &Tag) -> Result<Option<VmYield>> {
         tag.only(host_map::TRANS_ATTRIBUTES)?;
@@ -8350,7 +8341,7 @@ impl Machine {
             "{}: tag `trans`: the `input=2` text gates on engine bytes \
              [engine+0x24..0x26] and the debug-skip cell [engine+0x33d0], neither \
              of which the adapter keeps (handler {:#x}, 0x17327a, \
-             SATD-artemis-wait-predicates)",
+             wait predicates)",
             tag.origin(),
             host_map::TRANS_HANDLER
         );
@@ -8967,7 +8958,7 @@ impl Machine {
             "{}: tag `wait`: `input={input}` is outside the established 0..=1 modes; \
              the `input=2` branch gates on engine bytes [engine+0x24..0x26] and the \
              debug-skip cell [engine+0x33d0], neither of which the adapter keeps \
-             (handler {:#x}, SATD-artemis-wait-predicates)",
+             (handler {:#x})",
             tag.origin(),
             host_map::WAIT_HANDLER
         );
@@ -9064,7 +9055,7 @@ impl Machine {
     /// ([`host_map::CALLBACK_SET_ATTRIBUTES`]); the framework's
     /// `handler`/`function`/`adv`/`ui`/`btn` keys are carried but never read
     /// by the native body. The event pump that would fire a record is not
-    /// modelled (SATD-artemis-event-callbacks).
+    /// modelled.
     fn update_callback(&mut self, tag: &Tag) -> Result<()> {
         let Some((event, side)) = host_map::callback_tag(&tag.name) else {
             bail!(
@@ -9619,8 +9610,8 @@ impl Machine {
     /// Polls the `takess`/`savess` captures and drops each ready product.
     ///
     /// The renderer keeps a capture's frame texture alive while a reader
-    /// holds it; the native screenshot bitmap's consumers are not modelled
-    /// (SATD-artemis-capture-consumer), so the reader is released the moment
+    /// holds it; the native screenshot bitmap's consumers are not modelled,
+    /// so the reader is released the moment
     /// the capture lands and the lease retires with the next frame.
     fn poll_captures(&mut self) -> Result<()> {
         let mut index = 0;

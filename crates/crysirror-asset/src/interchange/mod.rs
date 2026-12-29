@@ -19,6 +19,8 @@ use std::{borrow::Cow, collections::BTreeMap};
 pub const DROPPED_EXTRA: &str = "crysirror_import_dropped";
 /// Document extras key of spring-bone chains ([`crate::spring::SpringChain`]).
 pub const SPRINGS_EXTRA: &str = "crysirror_springs";
+/// Document extras key of a joint rig ([`crate::rig::JointRig`]).
+pub const JOINT_RIG_EXTRA: &str = "crysirror_joint_rig";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {

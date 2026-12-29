@@ -41,9 +41,18 @@ pub(super) fn configure(record: &mut FilterGpu, blend: Blend, origin: [f32; 2], 
             M::MaskSeparate256 => 19,
             M::MaskPiecewise256{..} => 20,
             M::AlphaOver255 => 21,
+            M::Table { .. } => 22,
         };
         // Exact binary fraction; do not overfill the packed flag/opacity word.
-        let kind=match mode {M::MaskPiecewise256{weight}=>id as f32+f32::from(weight)/512.,_=>id as f32};
+        let kind=match mode {
+            M::MaskPiecewise256{weight}=>id as f32+f32::from(weight)/512.,
+            // 15-bit payload: op (5 bits), opacity 0..=256 (9), alpha flag (1).
+            M::Table{blend,opacity,alpha_channel}=>{
+                let payload=u32::from(blend.index())|(u32::from(opacity.min(256))<<5)|(u32::from(alpha_channel)<<14);
+                id as f32+payload as f32/32768.
+            }
+            _=>id as f32,
+        };
         record.i = [
             kind,
             origin[0],

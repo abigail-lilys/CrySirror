@@ -8,7 +8,7 @@
 //! classes with `defineObject` and re-assign the `ScriptCall_*` hooks the native
 //! side looks up by name at call time.
 //!
-//! This host is the adapter's own Boa context (the owner's ruling on ADR 0105's
+//! This host is the adapter's own Boa context (owner decision on the
 //! registration surface): `crysirror-script-js` keeps its `Context` private and
 //! fixes its hook set, so `root`/`ScriptCall_*` cannot be expressed through it.
 //! The workspace pins one engine version (`boa_engine = "=0.21.1"`, a single
@@ -43,9 +43,9 @@ use crysirror_core::{service::HostServices, state::ClientId};
 use serde_json::Value;
 
 use crate::archive::sdts::{Store, read_record};
-use crate::class_list::SATD_CLASS_LIST;
+use crate::class_list::GAP_CLASS_LIST;
 use crate::event::{AccessorAnswer, CommandObject};
-use crate::map_list::SATD_SKILL_REFERENCE_LIST;
+use crate::map_list::GAP_SKILL_REFERENCE_LIST;
 use crate::project::{ProjectConfig, UserExtension};
 
 /// Name of the global host object.
@@ -1301,8 +1301,8 @@ pub fn base_data(
     // The dictionary lists (`ExtraControl` asks each for `getCount() > 0`
     // when the title's EXTRA item checks `isLaunchable`). Their data tables
     // are not decoded yet, so they answer an empty list; the EXTRA item is
-    // therefore skipped where the retail data would show it (SATD in the
-    // layout note, docs/native-api/srpgstudio.md).
+    // therefore skipped where the retail data would show it (layout note,
+    // docs/native-api/srpgstudio.md).
     for name in [
         "getRecollectionEventList",
         "getCharacterDictionaryList",
@@ -1372,7 +1372,7 @@ pub fn base_data(
     // `_startSession(0)` passes null to `initializeMetaSession`). The list's
     // own section address stays unidentified, so a copy whose list carries
     // records will read as empty too; that residual, and the three member
-    // bodies below that remain unread, are `SATD-srpgstudio-base-data-lists`.
+    // bodies below that remain unread, are `base data lists`.
     let difficulty = FunctionObjectBuilder::new(
         ctx.realm(),
         NativeFunction::from_copy_closure(base_difficulty_list),
@@ -1397,7 +1397,7 @@ pub fn base_data(
     // so both arrays are empty on this copy. That is the answer the stock flow
     // reads as "no clear point": the entry is not displayed, and the two
     // members that would need the shop layout (`0x42D9E0`) or the shop table
-    // `0x43E590` reads stay named stops (`SATD-srpgstudio-base-data-lists`).
+    // `0x43E590` reads stay named stops.
     let point_shop = FunctionObjectBuilder::new(
         ctx.realm(),
         NativeFunction::from_copy_closure(base_point_shop),
@@ -1425,8 +1425,7 @@ pub fn base_data(
     // stop instead of reading as null.
     let mut facts = String::from("count=unread");
     let mut refusal = String::from(
-        "srpgstudio: BaseData.getMapList needs the decrypted data section \
-         (SATD-srpgstudio-scene-table); the project map list at project +0xA0 cannot be read \
+        "srpgstudio: BaseData.getMapList needs the decrypted data section; the project map list at project +0xA0 cannot be read \
          without it",
     );
     let mut published = false;
@@ -1447,7 +1446,7 @@ pub fn base_data(
             Err(reason) => {
                 refusal = format!(
                     "srpgstudio: BaseData.getMapList could not decode the project map list at \
-                     project +0xA0 (SATD-srpgstudio-scene-table): {reason}"
+                     project +0xA0: {reason}"
                 );
             }
         }
@@ -1564,8 +1563,7 @@ fn base_point_shop(_this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsR
                         .map_err(|error| js_err(format!("BaseData.getPointShop: {error}")))?
                         .to_std_string_escaped();
                     Err(js_err(format!(
-                        "srpgstudio: BaseData.getPointShop() .{name} is Open \
-                         (SATD-srpgstudio-base-data-lists); the point-shop record's item and \
+                        "srpgstudio: BaseData.getPointShop().{name} is Open; the point-shop record's item and \
                          inventory blobs are empty on this copy, but this member's record \
                          source is unread (docs/native-api/srpgstudio.md)"
                     )))
@@ -1600,8 +1598,7 @@ fn empty_array(_this: &JsValue, _args: &[JsValue], ctx: &mut Context) -> JsResul
 /// `DifficultyFlowEntry` tolerates. `getDataFromId` follows the same decoded
 /// bounds walk. Three member bodies are unread (`getCollectionData`,
 /// `getCollectionDataFromId`, `exchangeUnit`) and fail by name instead of
-/// answering a guessed shape; none of them is reached by the stock flow
-/// (`SATD-srpgstudio-base-data-lists`).
+/// answering a guessed shape; none of them is reached by the stock flow.
 fn base_difficulty_list(
     _this: &JsValue,
     _args: &[JsValue],
@@ -1648,8 +1645,7 @@ fn base_difficulty_list(
                         .map_err(|error| js_err(format!("BaseData.getDifficultyList: {error}")))?
                         .to_std_string_escaped();
                     Err(js_err(format!(
-                        "srpgstudio: BaseData.getDifficultyList().{name} is Open \
-                         (SATD-srpgstudio-base-data-lists); the class-201 list answers as an \
+                        "srpgstudio: BaseData.getDifficultyList().{name} is Open; the class-201 list answers as an \
                          empty container (getCount 0, getData null), but this member body is \
                          unread (docs/native-api/srpgstudio.md)"
                     )))
@@ -1782,7 +1778,7 @@ fn command_layout_record(
     )?;
     // The condition pair's semantics are the decoder's open item and no
     // global-switch store is carried; a conditional record reads off (new-game
-    // state), registered as SATD in the layout note.
+    // state); see the layout note.
     set("isGlobalSwitchOn", JsValue::from(false))?;
     set("getName", JsValue::from(JsString::from(record.name.clone())))?;
     Ok(object.into())
@@ -2807,7 +2803,7 @@ pub fn external_data(ctx: &mut Context) -> Result<JsValue> {
     // event through the event generator and then stores `isInitialStartup=false`
     // in the user data. The port has no event system and no user-data store, so
     // the session answers the already-initialised state; the first-startup
-    // event itself is Open (SATD-srpgstudio-user-data).
+    // event itself is Open.
     env.set(JsString::from("isInitialStartup"), JsValue::from(false), false, ctx)
         .map_err(|error| anyhow!("srpgstudio: ExternalData.env.isInitialStartup: {error}"))?;
     let shops = JsObject::with_object_proto(ctx.intrinsics());
@@ -3073,7 +3069,7 @@ pub fn title_menu(js: &mut Js) -> Result<Option<TitleMenu>> {
 /// fails by name (the map object's script interface is decoded cell by cell, not
 /// as a whole). The scroll, turn and unit members of the session
 /// belong to the map scene the port does not step ([`crate::adapter`]
-/// `SATD-srpgstudio-map-scene`), so they are not declared and fail through the
+/// `map scene`), so they are not declared and fail through the
 /// object's `get` trap by name.
 ///
 /// Two pairs are declared beyond the draws: `getStartEndType`/`setStartEndType`
@@ -3416,7 +3412,7 @@ fn game_session_get(_handler: &JsValue, args: &[JsValue], ctx: &mut Context) -> 
 /// the answer is the resolved record's `+0x114` wrapper ([`terrain_record_object`]).
 /// See [`crate::terrain`] for the loaders and record layouts. This copy's
 /// section carries no chip and no terrain record, so its in-bounds cells answer
-/// the native decoder's error arm by name ([`crate::terrain::SATD_TERRAIN`])
+/// the native decoder's error arm by name ([`crate::terrain::GAP_TERRAIN`])
 /// instead of a terrain the port would have to invent.
 fn session_get_terrain_from_pos(
     _this: &JsValue,
@@ -3474,7 +3470,7 @@ fn session_get_terrain_from_pos(
             record.index,
             record.width,
             record.height,
-            crate::terrain::SATD_TERRAIN
+            crate::terrain::GAP_TERRAIN
         ))),
     }
 }
@@ -3487,7 +3483,7 @@ fn session_get_terrain_from_pos(
 /// so the identity is decoded. The wrapper's other cells (`+0xC` = the chip id
 /// with the by-id pass bit, `+8` = 0, `+0x10` = the pass flag) back members
 /// whose mapping to the record's `+0x20`..`+0x2C` words is a candidate only, so
-/// they fail by name ([`crate::terrain::SATD_TERRAIN`]).
+/// they fail by name ([`crate::terrain::GAP_TERRAIN`]).
 fn terrain_record_object(
     resolved: &crate::terrain::Resolved,
     ctx: &mut Context,
@@ -4096,8 +4092,7 @@ fn install_script_event_members(
                         "srpgstudio: session.{member}.getData({index})\
                          .getAssociateRecollectionEvent: the element's +0x54 id \
                          {:#x} resolves in the recollection table at \
-                         [0x503270]+0x440 (0x443B65..0x443BAB), which this port does not decode \
-                         (SATD-srpgstudio-event-params)",
+                         [0x503270]+0x440 (0x443B65..0x443BAB), which this port does not decode",
                         event.recollection_id
                     )))
                 },
@@ -4219,7 +4214,7 @@ fn opening_event_page<'a>(
                 return Err(js_err(format!(
                     "srpgstudio: session.{member}.getData({index}).isEvent: page {} \
                      carries condition word {:#x}; the 0x48A800 condition structure and its \
-                     evaluator 0x4127C0 are not decoded (SATD-srpgstudio-event-params)",
+                     evaluator 0x4127C0 are not decoded",
                     page.index, page.condition
                 )));
             };
@@ -4644,7 +4639,7 @@ fn session_unit(unit: &crate::map_list::PlaceUnit, ctx: &mut Context) -> JsResul
     // player-mode loader zeroes all twenty slots (`0x475FDF..0x476005`). The
     // record's own id block is kept on `PlaceUnit::item_ids`, but the loader
     // never resolves it into item objects, so every slot answers null rather
-    // than an invented weapon (`SATD-srpgstudio-unit-custom`).
+    // than an invented weapon.
     set_unit_member(&object, "getItem", JsValue::null(), ctx)?;
     // `getSkillReferenceList` (`0x42D2F0`, slot 45): the whole body answers
     // `[element+0x1B4]` (AddRef'd, null when the cell is null), the object the
@@ -4703,7 +4698,7 @@ fn session_unit(unit: &crate::map_list::PlaceUnit, ctx: &mut Context) -> JsResul
     // answers the node (`+0x144` is the unlocated wrapper; the port answers the
     // record, see [`class_object`]). The fused id rewrite (`0x401090` reads
     // `+0x288`/`+0x280` and the `project+0x2A4` list) needs cells the class-0
-    // walk does not retain; it stays `SATD-srpgstudio-class-list`.
+    // walk does not retain; it stays `class list`.
     let get_class = FunctionObjectBuilder::new(
         ctx.realm(),
         NativeFunction::from_copy_closure_with_captures(
@@ -4793,7 +4788,7 @@ fn unit_custom_witness(
          evaluates the record's +0x134 text through sys_getObjectFromString (0x46F8C0) at \
          0x47696D into the +0x1E8 cache (0x476975), the member (0x42D0B0) answers that cache, \
          and this port does not run a record's custom-data text ({})",
-        crate::map_list::SATD_UNIT_CUSTOM
+        crate::map_list::GAP_UNIT_CUSTOM
     )))
 }
 
@@ -4828,15 +4823,14 @@ fn class_object(
                 return Err(js_err(
                     "srpgstudio: IScriptUnit.getClass needs the base-data class list at \
                      [0x503270]+0x1FC, which root.getBaseData() publishes; no script asked for \
-                     the base data before the unit member (SATD-srpgstudio-class-list)"
+                     the base data before the unit member"
                         .to_string(),
                 ));
             }
             Some(Err(reason)) => {
                 return Err(js_err(format!(
                     "srpgstudio: IScriptUnit.getClass needs the base-data class list at \
-                     [0x503270]+0x1FC; its decode failed: {reason} \
-                     (SATD-srpgstudio-class-list)"
+                     [0x503270]+0x1FC; its decode failed: {reason}"
                 )));
             }
             Some(Ok(list)) => list,
@@ -4844,7 +4838,7 @@ fn class_object(
         let Some(record) = list.resolve(id) else {
             return Err(js_err(format!(
                 "srpgstudio: IScriptUnit.getClass resolved class id {id} in the base-data list at \
-                 {:#x}, which holds no record ({SATD_CLASS_LIST})",
+                 {:#x}, which holds no record ({GAP_CLASS_LIST})",
                 list.at
             )));
         };
@@ -4993,7 +4987,7 @@ fn class_object(
         // The members whose cell is a candidate only, plus the `+0xD0` object
         // whose binding is not proven and the member with no candidate cell.
         // The record keeps the data; the call fails by name until the binding
-        // is proven (`SATD-srpgstudio-class-list`).
+        // is proven.
         for (name, reason) in [
             ("getClassOption", "the +0x64 word is a candidate and the member binding is not proven"),
             ("getClassMotionFlag", "the +0x28 word is a candidate and the member binding is not proven"),
@@ -5031,7 +5025,7 @@ fn class_object(
                 &object,
                 "IScriptClass",
                 name,
-                &format!("{reason} ({SATD_CLASS_LIST})"),
+                &format!("{reason} ({GAP_CLASS_LIST})"),
                 ctx,
             )
             .map_err(js_anyhow)?;
@@ -5056,7 +5050,7 @@ fn class_custom_witness(
          record's +0x130 text through sys_getObjectFromString (0x46F8C0) at 0x477B66 into the \
          +0x15C cache (0x477B6E), the member (0x42E040) answers that cache, and this port does \
          not run a record's custom-data text ({})",
-        crate::class_list::SATD_CLASS_CUSTOM
+        crate::class_list::GAP_CLASS_CUSTOM
     )))
 }
 
@@ -5117,7 +5111,7 @@ fn set_class_indexed(
 ///
 /// `setAssistValue` would write `+0x6C + 4*i`; the decoded class list is shared
 /// read-only by every unit object, so the setter fails by name instead of
-/// discarding the write (`SATD-srpgstudio-class-list`).
+/// discarding the write.
 fn parameter_object(
     values: &[i32; crate::class_list::PARAMETERS],
     ctx: &mut Context,
@@ -5130,7 +5124,7 @@ fn parameter_object(
         "setAssistValue",
         &format!(
             "the setter writes the class record's +0x6C+4*i table and the decoded class list is \
-             shared read-only ({SATD_CLASS_LIST})"
+             shared read-only ({GAP_CLASS_LIST})"
         ),
         ctx,
     )?;
@@ -5329,7 +5323,7 @@ fn skill_reference_list(
         &object,
         "IScriptReferenceList",
         "getTypeData",
-        &format!("{reason} ({SATD_SKILL_REFERENCE_LIST})"),
+        &format!("{reason} ({GAP_SKILL_REFERENCE_LIST})"),
         ctx,
     )
     .map_err(js_anyhow)?;
@@ -5707,8 +5701,7 @@ fn map_info_member(
                 (Some(group), None) => {
                     return Err(js_err(format!(
                         "srpgstudio: IScriptMapInfo.getListFromUnitGroup({group}): the group's \
-                         source is the base-data unit list [0x503270]+0x1F8 \
-                         (SATD-srpgstudio-base-data-lists), which the map record does not own"
+                         source is the base-data unit list [0x503270]+0x1F8, which the map record does not own"
                     )));
                 }
                 (None, _) => JsValue::null(),
@@ -5957,8 +5950,8 @@ fn iscript_table_get(_handler: &JsValue, args: &[JsValue], ctx: &mut Context) ->
 }
 
 /// One `IScriptShopData` element: `getId` is the record's list index
-/// (`0x4DE030`); the shop layout's name lookup is the project `+0x6D4` table
-/// (`SATD-srpgstudio-base-data-lists`), which the element's trap names.
+/// (`0x4DE030`); the shop layout's name lookup is the project `+0x6D4` table,
+/// which the element's trap names.
 fn shop_object(shop: &crate::map_list::ShopData, ctx: &mut Context) -> JsResult<JsValue> {
     let object = JsObject::with_object_proto(ctx.intrinsics());
     constant_method(
@@ -6343,7 +6336,7 @@ fn session_draw_map_set(_this: &JsValue, args: &[JsValue], ctx: &mut Context) ->
 /// positions need the cell size (`session+0xF08`/`+0xF0C`, the project
 /// record's `+0x708`/`+0x70C`), the scroll origin (`session+0x258`/`+0x25C`)
 /// and the map bounds (`+0x20`/`+0x24`); the port decodes the bounds but
-/// stores the project's chip size as zero (`SATD-srpgstudio-project-fields`)
+/// stores the project's chip size as zero
 /// and does not model the scroll, so an installed record refuses by name.
 fn session_draw_map_grid(_this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     session_draw_shape(args, "game session.drawMapGrid", 2, ctx)?;
@@ -6430,7 +6423,7 @@ fn session_draw_unit_set(_this: &JsValue, args: &[JsValue], ctx: &mut Context) -
     let (unit, list) = units[0];
     log::info!(
         "srpgstudio: drawUnitSet plans {} unit chip(s) on map {} ({}x{}); the first is the \
-         {list} list's {:?} at cell ({}, {}), {} (SATD-srpgstudio-unit-chip)",
+         {list} list's {:?} at cell ({}, {}), {}",
         plan.len(),
         record.index,
         record.width,
@@ -6787,7 +6780,7 @@ pub fn map_simulator(ctx: &mut Context) -> Result<JsValue> {
                 let name = name.to_string(ctx)?.to_std_string_escaped();
                 Err(js_err(format!(
                     "srpgstudio: map simulator .{name} is Open: the simulation cost computation \
-                     is not decoded (SATD-srpgstudio-map-scene)"
+                     is not decoded"
                 )))
             },
             JsValue::from(JsString::from("startSimulation")),
@@ -6814,7 +6807,7 @@ fn map_simulator_get(_handler: &JsValue, args: &[JsValue], ctx: &mut Context) ->
 /// decoration at `0x426D60`) build an object whose `beginDecoration`…
 /// `endDecoration` pair accumulates shape requests that the engine then
 /// rasterises when the map layer is drawn. The port presents no map
-/// ([`crate::adapter`] `SATD-srpgstudio-map-scene`), so the object models the
+/// ([`crate::adapter`] `map scene`), so the object models the
 /// data half: every member checks its argument shape and appends the request to
 /// the object's `__ops` string; `endDecoration` marks the upload point. The
 /// rasterisation (the native half) is not done and is recorded.
@@ -6918,8 +6911,7 @@ fn decoration_get(_handler: &JsValue, args: &[JsValue], ctx: &mut Context) -> Js
 /// project material tables and their pixel resolution are not decoded, so the
 /// answer is an opaque image handle that carries the two ids and refuses every
 /// member by name. The voice entry points need the material voice tables,
-/// a different list from the project sound table
-/// (`SATD-srpgstudio-material-voice`).
+/// a different list from the project sound table.
 pub fn material_manager(ctx: &mut Context) -> Result<JsValue> {
     let object = JsObject::with_object_proto(ctx.intrinsics());
     let create = FunctionObjectBuilder::new(
@@ -6937,7 +6929,7 @@ pub fn material_manager(ctx: &mut Context) -> Result<JsValue> {
             &object,
             "MaterialManager",
             name,
-            "the material voice tables are not decoded (SATD-srpgstudio-material-voice)",
+            "the material voice tables are not decoded",
             ctx,
         )?;
     }
@@ -7472,8 +7464,8 @@ pub struct NewGameStart {
 /// `initializeMetaSession` is answered behind the title gate; `newGame` stops
 /// by name at the first step it cannot follow — this copy's project `+0x37C`
 /// is 0, so the handler prepares the start map before it pushes scene 3
-/// (BATTLESETUP), and that map table is not decoded
-/// (`SATD-srpgstudio-scene-table`). The other session entry points fail by
+/// (BATTLESETUP), and that map table is not decoded.
+/// The other session entry points fail by
 /// name; `getSceneBackgroundImage` reads the scene table mapping
 /// (`titleback`/`gameoverback`/`endingback` → `runtime.rts` PoolSet A slot 11
 /// records 0/1/2) through the installed picture provider and answers the
@@ -7500,8 +7492,8 @@ pub fn scene_controller(
     // and only calls `0x416360` when it is the title (0); `0x416360` stores
     // the selected difficulty's id at `[0x502FB4]+4` (the cell
     // `MetaSession.getDifficulty` at `0x425080` compares the difficulty
-    // records' `+8` against) and resets the native session tables
-    // (`SATD-srpgstudio-meta-session-tables`). The port stores the selection
+    // records' `+8` against) and resets the native session tables.
+    // The port stores the selection
     // itself; the gate is the base scene type captured here. The stock
     // `scene-title.js:633` call passes the list's `getData(0)` (null on this
     // copy).
@@ -7524,7 +7516,7 @@ pub fn scene_controller(
     // is non-zero, or prepares the start map (`0x418A50` → `0x45A730` looks the
     // map id up in the project map list at `+0xA0`, then `0x418E00` installs
     // the map) and enters scene 3 (BATTLESETUP). The rest branch refuses by
-    // name (`SATD-srpgstudio-scene-table`): the rest-area tables are not
+    // name: the rest-area tables are not
     // decoded. The map branch runs when the walk finished the record the id
     // names; the install and the `0x46EF50(3, -1)` dispatch are the frame
     // driver's work ([`take_new_game_request`]), because the native call
@@ -7602,7 +7594,7 @@ pub fn scene_controller(
                         .map_err(|error| js_err(format!("SceneController: {error}")))?
                         .to_std_string_escaped();
                     Err(js_err(format!(
-                        "srpgstudio: SceneController.{name} is Open (SATD-srpgstudio-scene-table); the game-session tables are not decoded",
+                        "srpgstudio: SceneController.{name} is Open; the game-session tables are not decoded",
                     )))
                 },
                 JsValue::from(JsString::from(name)),
@@ -7642,8 +7634,8 @@ fn scene_background_image(_this: &JsValue, args: &[JsValue], ctx: &mut Context) 
 /// Handler `0x438F50`: the call is a no-op unless the base scene record's type
 /// is the title (`0x416360` is only reached from scene type 0). On the title
 /// it calls `0x416360` with the difficulty, which stores the difficulty's id
-/// at `[0x502FB4]+4` and rebuilds the session tables
-/// (`SATD-srpgstudio-meta-session-tables`). `MetaSession.getDifficulty`
+/// at `[0x502FB4]+4` and rebuilds the session tables.
+/// `MetaSession.getDifficulty`
 /// (`0x425080`) compares the runtime difficulty records' `+8` against that
 /// cell, so the port stores the selection in the meta-session object the
 /// stock flow reads back through `root.getMetaSession()`. The base scene gate
@@ -7677,7 +7669,7 @@ fn initialize_meta_session(base: &JsValue, args: &[JsValue], ctx: &mut Context) 
 fn new_game_refusal(start: NewGameStart) -> Option<String> {
     if start.rest_entry != 0 {
         Some(format!(
-            "srpgstudio: SceneController.newGame is Open (SATD-srpgstudio-scene-table); this \
+            "srpgstudio: SceneController.newGame is Open; this \
              copy's project +0x37C is {:#x}, so 0x416530 sets the session mode cell +0x56FA8 to \
              2 and enters the rest scene (6); the rest-area tables RestScene reads are not \
              decoded (docs/native-api/srpgstudio.md)",
@@ -7687,7 +7679,7 @@ fn new_game_refusal(start: NewGameStart) -> Option<String> {
         None
     } else {
         Some(format!(
-            "srpgstudio: SceneController.newGame is Open (SATD-srpgstudio-scene-table); this \
+            "srpgstudio: SceneController.newGame is Open; this \
              copy's project +0x37C is 0, so 0x416530 prepares start map {} (0x418A50 -> 0x45A730 \
              compares each record's +8 in the project map list at +0xA0, then 0x47F270 builds the \
              0x320-byte map object and 0x418E00 installs it) before it enters scene 3 \
@@ -7878,7 +7870,7 @@ pub fn user_extension(extension: &UserExtension, ctx: &mut Context) -> Result<Js
         &object,
         interface,
         "isUnitCommandMovable",
-        "the +0x298 unit-command list is not decoded (SATD-srpgstudio-project-config), \
+        "the +0x298 unit-command list is not decoded, \
          so membership cannot be decided; the call fails instead of answering FALSE",
         ctx,
     )?;
@@ -8012,7 +8004,7 @@ fn game_option_method(object: &JsObject, options: [u32; 8], ctx: &mut Context) -
                         "srpgstudio: IScriptConfigInfo.isGameOptionOn({index}) is outside 0..=7; the \
                          native handler (0x429280) reads [project + idx*4 + 0x2F0] with no bound, so \
                          an index above 7 reads adjacent project fields the port has not decoded; \
-                         only the eight option words are answered (SATD-srpgstudio-project-config)"
+                         only the eight option words are answered"
                     )));
                 };
                 Ok(JsValue::from(*word != 0))

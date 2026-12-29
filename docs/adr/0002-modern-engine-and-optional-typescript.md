@@ -1,8 +1,6 @@
 # ADR 0002: a modern 3D engine with independent compatibility frontends
 
-Status: accepted architecture direction; implementation spans the follow-up ADRs.
-Dynamic World/Layer/UI and runtime JS/TS now exist. This decision remains active;
-its initial offline-only implementation boundary was extended by ADRs 0004/0005.
+Status: accepted.
 
 ## Product goal
 
@@ -120,26 +118,3 @@ has microsecond ticks, pan/fades/PCM streams and render targets, while Siglus
 couples pumping to redraw waits. Do not truncate those contracts into the
 existing millisecond clock or simple play/stop commands. Add the required service
 capabilities or reject them visibly; no successful no-op adapters.
-
-## Milestones with observable acceptance criteria
-
-1. **Current foundation:** compile/test the existing player, lock complete upstream
-   revisions, and execute TS/JS -> validated data -> runtime -> GPU capture.
-2. **Dynamic 3D world:** stable entities/transforms and revisioned command batches,
-   fixed-step simulation, scene persistence and renderer extraction. Demonstrate a
-   moving object with save/restore and the same edits through CLI and MCP.
-3. **Asset/render pipeline:** glTF import, asset IDs/revisions, asynchronous loading,
-   PBR, lighting/shadows and skeletal animation. Validate CPU transforms plus
-   images on documented devices; measure frame time and memory.
-4. **Playable third-person slice:** character collision/controller, camera,
-   locomotion/animation blending, one enemy, attack/hit/reaction data, spatial
-   audio and checkpoint restore. Ship one small original test arena first.
-5. **Compatibility slices, independently:** audit complete VM/service call paths,
-   link RFVP and Siglus separately, execute legal fixtures and compare native
-   waits/resources/text/audio/original saves against the reference engines.
-6. **Optional live JS and production work:** versioned script command API,
-   observable job budgets, reload/state migration, profiling, streaming/LOD and
-   platform packaging. Switch and PS Vita remain deferred.
-
-Native compatibility work can proceed alongside modern-world work. Each step
-must record implementation, compilation and actual behavior evidence separately.

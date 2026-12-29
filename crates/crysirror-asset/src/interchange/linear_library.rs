@@ -95,6 +95,8 @@ struct Root<'a> {
     skins: Vec<Skin<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     animations: Vec<Animation<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extras: Option<serde_json::Value>,
 }
 
 #[derive(Default)]
@@ -286,6 +288,13 @@ pub(super) fn encode(doc: &Document) -> Result<Vec<u8>> {
         accessors: w.accessors,
         skins,
         animations,
+        extras: match &doc.joint_rig {
+            Some(rig) => {
+                rig.validate(doc.nodes.len())?;
+                Some(serde_json::json!({ crate::interchange::JOINT_RIG_EXTRA: rig }))
+            }
+            None => None,
+        },
     };
     super::glb::finish(serde_json::to_vec(&root)?, w.bin)
 }

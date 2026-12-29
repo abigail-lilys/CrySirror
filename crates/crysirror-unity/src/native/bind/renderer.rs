@@ -33,6 +33,7 @@ pub(crate) use modern_property_blocks::PropertyBlockOwnership;
 mod modern_sorting;
 mod modern_shared_materials;
 mod modern_skin_bones;
+mod skin_buffers;
 mod modern_skin_root;
 mod legacy_property_block;
 mod legacy_block_arrays55;
@@ -168,6 +169,16 @@ pub(crate) fn renderer_mesh(e: &Engine, vm: &mut Runtime, renderer: i32) -> R<Op
         let o = w.obj(renderer)?;
         (o.class, w.owner(renderer)?)
     };
+    if class == 161 {
+        let cloth = {
+            let w = e.world()?;
+            w.go(go)?.components.iter().copied().find(|&id| w.obj(id).is_ok_and(|o| o.class == 160))
+        };
+        return match cloth {
+            Some(id) => props::object_id(e, vm, id, "m_Mesh"),
+            None => Ok(None),
+        };
+    }
     if class == CLASS_SKINNED_MESH_RENDERER {
         return props::object_id(e, vm, renderer, "m_Mesh");
     }
@@ -184,6 +195,22 @@ pub(crate) fn renderer_mesh(e: &Engine, vm: &mut Runtime, renderer: i32) -> R<Op
 pub(crate) const CLASS_MESH_FILTER: i32 = 33;
 pub(crate) const CLASS_SKINNED_MESH_RENDERER: i32 = 137;
 
+// Older players and IL2CPP allocate directly in Engine::natives. The
+// managed renderer keeps its own snapshot after the source is released.
+// Modern Mono has a separate heap-checked destroy binding.
+pub(crate) fn release_block(e: &Engine, ptr: isize) -> R<()> {
+    if ptr == 0 {
+        return Ok(());
+    }
+    let mut values = e.natives.lock().map_err(|_| host("native value lock"))?;
+    match values.0.get(&ptr) {
+        Some(NativeValue::Block(_)) => { values.0.remove(&ptr); }
+        None => {}
+        Some(_) => return Err(host("MaterialPropertyBlock native type mismatch")),
+    }
+    Ok(())
+}
+
 pub(crate) fn block_ptr(vm: &mut Runtime, this: &Value) -> R<isize> {
     match vm.get_field(this.as_object()?, "m_Ptr")? {
         Value::NativeInt(p) => Ok(p),
@@ -199,7 +226,7 @@ pub(crate) fn block(e: &Engine, vm: &mut Runtime, this: &Value) -> R<(isize, Mat
     }
 }
 
-fn prop_name(e: &Engine, v: &Value) -> R<String> {
+pub(super) fn prop_name(e: &Engine, v: &Value) -> R<String> {
     Ok(e.gfx()?.property_name(v.as_i32()?))
 }
 
@@ -275,6 +302,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     modern_sorting::install(vm, e);
     modern_shared_materials::install(vm, e);
     modern_skin_bones::install(vm, e);
+    skin_buffers::install(vm, e);
     modern_skin_root::install(vm, e);
     on(vm, e, RE, &["get_isVisible"], 0, false, |e, _, a| {
         let id = e.world()?.id(&a[0])?;
@@ -308,9 +336,23 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             let ids = if instance { instanced(e, vm, id)? } else { shared_materials(e, vm, id)? };
             let values = {
                 let w = e.world()?;
-                ids.iter().map(|&m| w.wrapper_opt(m)).collect()
+                ids.iter().map(|&m| w.wrapper_opt(m)).collect::<Vec<_>>()
             };
-            vm.list_assign(a[1].as_object()?, values)?;
+            let output = a[1].as_object()?;
+            if matches!(vm.heap.get(output)?, crysirror_dotnet::clr::value::ObjectData::Array { .. }) {
+                let material = e.managed_type(vm, "UnityEngine.Material")?;
+                if vm.runtime_type(&a[1])? != vm.sz_array_type(&material)? {
+                    return Err(host("expected Material[] output"));
+                }
+                let crysirror_dotnet::clr::value::ObjectData::Array { elements, .. } =
+                    vm.heap.get_mut(output)? else { unreachable!() };
+                if ids.len() > elements.len() {
+                    return Err(host("Renderer material output has insufficient capacity"));
+                }
+                elements.write_range(0, &values)?;
+            } else {
+                vm.list_assign(output, values)?;
+            }
             Ok(None)
         });
     }
@@ -376,6 +418,18 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(None)
         });
     }
+    on(vm, e, "UnityEngine.SpriteRenderer", &["GetSecondaryTextureProperties"], 1, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        let Some(sprite) = props::object_id(e, vm, id, "m_Sprite")? else { return Ok(None) };
+        let textures = material::secondary(e, vm, sprite)?;
+        let (p, mut data) = block(e, vm, &a[1])?;
+        for (name, texture) in textures {
+            let texture = e.world()?.try_id(&texture);
+            data.textures.insert(name, TexEnv { texture, scale: Vec2::ONE, offset: Vec2::ZERO });
+        }
+        e.native_set(p, NativeValue::Block(data))?;
+        Ok(None)
+    });
     on(vm, e, RE, &["HasPropertyBlock"], 0, false, |e, _, a| {
         let id = e.world()?.id(&a[0])?;
         Ok(Some(Value::I32(i32::from(e.gfx()?.property_blocks.keys().any(|(r, _)| *r == id)))))
@@ -437,7 +491,34 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         props::update_fields(e, id, |f| props::set_field(f, "m_LightmapTilingOffset", managed::Value::Floats(v.to_array().to_vec())))?;
         Ok(None)
     });
-    on(vm, e, RE, &["SetStaticBatchInfo"], 2, false, |_, _, _| Ok(None));
+    let packed_batch = matches!(e.unity_version.as_str(), "6000.6.12f1" | "6000.7.0f1")
+        && vm.assemblies().any(|(_, module)| module.name == "UnityEngine.CoreModule"
+            && props::mono6::verified_linux_core(e, module.module_version_id));
+    on(vm, e, RE, &["SetStaticBatchInfo"], 2, false, move |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        // The native setter stores two UInt16 fields even though CIL passes Int32.
+        let field = |v: i32| managed::Value::Int(if packed_batch { i64::from(v as u16) } else { v.into() });
+        let mut info = managed::Fields::default();
+        props::set_field(&mut info, "firstSubMesh", field(a[1].as_i32()?));
+        props::set_field(&mut info, "subMeshCount", field(a[2].as_i32()?));
+        props::update_fields(e, id, |f| props::set_field(f, "m_StaticBatchInfo", managed::Value::Struct(info)))?;
+        Ok(None)
+    });
+    // Through 5.4: the combined submesh drawn for one material index.
+    on(vm, e, RE, &["SetSubsetIndex"], 2, false, |e, _, a| {
+        let id = e.world()?.id(&a[0])?;
+        let (index, subset) = (a[1].as_i32()?.max(0) as usize, a[2].as_i32()?);
+        props::update_fields(e, id, |f| {
+            let mut all = f.array("m_SubsetIndices").map(<[_]>::to_vec).unwrap_or_default();
+            // Materials not yet assigned keep their own submesh.
+            while all.len() <= index {
+                all.push(managed::Value::Int(all.len() as i64));
+            }
+            all[index] = managed::Value::Int(subset.into());
+            props::set_field(f, "m_SubsetIndices", managed::Value::Array(all));
+        })?;
+        Ok(None)
+    });
     super::misc_core::bind_sorting(vm, e, RE);
     props::table(vm,e,RE,&[("reflectionProbeUsage","m_ReflectionProbeUsage",props::P::Int(1))]);
     on(vm, e, RE, &["GetClosestReflectionProbesInternal"], 1, false, |e, vm, a| {
@@ -589,7 +670,13 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     if !owned_block {
-        on(vm, e, PB, &["DestroyImpl"], 1, true, |_, _, _| Ok(None));
+        on(vm, e, PB, &["DestroyImpl"], 1, true, |e, _, a| {
+            let Value::NativeInt(ptr) = a[0] else {
+                return Err(host("MaterialPropertyBlock.DestroyImpl expects IntPtr"));
+            };
+            release_block(e, ptr)?;
+            Ok(None)
+        });
     }
     on(vm, e, PB, &["DestroyBlock"], 0, false, move |e, vm, a| {
         if legacy_block {
@@ -611,7 +698,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     }
     on(vm, e, PB, &["get_isEmpty"], 0, false, move |e, vm, a| {
         let (_, b) = block(e, vm, &a[0])?;
-        Ok(Some(Value::I32(i32::from(b.floats.is_empty() && b.colors.is_empty() && b.textures.is_empty() && b.matrices.is_empty()
+        Ok(Some(Value::I32(i32::from(b.compute_buffers.is_empty() && b.constant_buffers.is_empty() && b.floats.is_empty() && b.colors.is_empty() && b.textures.is_empty() && b.matrices.is_empty()
             && (!typed_old_arrays || b.legacy_block_arrays.is_empty())))))
     });
     let float_set: &[&str] = if legacy_block { &["SetFloat"] } else { &["SetFloatImpl"] };
@@ -734,8 +821,21 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         install_arrays(vm, e, PB, ArrayOwner::Block);
     }
     install_arrays(vm, e, "UnityEngine.Material", ArrayOwner::Material);
-    on(vm, e, PB, &["SetBufferImpl"], 2, false, |_, _, _| Ok(None));
-    on(vm, e, PB, &["SetConstantBufferImpl"], 4, false, |_, _, _| Ok(None));
+    // In 5.4.6f3 (37bca0) a null/disposed buffer writes an explicit
+    // zero buffer ID to the property sheet, overriding inherited values.
+    let buffer_set: &[&str] = if legacy_block { &["SetBuffer"] } else { &["SetBufferImpl"] };
+    on(vm, e, PB, buffer_set, 2, false, |e, vm, a| {
+        let (p, mut data) = block(e, vm, &a[0])?;
+        data.compute_buffers.insert(a[1].as_i32()?, super::compute::binding_id(e, vm, &a[2])?);
+        e.native_set(p, NativeValue::Block(data))?;
+        Ok(None)
+    });
+    on(vm, e, PB, &["SetConstantBufferImpl"], 4, false, |e, vm, a| {
+        let (p, mut data) = block(e, vm, &a[0])?;
+        data.constant_buffers.insert(prop_name(e, &a[1])?, super::compute::constant_range(e, vm, &a[2], &a[3], &a[4])?);
+        e.native_set(p, NativeValue::Block(data))?;
+        Ok(None)
+    });
     // (block, source array, source start, destination start, count): the
     // per-instance probe arrays instanced shaders read.
     fn copy_rows(e: &Engine, vm: &mut Runtime, block_v: &Value, name: &str, dest: usize, rows: &[[f32; 4]]) -> R<()> {
@@ -837,8 +937,28 @@ type BoundsPair = (Vec3, Vec3);
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct BoundsOverrides {
-    local: Option<BoundsPair>,
-    world: Option<BoundsPair>,
+    pub(super) local: Option<BoundsPair>,
+    pub(super) world: Option<BoundsPair>,
+}
+
+pub(crate) fn local_bounds(e: &Engine, vm: &mut Runtime, renderer: i32) -> R<BoundsPair> {
+    let own = e.gfx()?.renderer_bounds.get(&renderer).and_then(|b| b.local);
+    own.map_or_else(|| default_local_bounds(e, vm, renderer), Ok)
+}
+
+/// Set or, with `None`, reset one override.
+pub(crate) fn override_bounds(e: &Engine, renderer: i32, world: bool, bounds: Option<BoundsPair>) -> R<()> {
+    let mut gfx = e.gfx()?;
+    let state = gfx.renderer_bounds.entry(renderer).or_default();
+    *(if world { &mut state.world } else { &mut state.local }) = bounds;
+    if state.world.is_none() && state.local.is_none() {
+        gfx.renderer_bounds.remove(&renderer);
+    }
+    Ok(())
+}
+
+pub(crate) fn store_block(e: &Engine, handle: isize, data: MaterialData) -> R<()> {
+    e.native_set(handle, NativeValue::Block(data))
 }
 
 /// World override wins; local override still follows the transform.
@@ -851,8 +971,6 @@ pub(crate) fn world_bounds_override(e: &Engine, renderer: i32) -> R<Option<Bound
 }
 
 pub(crate) fn world_bounds(e: &Engine, vm: &mut Runtime, renderer: i32) -> R<BoundsPair> {
-    // Older Win64 bindings are unchanged: the map is only populated by the
-    // independently verified modern native entrypoints.
     if let Some(bounds) = world_bounds_override(e, renderer)? {
         return Ok(bounds);
     }
@@ -882,6 +1000,8 @@ fn default_local_bounds(e: &Engine, vm: &mut Runtime, renderer: i32) -> R<Bounds
     };
     Ok(if class == 212 {
         sprite_renderer_local_bounds(e, vm, renderer)?.unwrap_or((Vec3::ZERO, Vec3::ZERO))
+    } else if class == super::tilemap::CLASS_RENDERER {
+        super::tilemap::present::local_bounds(e, vm, renderer)?.unwrap_or((Vec3::ZERO, Vec3::ZERO))
     } else if let Some(m) = renderer_mesh(e, vm, renderer)? {
         mesh::mesh(e, m)?.bounds
     } else if let Some(tm) = text_mesh {
@@ -999,4 +1119,52 @@ fn install_arrays(vm: &mut Runtime, e: &Shared, ty: &'static str, owner: ArrayOw
             Ok(None)
         });
     }
+}
+
+#[test]
+#[ignore = "UNITY_FRAMEWORK_DIR and UNITY_FRAMEWORK_VERSION for Linux Mono 2020 to 2022"]
+fn original_renderer_copy_material_destinations() -> anyhow::Result<()> {
+    const RE: &str = "UnityEngine.Renderer";
+    let dir = std::path::PathBuf::from(std::env::var("UNITY_FRAMEWORK_DIR")?);
+    let version = std::env::var("UNITY_FRAMEWORK_VERSION")?;
+    let mut vm = Runtime::with_game_config(Default::default());
+    let core = vm.load_assembly(&std::fs::read(dir.join("UnityEngine.CoreModule.dll"))?)?;
+    let e = crate::native::session::empty_engine_for_target(&version, [64, 64], Some(24));
+    crate::native::bind::install(&mut vm, &e);
+    let scene = e.world()?.new_scene("Materials", "Materials.unity", 0);
+    e.world()?.active_scene = scene;
+    let go = super::core::create_game_object(&e, &mut vm, None, "Mesh", false)?;
+    let ty = vm.find_type(core, "UnityEngine.MeshRenderer")?;
+    let id = super::core::add_component(&e, &mut vm, go, &ty)?;
+    let renderer = e.world()?.wrapper(id)?;
+    let material = vm.find_type(core, "UnityEngine.Material")?;
+    let mut make = |name| -> anyhow::Result<_> {
+        let obj = vm.new_object(&material)?;
+        let key = material::new_asset(&e, &mut vm, obj, CLASS_MATERIAL, name, Fields::default())?;
+        e.gfx()?.materials.insert(key, MaterialData::default().into());
+        Ok((key, Value::Object(obj)))
+    };
+    let (a, left) = make("first")?;
+    let (b, right) = make("last")?;
+    set_shared(&e, id, &[Some(a), None, Some(b)])?;
+    let shared = vm.find_method(core, RE, "CopySharedMaterialArray", 1)?;
+    let copy = vm.find_method(core, RE, "CopyMaterialArray", 1)?;
+    let short = Value::Object(vm.new_array(material.clone(), vec![right.clone()])?);
+    assert!(vm.invoke(shared.clone(), &[renderer.clone(), short.clone()]).is_err());
+    assert_eq!(vm.array_values(&short)?, [right.clone()]);
+    let out = Value::Object(vm.new_array(material, vec![left.clone(); 4])?);
+    let args = [renderer, out.clone()];
+    vm.invoke(shared, &args)?;
+    assert_eq!(vm.array_values(&out)?, [left.clone(), Value::Null, right.clone(), left.clone()]);
+    vm.invoke(copy.clone(), &args)?;
+    let cloned = vm.array_values(&out)?;
+    assert_ne!(cloned[0], left);
+    assert!(!cloned[0].is_null());
+    assert_eq!(cloned[1], Value::Null);
+    assert_ne!(cloned[2], right);
+    assert!(!cloned[2].is_null());
+    assert_eq!(cloned[3], left);
+    vm.invoke(copy, &args)?;
+    assert_eq!(vm.array_values(&out)?, cloned);
+    Ok(())
 }

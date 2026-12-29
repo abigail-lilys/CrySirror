@@ -149,12 +149,14 @@ pub fn begin(
                 let remaining = deadline
                     .checked_duration_since(Instant::now())
                     .ok_or_else(|| anyhow::anyhow!("HTTP deadline expired"))?;
-                let verb = match method {
+                let verb = match &method {
                     HttpMethod::Get => reqwest::Method::GET,
                     HttpMethod::Post => reqwest::Method::POST,
                     HttpMethod::Put => reqwest::Method::PUT,
                     HttpMethod::Delete => reqwest::Method::DELETE,
                     HttpMethod::Head => reqwest::Method::HEAD,
+                    HttpMethod::Extension(token) => reqwest::Method::from_bytes(token.as_bytes())
+                        .map_err(|_| anyhow::anyhow!("invalid HTTP method token"))?,
                 };
                 let mut response = client
                     .request(verb, url.clone())

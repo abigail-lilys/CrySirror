@@ -285,3 +285,21 @@ fn world_photo_freezes_owned_subjects_and_keeps_screen_captures_independent() {
     assert_eq!(finish(&mut photo).rgba().as_ref(), &[3;16]);
     assert_eq!(finish(&mut frame).rgba().as_ref(), &[7;64]);
 }
+
+#[test]
+fn output_layer_exclusions_never_leak_into_screen_captures() {
+    let (_root, mut rt) = runtime();
+    rt.set_canvas_image_presenter(true);
+    let mut filtered = rt.host.begin_frame_without_layer(ClientId(1), 19).unwrap();
+    let mut second = rt.host.begin_frame_without_layer(ClientId(1), 19).unwrap();
+    let mut screen = rt.host.begin_frame_capture(ClientId(1)).unwrap();
+    let mut groups = Vec::new();
+    rt.prepare_scoped_frame_captures(|_, omit| {
+        groups.push(omit);
+        Ok(vec![if omit.is_some() { 3 } else { 7 }; 4 * 4 * 4])
+    }).unwrap();
+    assert_eq!(groups, [None, Some((ClientId(1), 19))]);
+    assert_eq!(finish(&mut filtered).rgba().as_ref(), &[3; 64]);
+    assert_eq!(finish(&mut second).rgba().as_ref(), &[3; 64]);
+    assert_eq!(finish(&mut screen).rgba().as_ref(), &[7; 64]);
+}

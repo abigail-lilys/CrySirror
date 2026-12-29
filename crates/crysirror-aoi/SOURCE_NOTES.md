@@ -31,7 +31,7 @@ profile constant `BOX8_XOR_KEY = 0x5F`, not a table.
 
 ## Open items
 
-See `SATD.md`. The `AoiOgg` header fields after the magic are unread; whether any
+The `AoiOgg` header fields after the magic are unread; whether any
 `.aog` payload is not Vorbis is unread; the 205 names carried by both `etc.vfs`
 and `ev.vfs` resolve only through `Mount::read_in`, because the native precedence
 is not established.

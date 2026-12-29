@@ -6,7 +6,7 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| [A Kiss For The Petals - The New Generation!](https://vndb.org/v16262) | [Ending](../../validation/nsystem-2026-11-16.md) | The 2015 build reached the staff roll and title. Quick load and a normal slot restored dialogue. |
+| [A Kiss For The Petals - The New Generation!](https://vndb.org/v16262) | Ending | The 2015 build reached the staff roll and title. Quick load and a normal slot restored dialogue. |
 
 <!-- vndb:begin -->
 
@@ -35,6 +35,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-nsystem/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/nsystem.rs)
 
-## Validation
-
-- [Nsystem (2026-11-16)](../../validation/nsystem-2026-11-16.md)

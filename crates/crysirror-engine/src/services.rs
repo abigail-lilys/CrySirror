@@ -569,6 +569,7 @@ impl Class for UiClass {
             },
             "closeMenu" => UiCommand::CloseMenu { id: id(args)? },
             "openDialog" => UiCommand::OpenDialog {
+                help: None,
                 dialog: json(arg(args, 0, "dialog")?, "dialog spec")?,
             },
             "closeDialog" => UiCommand::CloseDialog { id: id(args)? },

@@ -14,12 +14,11 @@
 //! ## Entry table (provisional ❓)
 //!
 //! `show(text, duration_ms)` and `hide` are the adapter's minimal contract,
-//! guarded by `SATD-bishop-unit-entries`. The window rectangle and type size
+//! guarded by `unit entries`. The window rectangle and type size
 //! are adapter geometry policy; the font is the crate's host face
 //! ([`crate::vm::TEXT_FACE`]: the engine's own face is not mounted, its
-//! selection is unproven — `SATD-bishop-text-face`) and the layout profile is
-//! the shared `simple-horizontal-v1`, so no private text layout is attempted
-//! (`SATD-bishop-unit-parameters`).
+//! selection is unproven — `text face`) and the layout profile is
+//! the shared `simple-horizontal-v1`, so no private text layout is attempted.
 
 use super::{
     Entry, EntryStatus, Unit, bad_argument, expect_arguments, int_argument, text_argument,
@@ -127,7 +126,7 @@ pub fn call(
             let text = decode_utf16le(declared, bytes)?;
             ensure!(
                 !text.is_empty(),
-                "Bishop unit `CHInfoWindow` entry `show` refuses an empty text: it would show a blank window (SATD-bishop-unit-parameters)"
+                "Bishop unit `CHInfoWindow` entry `show` refuses an empty text: it would show a blank window"
             );
             host.submit(
                 client,
@@ -174,7 +173,7 @@ pub fn call(
 fn decode_utf16le(entry: &Entry, bytes: &[u8]) -> Result<String> {
     ensure!(
         bytes.len() % 2 == 0,
-        "Bishop unit `CHInfoWindow` entry `show` got {} odd text bytes; the source encoding is UTF-16LE (SATD-bishop-unit-parameters)",
+        "Bishop unit `CHInfoWindow` entry `show` got {} odd text bytes; the source encoding is UTF-16LE",
         bytes.len()
     );
     let units: Vec<u16> = bytes
@@ -183,7 +182,7 @@ fn decode_utf16le(entry: &Entry, bytes: &[u8]) -> Result<String> {
         .collect();
     String::from_utf16(&units).map_err(|error| {
         anyhow::anyhow!(
-            "Bishop unit `CHInfoWindow` entry `show` text is not valid UTF-16LE: {error} (SATD-bishop-unit-parameters) for entry `{}`",
+            "Bishop unit `CHInfoWindow` entry `show` text is not valid UTF-16LE: {error} for entry `{}`",
             entry.name
         )
     })

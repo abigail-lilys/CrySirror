@@ -6,7 +6,8 @@ Mode: `adopt`.
 
 ## ABI and host contract
 
-AIN **v5** is the admitted execution format. Instructions are a little-endian
+AIN **v0 to v10** are the admitted execution formats; v5 is the one that original games were
+run with, and the others were only tested with constructed programs. Instructions are a little-endian
 16-bit opcode followed by layout-defined 32-bit words. The layout catalogue has
 273 entries; the generated rows distinguish executable routes from decode-only
 entries. `CALLSYS` uses a numeric system ID; `CALLHLL` uses an AIN library/function
@@ -22,7 +23,7 @@ establish parameter or version compatibility.
 | Music / sample queries | Shared Audio and scoped resource workers | Source-format sampling does not replace or advance playback cursors. |
 | Global/resume slots | Native serializers over scoped Storage | Original ownership and save-safe boundaries are validated before restore. |
 
-Known domains: AIN versions other than v5 are rejected. Source sample inspection
+Known domains: AIN versions after 10 are rejected (see [Libraries](#libraries)). Source sample inspection
 accepts RIFF integer PCM8/16 mono/stereo; unsupported compression/depth/layout and
 positions beyond EOF fail. RDFT accepts finite power-of-two lengths 2..65536;
 Bezier accepts at most 13 control points. Portable floating point is not x87
@@ -32,7 +33,89 @@ successful load of a Windows DLL.
 Source: [SOURCE.json](../../crates/crysirror-system4/SOURCE.json),
 [native semantic findings](../../crates/crysirror-system4/NATIVE_SEMANTICS.md),
 [external-call ABI](../../crates/crysirror-system4/src/vm/external.rs).
-Behavior: [focused validation](../validation/system4-shared-native-2026-11-09.md).
+Behavior: focused validation.
+
+### Libraries
+
+Libraries that need no engine actor of their own are in `src/library`, and the generated
+tables below do not list them. A function there is straight code over a `Desk`: arguments by
+number, files, decoding, glyphs, clock and sound as calls that may not be ready. When one is
+not, the function ends with `Stop::Wait` and starts again from its first line in a later
+step, where the results it already had are handed out in the same order. So a function changes
+nothing before the last thing that can wait.
+
+| File | Libraries |
+| --- | --- |
+| `calc.rs`, `register.rs`, `small.rs`, `extras.rs` | CalcTable, Bitarray, PassRegister, ACXLoader, ACXLoaderP2, CommonSystemData, ReplaceText, Timer, MenuMsg, InputDevice, IbisInputEngine, ADVSYS, CGManager, AFAFactory, CrayfishLogViewer, and others of a few functions each |
+| `datafile.rs`, `exfile.rs`, `files.rs` | Data, DataFile, MainEXFile, File2, VSFile, FileOperation |
+| `gpx.rs`, `planes.rs`, `particles.rs`, `film.rs` | Gpx2Plus, FillAngle, P3MapSprite, P3SquareSprite, DrawEffect, DrawRain, DrawSnow, DrawRipple, DrawNumeral, DrawMovie to DrawMovie3 |
+| `fonts.rs`, `text.rs` | SengokuRanceFont, DrawSimpleText, NewFont, with the games' own bitmap fonts |
+| `loaders.rs` | MADLoader, ChrLoader, MapLoader |
+| `sound.rs` | BanMisc, SoundFilePlayer, vmMusic, vmSound, and the sounds by name and identifier of KiwiSoundEngine |
+| `stoat.rs`, `views.rs`, `layers.rs` | What the later sprite engines added to SACT2 |
+| `parts/` | PartsEngine, GUIEngine and GoatGUIEngine as one implementation: states, texts, numbers, gauges, buttons, scroll bars, layout boxes, motions, construction steps, activities, SWF and FLAT films |
+| `dungeon/` | DrawDungeon, DrawDungeon2, DrawDungeon14, DrawField, PastelChime2 |
+| `reign/`, `parts/solid.rs` | ReignEngine, TapirEngine, SealEngine, MarmotModelEngine, and the scenes that PartsEngine shows as a part |
+| `gaiden/` | The `vm` libraries of DALK Gaiden, DALKDemo and DALKEDemo |
+| `battle.rs`, `aar.rs`, `solid.rs` | MonsterInfo, Toushin3Loader, the AAR archive, and the triangle painter that dungeons and models share |
+
+`names.rs` gives SACTDX, StoatSpriteEngine, ChipmunkSpriteEngine, KiwiSoundEngine and LoadCG
+the name SACT2 before the program starts, since they carry on its interface.
+The bridge retains the Stoat and Chipmunk library identities across VM resets.
+Their method 1 adds and method 3 screens, while classic SACT2 uses 1 for screen.
+Both use 2 for multiply.
+
+Chipmunk accepts `Init(IMainSystem)` and `Init(IMainSystem, cache_size)`.
+CrySirror manages the image cache. Chipmunk's `void VIEW_SetOffsetPos(int x, int y)`
+moves the final frame right and down in logical pixels on the next presentation.
+The exposed area uses the current opaque clear colour. Setting both coordinates
+to zero restores the normal view on the next presentation. The offset leaves
+the raw window surface (sprite −1), scene coordinates and input unchanged.
+Stoat's export warns once per session and leaves the view unchanged, following
+the stub in xsystem4. The inspector reports this stub and unrecognized declarations
+as missing under their original library names.
+
+Later games keep pictures and sounds in one AFA archive for each class. A file there has a
+number and a name, and `CG_IsExist`, `CG_GetMetrics` and `SP_SetCG` take either.
+
+Dungeons and models are drawn in memory, by up to four workers, and become the picture of a
+sprite or a part. A frame waits for its picture; a scene in which nothing changed is kept.
+
+AFA archives of version 1 to 3 are read. Programs, names and texts of the Chinese releases are
+GBK; `code_page.rs` tells from the program which of the two it is.
+
+**Programs that are not run.** AIN 11 to 14 (*Rance 03*, *Rance X*, *Beat Valkyrie Ixseal*,
+*Tsumamigui 3*, *Heartful Maman* and later games) have generic types, typed arrays and other
+calling rules. libsys4 describes the file, but no published player runs them, so the player
+names the version and stops. xsystem4 also lists *Drapeko!* and *ZERO* (Alice no Yakata 7) as
+unsupported.
+
+**Functions that are not there.** A call ends the game with its name:
+
+- Interface: list, combo, text and multi-line text boxes, highlighted text, and most of what
+  only GUIEngine has for its widgets. Ruby in part texts is read and not shown.
+- Dungeons: SetEvMag, SetSkyTextureSet, LoadEventTexture, CalcNumofFloor, CalcNumofWalk and
+  CalcNumofWalk2; in DrawField also SetTexStair, SetShadowTexDoorE, W, N and S, SetCharaZBias,
+  SetBuilBoard, SetPolyObjRotateP and SetPolyObjRotateB, SetHideDrawMapWall, GetNumofTexSound.
+- 3D: the functions that edit effect files and bone shapes, which only the maker's tools need.
+- vmGraph: the blends that xsystem4 lacks. vmDialog, web pages and the URL menu are logged.
+- `S_REFREF`, and the original disc checks.
+
+**Calls that go on and do nothing.** The logo films (AliceLogo, AliceLogo3 to 5, MamanyoDemo),
+network and shop services (HTTPDownloader, SteamAdapter, Discord), Stoat's `VIEW_SetOffsetPos`,
+`SetLapFilter`, screen shake of vmGraphQuake, and in 3D scenes bloom, glare, ambient occlusion,
+soft fog edges, depth of field and high dynamic range.
+
+**Inferred from names and neighbouring functions**, since no reference shows them: FillGradationHorizon's
+argument order and the Add and Mul filters of construction steps; setters and getters of Button,
+CheckBox and scroll bars; the transposing and polygon-object functions of DrawField; And, Min and
+Max of vmArray; Float, Short and Struct of vmData and vmFile. PartsFunc's numbers are not known;
+a call is logged and gives 0.
+
+`cargo run -p crysirror-system4 --example system4_inspect -- GAME_DIR` lists the archives of an
+owned copy and every native function that its program calls and the player does not have,
+going by the list in `src/survey/known.rs`. It
+prints no text of the game and writes nothing.
 
 <!-- BEGIN GENERATED DISPATCH TABLES -->
 
@@ -799,7 +882,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### adapter.rs / Bridge::dispatch_scoped
+### Adapter.rs / Bridge::dispatch_scoped
 
 ```rust
 fn dispatch_scoped(
@@ -831,7 +914,7 @@ fn dispatch_scoped(
 | `call.target` | `ExternalTarget::System(0x15)` | host.now_ms, Dispatch::WaitUntil | Partial: System4 negative Sleep unsupported | [322](../../crates/crysirror-system4/src/adapter.rs#L322) |
 | `call.target` | `_` | Local state/value operations | Unsupported: unsupported original System4 syscall {:?} pc={:#x}; external call retained | [344](../../crates/crysirror-system4/src/adapter.rs#L344) |
 
-### ain.rs / Program::parse
+### Ain.rs / Program::parse
 
 ```rust
 fn parse(input: &[u8]) -> Result<Self>
@@ -841,7 +924,7 @@ fn parse(input: &[u8]) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition; under &tag=b"GSET"` | `kind == 12` | Local state/value operations | Handled | [283](../../crates/crysirror-system4/src/ain.rs#L283) |
 
-### bootstrap.rs / tokens
+### Bootstrap.rs / tokens
 
 ```rust
 fn tokens(text: &str) -> Result<Vec<Token>>
@@ -851,7 +934,7 @@ fn tokens(text: &str) -> Result<Vec<Token>>
 | --- | --- | --- | --- | --- |
 | `name` | `_` | Token::Word | Handled | [244](../../crates/crysirror-system4/src/bootstrap.rs#L244) |
 
-### bootstrap.rs / Bootstrap::from_document
+### Bootstrap.rs / Bootstrap::from_document
 
 ```rust
 fn from_document(doc: &Document) -> Result<Self>
@@ -861,7 +944,7 @@ fn from_document(doc: &Document) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `entry.name.as_str()` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [364](../../crates/crysirror-system4/src/bootstrap.rs#L364) |
 
-### bootstrap.rs / Parser::entries
+### Bootstrap.rs / Parser::entries
 
 ```rust
 fn entries(&mut self, depth: usize) -> Result<Vec<Entry>>
@@ -871,7 +954,7 @@ fn entries(&mut self, depth: usize) -> Result<Vec<Entry>>
 | --- | --- | --- | --- | --- |
 | `condition` | `name == "Formation"` | self.value, self.need, self.entries, Value::Formation | Handled | [104](../../crates/crysirror-system4/src/bootstrap.rs#L104) |
 
-### input.rs / Input::clear_one
+### Input.rs / Input::clear_one
 
 ```rust
 fn clear_one(&mut self, code: i32) -> Result<()>
@@ -881,7 +964,7 @@ fn clear_one(&mut self, code: i32) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `!(0..256).contains(&code)` | Local state/value operations | Handled | [71](../../crates/crysirror-system4/src/input.rs#L71) |
 
-### input.rs / Input::key
+### Input.rs / Input::key
 
 ```rust
 fn key(&self, code: i32) -> Result<i32>
@@ -891,7 +974,7 @@ fn key(&self, code: i32) -> Result<i32>
 | --- | --- | --- | --- | --- |
 | `condition` | `!(0..256).contains(&code)` | Local state/value operations | Handled | [57](../../crates/crysirror-system4/src/input.rs#L57) |
 
-### math.rs / scalar
+### Math.rs / scalar
 
 ```rust
 fn scalar(
@@ -914,7 +997,7 @@ fn scalar(
 | `condition` | `matches!(name, b"Swap" \| b"SwapF")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [167](../../crates/crysirror-system4/src/math.rs#L167) |
 | `condition` | `name == b"Swap"` | Local state/value operations | Handled | [169](../../crates/crysirror-system4/src/math.rs#L169) |
 
-### math_random.rs / Random::dispatch_array_checked
+### Math_random.rs / Random::dispatch_array_checked
 
 ```rust
 fn dispatch_array_checked(
@@ -934,7 +1017,7 @@ fn dispatch_array_checked(
 | `(name, kind, args)` | `_` | Local state/value operations | Handled | [87](../../crates/crysirror-system4/src/math_random.rs#L87) |
 | `condition` | `!(0..=256).contains(&id)` | HllReturn::Scalar | Handled | [89](../../crates/crysirror-system4/src/math_random.rs#L89) |
 
-### math_random.rs / Random::dispatch_checked
+### Math_random.rs / Random::dispatch_checked
 
 ```rust
 fn dispatch_checked(
@@ -954,7 +1037,7 @@ fn dispatch_checked(
 | `condition; under name=b"RandTable"` | `!(0..=256).contains(&id)` | HllReturn::Scalar | Handled | [246](../../crates/crysirror-system4/src/math_random.rs#L246) |
 | `name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [257](../../crates/crysirror-system4/src/math_random.rs#L257) |
 
-### native_async.rs / NativeAsync::dispatch
+### Native_async.rs / NativeAsync::dispatch
 
 ```rust
 fn dispatch(
@@ -970,7 +1053,7 @@ fn dispatch(
 | --- | --- | --- | --- | --- |
 | `condition` | `library.name != b"Math" \|\| function.name != b"SetSeedByCurrentTime"` | Local state/value operations | Handled | [44](../../crates/crysirror-system4/src/native_async.rs#L44) |
 
-### native_audio.rs / NativeAudio::configure
+### Native_audio.rs / NativeAudio::configure
 
 ```rust
 fn configure(
@@ -986,7 +1069,7 @@ fn configure(
 | `condition` | `groups[0].name == b"Master" \|\| groups[0].name == b"\x83\x7d\x83\x58\x83\x5e\x81\x5b"` | Local state/value operations | Handled | [207](../../crates/crysirror-system4/src/native_audio.rs#L207) |
 | `condition` | `group.name == b"Voice" \|\| group.name == b"\x89\xb9\x90\xba"` | Local state/value operations | Handled | [229](../../crates/crysirror-system4/src/native_audio.rs#L229) |
 
-### native_audio.rs / NativeAudio::dispatch
+### Native_audio.rs / NativeAudio::dispatch
 
 ```rust
 fn dispatch(
@@ -1015,7 +1098,7 @@ fn dispatch(
 | `condition` | `number < 0 \|\| !self.channels.contains_key(&key)` | HllReturn::Scalar | Partial: unsupported original SACT audio export {} | [841](../../crates/crysirror-system4/src/native_audio.rs#L841) |
 | `(name, values.as_slice())` | `_` | Local state/value operations | Partial: unsupported original SACT audio export/ABI {} | [1013](../../crates/crysirror-system4/src/native_audio.rs#L1013) |
 
-### native_audio.rs / NativeAudio::dispatch_mixer
+### Native_audio.rs / NativeAudio::dispatch_mixer
 
 ```rust
 fn dispatch_mixer(
@@ -1039,7 +1122,7 @@ fn dispatch_mixer(
 | `condition; under (name, &args[1])=(b"SetMixerVolume" \| b"SetMixerMute", Argument::Scalar { bits, .. })` | `name == b"SetMixerMute"` | Local state/value operations | Handled | [466](../../crates/crysirror-system4/src/native_audio.rs#L466) |
 | `(name, &args[1])` | `_` | Local state/value operations | Handled | [486](../../crates/crysirror-system4/src/native_audio.rs#L486) |
 
-### native_audio.rs / NativeAudio::dispatch_reviewed_unavailable
+### Native_audio.rs / NativeAudio::dispatch_reviewed_unavailable
 
 ```rust
 fn dispatch_reviewed_unavailable(
@@ -1058,7 +1141,7 @@ fn dispatch_reviewed_unavailable(
 | `condition` | `self.metadata.reviewed_music.is_none() && matches!( function.name.as_slice(), b"Music_GetLoopCount" \| b"Music_GetSamplePos" \| b"Music_GetSampleLength" )` | Local state/value operations | Handled | [300](../../crates/crysirror-system4/src/native_audio.rs#L300) |
 | `condition` | `function.name == b"Music_Seek"` | Local state/value operations | Handled | [317](../../crates/crysirror-system4/src/native_audio.rs#L317) |
 
-### native_audio.rs / NativeAudio::new_channel
+### Native_audio.rs / NativeAudio::new_channel
 
 ```rust
 fn new_channel(
@@ -1074,7 +1157,7 @@ fn new_channel(
 | --- | --- | --- | --- | --- |
 | `condition` | `number < 0 \|\| key.kind == Kind::Music` | Local state/value operations | Handled | [514](../../crates/crysirror-system4/src/native_audio.rs#L514) |
 
-### native_audio/analysis.rs / NativeAudio::dispatch_analysis
+### Native_audio/analysis.rs / NativeAudio::dispatch_analysis
 
 ```rust
 fn dispatch_analysis(
@@ -1098,7 +1181,7 @@ fn dispatch_analysis(
 | `(name, args.as_slice())` | `_` | Local state/value operations | Handled | [166](../../crates/crysirror-system4/src/native_audio/analysis.rs#L166) |
 | `condition` | `name == b"Music_GetFormat"` | i32::from | Handled | [207](../../crates/crysirror-system4/src/native_audio/analysis.rs#L207) |
 
-### native_audio/errors.rs / NativeAudio::configure_errors
+### Native_audio/errors.rs / NativeAudio::configure_errors
 
 ```rust
 fn configure_errors(
@@ -1113,7 +1196,7 @@ fn configure_errors(
 | --- | --- | --- | --- | --- |
 | `condition` | `f.name != b"MusicSystem" \|\| function.name != b"SetErrorOutput"` | Local state/value operations | Handled | [23](../../crates/crysirror-system4/src/native_audio/errors.rs#L23) |
 
-### native_audio/lifecycle.rs / NativeAudio::prepare_file
+### Native_audio/lifecycle.rs / NativeAudio::prepare_file
 
 ```rust
 fn prepare_file(
@@ -1129,7 +1212,7 @@ fn prepare_file(
 | --- | --- | --- | --- | --- |
 | `condition` | `*id < 0` | HllReturn::Scalar | Handled | [344](../../crates/crysirror-system4/src/native_audio/lifecycle.rs#L344) |
 
-### native_audio_profile.rs / load
+### Native_audio_profile.rs / load
 
 ```rust
 fn load(
@@ -1143,7 +1226,7 @@ fn load(
 | --- | --- | --- | --- | --- |
 | `condition` | `format!("{:x}", Sha256::digest(&bytes)) != hash` | Local state/value operations | Handled | [52](../../crates/crysirror-system4/src/native_audio_profile.rs#L52) |
 
-### native_audio_profile.rs / ReviewedMusic::unavailable
+### Native_audio_profile.rs / ReviewedMusic::unavailable
 
 ```rust
 fn unavailable(self, name: &[u8]) -> bool
@@ -1153,7 +1236,7 @@ fn unavailable(self, name: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition; under self=Self::Rance7Original` | `matches!( name, b"Music_Pause" \| b"Music_Restart" \| b"Music_IsPause" \| b"Music_GetLoopCount" \| b"Music_GetSamplePos" \| b"Music_GetSampleLength" \| b"Music_Seek" )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [65](../../crates/crysirror-system4/src/native_audio_profile.rs#L65) |
 
-### native_cg.rs / NativeCg::copy_sprite
+### Native_cg.rs / NativeCg::copy_sprite
 
 ```rust
 fn copy_sprite(
@@ -1170,7 +1253,7 @@ fn copy_sprite(
 | --- | --- | --- | --- | --- |
 | `condition` | `library.name != b"SACT2" \|\| f.name != b"SP_CreateCopy"` | Local state/value operations | Handled | [645](../../crates/crysirror-system4/src/native_cg.rs#L645) |
 
-### native_cg.rs / NativeCg::dispatch_inner
+### Native_cg.rs / NativeCg::dispatch_inner
 
 ```rust
 fn dispatch_inner(
@@ -1190,7 +1273,7 @@ fn dispatch_inner(
 | `condition; under (function.name.as_slice(), arguments.as_slice())=( b"SP_SetCG", [ Argument::Scalar { kind: 10, bits: number, }, Argument::Scalar { kind: 10, bits: id }, ], )` | `*number < 1 \|\| *id < 1` | HllReturn::Scalar | Handled | [387](../../crates/crysirror-system4/src/native_cg.rs#L387) |
 | `(function.name.as_slice(), arguments.as_slice())` | `_` | Local state/value operations | Handled | [439](../../crates/crysirror-system4/src/native_cg.rs#L439) |
 
-### native_cg.rs / NativeCg::sprite_clear_target
+### Native_cg.rs / NativeCg::sprite_clear_target
 
 ```rust
 fn sprite_clear_target(
@@ -1206,7 +1289,7 @@ fn sprite_clear_target(
 | `condition; under (function.name.as_slice(), args.as_slice())=( b"SP_SetCG", [ Argument::Scalar { kind: 10, bits: number, }, Argument::Scalar { kind: 10, bits: id }, ], )` | `*number < 1 \|\| *id < 1` | Local state/value operations | Handled | [108](../../crates/crysirror-system4/src/native_cg.rs#L108) |
 | `(function.name.as_slice(), args.as_slice())` | `_` | Local state/value operations | Handled | [123](../../crates/crysirror-system4/src/native_cg.rs#L123) |
 
-### native_cg.rs / NativeCg::surface_replacement
+### Native_cg.rs / NativeCg::surface_replacement
 
 ```rust
 fn surface_replacement(
@@ -1219,7 +1302,7 @@ fn surface_replacement(
 | --- | --- | --- | --- | --- |
 | `condition` | `library.name != b"SACT2" \|\| !matches!( library.functions[function].name.as_slice(), b"SP_Create" \| b"SP_CreatePixelOnly" \| b"SP_Delete" )` | Local state/value operations | Handled | [277](../../crates/crysirror-system4/src/native_cg.rs#L277) |
 
-### native_cg/window.rs / NativeCg::install_wallpaper_snapshot
+### Native_cg/window.rs / NativeCg::install_wallpaper_snapshot
 
 ```rust
 fn install_wallpaper_snapshot(
@@ -1237,7 +1320,7 @@ fn install_wallpaper_snapshot(
 | --- | --- | --- | --- | --- |
 | `condition` | `let Err(error) = host.submit_engine( owner, 1, &serde_json::to_vec(&serde_json::json!({"layers":[command]}))?, )` | host.release_image_resource | Unsupported: Unconditional rejection | [192](../../crates/crysirror-system4/src/native_cg/window.rs#L192) |
 
-### native_confirm.rs / NativeConfirm::dispatch
+### Native_confirm.rs / NativeConfirm::dispatch
 
 ```rust
 fn dispatch(
@@ -1256,7 +1339,7 @@ fn dispatch(
 | `name; under (function.name.as_slice(), function.return_kind, args.as_slice())=(name, 10, [Argument::String { bytes, .. }, Argument::Scalar { kind: 10, bits: key }])` | `_` | Local state/value operations | Unsupported: unsupported Confirm2 export {} | [185](../../crates/crysirror-system4/src/native_confirm.rs#L185) |
 | `(function.name.as_slice(), function.return_kind, args.as_slice())` | `_` | Local state/value operations | Unsupported: unsupported Confirm2 function/ABI {} | [187](../../crates/crysirror-system4/src/native_confirm.rs#L187) |
 
-### native_csv.rs / run
+### Native_csv.rs / run
 
 ```rust
 fn run(
@@ -1275,7 +1358,7 @@ fn run(
 | --- | --- | --- | --- | --- |
 | `(name.as_slice(), args.as_slice())` | `_` | Local state/value operations | Handled | [357](../../crates/crysirror-system4/src/native_csv.rs#L357) |
 
-### native_csv.rs / signature
+### Native_csv.rs / signature
 
 ```rust
 fn signature(m: &Machine, call: &ExternalCall) -> Result<(Vec<u8>, Vec<Argument>)>
@@ -1285,7 +1368,7 @@ fn signature(m: &Machine, call: &ExternalCall) -> Result<(Vec<u8>, Vec<Argument>
 | --- | --- | --- | --- | --- |
 | `(f.name.as_slice(), args.as_slice())` | `_` | Local state/value operations | Partial: unsupported native CSV export/ABI {} | [202](../../crates/crysirror-system4/src/native_csv.rs#L202) |
 
-### native_csv.rs / NativeCsv::dispatch
+### Native_csv.rs / NativeCsv::dispatch
 
 ```rust
 fn dispatch(
@@ -1303,7 +1386,7 @@ fn dispatch(
 | `condition` | `matches!(name.as_slice(), b"CSV_Load" \| b"CSV_SaveAs")` | Local state/value operations | Handled | [108](../../crates/crysirror-system4/src/native_csv.rs#L108) |
 | `condition` | `name == b"CSV_Save"` | Local state/value operations | Handled | [113](../../crates/crysirror-system4/src/native_csv.rs#L113) |
 
-### native_dialog.rs / NativeDialog::dispatch
+### Native_dialog.rs / NativeDialog::dispatch
 
 ```rust
 fn dispatch(
@@ -1334,7 +1417,7 @@ fn dispatch(
 | `(code, choice)` | `(15, 1)` | Local state/value operations | Handled | [159](../../crates/crysirror-system4/src/native_dialog.rs#L159) |
 | `(code, choice)` | `_` | Local state/value operations | Unsupported: System4 unsupported modal completion | [160](../../crates/crysirror-system4/src/native_dialog.rs#L160) |
 
-### native_draw.rs / NativeDraw::dispatch
+### Native_draw.rs / NativeDraw::dispatch
 
 ```rust
 fn dispatch(
@@ -1359,7 +1442,7 @@ fn dispatch(
 | `function.name.as_slice(); under (function.name.as_slice(), values.as_slice())=( b"Copy" \| b"CopyAMap" \| b"CopyWithAlphaMap", [dst, dx, dy, src, sx, sy, w, h], )` | `_` | Local state/value operations | Handled | [344](../../crates/crysirror-system4/src/native_draw.rs#L344) |
 | `(function.name.as_slice(), values.as_slice())` | `_` | Local state/value operations | Unsupported: unsupported original DrawGraph export/ABI {} | [384](../../crates/crysirror-system4/src/native_draw.rs#L384) |
 
-### native_draw/filtered_copy.rs / Run::begin
+### Native_draw/filtered_copy.rs / Run::begin
 
 ```rust
 fn begin(
@@ -1380,7 +1463,7 @@ fn begin(
 | `condition` | `matches!(name, b"CopyReverseAMapLR" \| b"CopyReverseAMapUD")` | Local state/value operations | Handled | [102](../../crates/crysirror-system4/src/native_draw/filtered_copy.rs#L102) |
 | `condition` | `matches!(name, b"CopyReverseAMapLR" \| b"CopyReverseAMapUD")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [102](../../crates/crysirror-system4/src/native_draw/filtered_copy.rs#L102) |
 
-### native_draw/filtered_copy.rs / Run::recognizes
+### Native_draw/filtered_copy.rs / Run::recognizes
 
 ```rust
 fn recognizes(name: &[u8]) -> bool
@@ -1390,7 +1473,7 @@ fn recognizes(name: &[u8]) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!( name, b"CopyReverseLR" \| b"CopyReverseUD" \| b"CopyReverseAMapLR" \| b"CopyReverseAMapUD" \| b"CopyReverseLRWithAMap" \| b"CopyReverseUDWithAMap" )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [20](../../crates/crysirror-system4/src/native_draw/filtered_copy.rs#L20) |
 
-### native_draw/filters.rs / operation
+### Native_draw/filters.rs / operation
 
 ```rust
 fn operation(
@@ -1414,7 +1497,7 @@ fn operation(
 | `condition` | `matches!(name, b"CopyAMapWidthBlur" \| b"CopyAMapHeightBlur")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [170](../../crates/crysirror-system4/src/native_draw/filters.rs#L170) |
 | `condition` | `matches!(name, b"CopyWidthBlur" \| b"CopyAMapWidthBlur")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [179](../../crates/crysirror-system4/src/native_draw/filters.rs#L179) |
 
-### native_draw/font_state.rs / FontState::dispatch
+### Native_draw/font_state.rs / FontState::dispatch
 
 ```rust
 fn dispatch(
@@ -1436,7 +1519,7 @@ fn dispatch(
 | `(name, args)` | `(b"GetFontColor", refs) if refs.len() == 3` | Vec::new, i32::from | Handled | [123](../../crates/crysirror-system4/src/native_draw/font_state.rs#L123) |
 | `(name, args)` | `_` | Local state/value operations | Unsupported: System4 original font control argument ABI | [142](../../crates/crysirror-system4/src/native_draw/font_state.rs#L142) |
 
-### native_draw/geometry.rs / operation
+### Native_draw/geometry.rs / operation
 
 ```rust
 fn operation(
@@ -1465,7 +1548,7 @@ fn operation(
 | `condition` | `matches!(name, b"DrawLine" \| b"DrawLineToAMap")` | Local state/value operations | Handled | [379](../../crates/crysirror-system4/src/native_draw/geometry.rs#L379) |
 | `condition` | `matches!(name, b"DrawLine" \| b"DrawLineToAMap")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [379](../../crates/crysirror-system4/src/native_draw/geometry.rs#L379) |
 
-### native_draw/native_text.rs / Run::prepare
+### Native_draw/native_text.rs / Run::prepare
 
 ```rust
 fn prepare(
@@ -1485,7 +1568,7 @@ fn prepare(
 | --- | --- | --- | --- | --- |
 | `condition` | `name == "ＭＳ 明朝"` | Local state/value operations | Handled | [74](../../crates/crysirror-system4/src/native_draw/native_text.rs#L74) |
 
-### native_draw/normalized.rs / operation
+### Native_draw/normalized.rs / operation
 
 ```rust
 fn operation(
@@ -1512,7 +1595,7 @@ fn operation(
 | `condition` | `matches!( name, b"BlendScreen" \| b"BlendScreenAlpha" \| b"FillScreen" \| b"ScreenDA_DAxSA" )` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [281](../../crates/crysirror-system4/src/native_draw/normalized.rs#L281) |
 | `condition` | `name == b"BlendAddSatur"` | Local state/value operations | Handled | [290](../../crates/crysirror-system4/src/native_draw/normalized.rs#L290) |
 
-### native_draw/polygon.rs / operation
+### Native_draw/polygon.rs / operation
 
 ```rust
 fn operation(
@@ -1531,7 +1614,7 @@ fn operation(
 | `condition` | `matches!(name, b"DrawPolygon" \| b"DrawColorPolygon")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [23](../../crates/crysirror-system4/src/native_draw/polygon.rs#L23) |
 | `condition` | `name == b"DrawPolygon"` | Local state/value operations | Handled | [48](../../crates/crysirror-system4/src/native_draw/polygon.rs#L48) |
 
-### native_draw/stretch.rs / operation
+### Native_draw/stretch.rs / operation
 
 ```rust
 fn operation(
@@ -1559,7 +1642,7 @@ fn operation(
 | `condition` | `name == b"CopyStretchBlend"` | Local state/value operations | Handled | [123](../../crates/crysirror-system4/src/native_draw/stretch.rs#L123) |
 | `condition` | `name == b"CopyStretchBlend"` | Local state/value operations | Handled | [128](../../crates/crysirror-system4/src/native_draw/stretch.rs#L128) |
 
-### native_draw_profile.rs / load_modules
+### Native_draw_profile.rs / load_modules
 
 ```rust
 fn load_modules(
@@ -1574,7 +1657,7 @@ fn load_modules(
 | --- | --- | --- | --- | --- |
 | `condition` | `format!("{:x}", Sha256::digest(&bytes)) != hash` | Local state/value operations | Handled | [100](../../crates/crysirror-system4/src/native_draw_profile.rs#L100) |
 
-### native_effect.rs / sample
+### Native_effect.rs / sample
 
 ```rust
 fn sample(
@@ -1595,7 +1678,7 @@ fn sample(
 | `condition` | `kind == 2 \|\| kind == 4` | Local state/value operations | Handled | [606](../../crates/crysirror-system4/src/native_effect.rs#L606) |
 | `condition` | `kind == 2 \|\| kind == 4` | Local state/value operations | Handled | [607](../../crates/crysirror-system4/src/native_effect.rs#L607) |
 
-### native_effect.rs / NativeEffect::dispatch
+### Native_effect.rs / NativeEffect::dispatch
 
 ```rust
 fn dispatch(
@@ -1639,7 +1722,7 @@ fn dispatch(
 | `condition; under receiver=else: run.kind == 0 \|\| run.skip \|\| final_frame && run.endpoint_seen / receiver=else: run.kind == 24 / receiver=else: run.kind == 53 / receiver=else: run.kind == 52` | `run.kind == 27` | Local state/value operations | Handled | [474](../../crates/crysirror-system4/src/native_effect.rs#L474) |
 | `condition; under receiver=else: run.kind == 0 \|\| run.skip \|\| final_frame && run.endpoint_seen / receiver=else: run.kind == 24 / receiver=else: run.kind == 53 / receiver=else: run.kind == 52 / receiver=else: run.kind == 27` | `matches!(run.kind, 18 \| 42)` | mask::sample | Handled | [482](../../crates/crysirror-system4/src/native_effect.rs#L482) |
 
-### native_effect/blind.rs / sample
+### Native_effect/blind.rs / sample
 
 ```rust
 fn sample(
@@ -1655,7 +1738,7 @@ fn sample(
 | --- | --- | --- | --- | --- |
 | `condition` | `kind != 9 && vertical != (kind == 7)` | Local state/value operations | Handled | [36](../../crates/crysirror-system4/src/native_effect/blind.rs#L36) |
 
-### native_effect/blind.rs / validate
+### Native_effect/blind.rs / validate
 
 ```rust
 fn validate(kind: i32, size: [u32; 2], duration: u32) -> Result<()>
@@ -1665,7 +1748,7 @@ fn validate(kind: i32, size: [u32; 2], duration: u32) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 9 \|\| axis == usize::from(kind == 7)` | Local state/value operations | Handled | [10](../../crates/crysirror-system4/src/native_effect/blind.rs#L10) |
 
-### native_effect/blur.rs / immediate
+### Native_effect/blur.rs / immediate
 
 ```rust
 fn immediate(kind: i32, duration: u32) -> bool
@@ -1675,7 +1758,7 @@ fn immediate(kind: i32, duration: u32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind, 11 \| 19 \| 40 \| 41)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [9](../../crates/crysirror-system4/src/native_effect/blur.rs#L9) |
 
-### native_effect/blur.rs / recognizes
+### Native_effect/blur.rs / recognizes
 
 ```rust
 fn recognizes(kind: i32) -> bool
@@ -1685,7 +1768,7 @@ fn recognizes(kind: i32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind, 6 \| 11 \| 19 \| 40 \| 41 \| 50 \| 51)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [6](../../crates/crysirror-system4/src/native_effect/blur.rs#L6) |
 
-### native_effect/blur.rs / sample
+### Native_effect/blur.rs / sample
 
 ```rust
 fn sample(
@@ -1708,7 +1791,7 @@ fn sample(
 | `condition` | `kind == 50` | Local state/value operations | Handled | [191](../../crates/crysirror-system4/src/native_effect/blur.rs#L191) |
 | `condition` | `kind == 50` | ImageInput::Resource | Handled | [198](../../crates/crysirror-system4/src/native_effect/blur.rs#L198) |
 
-### native_effect/blur.rs / validate
+### Native_effect/blur.rs / validate
 
 ```rust
 fn validate(kind: i32, size: [u32; 2], duration: u32) -> Result<()>
@@ -1722,7 +1805,7 @@ fn validate(kind: i32, size: [u32; 2], duration: u32) -> Result<()>
 | `condition` | `matches!(kind, 50 \| 51) \|\| kind == 40 && duration > 1` | Local state/value operations | Handled | [32](../../crates/crysirror-system4/src/native_effect/blur.rs#L32) |
 | `condition` | `matches!(kind, 50 \| 51) \|\| kind == 41 && duration > 1` | Local state/value operations | Handled | [38](../../crates/crysirror-system4/src/native_effect/blur.rs#L38) |
 
-### native_effect/feedback.rs / recognizes
+### Native_effect/feedback.rs / recognizes
 
 ```rust
 fn recognizes(kind: i32) -> bool
@@ -1732,7 +1815,7 @@ fn recognizes(kind: i32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind, 10 \| 30 \| 52)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [6](../../crates/crysirror-system4/src/native_effect/feedback.rs#L6) |
 
-### native_effect/feedback.rs / sample
+### Native_effect/feedback.rs / sample
 
 ```rust
 fn sample(
@@ -1748,7 +1831,7 @@ fn sample(
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 10` | f64::from, i64::from | Handled | [39](../../crates/crysirror-system4/src/native_effect/feedback.rs#L39) |
 
-### native_effect/geometry.rs / recognizes
+### Native_effect/geometry.rs / recognizes
 
 ```rust
 fn recognizes(kind: i32) -> bool
@@ -1758,7 +1841,7 @@ fn recognizes(kind: i32) -> bool
 | --- | --- | --- | --- | --- |
 | `condition` | `matches!(kind, 32 \| 33 \| 43 \| 44 \| 48)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [6](../../crates/crysirror-system4/src/native_effect/geometry.rs#L6) |
 
-### native_effect/geometry.rs / sample
+### Native_effect/geometry.rs / sample
 
 ```rust
 fn sample(
@@ -1780,7 +1863,7 @@ fn sample(
 | `condition` | `kind == 32` | u64::from | Handled | [112](../../crates/crysirror-system4/src/native_effect/geometry.rs#L112) |
 | `condition` | `kind == 32` | Local state/value operations | Handled | [138](../../crates/crysirror-system4/src/native_effect/geometry.rs#L138) |
 
-### native_effect/geometry.rs / validate
+### Native_effect/geometry.rs / validate
 
 ```rust
 fn validate(kind: i32, size: [u32; 2], duration: u32) -> Result<()>
@@ -1792,7 +1875,7 @@ fn validate(kind: i32, size: [u32; 2], duration: u32) -> Result<()>
 | `condition` | `matches!(kind, 32 \| 33)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [10](../../crates/crysirror-system4/src/native_effect/geometry.rs#L10) |
 | `condition` | `kind != 48` | Local state/value operations | Handled | [16](../../crates/crysirror-system4/src/native_effect/geometry.rs#L16) |
 
-### native_effect/mask.rs / sample
+### Native_effect/mask.rs / sample
 
 ```rust
 fn sample(
@@ -1810,7 +1893,7 @@ fn sample(
 | `condition` | `kind == 18` | Local state/value operations | Handled | [252](../../crates/crysirror-system4/src/native_effect/mask.rs#L252) |
 | `condition` | `kind == 18` | Local state/value operations | Handled | [256](../../crates/crysirror-system4/src/native_effect/mask.rs#L256) |
 
-### native_effect/mask.rs / Mask::dispatch
+### Native_effect/mask.rs / Mask::dispatch
 
 ```rust
 fn dispatch(
@@ -1829,7 +1912,7 @@ fn dispatch(
 | `condition` | `l.name != b"SACT2" \|\| !matches!(f.name.as_slice(), b"EffectSetMask" \| b"EffectSetMaskSP")` | Local state/value operations | Handled | [56](../../crates/crysirror-system4/src/native_effect/mask.rs#L56) |
 | `condition` | `f.name == b"EffectSetMaskSP"` | HllReturn::Scalar, Phase::Pixels, self.resource.clone | Handled | [79](../../crates/crysirror-system4/src/native_effect/mask.rs#L79) |
 
-### native_effect/quake.rs / Quake::sample
+### Native_effect/quake.rs / Quake::sample
 
 ```rust
 fn sample(
@@ -1847,7 +1930,7 @@ fn sample(
 | `condition` | `self.mode == 0` | f64::from | Handled | [71](../../crates/crysirror-system4/src/native_effect/quake.rs#L71) |
 | `condition` | `self.mode == 1` | f64::from | Handled | [80](../../crates/crysirror-system4/src/native_effect/quake.rs#L80) |
 
-### native_effect/rotation.rs / sample
+### Native_effect/rotation.rs / sample
 
 ```rust
 fn sample(
@@ -1864,7 +1947,7 @@ fn sample(
 | --- | --- | --- | --- | --- |
 | `condition` | `kind >= 22` | Local state/value operations | Handled | [44](../../crates/crysirror-system4/src/native_effect/rotation.rs#L44) |
 
-### native_file.rs / execute
+### Native_file.rs / execute
 
 ```rust
 fn execute(
@@ -1881,7 +1964,7 @@ fn execute(
 | --- | --- | --- | --- | --- |
 | `condition; under request=Request::GetTime(location, slot, offset)` | `kind == 10` | Local state/value operations | Handled | [604](../../crates/crysirror-system4/src/native_file.rs#L604) |
 
-### native_file.rs / NativeFile::dispatch
+### Native_file.rs / NativeFile::dispatch
 
 ```rust
 fn dispatch(
@@ -1901,7 +1984,7 @@ fn dispatch(
 | `condition` | `empty_string && name != b"Open"` | Local state/value operations | Handled | [282](../../crates/crysirror-system4/src/native_file.rs#L282) |
 | `(name, args.as_slice())` | `_` | Local state/value operations | Partial: System4 unsupported File export/ABI: {} | [344](../../crates/crysirror-system4/src/native_file.rs#L344) |
 
-### native_file/codec.rs / walk
+### Native_file/codec.rs / walk
 
 ```rust
 fn walk(
@@ -1924,7 +2007,7 @@ fn walk(
 | `condition` | `matches!(kind, 10 \| 11 \| 47)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [73](../../crates/crysirror-system4/src/native_file/codec.rs#L73) |
 | `condition` | `kind == 12` | Arc::new, Object::String | Handled | [85](../../crates/crysirror-system4/src/native_file/codec.rs#L85) |
 
-### native_files.rs / NativeFiles::dispatch
+### Native_files.rs / NativeFiles::dispatch
 
 ```rust
 fn dispatch(
@@ -1949,7 +2032,7 @@ fn dispatch(
 | `condition` | `code == 10 && (bytes.is_empty() \|\| bytes.ends_with(b"/") \|\| bytes.ends_with(b"\\"))` | Local state/value operations | Handled | [189](../../crates/crysirror-system4/src/native_files.rs#L189) |
 | `condition` | `code == 16` | Local state/value operations | Handled | [197](../../crates/crysirror-system4/src/native_files.rs#L197) |
 
-### native_input_string.rs / NativeInputString::dispatch
+### Native_input_string.rs / NativeInputString::dispatch
 
 ```rust
 fn dispatch(
@@ -1969,7 +2052,7 @@ fn dispatch(
 | `(name, args.as_slice())` | `_` | Local state/value operations | Handled | [213](../../crates/crysirror-system4/src/native_input_string.rs#L213) |
 | `condition` | `name == b"Begin"` | host.replace_text_input_committed, String::new | Handled | [217](../../crates/crysirror-system4/src/native_input_string.rs#L217) |
 
-### native_logo.rs / load_catalog
+### Native_logo.rs / load_catalog
 
 ```rust
 fn load_catalog(
@@ -1984,7 +2067,7 @@ fn load_catalog(
 | --- | --- | --- | --- | --- |
 | `condition` | `!(106..=109).contains(&id)` | Local state/value operations | Handled | [374](../../crates/crysirror-system4/src/native_logo.rs#L374) |
 
-### native_logo.rs / NativeLogo::dispatch
+### Native_logo.rs / NativeLogo::dispatch
 
 ```rust
 fn dispatch(
@@ -2003,7 +2086,7 @@ fn dispatch(
 | `condition` | `library.name != b"AliceLogo2"` | Local state/value operations | Handled | [167](../../crates/crysirror-system4/src/native_logo.rs#L167) |
 | `(name, args.as_slice())` | `_` | Local state/value operations | Partial: unsupported native AliceLogo2 export/ABI {} args={:?} return_kind={} | [319](../../crates/crysirror-system4/src/native_logo.rs#L319) |
 
-### native_logo.rs / Run::advance
+### Native_logo.rs / Run::advance
 
 ```rust
 fn advance(
@@ -2022,7 +2105,7 @@ fn advance(
 | --- | --- | --- | --- | --- |
 | `condition; under &mut self.phase=Phase::Clock` | `input.key(key)? != 0` | Local state/value operations | Handled | [672](../../crates/crysirror-system4/src/native_logo.rs#L672) |
 
-### native_logs.rs / run
+### Native_logs.rs / run
 
 ```rust
 fn run(
@@ -2041,7 +2124,7 @@ fn run(
 | `condition` | `matches!( name.as_slice(), b"AddInt" \| b"AddString" \| b"SetLineMax" \| b"Clear" \| b"Add" \| b"ConvertFromMsgLogManager" \| b"Load" )` | Local state/value operations | Handled | [245](../../crates/crysirror-system4/src/native_logs.rs#L245) |
 | `(library.as_slice(), name.as_slice(), args.as_slice())` | `_` | Local state/value operations | Handled | [401](../../crates/crysirror-system4/src/native_logs.rs#L401) |
 
-### native_logs.rs / signature
+### Native_logs.rs / signature
 
 ```rust
 fn signature(m: &Machine, call: &ExternalCall) -> Result<(Vec<u8>, Vec<u8>, Vec<Argument>)>
@@ -2051,7 +2134,7 @@ fn signature(m: &Machine, call: &ExternalCall) -> Result<(Vec<u8>, Vec<u8>, Vec<
 | --- | --- | --- | --- | --- |
 | `(lib.name.as_slice(), f.name.as_slice(), args.as_slice())` | `_` | Local state/value operations | Partial: unsupported original message HLL {}/{} ABI | [216](../../crates/crysirror-system4/src/native_logs.rs#L216) |
 
-### native_logs.rs / NativeLogs::dispatch
+### Native_logs.rs / NativeLogs::dispatch
 
 ```rust
 fn dispatch(
@@ -2068,7 +2151,7 @@ fn dispatch(
 | --- | --- | --- | --- | --- |
 | `condition` | `library == b"MsgLogManager" && matches!(name.as_slice(), b"Save" \| b"Load")` | VfsPath::new, host.storage | Handled | [144](../../crates/crysirror-system4/src/native_logs.rs#L144) |
 
-### native_movie.rs / NativeMovie::dispatch
+### Native_movie.rs / NativeMovie::dispatch
 
 ```rust
 fn dispatch(
@@ -2087,7 +2170,7 @@ fn dispatch(
 | `condition` | `matches!(name, b"Init" \| b"Load" \| b"Play" \| b"IsPlay")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [147](../../crates/crysirror-system4/src/native_movie.rs#L147) |
 | `name` | `_` | Local state/value operations | Handled | [327](../../crates/crysirror-system4/src/native_movie.rs#L327) |
 
-### native_msgskip.rs / NativeMsgSkip::dispatch
+### Native_msgskip.rs / NativeMsgSkip::dispatch
 
 ```rust
 fn dispatch(
@@ -2108,7 +2191,7 @@ fn dispatch(
 | `function.name.as_slice(); under function.name.as_slice()=b"GetEnable" \| b"GetState" \| b"GetNumofMsg" \| b"GetNumofFlag"` | `_` | self.flags.as_ref | Handled | [264](../../crates/crysirror-system4/src/native_msgskip.rs#L264) |
 | `function.name.as_slice()` | `_` | Local state/value operations | Partial: unsupported original MsgSkip export {} | [268](../../crates/crysirror-system4/src/native_msgskip.rs#L268) |
 
-### native_pixel.rs / dispatch
+### Native_pixel.rs / dispatch
 
 ```rust
 fn dispatch(
@@ -2131,7 +2214,7 @@ fn dispatch(
 | `condition` | `name == b"SP_IsPtInRect" \|\| !sprite.alpha` | Local state/value operations | Handled | [72](../../crates/crysirror-system4/src/native_pixel.rs#L72) |
 | `condition` | `matches!(name, b"GetAlphaColor" \| b"SP_GetAMapValue")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [90](../../crates/crysirror-system4/src/native_pixel.rs#L90) |
 
-### native_sact_intrinsics.rs / dispatch
+### Native_sact_intrinsics.rs / dispatch
 
 ```rust
 fn dispatch(
@@ -2152,7 +2235,7 @@ fn dispatch(
 | `condition` | `name == b"StringPopFront"` | Arc::new, HllReturn::Scalar, i32::try_from | Handled | [135](../../crates/crysirror-system4/src/native_sact_intrinsics.rs#L135) |
 | `condition` | `name == b"IntToZenkaku"` | Local state/value operations | Handled | [195](../../crates/crysirror-system4/src/native_sact_intrinsics.rs#L195) |
 
-### native_sact_text.rs / NativeText::dispatch
+### Native_sact_text.rs / NativeText::dispatch
 
 ```rust
 fn dispatch(
@@ -2169,7 +2252,7 @@ fn dispatch(
 | --- | --- | --- | --- | --- |
 | `(f.name.as_slice(), args.as_slice(), scalars.as_deref())` | `_` | Local state/value operations | Handled | [508](../../crates/crysirror-system4/src/native_sact_text.rs#L508) |
 
-### native_save.rs / run_resume
+### Native_save.rs / run_resume
 
 ```rust
 fn run_resume(
@@ -2188,7 +2271,7 @@ fn run_resume(
 | `condition` | `args.code == 23` | legacy_json::parse, legacy_json::comments, codec::open_envelope, resume::Resume::decode_payload | Handled | [173](../../crates/crysirror-system4/src/native_save.rs#L173) |
 | `condition` | `args.code == 22` | codec::open_envelope, resume::Resume::decode_payload, codec::seal_envelope, crysirror_resource::capability_lookup::resolve_ascii_case_insensitive | Handled | [208](../../crates/crysirror-system4/src/native_save.rs#L208) |
 
-### native_save_cg.rs / NativeSaveCg::dispatch
+### Native_save_cg.rs / NativeSaveCg::dispatch
 
 ```rust
 fn dispatch(
@@ -2207,7 +2290,7 @@ fn dispatch(
 | --- | --- | --- | --- | --- |
 | `condition` | `library.name != b"SACT2" \|\| f.name != b"SP_SaveCG"` | Local state/value operations | Handled | [72](../../crates/crysirror-system4/src/native_save_cg.rs#L72) |
 
-### native_scene.rs / NativeScene::dispatch
+### Native_scene.rs / NativeScene::dispatch
 
 ```rust
 fn dispatch(
@@ -2226,7 +2309,7 @@ fn dispatch(
 | `condition` | `library.name != b"SACT2" \|\| !matches!( function.name.as_slice(), b"SetWP" \| b"SetWP_Color" \| b"WP_SetSP" )` | Local state/value operations | Handled | [177](../../crates/crysirror-system4/src/native_scene.rs#L177) |
 | `(function.name.as_slice(), values.as_slice())` | `_` | Local state/value operations | Handled | [283](../../crates/crysirror-system4/src/native_scene.rs#L283) |
 
-### native_scene_present.rs / NativePresent::dispatch
+### Native_scene_present.rs / NativePresent::dispatch
 
 ```rust
 fn dispatch(
@@ -2244,7 +2327,7 @@ fn dispatch(
 | --- | --- | --- | --- | --- |
 | `condition` | `library.name != b"SACT2" \|\| f.name != b"Update"` | Local state/value operations | Handled | [79](../../crates/crysirror-system4/src/native_scene_present.rs#L79) |
 
-### native_system.rs / NativeSystem::dispatch
+### Native_system.rs / NativeSystem::dispatch
 
 ```rust
 fn dispatch(
@@ -2268,7 +2351,7 @@ fn dispatch(
 | `condition` | `matches!(name, b"GetGameVersion" \| b"GetViewWidth" \| b"GetViewHeight")` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [200](../../crates/crysirror-system4/src/native_system.rs#L200) |
 | `name` | `_` | Local state/value operations | Handled | [559](../../crates/crysirror-system4/src/native_system.rs#L559) |
 
-### native_system/misc.rs / Misc::dispatch
+### Native_system/misc.rs / Misc::dispatch
 
 ```rust
 fn dispatch(
@@ -2288,7 +2371,7 @@ fn dispatch(
 | `condition` | `name == b"Debug_Pause"` | serde_json::from_slice, host.submit_engine, serde_json::to_vec, Dispatch::WaitUntil, host.now_ms | Handled | [112](../../crates/crysirror-system4/src/native_system/misc.rs#L112) |
 | `name` | `_` | Local state/value operations | Handled | [215](../../crates/crysirror-system4/src/native_system/misc.rs#L215) |
 
-### native_wallpaper_get.rs / NativeWallpaperGet::dispatch
+### Native_wallpaper_get.rs / NativeWallpaperGet::dispatch
 
 ```rust
 fn dispatch(
@@ -2307,7 +2390,7 @@ fn dispatch(
 | --- | --- | --- | --- | --- |
 | `condition` | `l.name != b"SACT2" \|\| f.name != b"WP_GetSP"` | Local state/value operations | Handled | [71](../../crates/crysirror-system4/src/native_wallpaper_get.rs#L71) |
 
-### sprites.rs / Sprite::layer
+### Sprites.rs / Sprite::layer
 
 ```rust
 fn layer(&self, number: i32) -> Result<Option<Value>>
@@ -2320,7 +2403,7 @@ fn layer(&self, number: i32) -> Result<Option<Value>>
 | `self.draw_method` | `_` | Local state/value operations | Handled | [87](../../crates/crysirror-system4/src/sprites.rs#L87) |
 | `condition` | `self.draw_method == 0` | f64::from | Handled | [119](../../crates/crysirror-system4/src/sprites.rs#L119) |
 
-### sprites.rs / Sprites::scalar
+### Sprites.rs / Sprites::scalar
 
 ```rust
 fn scalar(
@@ -2336,7 +2419,7 @@ fn scalar(
 | --- | --- | --- | --- | --- |
 | `(name, args)` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [434](../../crates/crysirror-system4/src/sprites.rs#L434) |
 
-### vm/array_find.rs / Machine::array_find_step
+### Vm/array_find.rs / Machine::array_find_step
 
 ```rust
 fn array_find_step(&mut self, mut find: Find) -> Result<()>
@@ -2346,7 +2429,7 @@ fn array_find_step(&mut self, mut find: Find) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `element_kind(kind)? == 12` | self.heap.string | Handled | [124](../../crates/crysirror-system4/src/vm/array_find.rs#L124) |
 
-### vm/array_find.rs / Machine::execute_array_find
+### Vm/array_find.rs / Machine::execute_array_find
 
 ```rust
 fn execute_array_find(
@@ -2359,7 +2442,7 @@ fn execute_array_find(
 | --- | --- | --- | --- | --- |
 | `instruction.name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [29](../../crates/crysirror-system4/src/vm/array_find.rs#L29) |
 
-### vm/array_sort.rs / Machine::execute_array_sort
+### Vm/array_sort.rs / Machine::execute_array_sort
 
 ```rust
 fn execute_array_sort(
@@ -2373,7 +2456,7 @@ fn execute_array_sort(
 | `i.name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [66](../../crates/crysirror-system4/src/vm/array_sort.rs#L66) |
 | `condition` | `selector != 0` | self.consume, usize::try_from | Handled | [99](../../crates/crysirror-system4/src/vm/array_sort.rs#L99) |
 
-### vm/arrays.rs / Machine::execute_array_allocation
+### Vm/arrays.rs / Machine::execute_array_allocation
 
 ```rust
 fn execute_array_allocation(
@@ -2393,7 +2476,7 @@ fn execute_array_allocation(
 | `var.kind` | `_` | Local state/value operations | Unsupported: System4 allocation of non-array variable | [26](../../crates/crysirror-system4/src/vm/arrays.rs#L26) |
 | `condition` | `i.name == "A_REALLOC"` | Action::ClearPage, Action::Consume, self.variable, Action::Release, Action::Array | Handled | [44](../../crates/crysirror-system4/src/vm/arrays.rs#L44) |
 
-### vm/arrays.rs / Machine::execute_array_values
+### Vm/arrays.rs / Machine::execute_array_values
 
 ```rust
 fn execute_array_values(
@@ -2422,7 +2505,7 @@ fn execute_array_values(
 | `condition; under i.name="A_POPBACK" \| "A_ERASE"` | `i.name == "A_ERASE"` | Local state/value operations | Handled | [391](../../crates/crysirror-system4/src/vm/arrays.rs#L391) |
 | `i.name` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [409](../../crates/crysirror-system4/src/vm/arrays.rs#L409) |
 
-### vm/control.rs / Machine::complete_pure_control
+### Vm/control.rs / Machine::complete_pure_control
 
 ```rust
 fn complete_pure_control(&mut self, call: &ExternalCall) -> Result<bool>
@@ -2438,7 +2521,7 @@ fn complete_pure_control(&mut self, call: &ExternalCall) -> Result<bool>
 | `code` | `0x1b` | self.validate_system, self.peek, self.heap.string, self.consume, self.release_string_now | Handled | [69](../../crates/crysirror-system4/src/vm/control.rs#L69) |
 | `code` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [90](../../crates/crysirror-system4/src/vm/control.rs#L90) |
 
-### vm/delegates.rs / Machine::delegate_call
+### Vm/delegates.rs / Machine::delegate_call
 
 ```rust
 fn delegate_call(
@@ -2452,7 +2535,7 @@ fn delegate_call(
 | --- | --- | --- | --- | --- |
 | `condition` | `owns_heap(kind) && !is_reference(kind) && value != -1` | self.heap.slot, Action::Release | Handled | [177](../../crates/crysirror-system4/src/vm/delegates.rs#L177) |
 
-### vm/delegates.rs / Machine::execute_delegates
+### Vm/delegates.rs / Machine::execute_delegates
 
 ```rust
 fn execute_delegates(
@@ -2471,7 +2554,7 @@ fn execute_delegates(
 | `condition; under instruction.name="DG_ASSIGN" \| "DG_PLUSA" \| "DG_MINUSA"` | `instruction.name == "DG_PLUSA"` | self.delegate_append | Handled | [302](../../crates/crysirror-system4/src/vm/delegates.rs#L302) |
 | `instruction.name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [381](../../crates/crysirror-system4/src/vm/delegates.rs#L381) |
 
-### vm/external.rs / Machine::complete_hll
+### Vm/external.rs / Machine::complete_hll
 
 ```rust
 fn complete_hll(&mut self, call: &ExternalCall, value: HllReturn) -> Result<()>
@@ -2485,7 +2568,7 @@ fn complete_hll(&mut self, call: &ExternalCall, value: HllReturn) -> Result<()>
 | `(kind, value)` | `(12, HllReturn::String(s))` | self.heap.alloc, Object::String, Arc::new | Handled | [149](../../crates/crysirror-system4/src/vm/external.rs#L149) |
 | `(kind, value)` | `_` | Local state/value operations | Unsupported: System4 HLL return ABI mismatch | [150](../../crates/crysirror-system4/src/vm/external.rs#L150) |
 
-### vm/functions.rs / Machine::execute_functions
+### Vm/functions.rs / Machine::execute_functions
 
 ```rust
 fn execute_functions(
@@ -2498,7 +2581,7 @@ fn execute_functions(
 | --- | --- | --- | --- | --- |
 | `instruction.name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [162](../../crates/crysirror-system4/src/vm/functions.rs#L162) |
 
-### vm/heap.rs / Heap::reference
+### Vm/heap.rs / Heap::reference
 
 ```rust
 fn reference(&mut self, id: i32) -> Result<()>
@@ -2508,7 +2591,7 @@ fn reference(&mut self, id: i32) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `id == -1` | Local state/value operations | Handled | [220](../../crates/crysirror-system4/src/vm/heap.rs#L220) |
 
-### vm/mod.rs / calculate
+### Vm/mod.rs / calculate
 
 ```rust
 fn calculate(op: &str, x: i32, y: i32) -> Result<i32>
@@ -2536,7 +2619,7 @@ fn calculate(op: &str, x: i32, y: i32) -> Result<i32>
 | `op` | `k if k.starts_with("F_")` | f32::from_bits | Handled | [1489](../../crates/crysirror-system4/src/vm/mod.rs#L1489) |
 | `op` | `_` | Local state/value operations | Unsupported: System4 unsupported arithmetic {op} | [1505](../../crates/crysirror-system4/src/vm/mod.rs#L1505) |
 
-### vm/mod.rs / Machine::action
+### Vm/mod.rs / Machine::action
 
 ```rust
 fn action(&mut self) -> Result<()>
@@ -2546,7 +2629,7 @@ fn action(&mut self) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition; under a=Action::InitStruct { index, slot, member, depth, }` | `v.kind == 13` | self.heap.get, self.actions.push | Handled | [502](../../crates/crysirror-system4/src/vm/mod.rs#L502) |
 
-### vm/mod.rs / Machine::alloc_structure
+### Vm/mod.rs / Machine::alloc_structure
 
 ```rust
 fn alloc_structure(&mut self, index: i32, depth: usize) -> Result<i32>
@@ -2556,7 +2639,7 @@ fn alloc_structure(&mut self, index: i32, depth: usize) -> Result<i32>
 | --- | --- | --- | --- | --- |
 | `condition` | `v.kind == 13` | self.alloc_structure | Handled | [255](../../crates/crysirror-system4/src/vm/mod.rs#L255) |
 
-### vm/mod.rs / Machine::array_step
+### Vm/mod.rs / Machine::array_step
 
 ```rust
 fn array_step(&mut self, mut b: ArrayBuild) -> Result<()>
@@ -2566,7 +2649,7 @@ fn array_step(&mut self, mut b: ArrayBuild) -> Result<()>
 | --- | --- | --- | --- | --- |
 | `condition` | `kind == 13` | self.alloc_structure, self.actions.push, Action::Array | Handled | [1311](../../crates/crysirror-system4/src/vm/mod.rs#L1311) |
 
-### vm/mod.rs / Machine::complete_pure_math
+### Vm/mod.rs / Machine::complete_pure_math
 
 ```rust
 fn complete_pure_math(
@@ -2580,7 +2663,7 @@ fn complete_pure_math(
 | --- | --- | --- | --- | --- |
 | `condition` | `library.name != b"Math"` | Local state/value operations | Handled | [694](../../crates/crysirror-system4/src/vm/mod.rs#L694) |
 
-### vm/mod.rs / Machine::copy_native_value
+### Vm/mod.rs / Machine::copy_native_value
 
 ```rust
 fn copy_native_value(&mut self, value: i32, kind: i32) -> Result<i32>
@@ -2591,7 +2674,7 @@ fn copy_native_value(&mut self, value: i32, kind: i32) -> Result<i32>
 | `condition` | `matches!(kind, 12 \| 13 \| 63) \|\| is_array(kind)` | self.copy_object | Handled | [1350](../../crates/crysirror-system4/src/vm/mod.rs#L1350) |
 | `condition` | `matches!(kind, 12 \| 13 \| 63)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1350](../../crates/crysirror-system4/src/vm/mod.rs#L1350) |
 
-### vm/mod.rs / Machine::copy_page_into
+### Vm/mod.rs / Machine::copy_page_into
 
 ```rust
 fn copy_page_into(&mut self, slot: i32, destination: i32, depth: usize) -> Result<()>
@@ -2602,7 +2685,7 @@ fn copy_page_into(&mut self, slot: i32, destination: i32, depth: usize) -> Resul
 | `condition` | `matches!(kind, 12 \| 13 \| 63) \|\| is_array(kind)` | self.copy_object | Handled | [1391](../../crates/crysirror-system4/src/vm/mod.rs#L1391) |
 | `condition` | `matches!(kind, 12 \| 13 \| 63)` | Local state/value operations | Guard / allowlist: Predicate only; execution is defined by its caller | [1391](../../crates/crysirror-system4/src/vm/mod.rs#L1391) |
 
-### vm/mod.rs / Machine::execute
+### Vm/mod.rs / Machine::execute
 
 ```rust
 fn execute(
@@ -2632,7 +2715,7 @@ fn execute(
 | `condition; under i.name="SH_LOCALINC" \| "SH_LOCALDEC"` | `i.name == "SH_LOCALINC"` | Local state/value operations | Handled | [1208](../../crates/crysirror-system4/src/vm/mod.rs#L1208) |
 | `i.name` | `_` | self.execute_strings, self.execute_array_values, self.execute_array_find, self.execute_array_sort, self.execute_shorthand | Unsupported: unsupported original instruction {} opcode={:#x} | [1244](../../crates/crysirror-system4/src/vm/mod.rs#L1244) |
 
-### vm/mod.rs / Machine::new
+### Vm/mod.rs / Machine::new
 
 ```rust
 fn new(program: Arc<Program>) -> Result<Self>
@@ -2644,7 +2727,7 @@ fn new(program: Arc<Program>) -> Result<Self>
 | `condition` | `let Some(f) = m.program.functions.iter().position(\|f\| f.name == b"0")` | Action::Call | Handled | [212](../../crates/crysirror-system4/src/vm/mod.rs#L212) |
 | `condition` | `g.kind == 13` | Action::InitGlobal | Handled | [217](../../crates/crysirror-system4/src/vm/mod.rs#L217) |
 
-### vm/primitives.rs / Machine::execute_primitives
+### Vm/primitives.rs / Machine::execute_primitives
 
 ```rust
 fn execute_primitives(
@@ -2663,7 +2746,7 @@ fn execute_primitives(
 | `condition; under i.name="SH_STRUCTREF2" \| "SH_REF_STRUCTREF2"` | `i.name == "SH_REF_STRUCTREF2"` | self.consume | Handled | [268](../../crates/crysirror-system4/src/vm/primitives.rs#L268) |
 | `i.name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [283](../../crates/crysirror-system4/src/vm/primitives.rs#L283) |
 
-### vm/resume.rs / Machine::finish_resume_save
+### Vm/resume.rs / Machine::finish_resume_save
 
 ```rust
 fn finish_resume_save(
@@ -2678,7 +2761,7 @@ fn finish_resume_save(
 | --- | --- | --- | --- | --- |
 | `condition` | `args.code == 8` | Local state/value operations | Handled | [80](../../crates/crysirror-system4/src/vm/resume.rs#L80) |
 
-### vm/resume.rs / Machine::resume_arguments
+### Vm/resume.rs / Machine::resume_arguments
 
 ```rust
 fn resume_arguments(&self, call: &ExternalCall) -> Result<ResumeArguments>
@@ -2695,7 +2778,7 @@ fn resume_arguments(&self, call: &ExternalCall) -> Result<ResumeArguments>
 | `code` | `22 \| 23` | Local state/value operations | Handled | [62](../../crates/crysirror-system4/src/vm/resume.rs#L62) |
 | `code` | `_` | Local state/value operations | Handled | [63](../../crates/crysirror-system4/src/vm/resume.rs#L63) |
 
-### vm/resume.rs / Machine::validate_resume_heap
+### Vm/resume.rs / Machine::validate_resume_heap
 
 ```rust
 fn validate_resume_heap(&self, check: &dyn Fn() -> Result<()>) -> Result<()>
@@ -2708,7 +2791,7 @@ fn validate_resume_heap(&self, check: &dyn Fn() -> Result<()>) -> Result<()>
 | `condition` | `var.kind == 13` | Local state/value operations | Handled | [733](../../crates/crysirror-system4/src/vm/resume.rs#L733) |
 | `condition; under receiver=else: var.kind == 13` | `is_reference(var.kind) \|\| var.kind == 63` | Local state/value operations | Handled | [738](../../crates/crysirror-system4/src/vm/resume.rs#L738) |
 
-### vm/shorthand.rs / Machine::execute_shorthand
+### Vm/shorthand.rs / Machine::execute_shorthand
 
 ```rust
 fn execute_shorthand(
@@ -2737,7 +2820,7 @@ fn execute_shorthand(
 | `i.name; under i.name="SH_LOCALSREF_EQ_STR0" \| "SH_LOCALSREF_NE_STR0" \| "SH_STRUCTSREF_NE_STR0" \| "SH_GLOBALSREF_NE_STR0"` | `_` | self.local | Handled | [272](../../crates/crysirror-system4/src/vm/shorthand.rs#L272) |
 | `i.name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [296](../../crates/crysirror-system4/src/vm/shorthand.rs#L296) |
 
-### vm/strings.rs / Machine::execute_strings
+### Vm/strings.rs / Machine::execute_strings
 
 ```rust
 fn execute_strings(
@@ -2754,7 +2837,7 @@ fn execute_strings(
 | `condition; under instruction.name="S_LENGTH" \| "S_LENGTH2"` | `instruction.name == "S_LENGTH2"` | self.release_string_now | Handled | [32](../../crates/crysirror-system4/src/vm/strings.rs#L32) |
 | `instruction.name` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [105](../../crates/crysirror-system4/src/vm/strings.rs#L105) |
 
-### worker_adapter.rs / NativeAdapter::advance
+### Worker_adapter.rs / NativeAdapter::advance
 
 ```rust
 fn advance(

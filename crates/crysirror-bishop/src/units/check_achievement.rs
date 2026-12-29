@@ -3,7 +3,7 @@
 //!
 //! Responsibility: evaluate one condition over a variable-table snapshot and
 //! return a boolean/event; there is no UI. The adapter does not own a decoded
-//! variable store (`SATD-bishop-variable-store`) and no condition body was
+//! variable store and no condition body was
 //! recovered, so the declared entry is `Open` and the unit is **not** an
 //! `OriginalNoop`: a check with an unproven side effect must fail by name, not
 //! report silently that nothing happened. Unknown conditions fail the same

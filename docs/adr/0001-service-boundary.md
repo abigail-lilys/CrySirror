@@ -1,8 +1,6 @@
 # ADR 0001: data-driven core, engine-specific compatibility frontends
 
-Status: accepted service boundary; first-class native consumers now exist.
-Per-adapter implementation and acceptance are tracked in NATIVE_ADAPTERS.md;
-`adopt` adapters follow ADR 0047; ADR 0102 defines the separate integrated mode.
+Status: accepted.
 
 ## Decision
 

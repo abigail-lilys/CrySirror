@@ -132,7 +132,7 @@ fn dll_compiles_before_first_call_and_reuses_authenticated_pages() {
         .env("HOME", &dir)
         .env("CRYSIRROR_DLL_TEST_MODE", mode)
         .env_remove("CRYSIRROR_CLR_LLVM_EAGER")
-        .env_remove("CRYSIRROR_CLR_LLVM_CACHE");
+        .env("CRYSIRROR_CLR_LLVM_CACHE", "1");
         if mode == "disabled" {
             cmd.env("CRYSIRROR_CLR_LLVM_CACHE", "0");
         }

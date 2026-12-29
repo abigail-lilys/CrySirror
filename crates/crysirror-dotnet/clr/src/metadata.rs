@@ -489,6 +489,29 @@ impl Assembly {
             attribute_index: Default::default(),
         }
     }
+    /// An empty metadata-only assembly carrying a `<Module>` root type, for
+    /// hosts that materialize ECMA-335 type/member shapes from non-PE sources
+    /// such as IL2CPP metadata.
+    pub fn metadata_only(name: impl Into<String>) -> Self {
+        let name = name.into();
+        let mut assembly = Self::empty_metadata();
+        assembly.has_assembly_manifest = true;
+        assembly.module_name = format!("{name}.dll");
+        assembly.name = name;
+        assembly.cli_flags = 1;
+        assembly.metadata_version = "v4.0.30319".into();
+        assembly.types.push(TypeDef {
+            token: 0x0200_0001,
+            flags: 0,
+            namespace: String::new(),
+            name: "<Module>".into(),
+            extends: None,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            interfaces: Vec::new(),
+        });
+        assembly
+    }
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         parser::parse(bytes)
     }

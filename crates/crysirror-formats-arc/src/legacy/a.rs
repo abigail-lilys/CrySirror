@@ -77,9 +77,12 @@ fn ald(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {
 }
 
 fn afa_probe(s: &dyn AssetReader) -> Result<bool> {
-    Ok(magic(s, 0, b"AFAH")? && magic(s, 8, b"AlicArch")?)
+    Ok(magic(s, 0, b"AFAH")? && (magic(s, 8, b"AlicArch")? || magic(s, 8, &[3, 0, 0, 0])?))
 }
 fn afa(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {
+    if magic(s, 8, &[3, 0, 0, 0])? {
+        return super::afa3::rows(s, cx);
+    }
     let h = bytes(s, 0, 44, 44)?;
     let mut c = Cursor::new(&h);
     ensure!(c.take(4)? == b"AFAH", "missing AFAH");
@@ -94,17 +97,42 @@ fn afa(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {
     let count = c.le32()? as usize;
     limits(cx, count)?;
     let table = inflate_index(&index(s, cx, 44, comp)?, cx.limits.max_index_size)?;
+    let numbered = version == 1 || afa_has_numbers(&table, count);
     let mut t = Cursor::new(&table);
     let mut rows = Vec::with_capacity(count);
+    let mut numbers = Vec::with_capacity(count);
     for _ in 0..count {
         t.take(4)?;
         let name_size = t.le32()? as usize;
-        let path = sjis(zstr(t.take(name_size)?))?;
-        t.take(if version == 1 { 12 } else { 8 })?;
+        let path = sjis_or_gbk(zstr(t.take(name_size)?))?;
+        if numbered {
+            numbers.push(t.le32()? as i32);
+        }
+        t.take(8)?;
         let offset = u64::from(t.le32()?) + data_start;
         rows.push(Row::raw(path, offset, u64::from(t.le32()?)));
     }
-    Ok(rows)
+    // Scripts may ask for a file by its number. The same for all is none.
+    if !numbered || (count > 1 && numbers.iter().all(|n| *n == numbers[0])) {
+        return Ok(rows);
+    }
+    let row = |(row, number): (Row, i32)| row.meta(serde_json::json!({ "number": number }));
+    Ok(rows.into_iter().zip(numbers).map(row).collect())
+}
+/// Some tables of version 2 hold numbers too; they are told by their length.
+fn afa_has_numbers(table: &[u8], count: usize) -> bool {
+    let mut at = 0usize;
+    for _ in 0..count {
+        let Some(size) = table.get(at + 4..at + 8) else {
+            return false;
+        };
+        let size = u32::from_le_bytes([size[0], size[1], size[2], size[3]]) as usize;
+        match at.checked_add(size).and_then(|n| n.checked_add(28)).filter(|n| *n <= table.len()) {
+            Some(next) => at = next,
+            None => return false,
+        }
+    }
+    at == table.len()
 }
 
 fn alk(s: &dyn AssetReader, cx: &DecodeContext) -> Result<Vec<Row>> {

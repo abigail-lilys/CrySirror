@@ -186,13 +186,13 @@ pub struct EntitySpec {
     /// Physics collider/body (ADR 0012).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collider: Option<crate::components::ColliderSpec>,
-    /// Attributes, active effects, tags and abilities (ADR 0014).
+    /// Attributes, active effects, tags and abilities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gameplay: Option<crate::gameplay::GameplayState>,
-    /// Behaviour tree instance and blackboard (ADR 0014).
+    /// Behaviour tree instance and blackboard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<crate::ai::AiState>,
-    /// Particle emitter (visual; ADR 0014).
+    /// Particle emitter (visual).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub particles: Option<crate::components::EmitterSpec>,
     /// Engine-owned modular visual effects system (ADR 0064).
@@ -236,6 +236,9 @@ struct ClientWorld {
     /// Named level sequences (ADR 0040).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sequences: BTreeMap<String, crate::sequence::SequencePlayback>,
+    /// Data shared by program draws.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    program_blocks: BTreeMap<u32, std::sync::Arc<Vec<u32>>>,
 }
 /// First dynamic-surface slot used for video frames (adapter surfaces use low slots).
 pub const VIDEO_SLOT_BASE: u32 = 1000;
@@ -267,16 +270,16 @@ pub struct World {
     /// them owns the environment asset reference.
     #[serde(default)]
     pub view: crate::view::View,
-    /// Gameplay effect/ability definitions shared by all entities (ADR 0014).
+    /// Gameplay effect/ability definitions shared by all entities.
     #[serde(default)]
     pub gameplay: crate::gameplay::GameplayDefs,
-    /// State machines and montages (ADR 0014).
+    /// State machines and montages.
     #[serde(default)]
     pub animation: crate::animgraph::AnimDefs,
-    /// Behaviour trees (ADR 0014).
+    /// Behaviour trees.
     #[serde(default)]
     pub ai: crate::ai::AiDefs,
-    /// Streaming volumes (ADR 0014).
+    /// Streaming volumes.
     #[serde(default)]
     pub streaming: BTreeMap<String, StreamingLevel>,
     clients: BTreeMap<u32, ClientWorld>,
@@ -409,6 +412,19 @@ pub enum WorldCommand {
         id: u32,
         program: crate::program::ProgramSpec,
     },
+    /// Replace the words of existing constant blocks of a program draw,
+    /// by index into its `uniforms`. Each block keeps its binding and size;
+    /// per-frame constants change without resending the whole program.
+    SetProgramUniforms {
+        id: u32,
+        blocks: Vec<(u32, Vec<u32>)>,
+    },
+    /// Set (or remove) data that program draws of this client read through
+    /// [`crate::program::SharedData`]. A block keeps its size while it exists.
+    SetProgramBlock {
+        block: u32,
+        words: Option<std::sync::Arc<Vec<u32>>>,
+    },
     SetDiffuseProbe {
         id: u32,
         probe: Option<Box<[[f32; 3]; 9]>>,
@@ -452,6 +468,13 @@ impl World {
             .copied()
             .collect::<BTreeSet<_>>()
             .into_iter()
+    }
+    /// Data shared by program draws, by client and block.
+    pub(crate) fn program_blocks(&self) -> BTreeMap<(u32, u32), std::sync::Arc<Vec<u32>>> {
+        self.clients
+            .iter()
+            .flat_map(|(client, owner)| owner.program_blocks.iter().map(|(block, words)| ((*client, *block), words.clone())))
+            .collect()
     }
     pub fn client_paused(&self, client: u32) -> bool {
         self.clients.get(&client).is_some_and(|owner| owner.paused)
@@ -612,6 +635,13 @@ impl World {
                     owner.entities.retain(|id, _| !remove.contains(id));
                 }
                 WorldCommand::Pause { paused } => owner.paused = *paused,
+                WorldCommand::SetProgramBlock { block, words: Some(words) } => {
+                    let old = owner.program_blocks.insert(*block, words.clone());
+                    ensure!(old.is_none_or(|old| old.len() == words.len()), "program block size changed");
+                }
+                WorldCommand::SetProgramBlock { block, words: None } => {
+                    ensure!(owner.program_blocks.remove(block).is_some(), "program block {block} missing");
+                }
                 WorldCommand::SetVideo { name, video } => {
                     ensure!(!name.is_empty() && name.len() <= 128, "video name");
                     match video {
@@ -747,6 +777,7 @@ impl World {
                         | WorldCommand::SetParticles { id, .. }
                         | WorldCommand::SetVfx { id, .. }
                         | WorldCommand::SetProgram { id, .. }
+                        | WorldCommand::SetProgramUniforms { id, .. }
                         | WorldCommand::SetDiffuseProbe { id, .. }
                         | WorldCommand::SetLight { id, .. }
                         | WorldCommand::SetReflectionProbe { id, .. }
@@ -796,6 +827,16 @@ impl World {
                         WorldCommand::SetProgram { program, .. } => {
                             program.validate()?;
                             spec.geometry = Some(crate::model::Geometry::Program(program.clone()))
+                        }
+                        WorldCommand::SetProgramUniforms { blocks, .. } => {
+                            let Some(crate::model::Geometry::Program(program)) = spec.geometry.as_mut() else {
+                                anyhow::bail!("program uniforms for an entity without a program");
+                            };
+                            for (index, words) in blocks {
+                                let block = program.uniforms.get_mut(*index as usize).context("program uniform block index")?;
+                                ensure!(block.words.len() == words.len(), "program uniform block size changed");
+                                block.words.clone_from(words);
+                            }
                         }
                         WorldCommand::SetDiffuseProbe { probe, .. } => spec.diffuse_probe = probe.clone(),
                         WorldCommand::SetLight { light, .. } => spec.light = light.clone(),
@@ -854,6 +895,11 @@ impl World {
                 owner.sequences.len() <= crate::sequence::MAX_SEQUENCES_PER_CLIENT,
                 "sequence limit per client"
             );
+            ensure!(
+                owner.program_blocks.len() <= crate::program::MAX_BLOCKS_PER_CLIENT
+                    && owner.program_blocks.values().all(|w| w.len() <= crate::program::MAX_BLOCK_WORDS),
+                "shared program data limit"
+            );
             for seq in owner.sequences.values() {
                 seq.spec.validate()?;
                 ensure!(
@@ -873,6 +919,9 @@ impl World {
                     "world entity name"
                 );
                 e.spec.transform.validate()?;
+                if let Some(crate::model::Geometry::Program(p)) = &e.spec.geometry {
+                    ensure!(p.shared.iter().all(|s| owner.program_blocks.contains_key(&s.block)), "program draw reads a missing block");
+                }
                 if let Some(m) = &e.spec.material {
                     m.validate_paths()?;
                 }

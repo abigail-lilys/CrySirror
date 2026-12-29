@@ -958,19 +958,19 @@ fn field_address(vm: &Runtime, receiver: &Value, field: &FieldHandle) -> Result<
     Ok(match receiver {
         Value::ByRef(parent) => ManagedByRef::StructField {
             parent: Box::new(parent.clone()),
-            field: field.clone(),
+            field: field.clone().into(),
         },
         Value::Object(object) => match vm.heap.get(*object)? {
             ObjectData::Instance { .. } => ManagedByRef::Field {
                 object: *object,
-                field: field.clone(),
+                field: field.clone().into(),
             },
             ObjectData::Boxed {
                 value: Value::Struct(_),
                 ..
             } => ManagedByRef::StructField {
                 parent: Box::new(ManagedByRef::Boxed(*object)),
-                field: field.clone(),
+                field: field.clone().into(),
             },
             _ => return Err(invalid("JSON field receiver has no instance storage")),
         },

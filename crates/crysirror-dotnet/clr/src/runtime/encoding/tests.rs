@@ -187,9 +187,9 @@ fn dev35_convert_validates_all_output_references_before_consuming_input() {
     let ints = vm.enc_array(8, &[77; 2]).unwrap();
     let flags = vm.enc_array(2, &[0]).unwrap();
     vm.memory_view_layout(&TypeHandle::builtin(8)).unwrap();
-    let readonly = Value::ByRef(ManagedByRef::MemoryView { owner: ints,
+    let readonly = Value::ByRef(ManagedByRef::from(MemoryView { owner: ints,
         source_element: TypeHandle::builtin(8), target_element: TypeHandle::builtin(8),
-        byte_offset: 4, read_only: true });
+        byte_offset: 4, read_only: true }));
     let args = [Value::Object(state), dev35_span(&mut vm, input, 3, false),
         dev35_span(&mut vm, output, 5, true), Value::I32(1),
         Value::ByRef(ManagedByRef::ArrayElement { array: ints, index: 0 }), readonly,

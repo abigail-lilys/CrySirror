@@ -28,7 +28,7 @@ yoga_enum!(Direction { Inherit = 0, Ltr = 1, Rtl = 2 });
 yoga_enum!(Display { Flex = 0, None = 1 });
 yoga_enum!(Edge { Left = 0, Top = 1, Right = 2, Bottom = 3, Start = 4, End = 5, Horizontal = 6, Vertical = 7, All = 8 });
 yoga_enum!(FlexDirection { Column = 0, ColumnReverse = 1, Row = 2, RowReverse = 3 });
-yoga_enum!(Justify { FlexStart = 0, Center = 1, FlexEnd = 2, SpaceBetween = 3, SpaceAround = 4 });
+yoga_enum!(Justify { FlexStart = 0, Center = 1, FlexEnd = 2, SpaceBetween = 3, SpaceAround = 4, SpaceEvenly = 5 });
 yoga_enum!(MeasureMode { Undefined = 0, Exactly = 1, AtMost = 2 });
 yoga_enum!(NodeType { Default = 0, Text = 1 });
 yoga_enum!(Overflow { Visible = 0, Hidden = 1, Scroll = 2 });
@@ -114,6 +114,8 @@ pub struct Style {
     pub min_dimensions: [Value; 2],
     pub max_dimensions: [Value; 2],
     pub aspect_ratio: f32,
+    /// Between columns, between rows. Unit::Auto is no gap.
+    pub gap: [Value; 2],
 }
 
 impl Style {
@@ -142,6 +144,7 @@ impl Style {
             min_dimensions: [Value::UNDEFINED; 2],
             max_dimensions: [Value::UNDEFINED; 2],
             aspect_ratio: f32::NAN,
+            gap: [Value::UNDEFINED; 2],
         }
     }
 
@@ -171,6 +174,7 @@ impl Style {
             && v(&self.min_dimensions, &o.min_dimensions)
             && v(&self.max_dimensions, &o.max_dimensions)
             && f(self.aspect_ratio, o.aspect_ratio)
+            && v(&self.gap, &o.gap)
     }
 
     /// CSS-like summary of the non-default properties.

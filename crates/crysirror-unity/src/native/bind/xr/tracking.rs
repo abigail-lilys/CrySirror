@@ -21,6 +21,23 @@ pub(crate) struct Tracking {
     disabled: bool,
 }
 impl Tracking {
+    // Linux GetJoystickIsPreconfigured compares connected device names with
+    // strcmp, not an axis mapping or a case-insensitive substring.
+    pub(crate) fn named_controller(&self, name: &[u8]) -> bool {
+        let c_name = |s: &[u8]| s.iter().position(|b| *b == 0).unwrap_or(s.len());
+        let key = &name[..c_name(name)];
+        self.pads.iter().any(|(pad, _)| {
+            let bytes = pad.as_bytes();
+            &bytes[..c_name(bytes)] == key
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn set_test_controller(&mut self, name: Option<&str>) {
+        self.pads.clear();
+        if let Some(name) = name {
+            self.pads.push((name.to_owned(), [0.; 28]));
+        }
+    }
     pub(crate) fn names(&self) -> Vec<String> {
         self.pads.iter().map(|p| p.0.clone()).collect()
     }

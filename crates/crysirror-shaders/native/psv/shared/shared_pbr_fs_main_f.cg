@@ -1,0 +1,442 @@
+// SPDX-License-Identifier: MPL-2.0
+// Generated from canonical WGSL by crysirror-shader-tools.
+int min(int a,int b){return a<b?a:b;}
+int max(int a,int b){return a>b?a:b;}
+int clamp(int a,int lo,int hi){return min(max(a,lo),hi);}
+int2 min(int2 a,int2 b){return a<b?a:b;}
+int2 max(int2 a,int2 b){return a>b?a:b;}
+int2 clamp(int2 a,int2 lo,int2 hi){return min(max(a,lo),hi);}
+int3 min(int3 a,int3 b){return a<b?a:b;}
+int3 max(int3 a,int3 b){return a>b?a:b;}
+int3 clamp(int3 a,int3 lo,int3 hi){return min(max(a,lo),hi);}
+int4 min(int4 a,int4 b){return a<b?a:b;}
+int4 max(int4 a,int4 b){return a>b?a:b;}
+int4 clamp(int4 a,int4 lo,int4 hi){return min(max(a,lo),hi);}
+
+
+// SGX has no general integer divide. Bias a full-width float estimate
+// below the quotient, refine its small remainder, then correct in integers.
+// The 2^-20 bias dominates f32 conversion/division error (all inputs normal).
+// The refinement quotient is below 2048, so three corrections are sufficient.
+int cg_div_positive(int a,int b){
+ if(b==1)return a;
+ bool negative=a<0;
+ int n=negative?-(a+1):a;
+ float estimate=float(n)/float(b);
+ int q=int(max(floor(estimate-max(estimate*0.00000095367431640625,2.0)),0.0));
+ int r=n-q*b;
+ int correction=max(int(floor(float(r)/float(b)))-2,0);
+ q+=correction;r-=correction*b;
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(negative)return -q-int(r==b-1);
+ return q;
+}
+int cg_div(int a,int b){
+ if(b==0)return a;
+ if(b==(-2147483647-1))return a==b?1:0;
+ if(a==(-2147483647-1)&&b==-1)return a;
+ return b<0?-cg_div_positive(a,-b):cg_div_positive(a,b);
+}
+int2 cg_div(int2 a,int2 b){return int2(cg_div(a.x,b.x),cg_div(a.y,b.y));}
+int3 cg_div(int3 a,int3 b){return int3(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z));}
+int4 cg_div(int4 a,int4 b){return int4(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z),cg_div(a.w,b.w));}
+float4 cg_load(sampler2D tex,int3 p,float4 size){
+ if(any(p.xy<0)||any(p.xy>=int2(size.xy))||p.z!=0)return float4(0,0,0,0);
+ return tex2Dlod(tex,float4((float2(p.xy)+0.5)*size.zw,0,0));
+}
+// Naga uses these for signed/unsigned integer wrapping, never float bitcasts.
+int asint(int v){return int(v);} int2 asint(int2 v){return int2(v);}
+int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
+int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
+int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
+
+struct Frame {
+    row_major float4x4 view_proj;
+    row_major float4x4 inv_view_proj;
+    row_major float4x4 view;
+    row_major float4x4 view_proj_nojitter;
+    row_major float4x4 prev_view_proj;
+    float4 cascades[16];
+    float4 splits;
+    float4 camera_pos;
+    float4 sun_dir;
+    float4 sun_color;
+    float4 env;
+    float4 screen;
+    float4 misc;
+    float4 sh[9];
+    float4 clusters;
+    float4 fog_color;
+    float4 fog_params;
+    float4 fog_sun;
+    float4 ssr;
+    float4 probes[24];
+    row_major float4x4 vsm_view;
+    float4 vsm;
+    float4 vsm2_;
+    float4 gi_center;
+    float4 gi_extent;
+    float4 gi_counts;
+    float4 rt_shadow;
+    float4 toon_dir;
+    float4 toon_color;
+    float4 baked_lighting;
+    row_major float4x4 planar_vp;
+    float4 planar_clip;
+    float4 planar_mode;
+    float4 material_directional_radiance;
+    float4 fog_noise;
+    float4 snow_rim;
+    float4 snow_scatter;
+    float4 snow_angles;
+    row_major float4x4 raster_inverse;
+    float4 reduced_fog;
+    float4 post_fog_bank[6];
+};
+
+struct Material {
+    float4 base_color;
+    float4 emissive;
+    float4 params;
+    float4 alpha;
+    float4 uv_transform;
+    float4 surface;
+    float4 effect_params[4];
+    float4 toon;
+    float4 toon_light;
+    float4 toon_shade;
+    float4 shadow_tone_override;
+    float4 line_color;
+    float4 line_params[2];
+    float4 raster;
+    float4 liquid_tiling;
+    float4 liquid_color;
+    float4 indirect;
+};
+
+struct VertexOut {
+    float4 clip_ : WPOS;
+    float3 world : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+    float4 tangent : TEXCOORD3;
+    float4 aux : TEXCOORD4;
+    float3 blinn_view : TEXCOORD5;
+    float baked_sun : TEXCOORD6;
+};
+
+static const float PI = 3.1415927;
+static const int CASCADES = 4;
+
+uniform Frame frame;
+uniform sampler2D ssr_texture : TEXUNIT0;
+uniform float4 cg_size_ssr_texture;
+uniform Material material;
+uniform sampler2D t_base : TEXUNIT1;
+uniform float4 cg_size_t_base;
+uniform sampler2D t_mr : TEXUNIT2;
+uniform float4 cg_size_t_mr;
+uniform sampler2D t_normal : TEXUNIT3;
+uniform float4 cg_size_t_normal;
+uniform sampler2D t_occlusion : TEXUNIT4;
+uniform float4 cg_size_t_occlusion;
+uniform sampler2D t_emissive : TEXUNIT5;
+uniform float4 cg_size_t_emissive;
+
+struct FragmentInput_fs_main {
+    float3 world_2 : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float2 uv_1 : TEXCOORD2;
+    float4 tangent : TEXCOORD3;
+    float4 aux : TEXCOORD4;
+    float3 blinn_view : TEXCOORD5;
+    float baked_sun : TEXCOORD6;
+    float4 clip_ : WPOS;
+};
+
+float3 rotate_y(float3 d, float a)
+{
+    float _e2 = cos(a);
+    float _e3 = sin(a);
+    return float3(((_e2 * d.x) + (_e3 * d.z)), d.y, ((-(_e3) * d.x) + (_e2 * d.z)));
+}
+
+float3 sh_irradiance(float3 n)
+{
+    float _e5 = frame.env.y;
+    const float3 _e7 = rotate_y(normalize(n), -(_e5));
+    float4 _e14 = frame.sh[0];
+    float4 _e19 = frame.sh[1];
+    float4 _e26 = frame.sh[2];
+    float4 _e33 = frame.sh[3];
+    float4 _e40 = frame.sh[4];
+    float4 _e48 = frame.sh[5];
+    float4 _e56 = frame.sh[6];
+    float4 _e68 = frame.sh[7];
+    float4 _e76 = frame.sh[8];
+    return max(((((((((_e14.xyz + (_e19.xyz * _e7.y)) + (_e26.xyz * _e7.z)) + (_e33.xyz * _e7.x)) + (_e40.xyz * (_e7.x * _e7.y))) + (_e48.xyz * (_e7.y * _e7.z))) + (_e56.xyz * (((3.0 * _e7.z) * _e7.z) - 1.0))) + (_e68.xyz * (_e7.x * _e7.z))) + (_e76.xyz * ((_e7.x * _e7.x) - (_e7.y * _e7.y)))), (0.0).xxx);
+}
+
+
+float4 evaluated_height_fog(float3 world)
+{
+    float opacity = 0.0;
+    bool local_1 = (bool)0;
+    float integral = (float)0;
+    float3 color_1 = (float3)0;
+    bool local_2 = (bool)0;
+    bool local_3 = (bool)0;
+    bool local_4 = (bool)0;
+
+    float _e4 = frame.fog_params.w;
+    if ((_e4 <= 0.0)) {
+        return (0.0).xxxx;
+    }
+    float4 _e11 = frame.camera_pos;
+    float3 _e12 = _e11.xyz;
+    float3 _e13 = (world - _e12);
+    float _e14 = length(_e13);
+    float _e18 = frame.fog_params.z;
+    float _e21 = max((_e14 - _e18), 0.0);
+    float _e25 = frame.fog_params.x;
+    float _e31 = frame.fog_sun.z;
+    if ((_e31 > 3.5)) {
+        float4x4 _e36 = frame.view;
+        float _e45 = frame.fog_params.z;
+        float _e48 = max((-(mul(float4(world, 1.0), _e36).z) - _e45), 0.0);
+        float _e52 = frame.fog_sun.w;
+        float _e56 = frame.fog_params.z;
+        float _e64 = frame.fog_params.w;
+        float _e70 = frame.fog_color.w;
+        float _e79 = frame.fog_sun.z;
+        opacity = (_e64 * ((_e79 > 4.5) ? (1.0 - exp((-(_e70) * _e48))) : min((_e48 / max((_e52 - _e56), 1e-5)), 1.0)));
+    } else {
+        float _e87 = frame.fog_sun.z;
+        if ((_e87 > 1.5)) {
+            float _e95 = frame.fog_sun.z;
+            local_1 = (_e95 < 2.5);
+        } else {
+            local_1 = false;
+        }
+        bool _e99 = local_1;
+        if (_e99) {
+            float4x4 _e102 = frame.view;
+            float _e111 = frame.fog_params.w;
+            float _e115 = frame.fog_params.z;
+            float _e119 = frame.fog_sun.w;
+            opacity = (_e111 * smoothstep(_e115, _e119, -(mul(float4(world, 1.0), _e102).z)));
+        } else {
+            float _e125 = frame.fog_sun.z;
+            if ((_e125 > 0.5)) {
+                float _e132 = frame.fog_params.y;
+                float4x4 _e141 = frame.view;
+                float _e150 = frame.fog_params.z;
+                float _e157 = frame.fog_sun.z;
+                float _e164 = frame.fog_color.w;
+                float _e166 = ((_e164 * ((_e157 > 2.5) ? max((-(mul(float4(world, 1.0), _e141).z) - _e150), 0.0) : _e21)) * max((1.0 - (_e25 * (world.y - _e132))), 0.0));
+                float _e170 = frame.fog_params.w;
+                opacity = (_e170 * (1.0 - exp((-(_e166) * _e166))));
+            } else {
+                float _e185 = frame.fog_color.w;
+                float _e192 = frame.fog_params.y;
+                integral = ((_e185 * _e21) * exp((-(_e25) * (_e12.y - _e192))));
+                float _e198 = (_e25 * ((_e13.y * _e21) / max(_e14, 0.0001)));
+                if ((abs(_e198) > 0.0001)) {
+                    float _e202 = integral;
+                    integral = ((_e202 * (1.0 - exp(-(_e198)))) / _e198);
+                }
+                float _e209 = integral;
+                float _e219 = frame.fog_params.w;
+                opacity = min((1.0 - exp(-(max(_e209, 0.0)))), _e219);
+            }
+        }
+    }
+    float4 _e223 = frame.fog_color;
+    color_1 = _e223.xyz;
+    float _e229 = frame.fog_noise.x;
+    if ((_e229 > 0.0)) {
+        float _e237 = frame.misc.w;
+        local_2 = (_e237 == 0.0);
+    } else {
+        local_2 = false;
+    }
+    bool _e241 = local_2;
+    if (_e241) {
+        float _e247 = frame.planar_mode.y;
+        local_3 = (_e247 < 0.5);
+    } else {
+        local_3 = false;
+    }
+    bool _e251 = local_3;
+    if (_e251) {
+        float4x4 _e254 = frame.view_proj;
+        float4 _e257 = mul(float4(world, 1.0), _e254);
+        float4 _e273 = frame.fog_noise;
+        float4 _e280 = frame.fog_noise;
+        float4 _e293 = tex2Dlod(ssr_texture,float4((clamp(((((_e257.xy / (max(_e257.w, 1e-6)).xx) * float2(0.5, -0.5)) + (0.5).xx) * _e273.yz), (0.5).xx, (_e280.yz - (0.5).xx)) / float2(int2(cg_size_ssr_texture.xy))),0,0.0));
+        float3 _e295 = color_1;
+        float _e299 = frame.fog_noise.x;
+        color_1 = (_e295 * (1.0 + (_e299 * _e293.x)));
+    }
+    float _e307 = frame.fog_sun.x;
+    if ((_e307 > 0.0)) {
+        float _e315 = frame.sun_dir.w;
+        local_4 = (_e315 > 0.0);
+    } else {
+        local_4 = false;
+    }
+    bool _e319 = local_4;
+    if (_e319) {
+        float4 _e326 = frame.sun_dir;
+        float3 _e332 = color_1;
+        float4 _e335 = frame.sun_color;
+        float _e340 = frame.fog_sun.x;
+        float _e345 = frame.fog_sun.y;
+        color_1 = (_e332 + ((_e335.xyz * _e340) * pow(max(dot((_e13 / (max(_e14, 0.0001)).xxx), -(_e326.xyz)), 0.0), _e345)));
+    }
+    float3 _e349 = color_1;
+    float _e350 = opacity;
+    return float4(_e349, _e350);
+}
+
+float4 height_fog(float3 world_1)
+{
+    bool local_5 = (bool)0;
+    bool local_6 = (bool)0;
+
+    float _e4 = frame.reduced_fog.x;
+    if ((_e4 > 0.5)) {
+        float _e12 = frame.misc.w;
+        local_5 = (_e12 == 0.0);
+    } else {
+        local_5 = false;
+    }
+    bool _e16 = local_5;
+    if (_e16) {
+        float _e22 = frame.planar_mode.y;
+        local_6 = (_e22 < 0.5);
+    } else {
+        local_6 = false;
+    }
+    bool _e26 = local_6;
+    if (_e26) {
+        return (0.0).xxxx;
+    }
+    const float4 _e29 = evaluated_height_fog(world_1);
+    return _e29;
+}
+
+float3 decode_normal(float4 t)
+{
+    float2 xy = (float2)0;
+
+    float _e4 = material.surface.z;
+    if ((_e4 < 0.5)) {
+        return ((t.xyz * 2.0) - (1.0).xxx);
+    }
+    xy = ((t.xy * 2.0) - (1.0).xx);
+    float _e23 = material.surface.z;
+    if ((_e23 > 1.5)) {
+        xy = ((float2(t.w, t.y) * 2.0) - (1.0).xx);
+    }
+    float2 _e34 = xy;
+    float2 _e35 = xy;
+    float2 _e36 = xy;
+    return float3(_e34, sqrt(max((1.0 - dot(_e35, _e36)), 0.0)));
+}
+
+float2 material_uv(float2 uv)
+{
+    float4 _e3 = material.uv_transform;
+    float4 _e8 = material.uv_transform;
+    return ((uv * _e3.xy) + _e8.zw);
+}
+
+float d_ggx(float nh, float a_1)
+{
+    float _e2 = (a_1 * a_1);
+    float _e8 = (((nh * nh) * (_e2 - 1.0)) + 1.0);
+    return (_e2 / ((PI * _e8) * _e8));
+}
+
+float v_smith_ggx_correlated(float nv, float nl, float a_2)
+{
+    float _e3 = (a_2 * a_2);
+    return (0.5 / max(((nl * sqrt((((nv * nv) * (1.0 - _e3)) + _e3))) + (nv * sqrt((((nl * nl) * (1.0 - _e3)) + _e3)))), 1e-5));
+}
+
+float3 f_schlick(float c, float3 f0_)
+{
+    return (f0_ + (((1.0).xxx - f0_) * pow((1.0 - c), 5.0)));
+}
+
+float4 main(FragmentInput_fs_main fragmentinput_fs_main) : COLOR
+{
+    VertexOut i = { fragmentinput_fs_main.clip_, fragmentinput_fs_main.world_2, fragmentinput_fs_main.normal, fragmentinput_fs_main.uv_1, fragmentinput_fs_main.tangent, fragmentinput_fs_main.aux, fragmentinput_fs_main.blinn_view, fragmentinput_fs_main.baked_sun };
+    bool local = (bool)0;
+    float3 color = (float3)0;
+
+    const float2 _e2 = material_uv(i.uv);
+    float4 _e5 = tex2D(t_base,_e2);
+    float4 _e8 = material.base_color;
+    float4 _e9 = (_e5 * _e8);
+    float4 _e12 = tex2D(t_mr,_e2);
+    float4 _e15 = tex2D(t_emissive,_e2);
+    float4 _e19 = material.emissive;
+    float _e25 = material.emissive.w;
+    float4 _e29 = tex2D(t_normal,_e2);
+    const float3 _e30 = decode_normal(_e29);
+    float4 _e33 = tex2D(t_occlusion,_e2);
+    float _e38 = material.params.w;
+    float _e44 = material.alpha.x;
+    if ((_e44 == 1.0)) {
+        float _e53 = material.alpha.y;
+        local = (_e9.w < _e53);
+    } else {
+        local = false;
+    }
+    bool _e56 = local;
+    if (_e56) {
+        discard;
+    }
+    float3 _e58 = normalize(i.normal);
+    float3 _e61 = normalize(i.tangent.xyz);
+    float _e76 = material.params.z;
+    float3 _e79 = normalize(((_e58 * _e30.z) + (((_e61 * _e30.x) + ((cross(_e58, _e61) * i.tangent.w) * _e30.y)) * _e76)));
+    float4 _e82 = frame.camera_pos;
+    float3 _e86 = normalize((_e82.xyz - i.world));
+    float4 _e89 = frame.sun_dir;
+    float3 _e92 = normalize(-(_e89.xyz));
+    float3 _e94 = normalize((_e92 + _e86));
+    float _e97 = max(dot(_e79, _e92), 0.0);
+    float _e105 = material.params.y;
+    float _e109 = clamp((_e12.y * _e105), 0.045, 1.0);
+    float _e114 = material.params.x;
+    float _e118 = clamp((_e12.z * _e114), 0.0, 1.0);
+    const float3 _e126 = f_schlick(max(dot(_e86, _e94), 0.0), lerp((0.04).xxx, _e9.xyz, _e118));
+    const float _e131 = d_ggx(max(dot(_e79, _e94), 0.0), (_e109 * _e109));
+    const float _e134 = v_smith_ggx_correlated(max(dot(_e79, _e86), 0.0001), _e97, (_e109 * _e109));
+    float3 _e146 = (((_e9.xyz * (1.0 - _e118)) * ((1.0).xxx - _e126)) / (3.1415927).xxx);
+    float4 _e155 = frame.sun_color;
+    float _e160 = frame.sun_dir.w;
+    const float3 _e166 = sh_irradiance(_e79);
+    float _e171 = frame.env.x;
+    float _e179 = material.alpha.z;
+    color = (((_e179 > 0.5) ? _e9.xyz : (((_e146 + ((_e126 * _e131) * _e134)) * (((_e155.xyz * _e160) * _e97) * ((i.baked_sun >= 0.0) ? i.baked_sun : 1.0))) + (((_e146 * _e166) * _e171) * lerp(1.0, _e33.x, _e38)))) + ((_e15.xyz * _e19.xyz) * _e25));
+    float _e188 = material.surface.y;
+    if ((_e188 == 11.0)) {
+        float3 _e191 = color;
+        color = (_e191 * i.aux.xyz);
+    }
+    const float4 _e196 = height_fog(i.world);
+    float3 _e197 = color;
+    color = lerp(_e197, _e196.xyz, _e196.w);
+    float _e205 = material.alpha.x;
+    float _e209 = ((_e205 >= 2.0) ? _e9.w : 1.0);
+    float3 _e210 = color;
+    float3 _e211 = color;
+    float _e216 = material.alpha.x;
+    return float4(((_e216 == 4.0) ? (_e211 * _e209) : _e210), _e209);
+}

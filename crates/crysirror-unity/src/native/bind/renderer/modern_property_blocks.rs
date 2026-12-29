@@ -14,7 +14,7 @@ use std::{
 
 const RENDERER: &str = "UnityEngine.Renderer";
 const BLOCK: &str = "UnityEngine.MaterialPropertyBlock";
-type Snapshots = HashMap<(i32, i32), Arc<MaterialData>>;
+type Snapshots = crysirror_dotnet::clr::fast_hash::HashMap<(i32, i32), Arc<MaterialData>>;
 
 #[derive(Default)]
 pub(crate) struct PropertyBlockOwnership {

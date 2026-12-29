@@ -97,3 +97,10 @@ fn owner_rance7_bootstrap_is_native_no_generated_manifest() {
     assert!(root.join(b.program).is_file());
     assert_eq!(b.mixers.len(), 2);
 }
+#[test]
+fn settings_of_a_chinese_release_are_read() {
+    let ini = encoding_rs::GBK.encode("GameName = \"战国兰斯\"\r\nCodeName = \"Rance.ain\"\r\nSaveFolder = \"SaveData\"\r\n").0;
+    let settings = Bootstrap::from_document(&Document::parse(&ini).unwrap()).unwrap();
+    assert_eq!(settings.game_name, "战国兰斯");
+    assert_eq!(settings.code_page, crysirror_system4::code_page::CodePage::Gbk);
+}

@@ -10,7 +10,7 @@ use std::io::Read;
 /// The game area the launch plan asks the host to present.
 ///
 /// The project's own size record sits inside the `data.dts` bulk and is not
-/// decoded yet (`SATD-srpgstudio-game-area`), so the plan carries a placeholder.
+/// decoded yet, so the plan carries a placeholder.
 /// The adapter answers `root.getGameAreaWidth`/`root.getGameAreaHeight` with the
 /// same value, which is why it travels in the client config as well.
 const GAME_AREA: [u32; 2] = [640, 480];

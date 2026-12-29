@@ -6,6 +6,7 @@
 //! variable tracks from `metadata/timelineControl` are evaluated every frame and
 //! feed the same variable map used by the renderer-side mesh deformation path.
 
+mod checkpoint;
 use crate::api::{transform_order_mask, EmotePlayerControl, TimelinePlayMode, VariableWrite};
 use crate::{
     load_emote_static_scene, EmoteSceneBounds, EmoteSchemaError, EmoteStaticScene,
@@ -13,6 +14,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
+use crysirror_puppet_physics::emote as physics;
 
 // Native bust and pendulum controllers subdivide the input delta at 1.1
 // SDK ticks. A 17 ms update advances once; a 24 ms update uses 1.1 + 0.34.
@@ -20,8 +22,6 @@ const PHYSICS_MAX_SUBSTEP_TICKS: f32 = 1.1;
 const PHYSICS_EPSILON_TICKS: f32 = 0.00000011920929;
 // sub_10268A30 clamps each controller-loop iteration with std::min(remaining, 1.1).
 const CONTROL_STEP_CAP_TICKS: f32 = 1.1;
-const PEND_BEND_POWER_STEP: f32 = 0.03125;
-const PEND_BEND_TRIGGER_VALUE: f32 = 28.0;
 const TAU: f32 = std::f32::consts::PI * 2.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,95 +191,7 @@ pub struct EmoteCharaProfileInfo {
     pub value: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WindPulse {
-    pub active: bool,
-    pub position: f32,
-    pub power: f32,
-}
-
-impl Default for WindPulse {
-    fn default() -> Self {
-        Self {
-            active: false,
-            position: 0.0,
-            power: 0.0,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct WindState {
-    pub start: f32,
-    pub goal: f32,
-    /// Positive API speed.  The native EPWindControl stores direction
-    /// separately by applying sign(goal-start) to this value.
-    pub speed: f32,
-    pub pow_min: f32,
-    pub pow_max: f32,
-    pub elapsed_ticks: f32,
-    /// Native +28 accumulator.  EPWindControl attempts one pulse spawn each
-    /// time this crosses zero, then subtracts exactly one tick.
-    pub spawn_accumulator: f32,
-    pub signed_speed: f32,
-    /// Recovered EPWindControl storage: 128 entries of {active,pos,power}.
-    pub pulses: [WindPulse; 128],
-}
-
-/// Runtime state for one EPBustControl spring (one entry per bustControl item).
-///
-/// The original control keeps a root point, a bob point, a velocity vector,
-/// and a root-to-target offset.  The group updater interpolates the target
-/// baseLayer position over fixed substeps before calling EPBustControl::step.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BustPhysicsState {
-    /// EPBustControl root point, original object +28/+32/+36. `param.op`
-    /// initializes this absolute physics-space point; it is not a baseLayer
-    /// offset. After the first controller step only X/Y follow the anchor.
-    pub root: [f32; 3],
-    /// Current bob position, corresponding to the original object at +52.
-    pub bob: [f32; 3],
-    /// Current bob velocity, corresponding to the original object at +64.
-    pub vel: [f32; 3],
-    /// Y rest/bias term used by the var_ud output.
-    pub ofs: f32,
-    /// MEmotePlayer bust-entry first-frame flag (entry +4 in sub_10273DA0).
-    /// This is separate from EPBustControl's own reset flag.
-    pub group_first_tick: bool,
-    /// EPBustControl first-step flag (object +24 in sub_101D4300).
-    pub controller_first_tick: bool,
-    /// Native +40/+44: root-to-input-anchor delta captured on the first
-    /// controller step and preserved while the baseLayer anchor moves.
-    pub root_delta: [f32; 2],
-    /// Previous baseLayer anchor *without* OuterForce. The native group
-    /// updater interpolates from this point to current_anchor + OuterForce.
-    pub last_anchor: Option<[f32; 3]>,
-}
-
-/// Runtime state for one EPPendControl two-segment pendulum.
-///
-/// The original control owns a root, two rest points, two current bob points,
-/// two velocities, and a bend oscillator.  Hair and parts controls both use
-/// this state type.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HairPhysicsState {
-    /// Current bob position for the two segments, original +112 and +124.
-    pub bob: [[f32; 3]; 2],
-    /// Current velocity for the two segments, original +136 and +148.
-    pub vel: [[f32; 3]; 2],
-    /// Y rest/bias term used by var_ud.
-    pub ofs: f32,
-    /// Set on the first group update.
-    pub first_tick: bool,
-    /// Original root offset: root = target_baseLayer + root_offset.
-    pub root_offset: [f32; 3],
-    /// Previous baseLayer target, used for the original interpolated substep loop.
-    pub last_anchor: Option<[f32; 3]>,
-    /// Bend oscillator phase, original field +164.
-    pub bend_phase: f32,
-    /// Bend oscillator power, original field +168.
-    pub bend_power: f32,
-}
+pub use crysirror_puppet_physics::emote::{BustPhysicsState, HairPhysicsState, WindPulse, WindState};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElunaPlayer {
@@ -2437,31 +2349,7 @@ impl ElunaPlayer {
         }
 
         // EPWindControl::step, recovered from sub_1021AAE0.
-        wind.elapsed_ticks += delta_ticks;
-        wind.spawn_accumulator += delta_ticks;
-        while wind.spawn_accumulator >= 0.0 {
-            wind.spawn_accumulator -= 1.0;
-            if rand::random::<f32>() < 0.0625 {
-                if let Some(pulse) = wind.pulses.iter_mut().find(|pulse| !pulse.active) {
-                    pulse.active = true;
-                    pulse.position = wind.start;
-                    pulse.power = wind.pow_min
-                        + (wind.pow_max - wind.pow_min) * rand::random::<f32>();
-                }
-            }
-        }
-
-        for pulse in &mut wind.pulses {
-            if !pulse.active {
-                continue;
-            }
-            pulse.position += wind.signed_speed * delta_ticks;
-            if (wind.signed_speed > 0.0 && pulse.position > wind.goal)
-                || (wind.signed_speed < 0.0 && wind.goal > pulse.position)
-            {
-                pulse.active = false;
-            }
-        }
+        wind.progress(delta_ticks, rand::random::<f32>);
     }
 
     fn progress_outer_forces(&mut self, delta_ticks: f32) {
@@ -3212,7 +3100,8 @@ fn native_easing_exponent(easing: f32) -> f32 {
     }
 }
 
-fn preview_easing(t: f32, easing: f32) -> f32 {
+/// Evaluate a normalized transition using the player API easing parameter.
+pub fn preview_easing(t: f32, easing: f32) -> f32 {
     // The old implementation used a smoothstep preview approximation.  The
     // DLL converts the authored/API easing with sub_1026AD10 and all of these
     // scalar transition paths then evaluate pow(progress, exponent).
@@ -3363,18 +3252,7 @@ pub fn collect_emote_runtime_pipeline(psb: &PsbFile) -> EmoteRuntimePipeline {
     pipeline.mirror_control = parse_mirror_control(metadata.field("mirrorControl"));
     pipeline.stereovision_control = parse_stereovision_control(metadata.field("stereovisionControl"));
     pipeline.transition_controls = parse_transition_controls(metadata.field("transitionControl"));
-    pipeline.physics_controls.extend(parse_physics_controls(
-        metadata.field("bustControl"),
-        PhysicsControlKind::Bust,
-    ));
-    pipeline.physics_controls.extend(parse_physics_controls(
-        metadata.field("hairControl"),
-        PhysicsControlKind::Hair,
-    ));
-    pipeline.physics_controls.extend(parse_physics_controls(
-        metadata.field("partsControl"),
-        PhysicsControlKind::Parts,
-    ));
+    pipeline.physics_controls = checkpoint::physics(metadata);
     pipeline.parts_controls = parse_opaque_controls(metadata.field("partsControl"));
     pipeline.eye_controls = parse_eye_controls(metadata.field("eyeControl"));
     pipeline.eyebrow_controls = parse_eyebrow_controls(metadata.field("eyebrowControl"));
@@ -5000,6 +4878,56 @@ fn advance_scalar_transition_state(state: &mut ScalarTransitionState, delta_tick
 /// EPBustControl::step (sub_101D4300). There are deliberately two independent
 /// first-step flags: the group invokes the controller with dt=0 on its first
 /// frame, while the controller itself captures root-anchor into +40/+44.
+fn bust_params(def: &PhysicsControlDefinition) -> physics::BustParams {
+    physics::BustParams {
+        gravity: physics_field_f32(def, "gravity", 0.0),
+        spring: physics_field_f32(def, "spring", 0.0),
+        friction: physics_field_f32(def, "friction", 0.0),
+        scale_x: physics_field_f32(def, "scale_x", 1.0),
+        scale_y: physics_field_f32(def, "scale_y", 1.0),
+    }
+}
+
+fn pend_params(def: &PhysicsControlDefinition) -> physics::PendParams {
+    physics::PendParams {
+        gravity: physics_field_f32(def, "gravity", 0.0),
+        friction_x: physics_field_f32(def, "friction_x", 0.0),
+        friction_y: physics_field_f32(def, "friction_y", 0.0),
+        b_rate: physics_field_f32(def, "b_rate", 0.0),
+        v_bound: physics_field_f32(def, "v_bound", 0.0),
+        bend_spd: physics_field_f32(def, "bend_spd", 0.0),
+        bend_vol: physics_field_f32(def, "bend_vol", 0.0),
+        lengths: physics_field_f32_list_2(def, "length"),
+        scale_x: physics_field_f32_list_2(def, "scale_x"),
+        scale_y: physics_field_f32_list_2(def, "scale_y"),
+        ud_eft: physics_field_i64(def, "ud_eft", 0).clamp(0, 1) as usize,
+    }
+}
+
+fn bust_writer<'a>(def: &'a PhysicsControlDefinition, variables: &'a mut BTreeMap<String, EmoteVariableState>) -> impl FnMut(f32, f32) + 'a {
+    move |var_lr, var_ud| {
+        if let Some(name) = &def.var_lr {
+            set_evaluated_variable(variables, name, var_lr);
+        }
+        if let Some(name) = &def.var_ud {
+            set_evaluated_variable(variables, name, var_ud);
+        }
+    }
+}
+
+fn pend_writer<'a>(def: &'a PhysicsControlDefinition, variables: &'a mut BTreeMap<String, EmoteVariableState>) -> impl FnMut([f32; 3]) + 'a {
+    move |outputs| {
+        for (binding, value) in [&def.var_lr, &def.var_lrm, &def.var_ud].into_iter().zip(outputs) {
+            if let Some(name) = binding {
+                set_evaluated_variable(variables, name, value);
+            }
+        }
+    }
+}
+
+// The controllers are the shared `crysirror_puppet_physics::emote`; these
+// wrappers read their parameters from the PSB definition and write the
+// bound variables.
 fn step_bust_physics(
     state: &mut BustPhysicsState,
     def: &PhysicsControlDefinition,
@@ -5013,57 +4941,8 @@ fn step_bust_physics(
     if !def.enabled {
         return;
     }
-
-    // sub_10273DA0 resolves baseLayer first, then adds the bust OuterForce to
-    // the *current* endpoint. At the end of every group update it subtracts
-    // that force again before saving entry+132/+136. Consequently the next
-    // frame interpolates from previous_base (no force) to
-    // current_base + current_force. Do not add a full force after lerp.
-    let forced_target = [
-        target_anchor[0] + outer_force[0],
-        target_anchor[1] + outer_force[1],
-        target_anchor[2],
-    ];
-
-    if state.group_first_tick {
-        state.group_first_tick = false;
-        step_bust_physics_once(
-            state,
-            def,
-            0.0,
-            forced_target,
-            angle_radians,
-            output_scale,
-            variables,
-        );
-        // Native entry+132/+136 stores the baseLayer point after subtracting
-        // OuterForce, even on the first group update.
-        state.last_anchor = Some(target_anchor);
-        return;
-    }
-
-    let previous_anchor = state.last_anchor.unwrap_or(target_anchor);
-    if delta_ticks > PHYSICS_EPSILON_TICKS {
-        let mut elapsed = 0.0;
-        while (delta_ticks - PHYSICS_EPSILON_TICKS) > elapsed {
-            let step = (delta_ticks - elapsed).min(PHYSICS_MAX_SUBSTEP_TICKS);
-            elapsed += step;
-            let ratio = (elapsed / delta_ticks).clamp(0.0, 1.0);
-            let anchor = lerp_vec3(previous_anchor, forced_target, ratio);
-            step_bust_physics_once(
-                state,
-                def,
-                step,
-                anchor,
-                angle_radians,
-                output_scale,
-                variables,
-            );
-        }
-    }
-
-    // Same bookkeeping as the native post-loop force subtraction.
-    state.last_anchor = Some(target_anchor);
+    let p = bust_params(def);
+    physics::step_bust(state, &p, delta_ticks, target_anchor, angle_radians, outer_force, output_scale, &mut bust_writer(def, variables));
 }
 
 fn step_bust_physics_once(
@@ -5075,68 +4954,8 @@ fn step_bust_physics_once(
     output_scale: f32,
     variables: &mut BTreeMap<String, EmoteVariableState>,
 ) {
-    let gravity = physics_field_f32(def, "gravity", 0.0);
-    let spring = physics_field_f32(def, "spring", 0.0);
-    let friction = physics_field_f32(def, "friction", 0.0);
-    let scale_x = physics_field_f32(def, "scale_x", 1.0);
-    let scale_y = physics_field_f32(def, "scale_y", 1.0);
-
-    // EPBustControl::step sub_101D4300 does not interpret param.op as an
-    // ordinary local offset. On the first call it leaves root untouched and
-    // captures root.xy - input.xy into +40/+44. Later calls rebuild root.xy
-    // from the moving input anchor plus that saved delta. root.z is never
-    // replaced by the baseLayer Z here.
-    if state.controller_first_tick {
-        state.root_delta = [
-            state.root[0] - input_anchor[0],
-            state.root[1] - input_anchor[1],
-        ];
-        state.controller_first_tick = false;
-    } else {
-        state.root[0] = input_anchor[0] + state.root_delta[0];
-        state.root[1] = input_anchor[1] + state.root_delta[1];
-    }
-
-    // DLL global force basis at 0x10582920 is (0, 1, 0); sub_101D4300 rotates
-    // it by -angle before applying gravity.
-    let down = rotated_down(angle_radians);
-    let disp = sub_vec3(state.root, state.bob);
-
-    // Exact native integration order:
-    //   v += spring * dt * (root-bob)
-    //   v += gravity * dt * rotated_down
-    //   v -= friction * dt * v
-    //   bob += dt * v
-    state.vel[0] += spring * dt * disp[0];
-    state.vel[1] += spring * dt * disp[1];
-    state.vel[2] += spring * dt * disp[2];
-    state.vel[0] += gravity * dt * down[0];
-    state.vel[1] += gravity * dt * down[1];
-
-    let damp = 1.0 - friction * dt;
-    state.vel[0] *= damp;
-    state.vel[1] *= damp;
-    state.vel[2] *= damp;
-
-    state.bob[0] += state.vel[0] * dt;
-    state.bob[1] += state.vel[1] * dt;
-    state.bob[2] += state.vel[2] * dt;
-
-    // sub_101D4300 scales the displacement vector by the player bust-scale
-    // first, then applies authored X/Y output scales and the atan response.
-    let mut out_disp = sub_vec3(state.root, state.bob);
-    out_disp[0] *= output_scale;
-    out_disp[1] *= output_scale;
-    out_disp[2] *= output_scale;
-    let var_lr = physics_output_response(-out_disp[0] * scale_x);
-    let var_ud = physics_output_response((-out_disp[1] - state.ofs) * scale_y);
-
-    if let Some(name) = &def.var_lr {
-        set_evaluated_variable(variables, name, var_lr);
-    }
-    if let Some(name) = &def.var_ud {
-        set_evaluated_variable(variables, name, var_ud);
-    }
+    let p = bust_params(def);
+    physics::step_bust_once(state, &p, dt, input_anchor, angle_radians, output_scale, &mut bust_writer(def, variables));
 }
 
 fn step_hair_physics(
@@ -5153,69 +4972,12 @@ fn step_hair_physics(
     if !def.enabled {
         return;
     }
-    if state.first_tick {
-        // Attach the restored simulation to this model's anchor without
-        // discarding its equilibrium displacement or velocity.
-        for bob in &mut state.bob {
-            *bob = add_vec3(*bob, target_anchor);
-        }
-        state.last_anchor = Some(target_anchor);
-        state.first_tick = false;
-        step_hair_physics_once(
-            state,
-            def,
-            0.0,
-            target_anchor,
-            angle_radians,
-            outer_force,
-            wind,
-            output_scale,
-            variables,
-        );
-        return;
-    }
-    if delta_ticks <= PHYSICS_EPSILON_TICKS {
-        return;
-    }
-    let previous_anchor = state.last_anchor.unwrap_or(target_anchor);
-    let mut elapsed = 0.0;
-    while (delta_ticks - PHYSICS_EPSILON_TICKS) > elapsed {
-        let step = (delta_ticks - elapsed).min(PHYSICS_MAX_SUBSTEP_TICKS);
-        elapsed += step;
-        let ratio = (elapsed / delta_ticks).clamp(0.0, 1.0);
-        let anchor = lerp_vec3(previous_anchor, target_anchor, ratio);
-        step_hair_physics_once(
-            state,
-            def,
-            step,
-            anchor,
-            angle_radians,
-            outer_force,
-            wind,
-            output_scale,
-            variables,
-        );
-    }
-    state.last_anchor = Some(target_anchor);
+    let p = pend_params(def);
+    physics::step_pend(state, &p, delta_ticks, target_anchor, angle_radians, outer_force, wind, output_scale, &mut pend_writer(def, variables));
 }
 
-/// Sample the native EPWindControl field at a pendulum X coordinate.
-///
-/// Recovered from sub_1021B1B0: pulses are checked in storage order, each
-/// pulse has a strict support interval `(position - 2*power, position +
-/// 2*power)`, and the first matching pulse contributes `sign(speed)*power`.
 fn sample_wind(wind: &WindState, x: f32) -> f32 {
-    for pulse in &wind.pulses {
-        if !pulse.active {
-            continue;
-        }
-        let radius = pulse.power * 2.0;
-        if x > pulse.position - radius && pulse.position + radius > x {
-            let direction = if wind.signed_speed < 0.0 { -1.0 } else { 1.0 };
-            return direction * pulse.power;
-        }
-    }
-    0.0
+    wind.sample(x)
 }
 
 fn step_hair_physics_once(
@@ -5229,123 +4991,16 @@ fn step_hair_physics_once(
     output_scale: f32,
     variables: &mut BTreeMap<String, EmoteVariableState>,
 ) {
-    let gravity = physics_field_f32(def, "gravity", 0.0);
-    let friction_x = physics_field_f32(def, "friction_x", 0.0);
-    let friction_y = physics_field_f32(def, "friction_y", 0.0);
-    let b_rate = physics_field_f32(def, "b_rate", 0.0);
-    let v_bound = physics_field_f32(def, "v_bound", 0.0);
-    let bend_spd = physics_field_f32(def, "bend_spd", 0.0);
-    let bend_vol = physics_field_f32(def, "bend_vol", 0.0);
-    let lengths = physics_field_f32_list_2(def, "length");
-    let scale_x = physics_field_f32_list_2(def, "scale_x");
-    let scale_y = physics_field_f32_list_2(def, "scale_y");
-    let ud_eft = physics_field_i64(def, "ud_eft", 0).clamp(0, 1) as usize;
-
-    // Hair/parts group wrappers sub_10274480/sub_102749E0 forward their
-    // independent OuterForce X/Y fields to sub_10274A80, which adds them to
-    // the baseLayer root before EPPendControl::step.  Preserve that exact
-    // moving-anchor semantics instead of treating the values as acceleration.
-    let root = [
-        target_anchor[0] + outer_force[0] + state.root_offset[0],
-        target_anchor[1] + outer_force[1] + state.root_offset[1],
-        target_anchor[2] + state.root_offset[2],
-    ];
-    let rest0 = [root[0], root[1] + lengths[0], root[2]];
-    let rest1 = [rest0[0], rest0[1] + lengths[1], rest0[2]];
-    let rest = [rest0, rest1];
-    let down = rotated_down(angle_radians);
-    let gravity_vec = [down[0] * gravity, down[1] * gravity, 0.0];
-
-    for j in 0..2 {
-        let hinge = if j == 0 { root } else { state.bob[0] };
-        let hinge_to_bob = sub_vec3(state.bob[j], hinge);
-        let dist = vec3_len(hinge_to_bob);
-        let seg_len = lengths[j].max(0.0);
-        // The native normalization guard tests the direction's length. A
-        // full-size segment must respond even to a subpixel excess.
-        if dist > seg_len && dist > 0.015625 {
-            let inward = scale_vec3(hinge_to_bob, -1.0 / dist);
-            let excess = dist - seg_len;
-            if j == 1 {
-                state.bob[j] = add_vec3(state.bob[j], scale_vec3(inward, excess));
-                let radial_velocity = dot_vec3(state.vel[j], inward);
-                state.vel[j] = add_vec3(
-                    state.vel[j],
-                    scale_vec3(inward, -radial_velocity * v_bound * dt),
-                );
-            } else {
-                state.vel[j] = add_vec3(state.vel[j], scale_vec3(inward, excess * b_rate * dt));
-            }
-        }
-
-        state.vel[j][0] += gravity_vec[0] * dt;
-        state.vel[j][1] += gravity_vec[1] * dt;
-        state.vel[j][2] += gravity_vec[2] * dt;
-
-        // sub_10201AB0 samples EPWindControl at the current pendulum bob X
-        // after gravity but before friction, and applies the result as an X
-        // velocity impulse (not multiplied by dt).
-        if let Some(wind) = wind {
-            state.vel[j][0] += sample_wind(wind, state.bob[j][0]);
-        }
-
-        // sub_10201AB0 damps only the X/Y velocity components at +136/+140.
-        // Z (+144) is intentionally left untouched here; reusing friction_y
-        // for Z made out-of-plane constraint motion decay unlike the DLL.
-        state.vel[j][0] -= state.vel[j][0] * friction_x * dt;
-        state.vel[j][1] -= state.vel[j][1] * friction_y * dt;
-
-        state.bob[j] = add_vec3(state.bob[j], scale_vec3(state.vel[j], dt));
-    }
-
-    let d0 = sub_vec3(rest[0], state.bob[0]);
-    let d1 = sub_vec3(rest[1], state.bob[1]);
-    // EPPendControl::step applies sub_1021A4F0 to each output first; the bend
-    // post-process (sub_10202260) then offsets the already-shaped LR/LRM pair.
-    let ud_disp = if ud_eft == 0 { d0[1] } else { d1[1] };
-    let var_ud = physics_output_response(
-        (state.ofs - ud_disp) * scale_y[ud_eft] * output_scale,
-    );
-
-    let bend = pendulum_bend(state, bend_spd, bend_vol, dt, var_ud);
-    let tip = physics_output_response(-d1[0] * scale_x[1] * output_scale) + bend;
-    let middle = physics_output_response(-d0[0] * scale_x[0] * output_scale) - bend;
-    let mut outputs = [tip, middle, var_ud];
-    // Hair and parts publish the three components as a group. Even an
-    // unbound component can keep its smaller siblings above the quiet gate.
-    if outputs.iter().all(|value| value.abs() <= 0.01) {
-        outputs = [0.; 3];
-    }
-    for (binding, value) in [&def.var_lr, &def.var_lrm, &def.var_ud].into_iter().zip(outputs) {
-        if let Some(name) = binding {
-            set_evaluated_variable(variables, name, value);
-        }
-    }
+    let p = pend_params(def);
+    physics::step_pend_once(state, &p, dt, target_anchor, angle_radians, outer_force, wind, output_scale, &mut pend_writer(def, variables));
 }
 
-fn pendulum_bend(
-    state: &mut HairPhysicsState,
-    bend_spd: f32,
-    bend_vol: f32,
-    dt: f32,
-    vertical: f32,
-) -> f32 {
-    if bend_spd == 0.0 || bend_vol == 0.0 {
-        return 0.0;
-    }
-    if vertical.abs() <= PEND_BEND_TRIGGER_VALUE {
-        state.bend_power = (state.bend_power - PEND_BEND_POWER_STEP * dt).max(0.0);
-    } else {
-        state.bend_power = (state.bend_power + PEND_BEND_POWER_STEP * dt).min(1.0);
-    }
-    state.bend_phase = (state.bend_phase + bend_spd * state.bend_power * dt).rem_euclid(TAU);
-    state.bend_phase.sin() * state.bend_power * bend_vol
+fn pendulum_bend(state: &mut HairPhysicsState, bend_spd: f32, bend_vol: f32, dt: f32, vertical: f32) -> f32 {
+    physics::pendulum_bend(state, bend_spd, bend_vol, dt, vertical)
 }
 
 fn rotated_down(angle_radians: f32) -> [f32; 3] {
-    let c = (-angle_radians).cos();
-    let s = (-angle_radians).sin();
-    [-s, c, 0.0]
+    physics::rotated_down(angle_radians)
 }
 
 fn lerp_vec3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -5373,12 +5028,7 @@ fn vec3_len(a: [f32; 3]) -> f32 {
 }
 
 fn physics_output_response(value: f32) -> f32 {
-    // sub_1021A4F0:
-    //   atan((1.15 * value) * (PI / 80)) / (PI / 80)
-    // This is not a deadzone. It is a smooth saturating response shared by
-    // EPBustControl and EPPendControl before their variables are written.
-    const K: f32 = std::f32::consts::PI / 80.0;
-    ((1.15 * value) * K).atan() / K
+    physics::output_response(value)
 }
 
 fn physics_field_f32(def: &PhysicsControlDefinition, key: &str, default: f32) -> f32 {

@@ -1083,8 +1083,8 @@ fn init_maid_gesture(game: &mut Game, opener: &mut Opener, s: &mut State) -> Res
         m.face.mouth_open = false;
     }
     // SetTargetPos(head bone − offset): the head bone position comes from
-    // the posed skeleton, which the CPU pose does not provide yet
-    // (SATD-cm3d2-game-logic); the standing head height of the default
+    // the posed skeleton, which the CPU pose does not provide yet;
+    // the standing head height of the default
     // body stands in.
     let head = [sd.skill_chara_pos[0], sd.skill_chara_pos[1] + 1.45, sd.skill_chara_pos[2]];
     let target = [head[0] - 0.00503452, head[1] - 0.02758344, head[2] + 0.0292511];

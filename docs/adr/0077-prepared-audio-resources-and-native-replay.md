@@ -1,15 +1,6 @@
 # ADR 0077: immutable audio resources and native retained-source replay
 
-Date: 2026-10-27. Status: implemented bounded profile.
-Follows ADR 0050 and 0069–0076. Actual local results are recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-## Follow-up implementation (updated 2026-11-03)
-
-Native PCM/SE/KOE/PCMCH, worker mixing/output, geometry instances and direct Doppler were added later. Full native discovery, DSP-history snapshots and higher-order transport remain open.
-
-Follow-ups: [ADR 0078](0078-mix-groups-and-siglus-pcm-se.md), [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md), [ADR 0081](0081-prepared-voice-compression-and-siglus-koe.md), [ADR 0082](0082-acoustic-instance-snapshots.md), [ADR 0083](0083-shared-transport-and-siglus-pcmch.md), [ADR 0084](0084-kinematic-doppler-and-motion-capture.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Engine ownership
 
@@ -30,7 +21,7 @@ decoder over the same encoded snapshot on a worker, then prewarms the existing
 bounded BufferedSource for realtime hosts. Explicit offline hosts retain the
 same preparation receipts with immediate CPU execution.
 
-The bank admits at most 32 retained/reserved handles per client, 128 per host,
+The bank admits at most 256 retained/reserved handles per client, 1024 per host,
 and 16/64 retained preparation receipts. Each encoded asset is at most 128 MiB.
 An atomic 512 MiB bank budget reserves encoded length plus 4 MiB probe scratch,
 then retains encoded length plus 8 KiB metadata estimate. These are admission

@@ -4,6 +4,35 @@
 //! Each operation keeps the runtime's own validation of the guest values.
 use super::*;
 
+// Packed arrays and CIL codecs have separate layout policies. Check the
+// whole tree, including offsets. Padding must still be zeroed on export.
+fn dense_image(native: &crate::heap::NativeValueLayout, packed: &PackedLayout) -> bool {
+    use crate::heap::NativeValueKind;
+    use crate::value::PackedKind;
+    if native.size != packed.size {
+        return false;
+    }
+    match (&native.kind, &packed.kind) {
+        // Both layouts originate from the same closed element/field type.
+        (NativeValueKind::Scalar(_), PackedKind::Scalar(_)) => true,
+        (NativeValueKind::Fields(a), PackedKind::Fields(b)) if a.len() == b.len() => {
+            let mut at = 0;
+            for ((field, offset, image), (other, pos, item)) in a.iter().zip(b) {
+                // Explicit layouts can alias fields (e.g. Color32's rgba
+                // word and four bytes). The same bytes must be covered on
+                // both sides. Never copy uncovered gaps or trailing padding.
+                if field != other || offset != pos || *offset > at || !dense_image(image, item) {
+                    return false;
+                }
+                let Some(end) = offset.checked_add(image.size) else { return false };
+                at = at.max(end);
+            }
+            at == native.size
+        }
+        _ => false,
+    }
+}
+
 /// An internal call identified by owner, name, parameter count and staticness.
 /// Engine profiles rename parameter types of the same native entry between
 /// releases (for example `ref Vector3` versus `out Vector3`); arity does not.
@@ -16,6 +45,14 @@ pub struct NamedKey {
 }
 
 impl Runtime {
+    /// Poll the normal allocation and pressure thresholds at a host boundary.
+    /// A native guest can allocate through bindings without entering the CIL
+    /// interpreter. Call only after temporary host borrows have ended and
+    /// all objects needed by the next callback have been rooted.
+    pub fn host_gc_safepoint(&mut self) -> Result<()> {
+        self.gc_safepoint()
+    }
+
     /// Pin `object` under a new pinned GC handle: the handle and the native
     /// address of the object's data (first element of an array).
     pub fn pin_gc_object(&mut self, object: ObjectRef) -> Result<(isize, isize)> {
@@ -46,7 +83,7 @@ impl Runtime {
     pub fn field_of_object(&self, value: &Value) -> Result<Option<FieldHandle>> {
         let Value::Object(object) = value else { return Ok(None) };
         Ok(match self.heap.get(*object)? {
-            ObjectData::Reflection { target: RuntimeToken::Field(f), .. } => Some(f.clone()),
+            ObjectData::Reflection { target: RuntimeToken::Field(f), .. } => Some(f.as_ref().clone()),
             _ => None,
         })
     }
@@ -56,7 +93,7 @@ impl Runtime {
     pub fn method_of_object(&self, value: &Value) -> Result<Option<MethodHandle>> {
         let Value::Object(object) = value else { return Ok(None) };
         Ok(match self.heap.get(*object)? {
-            ObjectData::Reflection { target: RuntimeToken::Method(m), .. } => Some(m.clone()),
+            ObjectData::Reflection { target: RuntimeToken::Method(m), .. } => Some(m.as_ref().clone()),
             _ => None,
         })
     }
@@ -67,7 +104,7 @@ impl Runtime {
         if self.type_contains_references(&field.owner, &mut HashSet::default())? {
             return Ok(None);
         }
-        let layout = self.reference_free_value_layout(&field.owner)?;
+        let layout = self.cil_layout(&field.owner)?;
         let crate::heap::NativeValueKind::Fields(fields) = &layout.kind else { return Ok(None) };
         Ok(fields.iter().find(|(f, _, _)| f.assembly == field.assembly && f.token == field.token).map(|(_, offset, _)| *offset))
     }
@@ -75,7 +112,10 @@ impl Runtime {
     /// Native image (CIL layout bytes) of a reference-free value of `ty`,
     /// including fixed-size buffers between its declared fields.
     pub fn native_value_image(&mut self, ty: &TypeHandle, value: &Value) -> Result<Vec<u8>> {
-        let layout = self.reference_free_value_layout(ty)?;
+        // Native calls use the same closed, reference-free CIL layout as
+        // ldobj/stobj. Share its bounded per-runtime cache across both
+        // directions. The bytes and decoded values always belong to this call.
+        let layout = self.cil_layout(ty)?;
         let mut bytes = vec![0; layout.size];
         crate::heap::encode_native_value(&layout, value, &mut bytes)?;
         Ok(bytes)
@@ -83,10 +123,71 @@ impl Runtime {
 
     /// The reference-free value of `ty` whose native image is `bytes`.
     pub fn native_value_from_image(&mut self, ty: &TypeHandle, bytes: &[u8]) -> Result<Value> {
-        let layout = self.reference_free_value_layout(ty)?;
+        let layout = self.cil_layout(ty)?;
         let mut value = self.default_value(ty)?;
         crate::heap::decode_native_value(&layout, bytes, &mut value)?;
         Ok(value)
+    }
+
+    /// Build a zero-based row-major array from reference-free CIL images.
+    /// Move dense storage directly into the managed heap. Fixed buffers,
+    /// explicit overlays and padded records still use the scalar codec.
+    pub fn array_from_native_image(
+        &mut self,
+        ty: &TypeHandle,
+        lengths: &[usize],
+        bytes: Vec<u8>,
+    ) -> Result<ObjectRef> {
+        let layout = self.cil_layout(ty)?;
+        let count = lengths.iter().try_fold(1usize, |n, l| n.checked_mul(*l))
+            .ok_or_else(|| Error::ResourceLimit("native array count overflow".into()))?;
+        if lengths.is_empty() || layout.size == 0 || count.checked_mul(layout.size) != Some(bytes.len()) {
+            return Err(invalid("invalid native array dimensions"));
+        }
+        self.note_array_elements(ty)?;
+        self.heap.check_array_allocation_for_type(ty, count, lengths.len(), &Value::I32(0))?;
+        if let Some(packed) = self.heap.packed_layout(ty)
+            && dense_image(&layout, &packed)
+        {
+            return self.heap.allocate(ObjectData::Array {
+                element_type: ty.clone(),
+                lengths: lengths.to_vec(),
+                lower_bounds: vec![0; lengths.len()],
+                elements: crate::value::Elements::from_bytes(packed, bytes)?,
+            });
+        }
+        let values = bytes.chunks_exact(layout.size)
+            .map(|item| self.native_value_from_image(ty, item))
+            .collect::<Result<Vec<_>>>()?;
+        self.new_md_array(ty.clone(), lengths, values)
+    }
+
+    /// Borrow the current array storage when it matches the CIL image.
+    /// The borrow ends before the next managed call or collection.
+    pub fn native_array_image(
+        &mut self,
+        array: &Value,
+        ty: &TypeHandle,
+    ) -> Result<(&[usize], std::borrow::Cow<'_, [u8]>)> {
+        let layout = self.cil_layout(ty)?;
+        let ObjectData::Array { element_type, lengths, elements, .. } = self.heap.get(array.as_object()?)? else {
+            return Err(invalid("expected a native array"));
+        };
+        if element_type != ty || layout.size == 0 {
+            return Err(invalid("native array element type mismatch"));
+        }
+        if let Some(packed) = elements.packed()
+            && dense_image(&layout, packed.layout())
+        {
+            return Ok((lengths, std::borrow::Cow::Borrowed(packed.bytes())));
+        }
+        let len = elements.len().checked_mul(layout.size)
+            .ok_or_else(|| Error::ResourceLimit("native array size overflow".into()))?;
+        let mut bytes = vec![0; len];
+        for (value, dst) in elements.iter().zip(bytes.chunks_exact_mut(layout.size)) {
+            crate::heap::encode_native_value(&layout, &value, dst)?;
+        }
+        Ok((lengths, std::borrow::Cow::Owned(bytes)))
     }
 
     /// Bind every overload of `type_name::name` with `arity` parameters that
@@ -103,8 +204,7 @@ impl Runtime {
             NamedKey { type_name: type_name.into(), name: name.into(), arity, is_static },
             Arc::new(callback),
         );
-        self.prepared.clear();
-        self.prepared_calls.clear();
+        self.reset_prepared();
     }
 
     /// Whether a name/arity binding exists (coverage diagnostics).
@@ -112,10 +212,49 @@ impl Runtime {
         self.named_bindings.contains_key(&NamedKey { type_name: type_name.into(), name: name.into(), arity, is_static })
     }
 
+    /// Only an exact key can replace a method with a managed body.
+    pub fn has_exact_binding(&self, key: &MethodKey) -> bool {
+        self.bindings.contains_key(key)
+    }
+
     /// Whether any binding (name/arity or exact signature) covers a method.
     pub fn has_any_binding(&self, type_name: &str, name: &str, arity: usize, is_static: bool) -> bool {
         self.has_named_binding(type_name, name, arity, is_static)
             || self.bindings.keys().any(|k| k.type_name == type_name && k.name == name && k.parameter_types.len() == arity && k.is_static == is_static)
+    }
+
+    /// The callback behind a name/arity binding, to serve another
+    /// declaration of the same operation.
+    pub fn named_callback(&self, type_name: &str, name: &str, arity: usize, is_static: bool) -> Option<HostCallback> {
+        self.named_bindings
+            .get(&NamedKey { type_name: type_name.into(), name: name.into(), arity, is_static })
+            .cloned()
+    }
+
+    /// The callback behind an exact signature binding, if registered.
+    pub fn exact_callback(&self, key: &MethodKey) -> Option<HostCallback> {
+        self.bindings.get(key).cloned()
+    }
+
+    /// Resolves either an exact binding matching `parameter_types` or a
+    /// name/arity binding for `type_name::name`.
+    pub fn any_callback(
+        &self,
+        type_name: &str,
+        name: &str,
+        parameter_types: &[String],
+        is_static: bool,
+    ) -> Option<HostCallback> {
+        let key = MethodKey {
+            type_name: type_name.into(),
+            name: name.into(),
+            parameter_types: parameter_types.to_vec(),
+            is_static,
+        };
+        self.bindings
+            .get(&key)
+            .cloned()
+            .or_else(|| self.named_callback(type_name, name, parameter_types.len(), is_static))
     }
 
     pub(crate) fn host_binding(&self, key: &MethodKey) -> Option<HostCallback> {
@@ -151,14 +290,14 @@ impl Runtime {
 
     /// The `System.Type` object of a constructed type.
     pub fn type_object(&mut self, ty: &TypeHandle) -> Result<ObjectRef> {
-        self.reflection_object(RuntimeToken::Type(ty.clone()))
+        self.reflection_object(RuntimeToken::Type(ty.clone().into()))
     }
 
     /// The type a `System.Type` object designates.
     pub fn type_of_object(&self, value: &Value) -> Result<Option<TypeHandle>> {
         let Value::Object(object) = value else { return Ok(None) };
         Ok(match self.heap.get(*object)? {
-            ObjectData::Reflection { target: RuntimeToken::Type(ty), .. } => Some(ty.clone()),
+            ObjectData::Reflection { target: RuntimeToken::Type(ty), .. } => Some(ty.as_ref().clone()),
             _ => None,
         })
     }
@@ -342,6 +481,64 @@ impl Runtime {
         elements.range_to_vec(0, count)
     }
 
+    /// The items of an array, `List<T>` or span of a reference-free type as
+    /// packed bytes and their layout; `None` for other element types.
+    pub fn packed_items(&mut self, items: &Value) -> Result<Option<(std::sync::Arc<PackedLayout>, Vec<u8>)>> {
+        let Value::Object(object) = items else {
+            let Value::Struct(span) = items else { return Ok(None) };
+            let Some(ty) = span.ty.generic_args.first().cloned() else { return Ok(None) };
+            let Some(layout) = self.packed_layout(&ty)? else { return Ok(None) };
+            return Ok(Some((layout, self.span_image(items)?)));
+        };
+        let (array, count) = match self.heap.get(*object)? {
+            ObjectData::Array { elements, .. } => (*object, elements.len()),
+            _ => self.list_storage(*object)?,
+        };
+        let ObjectData::Array { elements, element_type, .. } = self.heap.get(array)? else {
+            return Err(Error::InvalidProgram("List backing store".into()));
+        };
+        if let Some(p) = elements.packed() {
+            return Ok(Some((p.layout().clone(), p.bytes()[..count * p.stride()].to_vec())));
+        }
+        let (ty, values) = (element_type.clone(), elements.range_to_vec(0, count)?);
+        let Some(layout) = self.packed_layout(&ty)? else { return Ok(None) };
+        let packed = crate::value::Elements::pack(layout.clone(), &values)?;
+        Ok(packed.bytes().map(|b| (layout, b.to_vec())))
+    }
+
+    /// The packed layout of a reference-free type.
+    pub fn packed_layout(&mut self, ty: &TypeHandle) -> Result<Option<std::sync::Arc<PackedLayout>>> {
+        match self.heap.packed_layout(ty) {
+            Some(layout) => Ok(Some(layout)),
+            None => self.packed_value_layout(ty),
+        }
+    }
+
+    /// Replace the contents of a `List<T>` with items packed as `layout`,
+    /// the layout of `T`.
+    pub fn list_assign_packed(&mut self, list: ObjectRef, layout: &PackedLayout, bytes: &[u8]) -> Result<()> {
+        if layout.size == 0 || bytes.len() % layout.size != 0 {
+            return Err(Error::InvalidProgram("packed list byte length".into()));
+        }
+        self.list_resize(list, bytes.len() / layout.size)?;
+        let (data, _) = self.list_storage(list)?;
+        let ObjectData::Array { elements, element_type, .. } = self.heap.get_mut(data)? else {
+            return Err(Error::InvalidProgram("List backing store".into()));
+        };
+        if *element_type != layout.ty {
+            return Err(Error::InvalidProgram("packed list element type".into()));
+        }
+        match elements.packed_mut() {
+            Some(p) if p.stride() == layout.size => p.bytes_mut()[..bytes.len()].copy_from_slice(bytes),
+            _ => {
+                for (k, item) in bytes.chunks_exact(layout.size).enumerate() {
+                    elements.set(k, layout.read(item))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Resolve the override of `method` for `receiver`'s runtime type.
     pub fn virtual_method(&mut self, method: MethodHandle, receiver: &Value) -> Result<MethodHandle> {
         match self.virtual_target(CallTarget::Managed(method.clone()), receiver)? {
@@ -429,6 +626,13 @@ impl Runtime {
         self.invoke_preserving_exception(ctor, &[Value::Object(instance), Value::Object(text)])?;
         let (name, message, trace) = self.exception_summary(instance)?;
         Ok(Error::rooted_managed(root, name, message, trace))
+    }
+
+    /// A new `OperationCanceledException` without a cancellation token.
+    pub fn operation_canceled(&mut self) -> Result<ObjectRef> {
+        let token = self.builtin_type("System.Threading.CancellationToken");
+        let token = self.default_value(&token)?;
+        self.semaphore_cancellation_error(token)
     }
 
     /// Type, message and managed stack of an exception object.

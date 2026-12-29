@@ -95,10 +95,17 @@ pub(super) fn call(
         return Ok(Some(Value::Null));
     }
     if e.owner.is_builtin() && key.type_name == "System.RuntimeTypeHandle" && e.signature.has_this
-        && matches!(e.name.as_str(), "Equals" | "GetHashCode")
+        && matches!(e.name.as_str(), "Equals" | "GetHashCode" | "get_Value")
     {
         let this = vm.deref(&args[0])?;
         let a = vm.runtime_type_handle_value(&this)?;
+        // An address no memory occupies: distinct per type, stable for the
+        // life of the domain.
+        if e.name == "get_Value" {
+            let Some(ty) = a else { return Ok(Some(Value::NativeInt(0))) };
+            let next = 0x7f00_0000_0000 + 16 * vm.type_handle_addresses.len() as isize;
+            return Ok(Some(Value::NativeInt(*vm.type_handle_addresses.entry(ty).or_insert(next))));
+        }
         if e.name == "GetHashCode" {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -166,6 +173,23 @@ pub(super) fn call(
     }
     if let Some(result) = super::super::binary_io::call(vm, e, args, &key) {
         return result;
+    }
+    // A direct invocation carries the original MethodDef owner. A call
+    // from retained mscorlib IL instead arrives with the builtin owner.
+    // Only normalize the selected library's actual internal call.
+    if e.name == "FastAllocateString" && key.type_name == "System.String"
+        && vm.corlib_il == Some(e.assembly) && e.owner.assembly == e.assembly
+        && e.owner.generic_args.is_empty()
+        && let Some(token) = e.method_token
+        && let method = vm.assembly(e.assembly)?.method(token)?
+        && method.owner == e.owner.token && method.name == e.name
+        && method.signature == e.signature && method.impl_flags & 0x1000 != 0
+        && method.body.is_none()
+    {
+        vm.validate_intrinsic_modifiers(e)?;
+        let mut intrinsic = e.clone();
+        intrinsic.owner = TypeHandle::builtin(14);
+        return vm.string_call(&intrinsic, args, &key);
     }
     if key.type_name == "System.Array"
         && let Some(result) = vm.arr_mono_call(e, args, &key)
@@ -479,6 +503,9 @@ fn standalone(vm: &mut Runtime, e: &ExternalMethod, args: &[Value], key: &Method
     if let Some(result) = vm.synchronization_slim_call(e, args) {
         return result;
     }
+    if let Some(result) = vm.lazy_call(e, args) {
+        return result;
+    }
     if let Some(result) = vm.thread_local_call(e, args) {
         return result;
     }
@@ -643,6 +670,13 @@ fn standalone(vm: &mut Runtime, e: &ExternalMethod, args: &[Value], key: &Method
         return vm.volatile_call(e, args);
     }
     if key.type_name == "System.Runtime.CompilerServices.RuntimeHelpers"
+        && e.name == "GetHashCode"
+        && let [object] = args
+    {
+        let hash = if matches!(object, Value::Null) { 0 } else { super::identity_hash(object.as_object()?) };
+        return Ok(Some(Value::I32(hash)));
+    }
+    if key.type_name == "System.Runtime.CompilerServices.RuntimeHelpers"
         && e.name == "RunClassConstructor"
     {
         return vm.run_class_constructor_call(e, args);
@@ -774,6 +808,83 @@ fn convert_radix_i32(vm: &Runtime, text: &Value, radix: i32) -> VmResult<i32> {
     Ok(if negative { value.wrapping_neg() as i32 } else { value as i32 })
 }
 
+/// `Convert.ToXxx` between primitive types: integers are range checked,
+/// floating values round half to even first, booleans convert as 0 and 1.
+fn convert_scalar(name: &str, ret: &TypeSig, param: &TypeSig, value: &Value) -> Option<VmResult<Value>> {
+    enum Number {
+        Int(i128),
+        Real(f64),
+    }
+    let range: Option<(i128, i128)> = match (name, ret) {
+        ("ToBoolean", TypeSig::Bool) | ("ToSingle", TypeSig::R4) | ("ToDouble", TypeSig::R8) => None,
+        ("ToSByte", TypeSig::I1) => Some((i8::MIN.into(), i8::MAX.into())),
+        ("ToByte", TypeSig::U1) => Some((0, u8::MAX.into())),
+        ("ToInt16", TypeSig::I2) => Some((i16::MIN.into(), i16::MAX.into())),
+        ("ToUInt16", TypeSig::U2) => Some((0, u16::MAX.into())),
+        ("ToInt32", TypeSig::I4) => Some((i32::MIN.into(), i32::MAX.into())),
+        ("ToUInt32", TypeSig::U4) => Some((0, u32::MAX.into())),
+        ("ToInt64", TypeSig::I8) => Some((i64::MIN.into(), i64::MAX.into())),
+        ("ToUInt64", TypeSig::U8) => Some((0, u64::MAX.into())),
+        _ => return None,
+    };
+    let number = match param {
+        TypeSig::Bool => value.as_i32().map(|v| Number::Int((v != 0).into())),
+        TypeSig::Char if range.is_none() => {
+            return Some(Err(managed("System.InvalidCastException", "Invalid cast from Char.").into()));
+        }
+        TypeSig::I1 => value.as_i32().map(|v| Number::Int((v as i8).into())),
+        TypeSig::U1 => value.as_i32().map(|v| Number::Int((v as u8).into())),
+        TypeSig::I2 => value.as_i32().map(|v| Number::Int((v as i16).into())),
+        TypeSig::U2 | TypeSig::Char => value.as_i32().map(|v| Number::Int((v as u16).into())),
+        TypeSig::I4 => value.as_i32().map(|v| Number::Int(v.into())),
+        TypeSig::U4 => value.as_i32().map(|v| Number::Int((v as u32).into())),
+        TypeSig::I8 => value.as_i64().map(|v| Number::Int(v.into())),
+        TypeSig::U8 => value.as_i64().map(|v| Number::Int((v as u64).into())),
+        TypeSig::R4 | TypeSig::R8 => match value {
+            Value::F32(v) => Ok(Number::Real(f64::from(*v))),
+            Value::F64(v) => Ok(Number::Real(*v)),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let number = match number {
+        Ok(number) => number,
+        Err(error) => return Some(Err(error.into())),
+    };
+    let Some((low, high)) = range else {
+        return Some(Ok(match (ret, number) {
+            (TypeSig::Bool, Number::Int(v)) => Value::I32(i32::from(v != 0)),
+            (TypeSig::Bool, Number::Real(v)) => Value::I32(i32::from(v != 0.0)),
+            (TypeSig::R4, Number::Int(v)) => Value::F32(v as f32),
+            (TypeSig::R4, Number::Real(v)) => Value::F32(v as f32),
+            (_, Number::Int(v)) => Value::F64(v as f64),
+            (_, Number::Real(v)) => Value::F64(v),
+        }));
+    };
+    let whole = match number {
+        Number::Int(v) => Some(v),
+        // Every bound is a power of two (less one), so the i128 cast is exact.
+        Number::Real(v) => v.is_finite().then(|| v.round_ties_even() as i128),
+    };
+    Some(match whole.filter(|v| (low..=high).contains(v)) {
+        Some(v) if matches!(ret, TypeSig::I8 | TypeSig::U8) => Ok(Value::I64(v as i64)),
+        Some(v) => Ok(Value::I32(v as i32)),
+        None => Err(managed("System.OverflowException", "Value was either too large or too small for the target type.").into()),
+    })
+}
+
+#[test]
+fn primitive_conversions_round_and_check_range() {
+    let to = |name, ret, param, v| convert_scalar(name, &ret, &param, &v).unwrap().ok();
+    assert!(matches!(to("ToByte", TypeSig::U1, TypeSig::Bool, Value::I32(1)), Some(Value::I32(1))));
+    assert!(to("ToByte", TypeSig::U1, TypeSig::I4, Value::I32(256)).is_none());
+    assert!(matches!(to("ToInt32", TypeSig::I4, TypeSig::R8, Value::F64(2.5)), Some(Value::I32(2))));
+    assert!(to("ToInt32", TypeSig::I4, TypeSig::R4, Value::F32(f32::NAN)).is_none());
+    assert!(matches!(to("ToUInt32", TypeSig::U4, TypeSig::U8, Value::I64(u32::MAX.into())), Some(Value::I32(-1))));
+    assert!(to("ToInt64", TypeSig::I8, TypeSig::U8, Value::I64(-1)).is_none());
+    assert!(to("ToDouble", TypeSig::R8, TypeSig::Char, Value::I32(65)).is_none());
+}
+
 /// `Convert.ToXxx(object[, IFormatProvider])`: null converts to the target's
 /// zero value, anything else as `IConvertible.ToXxx` (ChangeType semantics).
 fn convert_object(vm: &mut Runtime, e: &ExternalMethod, args: &[Value], key: &MethodKey) -> Option<VmResult<Option<Value>>> {
@@ -815,6 +926,11 @@ fn convert_object(vm: &mut Runtime, e: &ExternalMethod, args: &[Value], key: &Me
                         "Value was either too large or too small for a character."))?;
                     Ok(Some(Value::I32(i32::from(unit))))
                 })());
+            }
+            (name, ret, [param]) => {
+                if let Some(result) = convert_scalar(name, ret, param, &args[0]) {
+                    return Some(result.map(Some));
+                }
             }
             _ => {}
         }

@@ -91,43 +91,99 @@ fn add_frame(m: &mut MeshData, name: String, weight: f32, d: Vec<BlendDelta>) ->
     Ok(())
 }
 
-/// Native `BoneWeight1` rows (weight f32, bone i32; heaviest first, zero
-/// weights left out) and per-vertex counts of a mesh's skin, kept while the
-/// skin data is unchanged.
-fn skin_view(e: &Engine, vm: &mut Runtime, id: i32) -> R<(usize, usize)> {
-    let (_, skin) = mesh_skin(e, id)?;
-    let Some(skin) = skin else { return Ok((0, 0)) };
-    let identity = Arc::as_ptr(&skin) as usize;
-    let previous = e.gfx()?.skin_views.get(&id).copied();
-    if let Some((i, w, c)) = previous {
-        if i == identity {
-            return Ok((w, c));
-        }
-        // The skin changed: the old arrays (invalid after a mesh edit, as
-        // in the player) are released.
-        vm.release_domain_storage(w)?;
-        vm.release_domain_storage(c)?;
+pub(super) fn influence_count(skin: &MeshSkin) -> usize {
+    if skin.packed_weights.is_empty() {
+        skin.weights.iter().flatten().filter(|&&w| w > 0.).count()
+    } else {
+        skin.packed_weights.len().saturating_sub(skin.weights.len() + 1)
     }
+}
+
+/// Native `BoneWeight1` rows (weight f32, bone i32; heaviest first, zero
+/// weights left out) and per-vertex counts of a mesh's skin, kept while
+/// their mesh revision is unchanged. No gathering or hashing on a second read.
+pub(super) fn skin_view(e: &Engine, vm: &mut Runtime, id: i32) -> R<(usize, usize)> {
+    let m = mesh(e, id)?;
+    let revision = m.revision;
+    if let Some((r, weights, counts)) = e.gfx()?.skin_views.get(&id).copied()
+        && revision == r
+    {
+        return Ok((weights, counts));
+    }
+    if let Some((_, weights, counts)) = e.gfx()?.skin_views.remove(&id) {
+        vm.release_domain_storage(weights)?;
+        vm.release_domain_storage(counts)?;
+    }
+    let Some(skin) = &m.skin else { return Ok((0, 0)) };
+    if skin.weights.is_empty() { return Ok((0, 0)); }
     let mut rows = Vec::new();
     let mut counts = Vec::with_capacity(skin.weights.len());
-    for (w, j) in skin.weights.iter().zip(&skin.joints) {
-        let mut pairs: Vec<(f32, u16)> = w.iter().copied().zip(j.iter().copied()).filter(|(w, _)| *w > 0.).collect();
-        pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-        counts.push(pairs.len() as u8);
-        for (w, b) in pairs {
+    if !skin.packed_weights.is_empty() {
+        let n = skin.weights.len();
+        let table = &skin.packed_weights;
+        if table.len() <= n || table[0] as usize != n + 1 || table[n] as usize != table.len() {
+            return Err(host("stale packed skin weights"));
+        }
+        counts.extend(table[..=n].windows(2).map(|r| (r[1] - r[0]) as u8));
+        for &v in &table[n+1..] {
+            let w = (v >> 16) as f32 * (1.0 / 65535.);
             rows.extend_from_slice(&w.to_le_bytes());
-            rows.extend_from_slice(&i32::from(b).to_le_bytes());
+            rows.extend_from_slice(&(v & 65535).to_le_bytes());
+        }
+    } else {
+        for (w, j) in skin.weights.iter().zip(&skin.joints) {
+            let mut pairs: Vec<(f32, u16)> = w.iter().copied().zip(j.iter().copied()).filter(|(w, _)| *w > 0.).collect();
+            pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+            counts.push(pairs.len() as u8);
+            for (w, b) in pairs {
+                rows.extend_from_slice(&w.to_le_bytes());
+                rows.extend_from_slice(&i32::from(b).to_le_bytes());
+            }
         }
     }
-    let weights = vm.allocate_domain_storage(rows.len().max(1), 16)?;
-    vm.write_native(weights, &rows)?;
-    let per_vertex = vm.allocate_domain_storage(counts.len().max(1), 16)?;
-    vm.write_native(per_vertex, &counts)?;
-    e.gfx()?.skin_views.insert(id, (identity, weights, per_vertex));
+    let weights = publish(vm, &rows)?;
+    let per_vertex = match publish(vm, &counts) {
+        Ok(p) => p,
+        Err(err) => {
+            vm.release_domain_storage(weights)?;
+            return Err(err);
+        }
+    };
+    e.gfx()?.skin_views.insert(id, (revision, weights, per_vertex));
     Ok((weights, per_vertex))
 }
 
+fn publish(vm: &mut Runtime, bytes: &[u8]) -> R<usize> {
+    let address = vm.allocate_domain_storage(bytes.len().max(1), 16)?;
+    if let Err(err) = vm.write_native(address, bytes) {
+        vm.release_domain_storage(address)?;
+        return Err(err);
+    }
+    Ok(address)
+}
+
+fn bind_pose_view(e: &Engine, vm: &mut Runtime, id: i32) -> R<usize> {
+    let m = mesh(e, id)?;
+    if let Some((r, address)) = e.gfx()?.bind_pose_views.get(&id).copied()
+        && r == m.revision
+    {
+        return Ok(address);
+    }
+    if let Some((_, address)) = e.gfx()?.bind_pose_views.remove(&id) {
+        vm.release_domain_storage(address)?;
+    }
+    let Some(skin) = &m.skin else { return Ok(0) };
+    let bytes: Vec<u8> = skin.bind_poses.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+    let address = publish(vm, &bytes)?;
+    e.gfx()?.bind_pose_views.insert(id, (m.revision, address));
+    Ok(address)
+}
+
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    on(vm, e, M, &["GetBindposesArray"], 0, false, |e, vm, a| {
+        let id = e.world()?.id(&a[0])?;
+        Ok(Some(Value::NativeInt(bind_pose_view(e, vm, id)? as isize)))
+    });
     on(vm, e, M, &["GetAllBoneWeightsArray"], 0, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         Ok(Some(Value::NativeInt(skin_view(e, vm, id)?.0 as isize)))
@@ -151,7 +207,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                 "GetBindposeCount" => s.bind_poses.len(),
                 "GetBoneWeightCount" => s.weights.len(),
                 "HasBoneWeights" => usize::from(!s.weights.is_empty()),
-                _ => s.weights.iter().flatten().filter(|w| **w > 0.).count(),
+                _ => influence_count(s),
             });
             Ok(Some(Value::I32(n as i32)))
         });
@@ -345,6 +401,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             }
             let s = skin_mut(&mut m);
             s.joints = joints;
+            s.weight_layout = None;
+            s.packed_weights = Default::default();
             s.weights = weights;
             e.gfx()?.store_mesh(id, m);
             Ok(None)

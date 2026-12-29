@@ -32,6 +32,19 @@ fn main() -> Result<()> {
         let local = Mat4::from_scale_rotation_translation(s, r, t);
         world[j] = skel.parents[j].map_or(local, |p| world[p] * local);
     }
+    // `RIG=1`: compose with the ICE joint programs as the renderer does.
+    if std::env::var_os("RIG").is_some() && let Some(rig) = &skel.rig {
+        let local: Vec<crysirror_asset::pbr::Trs> = (0..skel.names.len()).map(|j| {
+            let (mut t, mut r, mut s) = skel.rest[j];
+            if let Some(track) = clip.joints.get(j) {
+                t = track.translation.as_ref().map_or(t, |v| v[frame]);
+                r = track.rotation.as_ref().map_or(r, |v| v[frame]);
+                s = track.scale.as_ref().map_or(s, |v| v[frame]);
+            }
+            crysirror_asset::pbr::Trs { translation: t, rotation: r, scale: s }
+        }).collect();
+        for (j, m) in rig.evaluate(&local).into_iter().enumerate() { if let Some(m) = m { world[j] = m; } }
+    }
     if std::env::var_os("LEGS").is_some() {
         if let Some(pair) = clip.ankles.get(frame) { println!("native ankle tracks {pair:?}"); }
         for (j, name) in skel.names.iter().enumerate().filter(|(_,n)| ["pelvis","spine","neck","hip","knee","ankle","thigh","shin","foot"].iter().any(|k| n.contains(k))) {
@@ -45,6 +58,13 @@ fn main() -> Result<()> {
     let palette: Vec<Mat4> = world.iter().zip(&skel.inverse_bind).map(|(w, ib)| *w * Mat4::from_cols_array(ib)).collect();
     let mut joints: BTreeMap<String, usize> = BTreeMap::new();
     let (mut total, mut bad) = (0, 0);
+    if std::env::var_os("HELPERS").is_some() {
+        let mut used: BTreeMap<usize, usize> = BTreeMap::new();
+        for f in meshes.iter().flat_map(|m| &m.fragments) {
+            for inf in &f.skin { for (j, w) in inf { if *w > 0. && usize::from(*j) >= skel.animated { *used.entry(usize::from(*j)).or_default() += 1; } } }
+        }
+        for (j, n) in used { println!("helper {j} {} weighted by {n} vertices", skel.names.get(j).map_or("?", |s| s.as_str())); }
+    }
     for m in &meshes {
         for (fi,f) in m.fragments.iter().enumerate() {
             if f.skin.is_empty() {
@@ -70,7 +90,7 @@ fn main() -> Result<()> {
                 let (a, b, c) = (usize::from(t[0]), usize::from(t[1]), usize::from(t[2]));
                 let worst = [(a, b), (b, c), (c, a)].iter().map(|&(x, y)| edge(x, y, &pose) / edge(x, y, &bind).max(1e-3)).fold(0f32, f32::max);
                 max_ratio = max_ratio.max(worst);
-                if worst > 4. {
+                if worst > std::env::var("STRETCH").ok().and_then(|v| v.parse().ok()).unwrap_or(4.) {
                     bad_local += 1;
                     bad += 1;
                     for v in [a, b, c] {

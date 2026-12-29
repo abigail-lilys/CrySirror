@@ -7,8 +7,6 @@
 //! - Players strip static editor flags, so no object is static-batchable
 //!   (as `isStatic`); a GameObject's scene culling mask is the default
 //!   `1 << 63`.
-//! - Coroutine and AsyncOperation finalizers release native state the
-//!   CrySirror objects do not hold.
 //! - `Application.Unload` ends the player like `Quit` (a standalone player
 //!   is not embedded); `ForceCrash` fails visibly; user authorization
 //!   requests complete at once, as `HasUserAuthorization` grants; the
@@ -24,8 +22,8 @@ use crysirror_dotnet::clr::{Runtime, Value};
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     for (ty, name) in [("UnityEngine.ContactPoint", "ColliderFromInstanceId"), ("UnityEngine.ContactPoint", "GetColliderByInstanceID")] {
-        on(vm, e, ty, &[name], 1, true, |e, _, a| {
-            let id = a[0].as_i32()?;
+        on(vm, e, ty, &[name], 1, true, |e, vm, a| {
+            let id = super::entity_ids::decode(vm, &a[0])?;
             let w = e.world()?;
             Ok(Some(w.wrapper_opt(w.physics_colliders.contains(&id).then_some(id))))
         });
@@ -35,11 +33,25 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, GO, &["get_isStaticBatchable"], 0, false, |_, _, _| Ok(boolean(false)));
     on(vm, e, GO, &["get_sceneCullingMask"], 0, false, |_, _, _| Ok(Some(Value::I64(i64::MIN))));
 
-    for ty in ["UnityEngine.Coroutine", "UnityEngine.AsyncOperation"] {
-        let name = if ty.ends_with("Coroutine") { "ReleaseCoroutine" } else { "InternalDestroy" };
-        // 2017.4 instance form and 2018.2+ static IntPtr form.
-        on(vm, e, ty, &[name], 0, false, |_, _, _| Ok(None));
-        on(vm, e, ty, &[name], 1, true, |_, _, _| Ok(None));
+    // The static AsyncOperation finalizer belongs to scenes::install.
+    on(vm, e, "UnityEngine.Coroutine", &["ReleaseCoroutine"], 1, true, |e, _, a| {
+        let Value::NativeInt(ptr) = a[0] else { return Err(host("Coroutine handle")); };
+        crate::native::lifecycle::release_coroutine_handle(e, ptr)?;
+        Ok(None)
+    });
+    for (ty, method) in [("UnityEngine.Coroutine", "ReleaseCoroutine"), ("UnityEngine.AsyncOperation", "InternalDestroy")] {
+        on(vm, e, ty, &[method], 0, false, move |e, vm, a| {
+            let obj = a[0].as_object()?;
+            let field = if ty == "UnityEngine.Coroutine" { "m_Ptr" } else { super::scenes::operation_pointer_field(e, vm) };
+            let Value::NativeInt(ptr) = vm.get_field(obj, field)? else { return Err(host("Unity wrapper handle")); };
+            if ty == "UnityEngine.Coroutine" {
+                crate::native::lifecycle::release_coroutine_handle(e, ptr)?;
+            } else {
+                crate::native::bind::scenes::release_operation_handle(e, ptr)?;
+            }
+            vm.set_field(obj, field, Value::NativeInt(0))?;
+            Ok(None)
+        });
     }
 
     const A: &str = "UnityEngine.Application";
@@ -48,8 +60,34 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(None)
     });
     on(vm, e, A, &["ForceCrash"], 1, true, |_, _, a| Err(host(&format!("Application.ForceCrash({}) requested by the game", a[0].as_i32()?))));
-    on(vm, e, A, &["RequestUserAuthorization"], 1, true, |e, vm, _| {
+    // 4.0.1 standalone UserAuthorizationManager, RVAs 316810/316740.
+    // Grants belong to this guest session and never open a host device.
+    let early = matches!(e.unity_version.split('.').next(), Some("3" | "4" | "5"));
+    if early {
+        on(vm, e, A, &["GetUserAuthorizationRequestMode_Internal"], 0, true, |e, _, _| {
+            Ok(Some(Value::I32(super::devices::state(e)?.pending.map_or(0, |p| p.0))))
+        });
+        on(vm, e, A, &["ReplyToUserAuthorizationRequest"], 2, true, |e, _, a| {
+            let reply = a[0].as_i32()? != 0;
+            let mut auth = super::devices::state(e)?;
+            if let Some((mask, id)) = auth.pending.take() {
+                if reply {auth.granted |= mask;}
+                drop(auth);
+                e.defer_op(id)?;
+            }
+            Ok(None)
+        });
+    }
+    on(vm, e, A, &["RequestUserAuthorization"], 1, true, move |e, vm, a| {
+        let mask = a[0].as_i32()?;
         let (obj, id) = e.new_operation(vm, "UnityEngine.AsyncOperation", Operation::default())?;
+        if early {
+            let mut auth = super::devices::state(e)?;
+            if auth.pending.is_none() && auth.granted & mask != mask {
+                auth.pending = Some((mask, id));
+                return Ok(Some(Value::Object(obj)));
+            }
+        }
         e.defer_op(id)?;
         Ok(Some(Value::Object(obj)))
     });
@@ -60,6 +98,19 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(boolean(f.bool("m_HasPROVersion").unwrap_or(false)))
     });
 
+    if crate::player::legacy5::release(&e.unity_version) {
+        on(vm, e, "UnityEngine.Display", &["MultiDisplayLicenseImpl"], 0, true, |e, _, _| {
+            let main = {
+                let mut files = e.files()?;
+                let index = files.player_file("mainData").map_err(crate::native::anyhow_err)?;
+                files.files[index].file.clone()
+            };
+            let flag = crate::player::legacy5::multi_display(&main, &e.unity_version)
+                .map_err(crate::native::anyhow_err)?;
+            Ok(boolean(flag))
+        });
+    }
+
     const D: &str = "UnityEngine.Debug";
     on(vm, e, D, &["GetDiagnosticSwitches"], 1, true, |_, _, _| Ok(None));
     on(vm, e, D, &["GetDiagnosticSwitch"], 1, true, |_, _, _| Ok(Some(Value::Null)));
@@ -68,7 +119,6 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Err(host(&format!("no diagnostic switch named {name}")))
     });
     on(vm, e, D, &["OpenConsoleFile"], 0, true, |_, _, _| Ok(None));
-    on(vm, e, "UnityEngine.Display", &["SetParamsImpl"], 5, true, |_, _, _| Ok(None));
 
     // The scene's RenderSettings object (class 104).
     on(vm, e, "UnityEngine.RenderSettings", &["GetRenderSettings"], 0, true, |e, _, _| {

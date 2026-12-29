@@ -82,14 +82,13 @@ impl Regions {
             *slot = *x;
         }
         let (result, _) = r.leaf.run_words(args)?;
+        let (consumed, last, end) = (r.consumed as usize, r.last as usize, r.end as usize);
         // No mutation until the whole region can commit. A branch into
         // the middle still enters at the original IL instruction.
-        frame
-            .stack
-            .truncate(frame.stack.len() - r.consumed as usize);
+        frame.stack.truncate(frame.stack.len() - consumed);
         frame.stack.push(Value::I32(result));
-        frame.last_pc = r.last as usize;
-        frame.pc = r.end as usize;
+        frame.last_pc = last;
+        frame.pc = end;
         Some(steps)
     }
 }
@@ -204,7 +203,7 @@ pub(super) fn compile(
         return None;
     }
     let starts = interpreter::validate_code(body).ok()?;
-    let ops = interpreter::fast::decode(&body.code, &starts);
+    let (ops, _) = interpreter::fast::decode(&body.code, &starts);
     let mut mask = 0;
     let mut sites = Vec::new();
     let mut pc = 0;

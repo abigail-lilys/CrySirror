@@ -1,15 +1,6 @@
 # ADR 0074: captured geometric early reflections
 
-Date: 2026-10-27. Status: implemented point-source, single-specular-bounce profile.
-Follows ADR 0050, 0067–0073. Actual validation is recorded in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-
-## Follow-up implementation (updated 2026-11-03)
-
-Pose tracking/crossfades, worker mixing/output, instance snapshots and direct Doppler were added later. Higher-order/diffuse reflections, deformation and per-reflected-path Doppler remain outside this profile.
-
-Follow-ups: [ADR 0075](0075-tracked-reflection-plans.md), [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md), [ADR 0082](0082-acoustic-instance-snapshots.md), [ADR 0084](0084-kinematic-doppler-and-motion-capture.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Model and source boundary
 
@@ -124,22 +115,3 @@ wait queries use source completion, so original VM instruction waits do not grow
 with the echo/HRTF tail. Original RealLive/AVG32 bytecode fixtures verify this
 boundary while engine-owned echoes remain active. Adapter implementations and
 native opcodes/save formats do not change.
-
-## Validation and remaining work
-
-Analytic finite-wall oracles cover both BVHs, shared edges/backfaces, units,
-material energy, leg transmission/crossing limits, direct occlusion with a
-visible echo, cancellation and budget failures. Sample-level tests cover
-fractional delays, pan, seek/reset, initial clock holds, EOF tails, native source
-completion and HRTF bridge alignment. Engine/JS/native fixtures and authored
-sound demos exercise publication, scopes, invalidation and actual PCM output.
-The dense-grid benchmark checks the analytic mirror oracle near the scene limit;
-it is not a cross-hardware ranking. See [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) for measured results.
-
-Pose refresh and tap crossfades followed in ADR 0075, instance snapshots in
-0082, direct Doppler in 0084 and final DSP/output workers in 0079/0080. Deformation/
-refit, higher-order/diffuse paths, diffraction, reflected HRIR/ambisonics and
-reflected-path Doppler remain separate gaps. Allocation/disposal and teardown
-limits must be evaluated against those later worker ownership boundaries.
-This does not complete engine-wide async execution or establish new commercial-
-game, original-save, GPU or other-platform behavior.

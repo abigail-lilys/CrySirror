@@ -1,7 +1,6 @@
 # ADR 0102: Engine adoption and runtime integration
 
-Date: 2026-11-06
-Status: accepted policy; no new implementation or platform is certified by this record.
+Status: accepted.
 
 ## Decision
 
@@ -16,8 +15,8 @@ engine's mode requires a deliberate migration, not relabelling its package.
 | `adopt` | First-class VM and native semantic/resource/wait/save policy over shared CrySirror capabilities. Implement from scratch through authorized source/binary analysis, or adopt maintainable interpreter source with provenance. | Native semantics plus independently usable engine capabilities; a factory or matching screenshot alone is insufficient. |
 | `integrated` | An existing runtime, including its native composition where needed, maintained inside workspace crates and connected to CrySirror's host services. | Managed lifecycle, bounded frame/PCM output, input/storage integration, documented platform capabilities and actual scoped behavior evidence. This does not establish capability extraction. |
 
-Siglus, BGI, SoftPAL and RFVP use `integrated`. Other engines retain
-their current `adopt` boundary unless explicitly migrated. Both modes preserve
+See the [integrated engines](../INTEGRATED_ENGINES.md) for current assignments.
+Other engines retain `adopt` unless explicitly migrated. Both modes preserve
 source provenance, original instruction/value/wait/save behavior and visible
 failure for unknown operations or layouts. Original no-op operations stay
 identified as such; unfinished functionality cannot be counted as a no-op.
@@ -38,9 +37,7 @@ identified as such; unfinished functionality cannot be counted as a no-op.
   roots. Archive reads work with injected seek/read-at providers rather than
   assuming a local OS path. Encodings remain engine-specific policies.
 - Current boundaries belong in the crate README, provenance in SOURCE.json and
-  licence notices, operation findings beside corresponding code, and dated
-  behavior evidence separately. [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) and HANDOFF logs are not the
-  implementation specification. Do not persist temporary agent ownership,
+  licence notices, and operation findings beside corresponding code. Do not persist temporary agent ownership,
   build freezes or queue instructions as project rules.
 - Declare desktop, iOS, Android, browser, Vita and Switch capabilities
   separately. Unimplemented targets/backends fail visibly. Native shaders,
@@ -85,6 +82,4 @@ ADR 0050 (async execution), ADR 0099 (staged original restore), ADR 0100 (browse
 and ADR 0101 (native packages/console seams) retain their scope.
 
 Operational requirements and documentation ownership are maintained in
-[engine onboarding](../ENGINE_ONBOARDING.md). Authorized source/binary analysis
-is guided by the repository's
-[onboarding skill](../../.agents/skills/crysirror-engine-onboarding/SKILL.md).
+[engine onboarding](../ENGINE_ONBOARDING.md).

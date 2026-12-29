@@ -542,7 +542,7 @@ fn authored(e: &Engine, vm: &mut Runtime, root: i32, desc: &Value) -> R<Option<F
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version == "2017.4.24f1" {
+    if e.unity_version == "2017.4.24f1" || e.unity_version.starts_with("5.") {
         on(
             vm,
             e,

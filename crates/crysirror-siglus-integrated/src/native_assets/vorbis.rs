@@ -23,6 +23,11 @@ pub struct Pcm16 {
 /// Ogg/Vorbis stream (i.e., not OGV with multiple streams). This matches the
 /// typical Siglus usage (BGM/SE stored as .ogg/.owp or embedded in OVK).
 pub fn decode_ogg_vorbis_reader<T: Read + Seek>(rdr: T) -> Result<Pcm16> {
+    decode_ovk_vorbis_reader(rdr, 0)
+}
+
+/// Decode an OVK entry. A zero frame count leaves standalone Ogg behavior unchanged.
+pub(crate) fn decode_ovk_vorbis_reader<T: Read + Seek>(rdr: T, frames: u32) -> Result<Pcm16> {
     use lewton::inside_ogg::OggStreamReader;
 
     let mut r = OggStreamReader::new(rdr)
@@ -39,6 +44,7 @@ pub fn decode_ogg_vorbis_reader<T: Read + Seek>(rdr: T) -> Result<Pcm16> {
         samples.extend_from_slice(&pkt);
     }
 
+    trim_ovk_padding(&mut samples, channels, frames, r.get_last_absgp());
     Ok(Pcm16 {
         channels,
         sample_rate,
@@ -124,4 +130,30 @@ pub fn decode_ogg_vorbis_bytes_to_wav(data: &[u8]) -> Result<Vec<u8>> {
 pub fn decode_ogg_vorbis_reader_to_wav<T: Read + Seek>(rdr: T) -> Result<Vec<u8>> {
     let pcm = decode_ogg_vorbis_reader(rdr)?;
     Ok(pcm16_to_wav_bytes(&pcm))
+}
+
+// The final Vorbis block may include encoder padding, particularly when all
+// audio packets occupy a single page. Only trim when the OVK table and final
+// Ogg granule agree on the frame count. Neither value authorizes extending audio.
+fn trim_ovk_padding(samples: &mut Vec<i16>, channels: u16, frames: u32, granule: Option<u64>) {
+    if frames > 0 && channels > 0 && granule == Some(u64::from(frames)) {
+        samples.truncate((frames as usize).saturating_mul(channels as usize));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trims_only_verified_trailing_frames_in_interleaved_pcm() {
+        for (frames, granule, kept) in [
+            (2, Some(2), 4), (0, Some(0), 6), (2, Some(3), 6),
+            (2, None, 6), (4, Some(4), 6),
+        ] {
+            let mut samples = vec![1,2,3,4,5,6];
+            trim_ovk_padding(&mut samples, 2, frames, granule);
+            assert_eq!(samples, &[1,2,3,4,5,6][..kept]);
+        }
+    }
 }

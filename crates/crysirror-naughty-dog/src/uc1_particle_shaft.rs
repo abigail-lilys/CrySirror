@@ -294,7 +294,7 @@ impl RegisterFrame {
         let spec=ProgramSpec{package, uniforms, textures, samplers,
             state:ProgramState{blend:Some([add;2]),write_mask:7,depth_compare:Compare::LessEqual,
                 depth_write:false,cull:Cull::None,depth_bias:0,depth_bias_slope:0.},
-            queue:3000,skin:None};
+            queue:3000,shared: Vec::new(), skin:None};
         spec.validate()?;
         Ok(spec)
     }

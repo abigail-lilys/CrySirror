@@ -2,6 +2,7 @@ use super::*;
 use anyhow::bail;
 
 mod entis;
+pub use entis::decode_cotopha_context;
 mod extra;
 mod images;
 mod int_aliases;

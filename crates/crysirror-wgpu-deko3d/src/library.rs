@@ -46,6 +46,11 @@ pub struct Program {
 }
 
 pub trait ShaderLibrary: Send + Sync + 'static {
+    /// Resolve the unique unspecialized stage before pipeline creation.
+    /// Libraries with placeholder programs must reject them here.
+    fn prepare_canvas(&self, driver: &dyn Driver, source: &str, stage: Stage) -> Result<(), String> {
+        self.program(driver, source, &hash(source), None, stage, &[]).map(|_| ())
+    }
     fn program(
         &self,
         driver: &dyn Driver,

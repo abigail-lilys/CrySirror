@@ -1,7 +1,6 @@
 # ADR 0012: skeletal animation, physics/character control and input actions
 
-Status: implemented (first slice) on 2026-10-24. These are the first engine
-requirements surfaced by the Tomb Raider port plan (ADR 0011).
+Status: accepted.
 
 ## Decisions
 
@@ -39,22 +38,6 @@ requirements surfaced by the Tomb Raider port plan (ADR 0011).
 `animation`/`collider`; `World.raycast/modelInfo`;
 `importModel(..., {asScene: true})`; spawn accepts `collider`; `Input.*`.
 `COMMAND_API` covers `set_animation` and `set_collider`.
-
-## Evidence (Apple M5, Metal)
-
-- `crysirror-asset` anim test: hierarchy, slerp sampling, blending, palette.
-- `crysirror-scene` tests: cross-fade weights/time and collider validation.
-- `crysirror-engine/tests/physics.rs`: capsule falls and lands (center
-  0.8 ± 0.05), is blocked by a wall, autosteps a 0.2 m ledge, a raycast hits
-  the floor entity, and the animation cross-fade advances with world time.
-- `crysirror-script-js`: a TS script uses input actions to walk 2.4 m,
-  lands, jumps, and raycasts.
-- examples/aaa-fox-sponza (Fox CC0/CC-BY 4.0 + Sponza, fetched): a
-  third-person slice with WASD/Shift/Space, an orbit camera with raycast
-  collision, and Survey/Walk/Run cross-fades. dist/fox-sponza.png and
-  dist/fox-sponza-gaits.png show idle and run poses (side views from a
-  test-only camera script). Release CPU simulation is about 0.3 ms/frame
-  (602 vs 2 frames: +0.17 s wall). GPU frame time has not been measured yet.
 
 ## Known gaps / next optimizations
 

@@ -22,6 +22,7 @@ pub(crate) struct InputState {
     pub pressed: [bool; 3],
     pub released: [bool; 3],
     pub keys: std::collections::HashSet<i32>,
+    held_before_reset: Option<std::collections::HashSet<i32>>,
     pub keys_down: std::collections::HashSet<i32>,
     pub keys_up: std::collections::HashSet<i32>,
     pub text: String,
@@ -53,6 +54,9 @@ impl InputState {
 
     /// A synthesized button transition, visible to this frame's queries.
     pub(crate) fn inject_button(&mut self, button: usize, down: bool) {
+        if self.held_before_reset.is_some() {
+            return;
+        }
         let code = 323 + button as i32;
         if down && !self.buttons[button] {
             self.buttons[button] = true;
@@ -68,11 +72,17 @@ impl InputState {
     }
 }
 
+pub(super) mod log_callbacks;
 mod reports;
 /// Mutable engine settings scripts read back.
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
+    pub publisher: Option<std::sync::Arc<dyn crate::player::LegacyServices>>,
+    pub curve_key_verified: bool,
+    pub panther: Option<bool>,
+    pub publisher_version: Option<String>,
     pub capture_exceptions: bool,
+    pub(crate) log_callback_main: Option<u64>,
     pub(crate) report_metadata_2019: std::collections::BTreeMap<String, String>,
     pub(crate) report_log_lines_2019: u32,
     pub graphics_tier:i32,
@@ -91,6 +101,11 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            log_callback_main: None,
+            publisher: None,
+            curve_key_verified: false,
+            panther: None,
+            publisher_version: None,
             capture_exceptions: true,
             report_metadata_2019: Default::default(),
             // Retail 33AEB0 sizes the captured-log ring at 10 lines.
@@ -111,7 +126,7 @@ impl Default for Settings {
 }
 
 /// Unity's Random: xorshift128 seeded like Mersenne Twister's init.
-fn seed(s: u32) -> [u32; 4] {
+pub(super) fn seed(s: u32) -> [u32; 4] {
     let mut st = [s, 0, 0, 0];
     for i in 1..4 {
         st[i] = 1_812_433_253u32.wrapping_mul(st[i - 1] ^ (st[i - 1] >> 30)).wrapping_add(i as u32);
@@ -130,7 +145,7 @@ fn next(st: &mut [u32; 4]) -> u32 {
     st[3]
 }
 
-fn unit(st: &mut [u32; 4]) -> f32 {
+pub(super) fn unit(st: &mut [u32; 4]) -> f32 {
     (next(st) & 0x7f_ffff) as f32 / 8_388_607.0
 }
 
@@ -192,10 +207,25 @@ fn key_code(name: &str) -> Option<i32> {
     })
 }
 
+pub(crate) fn record_exception(e: &Engine, detail: &str) -> R<()> {
+    if e.settings()?.capture_exceptions && let Err(err) = reports::capture(e, detail) {
+        e.warn(format!("CrashReport: {err}"));
+    }
+    e.warn(format!("Debug.LogException: {detail}"));
+    Ok(())
+}
+
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     reports::install(vm,e);
     const A: &str = "UnityEngine.Application";
-    on(vm, e, A, &["get_platform"], 0, true, |_, _, _| Ok(Some(Value::I32(2)))); // WindowsPlayer
+    on(vm, e, A, &["get_platform"], 0, true, |e, _, _| {
+        let platform = match e.build_target {
+            Some(2 | 3 | 4 | 27) => 1, // OSXPlayer
+            Some(17 | 24 | 25) => 13,  // LinuxPlayer
+            _ => 2,                    // WindowsPlayer
+        };
+        Ok(Some(Value::I32(platform)))
+    });
     on(vm, e, A, &["get_isPlaying"], 0, true, |_, _, _| Ok(boolean(true)));
     on(vm, e, A, &["get_isEditor"], 0, true, |_, _, _| Ok(boolean(false)));
     on(vm, e, A, &["get_isBatchMode"], 0, true, |_, _, _| Ok(boolean(false)));
@@ -261,7 +291,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         e.warn(format!("Application.OpenURL({url}) is not opened by the player"));
         Ok(None)
     });
-    on(vm, e, A, &["SetLogCallbackDefined"], 1, true, |_, _, _| Ok(None));
+    log_callbacks::install(vm, e);
     on(vm, e, A, &["CanStreamedLevelBeLoaded", "CanStreamedLevelBeLoadedByName"], 1, true, |e, vm, a| Ok(boolean(super::scenes::can_stream(e, vm, &a[0])?)));
     on(vm, e, A, &["get_genuine", "get_genuineCheckAvailable"], 0, true, |_, _, _| Ok(boolean(true)));
     on(vm, e, A, &["get_installMode"], 0, true, |_, _, _| Ok(Some(Value::I32(3))));
@@ -275,7 +305,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         time("get_time", |c| Value::F32(c.current_time() as f32)),
         time("get_timeAsDouble", |c| Value::F64(c.current_time())),
         time("get_deltaTime", |c| Value::F32(if c.in_fixed { c.fixed_delta } else { c.delta })),
-        time("get_smoothDeltaTime", |c| Value::F32(c.delta)),
+        time("get_smoothDeltaTime", |c| Value::F32(c.smooth_delta)),
         time("get_unscaledTime", |c| Value::F32(c.current_unscaled_time() as f32)),
         time("get_unscaledDeltaTime", |c| Value::F32(if c.in_fixed { c.fixed_unscaled_delta() } else { c.unscaled_delta })),
         time("get_fixedTime", |c| Value::F32(c.fixed_time as f32)),
@@ -284,7 +314,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         time("get_fixedUnscaledDeltaTime", |c| Value::F32(c.fixed_unscaled_delta())),
         time("get_timeScale", |c| Value::F32(c.time_scale)),
         time("get_frameCount", |c| Value::I32(c.frame)),
-        time("get_renderedFrameCount", |c| Value::I32(c.frame)),
+        time("get_renderedFrameCount", |c| Value::I32(c.rendered_frames)),
         time("get_realtimeSinceStartup", |c| Value::F32(c.realtime as f32)),
         time("get_timeSinceLevelLoad", |c| Value::F32((c.current_time() - c.level_load_time) as f32)),
         time("get_maximumDeltaTime", |c| Value::F32(c.maximum_delta)),
@@ -341,16 +371,15 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         });
     }
     on(vm, e, S, &["get_currentResolution_Injected", "INTERNAL_get_currentResolution"], 1, true, |e, vm, a| {
-        let s = *e.screen.lock().map_err(|_| crate::native::host("screen"))?;
-        let v = e.layouts.make(vm, "UnityEngine.Resolution", &[s[0] as f32, s[1] as f32, 60.0])?;
+        let current = e.gfx()?.main_window.0;
+        let s = display_mode(e, current)?.system;
+        let v = e.layouts.make(vm, "UnityEngine.Resolution", &[s[0] as f32, s[1] as f32, 60.0, 1.0])?;
         put(vm, &a[0], v)?;
         Ok(None)
     });
     on(vm, e, S, &["get_resolutions"], 0, true, |e, vm, _| {
-        let s = *e.screen.lock().map_err(|_| crate::native::host("screen"))?;
-        let v = e.layouts.make(vm, "UnityEngine.Resolution", &[s[0] as f32, s[1] as f32, 60.0])?;
-        let ty = e.layouts.get(vm, "UnityEngine.Resolution")?.ty;
-        Ok(Some(Value::Object(vm.new_array(ty, vec![v])?)))
+        let id = e.gfx()?.main_window.0;
+        resolutions(e, vm, id)
     });
     on(vm, e, S, &["get_sleepTimeout", "GetScreenOrientation", "get_orientation"], 0, true, |_, _, _| Ok(Some(Value::I32(0))));
     on(vm, e, S, &["set_sleepTimeout", "RequestOrientation", "set_orientation"], 1, true, |_, _, _| Ok(None));
@@ -403,6 +432,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         } else {
             e.warn(message);
         }
+        log_callbacks::notify(e, vm, &m, "", level.as_i32()?)?;
         Ok(None)
     };
     on(vm, e, D, &["Internal_Log"], 3, true, move |e, vm, a| log(e, vm, &a[0], &a[1]));
@@ -418,8 +448,8 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         };
         let trace: String = stack.iter().take(12).map(|l| format!("\n  at {l}")).collect();
         let detail = format!("{ty}: {msg}{trace}");
-        if e.settings()?.capture_exceptions && let Err(err) = reports::capture(e,&detail) { e.warn(format!("CrashReport: {err}")); }
-        e.warn(format!("Debug.LogException: {detail}"));
+        record_exception(e, &detail)?;
+        log_callbacks::notify(e, vm, &format!("{ty}: {msg}"), &trace, 4)?;
         Ok(None)
     });
     const DBG: &str = "UnityEngine.Debug";
@@ -449,7 +479,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     const SI: &str = "UnityEngine.SystemInfo";
     let ints: [(&[&str], i32); 12] = [
         (&["GetGraphicsShaderLevel", "get_graphicsShaderLevel"], 50),
-        (&["GetProcessorCount", "get_processorCount"], 8),
+        (&["GetProcessorCount", "get_processorCount"], std::thread::available_parallelism().map_or(1, |n| n.get() as i32)),
         (&["GetPhysicalMemoryMB", "get_systemMemorySize"], 16384),
         (&["GetGraphicsMemorySize", "get_graphicsMemorySize"], 8192),
         (&["GetMaxTextureSize", "get_maxTextureSize"], 16384),
@@ -472,9 +502,22 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         (&["GetGraphicsDeviceVersion", "get_graphicsDeviceVersion"], "Direct3D 11.0 [level 11.1]"),
         (&["GetOperatingSystem", "get_operatingSystem"], "Windows 10  (10.0.0) 64bit"),
         (&["GetProcessorType", "get_processorType"], "CrySirror CPU"),
-        (&["GetDeviceUniqueIdentifier", "get_deviceUniqueIdentifier"], "00000000000000000000000000000000"),
+        (&["GetDeviceUniqueIdentifier", "get_deviceUniqueIdentifier"], VIRTUAL_DEVICE_ID),
     ] {
         on(vm, e, SI, names, 0, true, move |e, vm, _| e.string(vm, v));
+    }
+    // Unity 5.1 Win64 31e120 is shared by both getters. 5.2 and 5.3
+    // analytics tail-call SystemInfo (617e80 / 687f20). Keep the same
+    // virtual identity; Windows has no mobile ad tracking provider.
+    const VIRTUAL_DEVICE_ID: &str = "00000000000000000000000000000000";
+    if e.unity_version == "5.1.5f1" {
+        on(vm,e,SI,&["get_cleanDeviceUniqueIdentifier"],0,true,|e,vm,_| e.string(vm,VIRTUAL_DEVICE_ID));
+    }
+    if e.build_target == Some(19) && matches!(e.unity_version.as_str(), "5.2.5f1" | "5.3.8f2") {
+        const A: &str = "UnityEngine.Analytics.UnityAnalyticsManager";
+        on(vm,e,A,&["get_deviceUniqueIdentifier"],0,true,|e,vm,_| e.string(vm,VIRTUAL_DEVICE_ID));
+        on(vm,e,A,&["get_unityAdsId"],0,true,|e,vm,_| e.string(vm,""));
+        on(vm,e,A,&["get_unityAdsTrackingEnabled"],0,true,|_,_,_| Ok(boolean(false)));
     }
     for name in [
         "SupportsImageEffects", "get_supportsImageEffects",
@@ -486,9 +529,9 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     ] {
         on(vm, e, SI, &[name], 0, true, |_, _, _| Ok(boolean(true)));
     }
-    // Compute programs are not executed (see bind/compute.rs).
+    // The bounded DXBC path lacks sampling and other operations required by general compute.
     for name in ["SupportsComputeShaders", "get_supportsComputeShaders"] {
-        on(vm, e, SI, &[name], 0, true, |_, _, _| Ok(boolean(false)));
+        on(vm, e, SI, &[name], 0, true, |_, _, _| Ok(boolean(super::compute::GENERAL_COMPUTE)));
     }
     on(vm, e, SI, &["HasRenderTextureNative", "SupportsRenderTextureFormat", "SupportsTextureFormatNative", "SupportsTextureFormat"], 1, true, |_, _, _| Ok(boolean(true)));
     on(vm, e, SI, &["IsFormatSupported"], 2, true, |_, _, _| Ok(boolean(true)));
@@ -609,24 +652,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     for name in ["UnityEngine.IPlayerEditorConnectionNative.Initialize", "UnityEngine.IPlayerEditorConnectionNative.Poll", "UnityEngine.IPlayerEditorConnectionNative.DisconnectAll"] {
         on(vm, e, PC, &[name], 0, false, |_, _, _| Ok(None));
     }
-    // One display: the window. Coordinates are already window-relative.
-    const DS: &str = "UnityEngine.Display";
-    on(vm, e, DS, &["RelativeMouseAtImpl"], 4, true, |_, vm, a| {
-        put(vm, &a[2], a[0].clone())?;
-        put(vm, &a[3], a[1].clone())?;
-        Ok(Some(Value::I32(0)))
-    });
-    on(vm, e, DS, &["GetSystemExtImpl", "GetRenderingExtImpl"], 3, true, |e, vm, a| {
-        let [w, h] = *e.screen.lock().map_err(|_| crate::native::host("screen lock"))?;
-        put(vm, &a[1], Value::I32(w as i32))?;
-        put(vm, &a[2], Value::I32(h as i32))?;
-        Ok(None)
-    });
-    on(vm, e, DS, &["GetActiveImp", "GetActiveImpl"], 1, true, |_, _, _| Ok(boolean(true)));
-    on(vm, e, DS, &["RequiresBlitToBackbufferImpl", "RequiresSrgbBlitToBackbufferImpl"], 1, true, |_, _, _| Ok(boolean(false)));
-    on(vm, e, DS, &["ActivateDisplayImpl", "SetParamsImpl"], 4, true, |_, _, _| Ok(None));
-    on(vm, e, DS, &["SetRenderingResolutionImpl"], 3, true, |_, _, _| Ok(None));
-    on(vm, e, DS, &["GetRenderingBuffersImpl"], 3, true, |_, _, _| Ok(None));
+    display_calls(vm, e);
     const CU2: &str = "UnityEngine.ColorUtility";
     on(vm, e, CU2, &["DoTryParseHtmlColor"], 2, true, |e, vm, a| {
         let s = text(vm, &a[0])?;
@@ -719,6 +745,12 @@ fn input(vm: &mut Runtime, e: &Shared) {
             }))
         });
     }
+    if let Some(target) = input_frame::direct_mouse_position(vm, &e.unity_version) {
+        on(vm, e, I, &[&target], 0, true, |e, vm, _| {
+            let m = e.input()?.mouse;
+            e.layouts.new_vec3(vm, m.extend(0.)).map(Some)
+        });
+    }
     on(vm, e, I, &["get_mousePosition_Injected", "INTERNAL_get_mousePosition"], 1, true, |e, vm, a| {
         let m = e.input()?.mouse;
         e.layouts.put_vec3(vm, &a[0], Vec3::new(m.x, m.y, 0.0))?;
@@ -754,7 +786,10 @@ fn input(vm: &mut Runtime, e: &Shared) {
     on(vm, e, I, &["get_mousePresent"], 0, true, |_, _, _| Ok(boolean(true)));
     on(vm, e, I, &["get_touchSupported", "get_touchPressureSupported", "get_multiTouchEnabled", "get_simulateMouseWithTouches", "get_imeIsSelected"], 0, true, |_, _, _| Ok(boolean(false)));
     on(vm, e, I, &["set_multiTouchEnabled", "set_simulateMouseWithTouches"], 1, true, |_, _, _| Ok(None));
-    on(vm, e, I, &["ResetInputAxes"], 0, true, |_, _, _| Ok(None));
+    on(vm, e, I, &["ResetInputAxes"], 0, true, |e, _, _| {
+        e.input()?.reset_axes();
+        Ok(None)
+    });
     on(vm, e, I, &["GetJoystickNames"], 0, true, |e, vm, _| {
         let names = e.input()?.tracking.names();
         Ok(Some(crate::player_bindings::string_array(vm, names.into_iter())?))
@@ -806,6 +841,16 @@ fn math(vm: &mut Runtime, e: &Shared) {
             let t = if clamp { t.clamp(0.0, 1.0) } else { t };
             let r = if slerp { p.slerp(q, t) } else { p.lerp(if p.dot(q) < 0.0 { -q } else { q }, t).normalize() };
             Ok(r.to_array())
+        });
+    }
+    // The original AxisAngle takes the axis first and the angle in radians.
+    // The later AngleAxis takes degrees first. Keep their ABIs distinct.
+    if e.unity_version.starts_with("1.") || e.unity_version.starts_with("2.") {
+        legacy_math::direct_result(vm, e, QN, "AxisAngle", &[VEC3, F32], |e, vm, a| {
+            let axis = e.layouts.vec3(vm, &a[0])?.normalize_or_zero();
+            let angle = f32_arg(&a[1])?;
+            let q = if axis == Vec3::ZERO { Quat::IDENTITY } else { Quat::from_axis_angle(axis, angle) };
+            Ok(q.to_array())
         });
     }
     value_result(vm, e, QN, &["AngleAxis_Injected", "INTERNAL_CALL_AngleAxis"], &[F32, VEC3], |e, vm, a| {
@@ -927,46 +972,47 @@ fn math(vm: &mut Runtime, e: &Shared) {
     let _ = bool_arg;
 }
 
-/// Improved Perlin noise in [0, 1] (Unity's `Mathf.PerlinNoise` range).
-fn perlin(x: f32, y: f32) -> f32 {
-    const P: [u8; 256] = {
-        let mut p = [0u8; 256];
-        let mut i = 0;
-        let mut s: u32 = 0x9e37_79b9;
-        while i < 256 {
-            p[i] = i as u8;
-            i += 1;
-        }
-        let mut i = 255;
-        while i > 0 {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            let j = (s % (i as u32 + 1)) as usize;
-            let t = p[i];
-            p[i] = p[j];
-            p[j] = t;
-            i -= 1;
-        }
-        p
-    };
-    let perm = |i: i32| P[(i & 255) as usize] as i32;
+/// `Mathf.PerlinNoise`: the reference improved noise in the plane z = 0, on
+/// absolute coordinates, scaled to about [0, 1] (2019.4 0x7580e0).
+pub(super) fn perlin(x: f32, y: f32) -> f32 {
+    const P: [u8; 256] = [
+        151, 160, 137, 91, 90, 15, 131, 13, 201, 95, 96, 53, 194, 233, 7, 225, 140, 36, 103, 30, 69, 142, 8, 99, 37, 240, 21, 10, 23, 190, 6, 148,
+        247, 120, 234, 75, 0, 26, 197, 62, 94, 252, 219, 203, 117, 35, 11, 32, 57, 177, 33, 88, 237, 149, 56, 87, 174, 20, 125, 136, 171, 168, 68, 175,
+        74, 165, 71, 134, 139, 48, 27, 166, 77, 146, 158, 231, 83, 111, 229, 122, 60, 211, 133, 230, 220, 105, 92, 41, 55, 46, 245, 40, 244, 102, 143, 54,
+        65, 25, 63, 161, 1, 216, 80, 73, 209, 76, 132, 187, 208, 89, 18, 169, 200, 196, 135, 130, 116, 188, 159, 86, 164, 100, 109, 198, 173, 186, 3, 64,
+        52, 217, 226, 250, 124, 123, 5, 202, 38, 147, 118, 126, 255, 82, 85, 212, 207, 206, 59, 227, 47, 16, 58, 17, 182, 189, 28, 42, 223, 183, 170, 213,
+        119, 248, 152, 2, 44, 154, 163, 70, 221, 153, 101, 155, 167, 43, 172, 9, 129, 22, 39, 253, 19, 98, 108, 110, 79, 113, 224, 232, 178, 185, 112, 104,
+        218, 246, 97, 228, 251, 34, 242, 193, 238, 210, 144, 12, 191, 179, 162, 241, 81, 51, 145, 235, 249, 14, 239, 107, 49, 192, 214, 31, 181, 199, 106, 157,
+        184, 84, 204, 176, 115, 121, 50, 45, 127, 4, 150, 254, 138, 236, 205, 93, 222, 114, 67, 29, 24, 72, 243, 141, 128, 195, 78, 66, 215, 61, 156, 180,
+    ];
+    let perm = |i: i32| i32::from(P[(i & 255) as usize]);
     let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    let grad = |h: i32, x: f32, y: f32| {
-        let h = h & 7;
-        let (u, v) = if h < 4 { (x, y) } else { (y, x) };
+    let grad = |hash: i32, x: f32, y: f32| {
+        let h = hash & 15;
+        let u = if h < 8 { x } else { y };
+        let v = if h < 4 { y } else if h == 12 || h == 14 { x } else { 0.0 };
         (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
     };
-    let (xi, yi) = (x.floor() as i32, y.floor() as i32);
-    let (xf, yf) = (x - x.floor(), y - y.floor());
-    let (u, v) = (fade(xf), fade(yf));
-    let aa = perm(perm(xi) + yi);
-    let ab = perm(perm(xi) + yi + 1);
-    let ba = perm(perm(xi + 1) + yi);
-    let bb = perm(perm(xi + 1) + yi + 1);
-    let x1 = grad(aa, xf, yf) + u * (grad(ba, xf - 1.0, yf) - grad(aa, xf, yf));
-    let x2 = grad(ab, xf, yf - 1.0) + u * (grad(bb, xf - 1.0, yf - 1.0) - grad(ab, xf, yf - 1.0));
-    ((x1 + v * (x2 - x1)) * 0.5 + 0.5).clamp(0.0, 1.0)
+    let (x, y) = (x.abs(), y.abs());
+    let (xi, yi) = (x as i32, y as i32);
+    let (xf, yf) = (x - xi as f32, y - yi as f32);
+    let (u, v) = (fade(xf.min(1.0)), fade(yf.min(1.0)));
+    let corner = |dx: i32, dy: i32| {
+        let hash = perm(perm(perm((xi & 255) + dx) + (yi & 255) + dy));
+        grad(hash, xf - dx as f32, yf - dy as f32)
+    };
+    let lerp = |t: f32, a: f32, b: f32| a + t * (b - a);
+    let noise = lerp(v, lerp(u, corner(0, 0), corner(1, 0)), lerp(u, corner(0, 1), corner(1, 1)));
+    (noise + 0.69) / 1.483
+}
+
+#[cfg(test)]
+#[test]
+fn perlin_noise_repeats_the_reference_table() {
+    // Lattice points carry no gradient; the period is 256 and signs drop.
+    assert!((perlin(0.0, 0.0) - 0.465_273_1).abs() < 1e-6);
+    assert!((perlin(3.0, 9.0) - 0.465_273_1).abs() < 1e-6);
+    assert!((perlin(0.3, 0.7) - perlin(-256.3, 0.7)).abs() < 1e-4);
 }
 
 fn f32_to_half(v: f32) -> u16 {
@@ -1010,4 +1056,114 @@ pub(crate) fn half_to_f32(h: u16) -> f32 {
         _ => sign | ((exp + 127 - 15) << 23) | (man << 13),
     };
     f32::from_bits(bits)
+}
+
+// Virtual display parameters belong to the player, not to the OS monitor.
+// A resize on the main surface changes the camera/UI canvas as well.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DisplayMode {
+    pub(super) system: [u32; 2],
+    render: [u32; 2],
+    origin: [i32; 2],
+}
+
+pub(super) fn display_mode(e: &Engine, id: isize) -> R<DisplayMode> {
+    let s = *e.screen.lock().map_err(|_| host("screen lock"))?;
+    Ok(e.gfx()?.display_modes.get(&id).copied().unwrap_or(DisplayMode {
+        system: s, render: s, origin: [0; 2],
+    }))
+}
+
+pub(super) fn display_index(e: &Engine, handle: i64) -> R<isize> {
+    let id = handle.checked_sub(1)
+        .and_then(|n| isize::try_from(n).ok()).filter(|&i| i >= 0 && i < isize::MAX)
+        .ok_or_else(|| host("invalid display handle"))?;
+    if id != 0 && !e.gfx()?.active_displays.contains(&id) {
+        return Err(host("inactive display"));
+    }
+    Ok(id)
+}
+
+pub(super) fn resolutions(e: &Engine, vm: &mut Runtime, id: isize) -> R<Option<Value>> {
+    let [width, height] = display_mode(e, id)?.system;
+    let resolution = e.layouts.make(vm, "UnityEngine.Resolution", &[width as f32, height as f32, 60.0, 1.0])?;
+    let ty = e.layouts.get(vm, "UnityEngine.Resolution")?.ty;
+    Ok(Some(Value::Object(vm.new_array(ty, vec![resolution])?)))
+}
+
+fn display_calls(vm: &mut Runtime, e: &Shared) {
+    const DS: &str = "UnityEngine.Display";
+    on(vm, e, DS, &["RelativeMouseAtImpl"], 4, true, |e, vm, a| {
+        let (x, y) = (a[0].as_i32()?, a[1].as_i32()?);
+        let result = {
+            let gfx = e.gfx()?;
+            gfx.display_modes.iter().filter(|(id, _)| gfx.active_displays.contains(id))
+                .filter_map(|(&id, m)| {
+                    let dx = x.checked_sub(m.origin[0])?;
+                    let dy = y.checked_sub(m.origin[1])?;
+                    ((dx as u32) < m.system[0] && (dy as u32) < m.system[1]).then_some((id, dx, dy))
+                }).min_by_key(|item| item.0).unwrap_or((0, x, y))
+        };
+        put(vm, &a[2], Value::I32(result.1))?;
+        put(vm, &a[3], Value::I32(result.2))?;
+        Ok(Some(Value::I32(result.0 as i32)))
+    });
+    for (name, render) in [("GetSystemExtImpl", false), ("GetRenderingExtImpl", true)] {
+        on(vm, e, DS, &[name], 3, true, move |e, vm, a| {
+            let mode = display_mode(e, a[0].as_native_int()?)?;
+            let [w, h] = if render { mode.render } else { mode.system };
+            put(vm, &a[1], Value::I32(w as i32))?;
+            put(vm, &a[2], Value::I32(h as i32))?;
+            Ok(None)
+        });
+    }
+    on(vm, e, DS, &["GetActiveImp", "GetActiveImpl"], 1, true, |e, _, a| {
+        let id = a[0].as_native_int()?;
+        Ok(boolean(id == 0 || e.gfx()?.active_displays.contains(&id)))
+    });
+    for (name, n) in [("ActivateDisplayImpl", 1), ("ActivateDisplayImpl", 4),
+        ("SetParamsImpl", 5), ("SetRenderingResolutionImpl", 3)] {
+        on(vm, e, DS, &[name], n, true, move |e, _, a| {
+            let id = a[0].as_native_int()?;
+            let mut mode = display_mode(e, id)?;
+            if n > 1 {
+                let (w, h) = (a[1].as_i32()?, a[2].as_i32()?);
+                if n == 4 && w == 0 && h == 0 {
+                    mode.render = mode.system;
+                } else if (1..=16384).contains(&w) && (1..=16384).contains(&h) {
+                    mode.render = [w as u32, h as u32];
+                } else {
+                    return Err(host("invalid display resolution"));
+                }
+                if n == 5 {
+                    mode.origin = [a[3].as_i32()?, a[4].as_i32()?];
+                    mode.system = mode.render;
+                }
+            }
+            if id == 0 {
+                *e.screen.lock().map_err(|_| host("screen lock"))? = mode.render;
+            }
+            let mut gfx = e.gfx()?;
+            gfx.display_modes.insert(id, mode);
+            if name == "ActivateDisplayImpl" || id == 0 { gfx.active_displays.insert(id); }
+            Ok(None)
+        });
+    }
+    on(vm, e, DS, &["RequiresBlitToBackbufferImpl"], 1, true, |e, _, a| {
+        let mode = display_mode(e, a[0].as_native_int()?)?;
+        Ok(boolean(mode.render != mode.system))
+    });
+    on(vm, e, DS, &["RequiresSrgbBlitToBackbufferImpl"], 1, true, |e, _, a| {
+        let mode = display_mode(e, a[0].as_native_int()?)?;
+        Ok(boolean(mode.render != mode.system && e.settings()?.quality.color_space == 1))
+    });
+    on(vm, e, DS, &["GetRenderingBuffersImpl"], 3, true, |e, vm, a| {
+        if a[0].as_native_int()? != 0 {
+            return Err(host("secondary display has no host render surface"));
+        }
+        for (depth, out) in [(false, &a[1]), (true, &a[2])] {
+            super::rendertexture::buffer(e, vm, 0, depth, out)?;
+        }
+        Ok(None)
+    });
 }

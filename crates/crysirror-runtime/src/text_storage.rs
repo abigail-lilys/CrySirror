@@ -37,10 +37,18 @@ pub fn encode_lines<'a>(
         text.push_str(line);
         text.push_str(newline);
     }
+    encode_text(&text, encoding)
+}
+
+/// Encode a single document without appending a line terminator or a BOM.
+pub fn encode_text(text: &str, encoding: TextEncoding) -> Result<Vec<u8>> {
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(Error::Limit("text document bytes"));
+    }
     match encoding {
-        TextEncoding::Utf8 => Ok(text.into_bytes()),
+        TextEncoding::Utf8 => Ok(text.as_bytes().to_vec()),
         TextEncoding::Cp932 => {
-            let (bytes, _, bad) = encoding_rs::SHIFT_JIS.encode(&text);
+            let (bytes, _, bad) = encoding_rs::SHIFT_JIS.encode(text);
             if bad {
                 return Err(Error::Invalid("text is not representable in CP932"));
             }

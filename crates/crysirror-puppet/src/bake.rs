@@ -122,6 +122,7 @@ pub fn bake(source: &mut dyn PuppetSource, options: &BakeOptions) -> Result<(Pup
     all_frames.extend(samples.iter().flat_map(|(_, f)| f.iter().map(|(_, fr)| fr)));
     for frame in &all_frames {
         // A rig has neither offscreen layers nor screen colours.
+        ensure!(frame.parts.iter().all(|p| p.alpha_transfer.is_none()), "baking does not support alpha transfer");
         ensure!(frame.layers.is_empty(), "baking does not support offscreen layers");
         ensure!(frame.parts.iter().all(|p| p.screen.is_empty()), "baking does not support screen colours");
         for (i, fp) in frame.parts.iter().enumerate() {

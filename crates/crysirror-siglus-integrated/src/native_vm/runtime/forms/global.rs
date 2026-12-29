@@ -240,41 +240,7 @@ fn parse_selbtn_choices(
     (template_no, out)
 }
 
-fn selbtn_text_extent(
-    font: &crate::native_vm::text_render::FontCache,
-    text: &str,
-    tmpl: &crate::native_vm::runtime::tables::SelBtnTemplate,
-    vertical: bool,
-) -> (i64, i64) {
-    let profile = font.layout_profile();
-    let font_px = tmpl.moji_size.max(1);
-    let mut advance_sum = 0i64;
-    for display in profile.chars(text) {
-        let ch = display.ch;
-        let advance = if profile.uses_font_metrics(ch) {
-            font.display_cell_width(ch, font_px + tmpl.moji_space.0)
-        } else if profile.columns(ch) == 0 {
-            0
-        } else if profile.columns(ch) == 1 {
-            (font_px + tmpl.moji_space.0) / 2
-        } else {
-            font_px + tmpl.moji_space.0
-        };
-        advance_sum = advance_sum.saturating_add(if profile.columns(ch) == 0 {
-            0
-        } else {
-            advance.max(1)
-        });
-    }
-    if !text.is_empty() {
-        advance_sum = advance_sum.saturating_sub(tmpl.moji_space.0);
-    }
-    if vertical {
-        (font_px, advance_sum.max(font_px))
-    } else {
-        (advance_sum.max(font_px), font_px)
-    }
-}
+mod selbtn_layout;
 
 fn load_selbtn_image_id(
     ctx: &mut CommandContext,
@@ -290,31 +256,36 @@ fn load_selbtn_image_id(
     }
 }
 
-fn selbtn_template_item_size(
+fn prepare_selbtn_labels(
     ctx: &mut CommandContext,
-    choices: &[crate::native_vm::runtime::globals::BtnSelectChoiceState],
+    state: &mut crate::native_vm::runtime::globals::BtnSelectRuntimeState,
     tmpl: &crate::native_vm::runtime::tables::SelBtnTemplate,
 ) -> (i64, i64) {
+    let font_name = ctx.effective_font_name().to_string();
+    let _ = ctx.font_cache.load_for_project_named(&ctx.project_dir, &font_name);
+    let mut width = tmpl.moji_size.max(1);
+    let mut height = width;
+    for choice in &mut state.choices {
+        if !matches!(choice.item_type, TNM_SEL_ITEM_TYPE_ON | TNM_SEL_ITEM_TYPE_READ) {
+            continue;
+        }
+        if choice.glyphs.is_empty() {
+            let color = if choice.color >= 0 { choice.color } else { tmpl.moji_color };
+            let (glyphs, (w, h)) = selbtn_layout::layout(ctx, &choice.text, tmpl, color);
+            choice.glyphs = glyphs;
+            width = width.max(w);
+            height = height.max(h);
+        }
+    }
     if let Some(img_id) = load_selbtn_image_id(ctx, &tmpl.base_file, 0)
         && let Some(img) = ctx.images.get(&img_id)
     {
         return (img.width as i64, img.height as i64);
     }
-    choices
-        .first()
-        .map(|choice| {
-            let (tw, th) = selbtn_text_extent(
-                &ctx.font_cache,
-                &choice.text,
-                tmpl,
-                ctx.tables.mwnd_render.vertical_writing,
-            );
-            (
-                tw.saturating_add(tmpl.moji_pos.0.max(0)).max(1),
-                th.saturating_add(tmpl.moji_pos.1.max(0)).max(1),
-            )
-        })
-        .unwrap_or((tmpl.moji_size.max(1), tmpl.moji_size.max(1)))
+    (
+        width.saturating_add(tmpl.moji_pos.0.max(0)),
+        height.saturating_add(tmpl.moji_pos.1.max(0)),
+    )
 }
 
 fn selbtn_loaded_item_size(
@@ -504,14 +475,11 @@ fn hide_selbtn_object_backing(
 }
 
 fn clear_existing_stage_btnselitems(ctx: &mut CommandContext, stage_idx: i64) {
-    let old_items = {
-        let Some(st) = ctx.globals.stage_forms.get(&normal_stage_form_id(ctx)) else {
-            return;
-        };
-        st.btnselitem_lists
-            .get(&stage_idx)
-            .cloned()
-            .unwrap_or_default()
+    let form = normal_stage_form_id(ctx);
+    let Some(old_items) = ctx.globals.stage_forms.get_mut(&form)
+        .and_then(|st| st.btnselitem_lists.remove(&stage_idx))
+    else {
+        return;
     };
     for item in &old_items {
         for obj in item.generated_objects.iter().chain(item.object_list.iter()) {
@@ -607,82 +575,16 @@ fn make_selbtn_text_object(
         return None;
     }
 
-    let font_name = ctx.effective_font_name().to_string();
-    let _ = ctx
-        .font_cache
-        .load_for_project_named(&ctx.project_dir, &font_name);
-
-    // An original save contains C_elm_mwnd_moji entries with their final
-    // item-local position and size.  Reusing those values is important: the
-    // source text may already have expanded name tokens and may contain mixed
-    // half/full-width glyphs whose layout cannot be reconstructed from the
-    // saved string alone.  Fresh script selections still use the template
-    // layout path below.
-    let loaded_glyphs = !choice.glyphs.is_empty();
-    let mut placements: Vec<(usize, char, i64, i64, i64)> = Vec::new();
-    let (text_x, text_y, nominal_width, nominal_height) = if loaded_glyphs {
-        placements.extend(
-            choice
-                .glyphs
-                .iter()
-                .enumerate()
-                .filter(|(_, glyph)| glyph.moji_type == 0 && glyph.appeared)
-                .map(|(index, glyph)| (index, glyph.ch, glyph.x, glyph.y, glyph.size.max(1))),
-        );
-        (0, 0, 1, 1)
-    } else {
-        let font_px = tmpl.moji_size.max(1);
-        let mut cursor_x = 0i64;
-        for (index, display) in ctx
-            .font_cache
-            .layout_profile()
-            .chars(&choice.text)
-            .into_iter()
-            .enumerate()
-        {
-            let ch = display.ch;
-            placements.push((index, ch, cursor_x, 0, font_px));
-            let advance = if ctx.font_cache.layout_profile().uses_font_metrics(ch) {
-                ctx.font_cache
-                    .display_cell_width(ch, font_px + tmpl.moji_space.0)
-            } else if ctx.font_cache.layout_profile().columns(ch) == 0 {
-                0
-            } else if ctx.font_cache.layout_profile().columns(ch) == 1 {
-                (font_px + tmpl.moji_space.0) / 2
-            } else {
-                font_px + tmpl.moji_space.0
-            };
-            cursor_x =
-                cursor_x.saturating_add(if ctx.font_cache.layout_profile().columns(ch) == 0 {
-                    0
-                } else {
-                    advance.max(1)
-                });
-        }
-        let total_x = cursor_x.saturating_sub(tmpl.moji_space.0).max(font_px);
-        let total_y = font_px;
-        let align_x = match tmpl.moji_x_align {
-            1 => -total_x / 2,
-            2 => -total_x,
-            _ => 0,
-        };
-        let align_y = match tmpl.moji_y_align {
-            1 => -total_y / 2,
-            2 => -total_y,
-            _ => 0,
-        };
-        (
-            tmpl.moji_pos.0.saturating_add(align_x),
-            tmpl.moji_pos.1.saturating_add(align_y),
-            total_x,
-            total_y,
-        )
-    };
-
-    if placements.is_empty() {
+    let mut placements = choice.glyphs.iter().enumerate()
+        .filter(|(_, glyph)| glyph.moji_type == 0 && glyph.appeared)
+        .map(|(index, glyph)| (index, glyph.ch, glyph.x, glyph.y, glyph.size.max(1)))
+        .peekable();
+    if placements.peek().is_none() {
         return None;
     }
-
+    // Positions already include the template origin and alignment. Preserve
+    // them verbatim when the native slot supplies its own glyph records.
+    let (text_x, text_y) = (0i64, 0i64);
     let effective_color_no = color_no;
     let color = selbtn_table_color(&ctx.tables, effective_color_no, (255, 255, 255));
     let shadow_color =
@@ -702,7 +604,7 @@ fn make_selbtn_text_object(
     };
 
     let layer_id = ctx.layers.create_layer();
-    let mut glyphs = Vec::with_capacity(placements.len());
+    let mut glyphs = Vec::with_capacity(choice.glyphs.len());
     let mut bounds_min_x = i64::MAX;
     let mut bounds_min_y = i64::MAX;
     let mut bounds_max_x = i64::MIN;
@@ -840,13 +742,13 @@ fn make_selbtn_text_object(
     let width = if bounds_min_x <= bounds_max_x {
         bounds_max_x.saturating_sub(bounds_min_x).max(1)
     } else {
-        nominal_width.max(1)
+        1
     }
     .min(u32::MAX as i64) as u32;
     let height = if bounds_min_y <= bounds_max_y {
         bounds_max_y.saturating_sub(bounds_min_y).max(1)
     } else {
-        nominal_height.max(1)
+        1
     }
     .min(u32::MAX as i64) as u32;
     let mut obj = crate::native_vm::runtime::globals::ObjectState {
@@ -901,33 +803,18 @@ fn prepare_stage_btnselitems_from_state(
     state: &mut crate::native_vm::runtime::globals::BtnSelectRuntimeState,
 ) {
     clear_existing_stage_btnselitems(ctx, stage_idx);
-    let template_no = state.template_no.max(0) as usize;
-    let tmpl = ctx
-        .tables
-        .sel_btn_templates
-        .get(template_no)
-        .cloned()
-        .unwrap_or_default();
-    let choices_for_size = state.choices.clone();
-    let item_size = selbtn_template_item_size(ctx, &choices_for_size, &tmpl);
+    let tmpl = state.current_template(&ctx.tables).into_owned();
+    let item_size = prepare_selbtn_labels(ctx, state, &tmpl);
     if state.saved_cur_param.is_some() {
-        // C_elm_btn_select_item::load restores m_pos directly.  Its transient
-        // m_item_size is not serialized.  Prefer the item's saved base file,
-        // then fall back to its restored glyph bounds/template size.
-        let loaded_choices = state.choices.clone();
-        let loaded_sizes: Vec<(i64, i64)> = loaded_choices
-            .iter()
-            .map(|choice| selbtn_loaded_item_size(ctx, choice, item_size))
-            .collect();
-        for (choice, loaded_size) in state.choices.iter_mut().zip(loaded_sizes) {
+        // Native saves keep m_pos but not the transient m_item_size.
+        for choice in &mut state.choices {
             if choice.size == (0, 0) {
-                choice.size = loaded_size;
+                choice.size = selbtn_loaded_item_size(ctx, choice, item_size);
             }
         }
     } else {
         layout_selbtn_choices(&mut state.choices, &tmpl, item_size);
     }
-    let choices_snapshot = state.choices.clone();
     let cursor = state.cursor;
     // C_elm_btn_select::frame draws only while the selection is appearing or
     // while a close animation is active.  Decide animation runs while
@@ -935,8 +822,8 @@ fn prepare_stage_btnselitems_from_state(
     let show_items = state.appear_flag || state.close_anime_type > 0;
     let waku_layer_rep = ctx.tables.mwnd_render.waku_layer_rep;
     let filter_layer_rep = ctx.tables.mwnd_render.filter_layer_rep;
-    let mut prepared = Vec::with_capacity(choices_snapshot.len());
-    for (idx, choice) in choices_snapshot.iter().enumerate() {
+    let mut prepared = Vec::with_capacity(state.choices.len());
+    for (idx, choice) in state.choices.iter().enumerate() {
         let mut item = crate::native_vm::runtime::globals::BtnSelItemState::default();
         item.text = choice.text.clone();
         item.item_type = choice.item_type;
@@ -951,10 +838,7 @@ fn prepare_stage_btnselitems_from_state(
             && (choice.item_type == TNM_SEL_ITEM_TYPE_ON
                 || choice.item_type == TNM_SEL_ITEM_TYPE_READ);
         item.selected = idx == cursor;
-        item.button_action_no = state
-            .saved_cur_param
-            .map(|param| param[20])
-            .unwrap_or(tmpl.btn_action_no);
+        item.button_action_no = tmpl.btn_action_no;
         item.animation_offset = (0, 0);
         item.animation_tr = Some(255);
         item.button_state = if choice.item_type == TNM_SEL_ITEM_TYPE_READ {
@@ -1100,15 +984,30 @@ fn dispatch_selbtn_command(ctx: &mut CommandContext, form_id: u32, args: &[Value
     }
 
     if start_now {
+        if op == constants::elm_value::GLOBAL_SELBTN_START
+            && ctx.globals.selbtn.saved_cur_param.is_some()
+            && !ctx.globals.selbtn.appear_flag
+        {
+            // Older CrySirror READY snapshots cleared every appeared bit.
+            // Repair only wholly hidden labels on an explicit START.
+            let mut changed = false;
+            for choice in &mut ctx.globals.selbtn.choices {
+                if matches!(choice.item_type, TNM_SEL_ITEM_TYPE_ON | TNM_SEL_ITEM_TYPE_READ)
+                    && !choice.glyphs.iter().any(|g| g.appeared)
+                {
+                    for glyph in choice.glyphs.iter_mut().filter(|g| g.moji_type == 0) {
+                        glyph.appeared = true;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                prepare_stage_btnselitems(ctx);
+            }
+        }
         let stage_form_id = normal_stage_form_id(ctx);
         let read_flag_scene_no = ctx.current_scene_no.unwrap_or(-1);
-        let template_no = ctx.globals.selbtn.template_no.max(0) as usize;
-        let tmpl = ctx
-            .tables
-            .sel_btn_templates
-            .get(template_no)
-            .cloned()
-            .unwrap_or_default();
+        let tmpl = ctx.globals.selbtn.current_template(&ctx.tables);
         let sync_type = if op == constants::elm_value::GLOBAL_SELBTN_START {
             0
         } else {
@@ -2026,7 +1925,7 @@ fn dispatch_global_message_command(
         }
         constants::elm_value::GLOBAL_GET_LAST_SEL_MSG => {
             ctx.push(Value::Str(
-                ctx.globals.syscom.system_extra_str_value.clone(),
+                ctx.globals.syscom.last_selection_message.clone(),
             ));
             Ok(true)
         }
@@ -2065,10 +1964,10 @@ fn dispatch_global_message_command(
             Ok(true)
         }
         constants::elm_value::GLOBAL_CLEAR_MSGBK => {
-            ctx.ui.clear_message();
+            ctx.clear_backlog_points();
             let form_id = ctx.ids.form_global_msgbk;
             if form_id != 0 {
-                ctx.globals.msgbk_forms.entry(form_id).or_default().clear();
+                ctx.msg_back_mut(form_id).clear();
             }
             push_global_message_ok(ctx);
             Ok(true)
@@ -2087,11 +1986,7 @@ fn dispatch_global_message_command(
             // overloads: (str) and (str, int); Y is always zero.
             let msgbk_form_id = ctx.ids.form_global_msgbk;
             if msgbk_form_id != 0 {
-                ctx.globals
-                    .msgbk_forms
-                    .entry(msgbk_form_id)
-                    .or_default()
-                    .add_pct(&file_name, x, 0);
+                ctx.msg_back_mut(msgbk_form_id).add_pct(&file_name, x, 0);
             }
             push_global_message_ok(ctx);
             Ok(true)
@@ -2103,7 +1998,7 @@ fn dispatch_global_message_command(
             {
                 syscom::append_current_save_message(ctx, s);
                 ctx.ui.show_message_bg(true);
-                ctx.ui.append_message(s);
+                ctx.append_printed_message(s);
             }
             push_global_message_ok(ctx);
             Ok(true)
@@ -2121,6 +2016,11 @@ fn dispatch_global_message_command(
             Ok(true)
         }
         constants::elm_value::GLOBAL_R | constants::elm_value::GLOBAL_PAGE => {
+            if form_id as i32 == constants::elm_value::GLOBAL_R && ctx.globals.script.ignore_r_flag
+            {
+                push_global_message_ok(ctx);
+                return Ok(true);
+            }
             if (form_id as i32) == constants::elm_value::GLOBAL_PAGE {
                 ctx.ui.begin_wait_page_message();
             } else {

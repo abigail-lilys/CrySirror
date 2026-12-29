@@ -80,6 +80,25 @@ class VfxSchemaTests(unittest.TestCase):
             bad["emitters"][0]["falling_atlas"][field] = value
             self.assert_bad(bad)
 
+    def test_emitter_schedule_fields_and_absent_atlases(self):
+        emitter = {"revision": 1, "paused": True, "draw_stage": "near",
+                   "drifting_atlas": None, "orbit_atlas": None}
+        vfx.validate({"emitters": [emitter]})
+        for key, bad in (("revision", -1), ("paused", 1), ("draw_stage", "unknown"),
+                         ("drifting_atlas", {}), ("orbit_atlas", {})):
+            self.assert_bad({"emitters": [{**emitter, key: bad}]})
+
+    def test_emitter_birth_options_follow_cpu_and_gpu_profiles(self):
+        emitter = {"spawn": {"delay": 0.5}, "initialize": {
+            "radial": True, "color_max": [1, 1, 1, 1], "size_max": [1, 2]}}
+        vfx.validate({"emitters": [emitter]})
+        for section, fields in emitter.items():
+            for name, value in fields.items():
+                self.assert_bad({"emitters": [{"target": "gpu", section: {name: value}}]})
+        self.assert_bad({"emitters": [{"spawn": {"delay": -1}}]})
+        self.assert_bad({"emitters": [{"initialize": {"color_max": [0, 0, 0, 2]}}]})
+        self.assert_bad({"emitters": [{"initialize": {"size_max": [-1, 1]}}]})
+
     def test_minimal_and_real_serde_defaults_are_accepted_without_rewriting(self):
         vfx.validate({})
         docs = json.loads((ROOT / "docs/api/api.json").read_text())

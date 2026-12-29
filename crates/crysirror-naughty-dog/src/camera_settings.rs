@@ -11,7 +11,7 @@
 //!
 //! The field meanings are inferred from their values (the follow distance
 //! matches the player's 4 m camera); the camera code reading them is not
-//! decoded (SATD-nd-retail-runtime).
+//! decoded.
 use crate::dc::{Dc, sid};
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;

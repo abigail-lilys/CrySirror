@@ -97,6 +97,8 @@ fn outline(v: &crate::managed::Value, depth: usize, max: usize, out: &mut String
                 if depth < max {
                     match x {
                         Value::Struct(_) => outline(x, depth + 1, max, out),
+                        Value::Array(a) if !a.is_empty() && k.contains("lobIndices") => { let _ = writeln!(out, "{a:?}"); }
+                        Value::Array(a) if k == "m_PlayerSubPrograms" => { let _ = writeln!(out, "{a:?}"); }
                         Value::Array(a) if !a.is_empty() => outline(&a[0], depth + 1, max, out),
                         _ => {}
                     }
@@ -135,6 +137,12 @@ fn installed_shader_outline() -> Result<()> {
             let mut out = String::new();
             outline(&crate::managed::Value::Struct(fields.clone()), 0, 9, &mut out);
             eprintln!("{out}");
+            if let Some(index) = std::env::var("UNITY_BLOB_ENTRY").ok().and_then(|v| v.parse().ok()) {
+                let blob = crate::shader::d3d11_blob(&fields)?;
+                eprintln!("{:?}", String::from_utf8_lossy(blob.entry(index)?));
+                eprintln!("{:x?}", blob.entry(index)?.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>());
+                return Ok(());
+            }
             let blob = d3d11_blob(&fields).context("d3d11 blob")?;
             let words: Vec<u32> = blob[..64.min(blob.len())].chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
             eprintln!("blob {} bytes, head {words:?}", blob.len());
@@ -174,21 +182,49 @@ fn installed_shader_passes_translate() -> Result<()> {
     let mut names = super::trees::player_file_names(&*storage, &data_dir)?;
     names.push("Resources/unity default resources".into());
     let (mut ok, mut unsupported) = (0usize, 0usize);
+    let mut shadowed = 0usize;
     let mut failures: std::collections::BTreeMap<String, (usize, String)> = Default::default();
     let validate = |wgsl: &str| -> Result<()> {
         let m = naga::front::wgsl::parse_str(wgsl).map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(wgsl)))?;
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(wgsl)))?;
         Ok(())
     };
+    // UNITY_VARIANT_STEP: check every n-th variant of a large corpus.
+    let step = std::env::var("UNITY_VARIANT_STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(1usize).max(1);
+    let mut sources = Vec::new();
+    // UNITY_BUNDLES: comma-separated asset paths, instead of the player files.
+    if let Ok(bundles) = std::env::var("UNITY_BUNDLES") {
+        for name in bundles.split(',') {
+            let path = crysirror_core::path::VfsPath::new(crysirror_core::path::Mount::Asset, name)?;
+            let bundle = crate::bundle::Bundle::open(storage.open_asset(&path)?)?;
+            match files.open_bundle(&path, bundle) {
+                Ok(index) => sources.extend(files.bundles[index].files.iter().map(|&f| (name.to_owned(), f))),
+                Err(e) => eprintln!("{name}: {e:#}"),
+            }
+        }
+        names.clear();
+    }
     for name in names {
-        let Ok(file) = files.player_file(&name) else { continue };
+        match files.player_file(&name) {
+            Ok(file) => sources.push((name, file)),
+            Err(e) => eprintln!("{name}: {e:#}"),
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, file) in sources {
         let ids: Vec<i64> = files.files[file].file.objects.iter().filter(|o| o.class_id == 48).map(|o| o.path_id).collect();
         for path_id in ids {
-            let Ok(fields) = files.decode(Source { file, path_id }) else { continue };
-            let Ok(blob) = blob_of(&fields) else { continue };
+            let read = files.decode(Source { file, path_id }).and_then(|fields| Ok((blob_of(&fields)?, fields)));
+            let (blob, fields) = match read {
+                Ok(read) => read,
+                Err(e) => { eprintln!("{name} {path_id}: {e:#}"); continue }
+            };
             let info = ShaderInfo::decode(&fields)?;
             // Editor-only frame debugger display.
             if info.name.starts_with("Hidden/FrameDebugger") {
+                continue;
+            }
+            if !seen.insert(info.name.clone()) {
                 continue;
             }
             for (si, ss) in info.sub_shaders.iter().enumerate() {
@@ -196,16 +232,26 @@ fn installed_shader_passes_translate() -> Result<()> {
                     if pass.kind != 0 {
                         continue;
                     }
-                    for vs in &pass.vertex {
+                    for vs in pass.vertex.iter().step_by(step) {
                         let Some(ps) = pass.fragment.iter().find(|f| f.keywords == vs.keywords && f.tier == vs.tier) else { continue };
                         let label = format!("{} sub{si} pass{pi} [{}]", info.name, vs.keywords.iter().cloned().collect::<Vec<_>>().join(" "));
                         let r = (|| -> Result<()> {
+                            let (vs, ps) = (&vs.resolved(&blob)?, &ps.resolved(&blob)?);
                             ensure!(!pass.extra_stages, "unsupported: pass with geometry/tessellation programs");
                             let v = Shader::parse(program(&blob, vs.blob_index)?)?;
                             let f = Shader::parse(program(&blob, ps.blob_index)?)?;
                             let varyings = Linkage::varyings(&v.outputs, &f.inputs);
                             let vt = v.to_wgsl(0, &Linkage { inputs: Default::default(), outputs: varyings.clone(), reversed_depth: true })?;
-                            let ft = f.to_wgsl(1, &Linkage { inputs: varyings, outputs: Default::default(), reversed_depth: false })?;
+                            let link = Linkage { inputs: varyings, outputs: Default::default(), reversed_depth: false };
+                            let ft = f.to_wgsl(1, &link)?;
+                            // The sun's shadow map may be read from the engine's mask.
+                            if let Some(map) = ps.textures.iter().find(|t| t.name == "_MainLightShadowmapTexture") {
+                                let options = crysirror_dxbc::wgsl::Options { visibility: Some(map.slot), ..Default::default() };
+                                let masked = crysirror_dxbc::wgsl::translate_pixel(&f, 1, &link, options)?;
+                                ensure!(!masked.wgsl.contains("textureSampleCompare") || ps.textures.len() > 1, "an unread shadow map");
+                                validate(&masked.wgsl).context("masked fragment")?;
+                                shadowed += 1;
+                            }
                             validate(&vt.wgsl).context("vertex")?;
                             validate(&ft.wgsl).context("fragment")?;
                             for i in &ft.inputs {
@@ -237,11 +283,83 @@ fn installed_shader_passes_translate() -> Result<()> {
             }
         }
     }
+    eprintln!("{seen:?}");
     let failed: usize = failures.values().map(|f| f.0).sum();
+    eprintln!("{shadowed} variants read the sun shadow mask");
     eprintln!("pass variants: {ok} translated, {failed} failed, {unsupported} need features WebGPU lacks");
     for (k, (n, ex)) in failures.iter().take(30) {
         eprintln!("{n:6} {k}  e.g. {ex}");
     }
     assert_eq!(failed, 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "UNITY_DATA player files and isolated UNITY_QA_STATE"]
+fn installed_shader_name_index_matches_full_decoding() -> Result<()> {
+    use crate::typetree::ShaderName;
+    use std::time::{Duration, Instant};
+    let data = PathBuf::from(std::env::var_os("UNITY_DATA").context("UNITY_DATA")?);
+    let qa = PathBuf::from(std::env::var_os("UNITY_QA_STATE").context("UNITY_QA_STATE")?);
+    let mut vfs = crysirror_runtime::vfs::DiskVfs::new(data.parent().context("game root")?, &qa)?;
+    let client = ClientId(1);
+    vfs.register(client, "unity", "shader-index")?;
+    let storage = vfs.storage(client)?;
+    let dir = data.file_name().unwrap().to_str().unwrap();
+    let registry = super::trees::build(&*storage, dir, &|| Ok(()), &mut Vec::new())?;
+    let mut files = Files::new(storage, dir, registry);
+    let (mut total, mut fast, mut slow) = (0, Duration::ZERO, Duration::ZERO);
+    for path in ["resources/unity_builtin_extra", "library/unity default resources", "globalgamemanagers.assets"] {
+        let Ok(file) = files.player_file(path) else { continue };
+        let data = &files.files[file].file;
+        let mut plans = std::collections::HashMap::new();
+        for info in data.objects.iter().filter(|o| o.class_id == 48) {
+            let src = Source { file, path_id: info.path_id };
+            let Some(tree) = files.tree(src) else { continue };
+            let bytes = data.bytes(info)?;
+            let start = Instant::now();
+            let layout = plans.entry(std::ptr::from_ref(tree)).or_insert_with(|| ShaderName::compile(tree));
+            let plan = layout.as_ref().context("unsupported shader name layout")?;
+            let got = plan.read(&bytes)?;
+            fast += start.elapsed();
+            let start = Instant::now();
+            let fields = files.decode(src)?;
+            let expected = super::bind::material::shader_field_name(&fields);
+            slow += start.elapsed();
+            assert_eq!(got, expected, "{path}: {}", info.path_id);
+            // Reader::align allows up to three absent trailing pad bytes.
+            // Require a failure after removing actual field data.
+            assert!(plan.read(&bytes[..bytes.len() - 4]).is_err());
+            total += 1;
+        }
+    }
+    eprintln!("shader names {total}, projection {fast:?}, full {slow:?}");
+    ensure!(total > 0, "no original shader objects with type trees");
+    Ok(())
+}
+
+#[test]
+#[ignore = "set UNITY_DATA to a player with Hidden/SoftMask and UNITY_QA_STATE"]
+fn installed_soft_mask_program_and_pass_state() -> Result<()> {
+    let data = PathBuf::from(std::env::var_os("UNITY_DATA").context("UNITY_DATA")?);
+    let qa = PathBuf::from(std::env::var_os("UNITY_QA_STATE").context("UNITY_QA_STATE")?);
+    let mut vfs = crysirror_runtime::vfs::DiskVfs::new(data.parent().context("game root")?, &qa)?;
+    let client = ClientId(1);
+    vfs.register(client, "unity", "soft-mask")?;
+    let storage = vfs.storage(client)?;
+    let data_dir = data.file_name().and_then(|n| n.to_str()).context("data directory")?;
+    let registry = super::trees::build(&*storage, data_dir, &|| Ok(()), &mut Vec::new())?;
+    let mut files = Files::new(storage, data_dir, registry);
+    let file = files.player_file("resources.assets")?;
+    let path_id = files.fallback_shader(file, "Hidden/SoftMask").context("mask shader")?;
+    let fields = files.decode(Source { file, path_id })?;
+    assert!(super::shader_program::matches_pair(&fields, (420, 0x2e2427f5), (216, 0x7022587a)));
+    let shader = crate::shader::ShaderInfo::decode(&fields)?;
+    let state = &shader.sub_shaders[0].passes[0].state;
+    let blend = &state.blend[0];
+    assert_eq!((blend.src.value, blend.dst.value, blend.op.value), (5., 1., 0.));
+    assert_eq!((blend.src_alpha.value, blend.dst_alpha.value, blend.op_alpha.value), (5., 1., 0.));
+    assert_eq!(blend.mask.property.as_deref(), Some("_ColorMask"));
+    assert_eq!((state.cull.value, state.z_test.value, state.z_write.value), (0., 4., 0.));
     Ok(())
 }

@@ -99,7 +99,7 @@ impl QlieVm {
                 ops.push(json!({"op":"put","widget":{"id":id,"parent":root,"rect":[bx,height-60.,button_width,44],"kind":"button","text":caption,"font":"default","text_size":20}}));
                 ids.push((id, code));
             }
-            ops.push(json!({"op":"focus","id":ids[0].0}));
+            // Shared UI only admits `focus` on editable text fields, never buttons.
             self.submit(h, json!({ "ui": ops }))?;
             self.choice = Some(ChoiceDialog { root, buttons: ids, push });
             return Ok(false);

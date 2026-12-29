@@ -2737,6 +2737,12 @@ fn camera_volume_glow_vignette_and_fog_reach_pixels() {
     let glow = |t:f32| json!({"threshold":t,"knee":0.05,"clamp":4.,"gain":[1,0,0]});
     let dark = shot(linear, glow(0.8), json!(null),0.);
     let lit = shot(linear, glow(0.1), json!(null),0.);
+    // Mixed levels of an even picture keep its brightness at any scatter;
+    // added levels pile up.
+    let spread = |g:f32,s:Option<f32>| json!({"threshold":0.,"knee":0.,"clamp":4.,"gain":[0,g,0],"scatter":s});
+    let [near, far, sum] = [Some(0.2), Some(0.8), None].map(|s| shot(linear, spread(0.2, s), json!(null),0.)[0]);
+    eprintln!("near={near:?} far={far:?} sum={sum:?}");
+    assert!(near[1] > base[0][1] + 5 && near[1].abs_diff(far[1]) <= 3 && sum[1] > near[1] + 10);
     let graded = shot(linear, json!(null), json!(null),1.);
     let half = shot(linear, json!(null), json!(null),0.5);
     let off = shot(linear, json!(null), json!(null),0.);

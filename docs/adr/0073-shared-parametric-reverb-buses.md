@@ -1,15 +1,6 @@
 # ADR 0073: shared worker-prepared late-reverb buses
 
-Date: 2026-10-27. Status: implemented parametric profile; results in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
-Follows ADR 0030, 0050, 0067–0072.
-
-## Follow-up implementation (updated 2026-11-03)
-
-Geometric early reflections and tracking, worker final DSP and output follow this parametric reverb decision. Its original mixer-owner boundary is historical.
-
-Follow-ups: [ADR 0074](0074-captured-geometric-early-reflections.md), [ADR 0075](0075-tracked-reflection-plans.md), [ADR 0079](0079-worker-final-audio-frames.md), [ADR 0080](0080-async-output-worker-and-bounded-pcm-transfer.md).
-The original checkpoint evidence and remaining-boundary paragraphs below retain
-their dated scope. They must not be read as an engine-wide current missing list.
+Status: accepted.
 
 ## Scope and source
 
@@ -85,16 +76,3 @@ subsequently moved final DSP to workers and ADR 0080 added device-worker output.
 on replacement/clear/restore, control/scratch allocations, device queues and final
 pool destruction still have synchronous boundaries. This ADR does not complete
 the engine-wide async migration or claim hard realtime execution.
-
-## Validation
-
-Independent impulse tests exercise decay, source EOF tails, block invariance,
-Master scaling, input/return mute, client isolation, native PCM channels and
-actual storage lifetime. Engine tests exercise publication in both mixers,
-full-pool cancellation/supersession, scoped receipts, invalid replacement and
-restore. JS/TS tests execute the Promise helper and receipt release.
-
-The room_reverb example produces authored dry/room/hall clicks without game data
-or devices, and prints offline mix time, peak and post-source tail energy. This
-is a reproducible single-effect CPU sample, not an audio-device latency or
-full-engine performance benchmark. Actual commands/results are in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).

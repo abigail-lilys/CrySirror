@@ -46,6 +46,18 @@ pub enum ConstantByteBlend {
     /// Straight source over the stored destination channels with normalized
     /// 8-bit coverage. Alpha accumulates as Sa + Da * (1 - Sa).
     AlphaOver255,
+    /// A byte-table operation (`rgb_lut::byte_table`) at layer opacity
+    /// 0..=256. `alpha_channel` sources weight RGB by their alpha and keep
+    /// the destination alpha; opaque sources write all four bytes.
+    Table {
+        blend: crysirror_core::image_blend::ByteTableBlend,
+        opacity: u16,
+        #[serde(default = "table_alpha_channel")]
+        alpha_channel: bool,
+    },
+}
+fn table_alpha_channel() -> bool {
+    true
 }
 impl ConstantByteBlend {
     /// One stored-byte blend lane. Coverage is already modulated by the
@@ -60,6 +72,9 @@ impl ConstantByteBlend {
         let middle = 128 + (((color - 128) * half) >> 7);
         use ConstantByteBlend::*;
         let value = match self {
+            Table { blend, opacity, .. } => {
+                i32::from(super::byte_table::channel(blend, destination as u8, color as u8, super::byte_table::weight(opacity, alpha as u8)))
+            }
             AlphaOver255 => (color * alpha + destination * (255 - alpha) + 127) / 255,
             Normal => destination + (((color - destination) * ((alpha + 1) >> 1)) >> 7),
             Scalar256 => destination + ((color - destination) * alpha).div_euclid(256),
@@ -122,6 +137,11 @@ impl ConstantByteBlend {
     /// belongs to the destination, except Scalar256 which stores its effective
     /// source coverage, including zero at opacity0.
     pub fn pixel(self, destination: [u8; 4], source: [u8; 4], opacity: u8) -> [u8; 4] {
+        if let Self::Table { blend, opacity: weight, alpha_channel } = self {
+            // The operation carries its own 0..=256 opacity; the caller's
+            // byte opacity only gates the draw.
+            return if opacity == 0 { destination } else { super::byte_table::pixel(blend, destination, source, weight, alpha_channel) };
+        }
         if self == Self::AlphaOver255 {
             let coverage = ((u32::from(source[3]) * u32::from(opacity) + 127) / 255) as u8;
             return [

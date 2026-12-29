@@ -3,6 +3,8 @@
 // License, v. 2.0. A copy is available at https://mozilla.org/MPL/2.0/.
 //! Immutable encoded resources and independent decoder leases, without devices.
 mod samples;
+mod stem_filters;
+use crysirror_core::service::{AudioDecodePolicy, AudioResourceTransform};
 use crate::decoder::{self, AudioSource, SourceBufferStatus, SourceRead, StereoFrame};
 use anyhow::{Context, Result, ensure};
 use crysirror_core::{
@@ -75,6 +77,7 @@ impl AssetReader for Snapshot {
 /// An immutable source lease; opening a decoder belongs on a worker. Instances
 /// share encoded storage while retaining independent decoder/cursor state.
 pub struct PreparedSound {
+    decode: AudioDecodePolicy,
     snapshot: Arc<Snapshot>,
     /// Short, repeatedly played compressed sounds share immutable PCM.
     /// Every voice and visualization query still owns its own cursor.
@@ -86,16 +89,21 @@ pub struct PreparedSound {
     stems: Option<Vec<PreparedStem>>,
 }
 struct PreparedStem {
+    decode: AudioDecodePolicy,
+    pcm: Option<crysirror_core::service::PcmAudio>,
     snapshot: Arc<Snapshot>,
     extension: Option<String>,
     pick: Option<[Option<usize>; 2]>,
     gain: f32,
 }
 fn open_stem(stem: &PreparedStem) -> Result<Box<dyn AudioSource>> {
-    match stem.pick {
+    if let Some(pcm) = &stem.pcm { return Ok(decoder::open_pcm(pcm.clone())); }
+    let mut source = match stem.pick {
         Some(pick) => decoder::open_asset_picked(stem.snapshot.clone(), stem.extension.as_deref(), pick),
         None => decoder::open_asset(stem.snapshot.clone(), stem.extension.as_deref()),
-    }
+    }?;
+    source.configure_output(stem.decode);
+    Ok(source)
 }
 fn read_snapshot(
     storage: &dyn ClientStorage,
@@ -173,7 +181,8 @@ impl PreparedSound {
                 _resource: self.clone(),
             }));
         }
-        let inner = decoder::open_asset(self.snapshot.clone(), self.extension.as_deref())?;
+        let mut inner = decoder::open_asset(self.snapshot.clone(), self.extension.as_deref())?;
+        inner.configure_output(self.decode);
         let inner =
             crate::channels::wrap_source(inner, self.info.source_frames.or(self.frame_limit), 1.)?;
         Ok(Box::new(Instance {
@@ -317,6 +326,20 @@ impl AudioResources {
             Filters(Arc<[crysirror_core::service::PcmFilter]>),
             Wave(Arc<[crysirror_core::service::WaveFilter]>),
         }
+        let mut decode = AudioDecodePolicy::default();
+        let mut stem_filters = None;
+        let transform = match transform {
+            Some(AudioResourceTransform::WavePipeline { decode: policy, stems, filters }) => {
+                decode = policy;
+                if stems.is_empty() {
+                    (!filters.is_empty()).then_some(AudioResourceTransform::WaveFilters(filters))
+                } else {
+                    stem_filters = (!filters.is_empty()).then_some(filters);
+                    Some(AudioResourceTransform::MultiTrack(stems))
+                }
+            }
+            other => other,
+        };
         let multitrack = match &transform {
             Some(crysirror_core::service::AudioResourceTransform::MultiTrack(stems)) => Some(stems.clone()),
             _ => None,
@@ -404,6 +427,7 @@ impl AudioResources {
                 // probed for rate and length and opened again per voice.
                 let mut snapshots: BTreeMap<String, Arc<Snapshot>> = BTreeMap::new();
                 let mut prepared = Vec::with_capacity(stems.len());
+                let mut tagged = false;
                 let mut rate = None;
                 let mut longest = 0u64;
                 let mut encoded = len;
@@ -425,7 +449,8 @@ impl AudioResources {
                             (snap, extension_of(path))
                         }
                     };
-                    let stem = PreparedStem {
+                    let mut stem = PreparedStem {
+                        decode, pcm: None,
                         snapshot: snap,
                         extension: ext,
                         pick: stem.pick.map(|p| p.map(|c| c.map(usize::from))),
@@ -435,7 +460,13 @@ impl AudioResources {
                     let r = probe.sample_rate();
                     ensure!(rate.is_none_or(|x| x == r), "multi-track stems differ in sample rate");
                     rate = Some(r);
-                    let frames = match probe.frame_count() {
+                    tagged |= probe.has_replay_gain();
+                    let frames = if let Some(chain) = &stem_filters {
+                        let pcm = stem_filters::prepare(&mut *probe, chain, &budget, &cancel)?;
+                        let count = pcm.frame_count() as u64;
+                        stem.pcm = Some(pcm);
+                        count
+                    } else { match probe.frame_count() {
                         Some(n) => n,
                         None => {
                             let mut count = 0u64;
@@ -450,7 +481,7 @@ impl AudioResources {
                             }
                             count
                         }
-                    };
+                    }};
                     longest = longest.max(frames);
                     prepared.push(stem);
                 }
@@ -458,6 +489,7 @@ impl AudioResources {
                 ensure!((8000..=192000).contains(&rate), "prepared audio sample rate");
                 ensure!(longest > 0, "empty prepared audio source");
                 return Ok(Product::Prepared(Arc::new(PreparedSound {
+                    decode,
                     snapshot,
                     short_pcm: None,
                     extension,
@@ -466,12 +498,13 @@ impl AudioResources {
                         source_rate: rate,
                         source_frames: Some(longest),
                         encoded_bytes: encoded as u64,
-                        has_replay_gain: false,
+                        has_replay_gain: tagged,
                     },
                     stems: Some(prepared),
                 })));
             }
             let mut source = decoder::open_asset(snapshot.clone(), extension.as_deref())?;
+            source.configure_output(decode);
             let mut has_replay_gain = source.has_replay_gain();
             let rate = source.sample_rate();
             let mut frame_limit = asset.frame_limit;
@@ -642,6 +675,7 @@ impl AudioResources {
                 ._charge
                 .shrink(stored_len + 8192);
             Ok(Product::Prepared(Arc::new(PreparedSound {
+                decode,
                 snapshot,
                 short_pcm,
                 extension,
@@ -674,11 +708,13 @@ impl AudioResources {
     }
     /// Publication is scoped observation, never a side effect of cancellation.
     pub fn preparation(&mut self, client: u32, ticket: u64) -> Result<AudioResourcePreparation> {
+        // status() polls the worker. A second observation of a pending ticket
+        // could see completion after we skipped publication for this call.
         let status = self.jobs.status(client, 0, ticket)?;
         if status.state == OperationState::Failed {
             self.reserved.remove(&ticket);
         }
-        if status.state == OperationState::Ready {
+        let (resource, info) = if status.state == OperationState::Ready {
             let entries = &mut self.resources;
             let reserved = &mut self.reserved;
             self.jobs
@@ -692,16 +728,12 @@ impl AudioResources {
                     }
                     done => Ok(done),
                 })?;
-        }
-        let status = self.jobs.status(client, 0, ticket)?;
-        let result = if status.state == OperationState::Ready {
-            self.jobs.poll(client, 0, ticket)?
+            let Some(Product::Published(handle, info)) = self.jobs.poll(client, 0, ticket)? else {
+                anyhow::bail!("ready audio resource was not published");
+            };
+            (Some(*handle), Some(*info))
         } else {
-            None
-        };
-        let (resource, info) = match result {
-            Some(Product::Published(h, i)) => (Some(*h), Some(*i)),
-            _ => (None, None),
+            (None, None)
         };
         Ok(AudioResourcePreparation {
             phase: match status.state {

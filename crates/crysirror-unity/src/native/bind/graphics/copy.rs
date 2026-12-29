@@ -31,7 +31,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     }
 }
 
-fn copy(e: &Engine, a: &[Value]) -> R<()> {
+pub(in crate::native::bind) fn copy(e: &Engine, a: &[Value]) -> R<()> {
     let n = |i: usize| a[i].as_i32();
     let to = match a.len() {
         2 => 1,

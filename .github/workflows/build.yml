@@ -251,7 +251,9 @@ jobs:
 
       - name: Build VPK
         working-directory: platform/psv/player
-        run: cargo +"$CRYSIRROR_NIGHTLY" vita build vpk -- --release --locked
+        run: |
+          python3 ../../console-sqlite/prepare.py target/console-sqlite
+          cargo +"$CRYSIRROR_NIGHTLY" vita build vpk -- --release --locked
 
       - name: Stage VPK
         run: python3 tools/ci_package.py console --platform psv --input platform/psv/player/target/armv7-sony-vita-newlibeabihf/release

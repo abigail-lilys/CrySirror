@@ -1,0 +1,22 @@
+krkr2 motionplayer reconstruction — reference for crates/crysirror-krkr/src/motion_plugin.rs
+
+The timeline, variable-transition and physics members of the Motion.Player and
+Motion.EmotePlayer facades take their argument shapes (optional time and
+easing arguments, the stop flag of setTimelineBlendRatio, the five required
+startWind arguments, getOuterForce defaulting to "bust", the setVariable
+write-mode argument of Motion.Player, and the guard that keeps an already
+playing motion unless PlayFlagForce or PlayFlagAsCan is passed) from a
+reading of the motionplayer plugin reconstruction in:
+
+  Repository  https://github.com/2468785842/krkr2
+  Revision    7149e207a12209430f5d44ee7d2307f9e2fba6c7
+  Path        cpp/plugins/motionplayer (main.cpp, EmotePlayer.cpp,
+              PlayerVariable.cpp, PlayerTimeline.cpp, PlayerMotionLoad.cpp)
+
+No source code was copied. The timeline, blend, variable-transition and
+physics behaviour itself is CrySirror's shared E-mote control runtime
+(crates/crysirror-codec-emote, ElunaPlayer), used through
+crysirror_puppet_eluna::motion::MotionControl.
+
+The repository is distributed under the KiriKiri licence; its copyright
+notice, conditions and disclaimer are the ones retained in krkrz.txt.

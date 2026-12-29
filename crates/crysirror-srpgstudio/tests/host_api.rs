@@ -3,7 +3,7 @@
 //!
 //! The inventory is compile-time data read out of one retail copy, so these
 //! tests need no game directory: they check the rows against each other, the
-//! vocabulary, the debt register and the dispatch contract. The two
+//! vocabulary, the gap list and the dispatch contract. The two
 //! project-config objects (06.11b) are checked synthetically; the one gated
 //! test reads the retail copy only through `SRPG_CENSUS_GAME` and skips with a
 //! named line when the variable is unset.
@@ -22,7 +22,7 @@ use crysirror_srpgstudio::crypto::{derive_data_schedule, record_material};
 use crysirror_srpgstudio::event::{self, Cycle, DataSection, MOVE_CONTINUE, MOVE_END, MOVE_SELECT, Phase};
 use crysirror_srpgstudio::host_api::{
     self, DOCUMENTED_UNCHECKED, EvidenceClass, HOOKS, Hook, ROOT_MEMBERS, ResultClass, RootMember,
-    SATD_DENOMINATOR, SATD_ROOT_OPEN, Status, Variant, call_hook, call_root,
+    GAP_DENOMINATOR, GAP_ROOT_OPEN, Status, Variant, call_hook, call_root,
 };
 use crysirror_srpgstudio::project::{
     EXTENSION_FIRST_OFFSET, EXTENSION_WORD_COUNT, ProjectConfig, UserExtension,
@@ -30,8 +30,7 @@ use crysirror_srpgstudio::project::{
 };
 use crysirror_srpgstudio::script_js::{Js, RootDispatch, SRPG_STUDIO_JS, config_info, user_extension};
 
-/// The debt register the open rows point at.
-const SATD: &str = include_str!("../SATD.md");
+/// The gap list the open rows point at.
 
 fn handled_member() -> &'static RootMember {
     ROOT_MEMBERS
@@ -199,7 +198,7 @@ fn srpg_root_members_cover_exercised_surface() {
                     .expect_err("an Open row refuses")
                     .to_string();
                 assert!(message.contains(member.name), "{message}");
-                assert!(message.contains(SATD_ROOT_OPEN), "{message}");
+                assert!(message.contains(GAP_ROOT_OPEN), "{message}");
                 assert_eq!(*reached.borrow(), 0, "{} must not reach the session", member.name);
             }
         }
@@ -351,37 +350,20 @@ fn srpg_evidence_classes_are_listed_per_member() {
 }
 
 #[test]
-fn srpg_open_api_is_registered_in_satd() {
+fn srpg_open_api_names_its_gap() {
     for member in ROOT_MEMBERS.iter().filter(|m| m.status == Status::Open) {
-        assert!(!member.satd.is_empty(), "{} has no debt id", member.name);
-        assert!(
-            SATD.contains(member.satd),
-            "{} names {}",
-            member.name,
-            member.satd
-        );
-        assert!(
-            SATD.contains(member.name),
-            "{} must be listed in the register",
-            member.name
-        );
+        assert!(!member.gap.is_empty(), "{} has no gap", member.name);
     }
     for row in HOOKS.iter().filter(|h| h.status == Status::Open) {
-        assert!(SATD.contains(row.satd), "{} names {}", row.name, row.satd);
-        assert!(SATD.contains(row.name), "{} must be listed", row.name);
+        assert!(!row.gap.is_empty(), "{} has no gap", row.name);
     }
     for member in ROOT_MEMBERS.iter().filter(|m| m.status != Status::Open) {
-        assert!(member.satd.is_empty(), "{} is not open", member.name);
+        assert!(member.gap.is_empty(), "{} is not open", member.name);
     }
     for row in HOOKS.iter().filter(|h| h.status != Status::Open) {
-        assert!(row.satd.is_empty(), "{} is not open", row.name);
+        assert!(row.gap.is_empty(), "{} is not open", row.name);
     }
 
-    // The declared total is a register entry of its own, and the event
-    // parameters carry one: no row may stand on an unregistered gap.
-    assert!(SATD.contains(SATD_DENOMINATOR));
-    assert!(SATD.contains(SATD_ROOT_OPEN));
-    assert!(SATD.contains(event::SATD_EVENT_PARAMS));
     for command in event::EVENT_COMMANDS {
         assert!(
             command.unit.starts_with("eventcommand\\"),
@@ -413,7 +395,7 @@ fn srpg_unlisted_root_member_fails_with_name() {
     .expect_err("open members refuse")
     .to_string();
     assert!(message.contains(open.name), "{message}");
-    assert!(message.contains(SATD_ROOT_OPEN), "{message}");
+    assert!(message.contains(GAP_ROOT_OPEN), "{message}");
 
     // The declared class is enforced against the answer, not just documented.
     let member = handled_member();
@@ -1022,7 +1004,7 @@ fn srpg_base_data_difficulty_list_answers_empty() -> anyhow::Result<()> {
     // scan of this copy's section finds no record run, so the list answers as
     // an empty container: getCount 0, getData/getDataFromId null. The three
     // unread member bodies still refuse by name
-    // (`SATD-srpgstudio-base-data-lists`, docs/native-api/srpgstudio.md).
+    // (`base data lists`, docs/native-api/srpgstudio.md).
     let mut ctx = Context::default();
     let value = crysirror_srpgstudio::script_js::base_data(&[], None, None, &mut ctx)?;
     let base = value.as_object().expect("the base-data object");
@@ -1048,7 +1030,7 @@ fn srpg_base_data_difficulty_list_answers_empty() -> anyhow::Result<()> {
         let message = error.to_string();
         assert!(message.contains(member), "{message}");
         assert!(
-            message.contains("SATD-srpgstudio-base-data-lists"),
+            message.contains("base data lists"),
             "{message}"
         );
     }
@@ -1154,7 +1136,7 @@ fn srpg_base_data_point_shop_answers_the_empty_shop() -> anyhow::Result<()> {
     // `.data` and only that ctor writes it: it clears `+0x10..+0x38` and copies
     // project `+0x438`/`+0x430` into `+0x20`/`+0x24`. The item and inventory
     // blobs `+0x18`/`+0x1C` therefore stay zero, so both arrays are empty on
-    // this copy — `SATD-srpgstudio-base-data-lists` records the two members
+    // this copy — `base data lists` records the two members
     // whose record sources stay unread.
     let mut ctx = Context::default();
     let value = crysirror_srpgstudio::script_js::base_data(&[], None, None, &mut ctx)?;
@@ -1176,7 +1158,7 @@ fn srpg_base_data_point_shop_answers_the_empty_shop() -> anyhow::Result<()> {
         let message = error.to_string();
         assert!(message.contains(name), "{message}");
         assert!(
-            message.contains("SATD-srpgstudio-base-data-lists"),
+            message.contains("base data lists"),
             "{message}"
         );
     }
@@ -1201,7 +1183,7 @@ fn srpg_base_data_map_list_refuses_without_a_section() -> anyhow::Result<()> {
     let message = error.to_string();
     assert!(message.contains("getMapList"), "{message}");
     assert!(
-        message.contains("SATD-srpgstudio-scene-table"),
+        message.contains("scene table"),
         "{message}"
     );
     assert!(message.contains("project +0xA0"), "{message}");
@@ -1763,7 +1745,7 @@ fn srpg_session_draw_unit_set_names_the_state_it_cannot_draw_from() -> anyhow::R
     };
     let message = error.to_string();
     assert!(message.contains("unit char-chip sheets"), "{message}");
-    assert!(message.contains("SATD-srpgstudio-unit-chip"), "{message}");
+    assert!(message.contains("unit chip"), "{message}");
     // The unit's class resolves through the class list; with none loaded the
     // member names that list, the way the native head-node fallback cannot be
     // reconstructed.
@@ -1778,7 +1760,7 @@ fn srpg_session_draw_unit_set_names_the_state_it_cannot_draw_from() -> anyhow::R
     };
     let message = error.to_string();
     assert!(message.contains("class id 0"), "{message}");
-    assert!(message.contains("SATD-srpgstudio-class-list"), "{message}");
+    assert!(message.contains("class list"), "{message}");
     // An empty unit list is still the native empty loop and draws nothing,
     // whatever the sheet state is.
     record.place_units.clone_from(&[Vec::new(), Vec::new(), Vec::new()]);
@@ -1877,7 +1859,7 @@ fn srpg_session_terrain_member_keeps_the_native_null_arms_and_names_the_chip_lis
     assert!(message.contains("chip 2"), "{message}");
     assert!(message.contains("+0x214 is empty"), "{message}");
     assert!(message.contains("0x48EE52"), "{message}");
-    assert!(message.contains("SATD-srpgstudio-map-scene"), "{message}");
+    assert!(message.contains("map scene"), "{message}");
     let error = call_script_method(
         &session,
         "getTerrainFromPos",
@@ -2277,7 +2259,7 @@ fn srpg_session_lists_answer_the_class_0_units_the_unit_getters_read() -> anyhow
     let message = error.to_string();
     assert!(
         message.contains("getTypeData")
-            && message.contains("SATD-srpgstudio-skill-reference-list"),
+            && message.contains("skill reference list"),
         "{message}"
     );
     // An index past the retained elements is null, not an invented unit.
@@ -2372,14 +2354,14 @@ fn srpg_session_lists_answer_the_class_0_units_the_unit_getters_read() -> anyhow
     assert!(
         message.contains("IScriptUnit.custom")
             && message.contains("0x46F8C0")
-            && message.contains("SATD-srpgstudio-unit-custom"),
+            && message.contains("unit custom"),
         "{message}"
     );
     // The class object reads the element's `+0x54` id through the class list
     // at `[0x503270]+0x1FC`, which `root.getBaseData()` publishes. This
     // fixture builds a session over a map record only, so no base data was
     // published: the member refuses by name instead of answering from a class
-    // list it does not hold (`SATD-srpgstudio-class-list`). The class record's
+    // list it does not hold. The class record's
     // three parameter tables are decoded (`crysirror_srpgstudio::class_list`);
     // the answer needs the publish, not more decode.
     let error = call_script_method(&element, "getClass", &[], &mut ctx)
@@ -2388,7 +2370,7 @@ fn srpg_session_lists_answer_the_class_0_units_the_unit_getters_read() -> anyhow
     assert!(message.contains("getClass"), "{message}");
     assert!(
         message.contains("base-data class list")
-            && message.contains("SATD-srpgstudio-class-list"),
+            && message.contains("class list"),
         "{message}"
     );
     // With the class list published, `unit.getClass()` answers the class object
@@ -2472,7 +2454,7 @@ fn srpg_session_lists_answer_the_class_0_units_the_unit_getters_read() -> anyhow
         assert!(
             message.contains("getTypeData")
                 && message.contains("+0x58")
-                && message.contains("SATD-srpgstudio-skill-reference-list"),
+                && message.contains("skill reference list"),
             "{message}"
         );
     }

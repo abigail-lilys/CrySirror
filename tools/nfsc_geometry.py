@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Decode NFS Carbon (PC) solids from BUN stream sections and export glTF.
 
-CrySirror's own decoder (ADR 0042). Struct layouts follow the BSD-3
+CrySirror's own decoder. Struct layouts follow the BSD-3
 hyperlinked runtime structs (geometry::solid, platform_info, mesh_entry at
 MaxHwoy/hyperlinked@f1f3fbfd src/hyperlib/assets/geometry.hpp), which match
 the serialized chunks once each chunk's data is aligned to 16 bytes in the

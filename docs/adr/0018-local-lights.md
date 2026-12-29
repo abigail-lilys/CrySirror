@@ -1,7 +1,6 @@
 # 0018: Clustered local lights
 
-Date: 2026-10-25. Status: implemented and locally validated (point, spot,
-rect, directional/ambient volumes; budgeted point/spot shadows).
+Status: accepted.
 
 ## Context
 
@@ -9,8 +8,7 @@ Until now the PBR path had one directional sun (cascaded shadows), image-based
 lighting and SSAO. Imported content looked flat because interiors and night
 scenes depend on many local lights: the Ashen Vow levels extracted by
 `ue-import level` contain 201 (HauntedVillage) and 285 (FantasyCastle) light
-components, and the ADR 0017 capability audit also listed local lights as a
-gap. Lights must be ordinary engine data reachable from the OOP/script API,
+components. Lights must be ordinary engine data reachable from the OOP/script API,
 not an importer-specific path.
 
 ## Decision
@@ -65,25 +63,6 @@ All **207** OLY100 records convert (103 point, 87 directional, 17 ambient).
 The native falloff curve and photometric units are not decoded. The
 conversion uses explicit approximations (exponent-2 falloff, color×intensity as
 illuminance, ambient ×π) recorded in its report; `original_lighting` stays false.
-
-## Validation (2026-10-25, Apple M5 / Metal)
-
-- Unit: cluster assignment, culling, row orientation and per-cluster budget
-  (`crysirror-wgpu` lib); glTF punctual import; Python schema mirror and UE
-  conversion (units, defaults, explicit zeros, axis/rotation math).
-- Engine: `tests/lights.rs`: spawn/setLight/null removal, lumens→candela,
-  parented spot direction, visible rejection of invalid lights, generated `.d.ts`.
-- GPU: `clustered_point_and_spot_lights_light_only_their_regions`: dark scene,
-  red point and blue spot reach their pixels, cut off outside the cone and beyond
-  range. The full explicit GPU suite passed after the frame-layout change.
-- GPU: `directional_and_ambient_volumes_and_exponent_falloff_stay_inside_their_ranges`.
-- Python: synthetic GoW light records (type bits, units, volume shapes,
-  rotation, visible failure on unknown version/type/size/radius).
-- Real content: OLY100 rendered with its 207 converted lights through the
-  data-driven preview (`interior-native-lights.png`, external cache).
-- Real content: L_FantasyCastle with its 284 converted lights rendered through
-  the scripted API (captures stay in `~/.cache/crysirror/ashen/castle-lit`).
-  This shows the lights are applied, not that the image matches the original.
 
 ## Local-light shadows
 

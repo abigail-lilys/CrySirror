@@ -5,22 +5,19 @@ source documentation and declarations, then regenerate the artifacts together.
 
 | Artifact | Purpose |
 | --- | --- |
-| [REFERENCE.md](REFERENCE.md) | Classes, properties, methods, commands, data specifications and adapter configuration. |
 | [crysirror.d.ts](crysirror.d.ts) | TypeScript declarations used by JS/TS callers. |
 | [api.json](api.json) | Machine-readable reference for tools and MCP. |
-| [CHANGES.md](CHANGES.md) | Signature fingerprints, breaking changes and migration instructions. |
 
 ## Regenerate
 
 Run from the repository root:
 
 ```sh
-cargo run --release -p crysirror-engine --example api_reference
+cargo run --release -p crysirror-api-reference
 ```
 
-The [generator](../../crates/crysirror-engine/examples/api_reference.rs) writes
-the reference, TypeScript declarations and JSON. Review their changes together.
-Documentation-only prose changes do not require a new signature fingerprint.
+The [generator](../../crates/crysirror-api-reference/src/lib.rs) writes the
+TypeScript declarations and JSON. Review their changes together.
 
 ## Sources and ownership
 
@@ -57,20 +54,15 @@ affected platform hosts. Classify both source/signature and behavioral impact:
 Prefer extensions that preserve the existing contract. For a necessary break,
 record old/new behavior, affected consumers, migration and versioning before
 applying it. Keep native ABI, public API and project/save schema versions
-distinct. A signature fingerprint alone cannot detect a behavioral break;
-Rust-only APIs also need compatibility review even without reflection. The
-steps below govern generated artifacts; prose changes do not alter fingerprints.
+distinct. Rust-only APIs also need compatibility review even without
+reflection.
 
 ### Updating declarations and generated artifacts
 
 1. Document every public class, property, method and specification field at its
    declaration. Regenerate all three artifacts after changing declarations.
-2. Record signature fingerprint changes in [CHANGES.md](CHANGES.md), with the
-   affected members and caller migration. Names, types, writability, fields,
-   defaults, command variants and adapter configuration are signature changes.
-3. Treat renamed/removed members, changed variants and changed defaults as
+2. Treat renamed/removed members, changed variants and changed defaults as
    breaking changes. Project and save schemas are versioned separately in
    [save formats](../SAVE_FORMAT.md).
-4. Keep implementation progress, build logs and native audit receipts out of
-   this maintenance guide. Validation belongs in focused notes under
-   [docs/validation](../validation/).
+3. Keep implementation progress, build logs and native audit receipts out of
+   this maintenance guide.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Seekable Standard MIDI File source. Both score and sound bank arrive as
-//! client-scoped handles; synthesis stays on the audio preparation worker.
+//! Seekable Standard MIDI File source. Scores and optional bank overrides
+//! use client-scoped handles. Synthesis stays on the audio preparation worker.
 use crate::decoder::{AudioSource, StereoFrame};
 use anyhow::{Context, Result, ensure};
 use crysirror_core::service::AssetReader;
@@ -9,6 +9,19 @@ use std::sync::{Arc, Mutex};
 
 const RATE: u32 = 44_100;
 const BLOCK: usize = 512;
+
+// Each audio service owns the cache for its lifetime. Jobs clone the cache
+// before dispatch, so resetting the service cannot repopulate a new session
+// with a stale worker's result. No I/O under the directory lock.
+#[derive(Default)]
+pub(crate) struct Banks(Mutex<std::collections::BTreeMap<u32, Arc<Bank>>>);
+
+impl Banks {
+    pub(crate) fn get(&self, client: u32, storage: &Arc<dyn crysirror_core::service::ClientStorage>) -> Arc<Bank> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+            .entry(client).or_insert_with(|| Arc::new(Bank::new(storage.clone()))).clone()
+    }
+}
 
 pub(crate) struct Bank {
     storage: Arc<dyn crysirror_core::service::ClientStorage>,
@@ -45,13 +58,29 @@ impl crysirror_core::service::MidiBankPreparation for Bank {
     }
 }
 
-pub(crate) fn read_bank(
+// Only the generated, immutable bank may cross client boundaries. Release
+// its decoded samples when the last session and synthesizer let go.
+fn builtin() -> Result<Arc<SoundFont>> {
+    static FONT: Mutex<std::sync::Weak<SoundFont>> = Mutex::new(std::sync::Weak::new());
+    let mut cached = FONT.lock().map_err(|_| anyhow::anyhow!("built-in MIDI bank lock"))?;
+    if let Some(font) = cached.upgrade() {
+        return Ok(font);
+    }
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/gm.sf2"));
+    let font = Arc::new(SoundFont::new(&mut &bytes[..]).context("built-in GM SoundFont")?);
+    *cached = Arc::downgrade(&font);
+    Ok(font)
+}
+
+fn read_bank(
     storage: &dyn crysirror_core::service::ClientStorage,
 ) -> Result<Arc<SoundFont>> {
     use crysirror_core::path::{Mount, VfsPath};
-    let reader = storage
-        .open_asset(&VfsPath::new(Mount::Asset, "__midi/GeneralMidi.sf2")?)
-        .context("MIDI needs a configured General MIDI SoundFont")?;
+    let path = VfsPath::new(Mount::Asset, "__midi/GeneralMidi.sf2")?;
+    let reader = match storage.open_asset(&path) {
+        Err(crysirror_core::Error::NotFound) => return builtin(),
+        other => other.context("open GM SoundFont")?,
+    };
     let bytes = crysirror_resource::read_all(&*reader, 64 << 20)?;
     Ok(Arc::new(
         SoundFont::new(&mut bytes.as_slice()).context("GM SoundFont")?,

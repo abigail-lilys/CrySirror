@@ -178,3 +178,32 @@ pub(super) fn install(vm: &mut Runtime, owner: &Owner<'_>) {
         }
     }
 }
+
+fn subject(e: &Engine, a: &[Value]) -> R<i32> {
+    e.world()?.id(&a[0])
+}
+
+/// The same views where the accessors are plain internal calls.
+pub(in crate::native::bind::lines) fn install_calls(vm: &mut Runtime, e: &Shared, owner: &'static str) {
+    for (tag, last) in [("start", false), ("end", true)] {
+        let names = |verb: &str, part: &str| [format!("{verb}_{tag}{part}"), format!("INTERNAL_{verb}_{tag}{part}"), format!("{verb}_{tag}{part}_Injected")];
+        let (get, set) = (names("get", "Width"), names("set", "Width"));
+        on(vm, e, owner, &[&get[0]], 0, false, move |e, _, a| Ok(Some(Value::F32(width(e, subject(e, a)?, last)?))));
+        on(vm, e, owner, &[&set[0]], 1, false, move |e, _, a| {
+            set_width(e, subject(e, a)?, last, crate::native::math::f32_arg(&a[1])?)?;
+            Ok(None)
+        });
+        let (get, set) = (names("get", "Color"), names("set", "Color"));
+        on(vm, e, owner, &[&get[1], &get[2]], 1, false, move |e, vm, a| {
+            let g = props::with_fields(e, subject(e, a)?, |f, _| gradient(f))?;
+            let c = if last { g.evaluate(1.) } else { first_color(&g) };
+            e.layouts.put_color(vm, &a[1], ldr(c))?;
+            Ok(None)
+        });
+        on(vm, e, owner, &[&set[1], &set[2]], 1, false, move |e, vm, a| {
+            let c = e.layouts.color(vm, &a[1])?;
+            set_color(e, subject(e, a)?, last, c)?;
+            Ok(None)
+        });
+    }
+}

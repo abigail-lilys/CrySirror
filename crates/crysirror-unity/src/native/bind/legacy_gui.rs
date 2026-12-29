@@ -36,10 +36,14 @@ fn border(e: &Engine, id: i32) -> R<[i32; 4]> {
 }
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
-    let old = e.unity_version.starts_with("2017.");
-    if !old && !e.unity_version.starts_with("2018.") {
+    let release = super::generated_wrappers::release(&e.unity_version);
+    if !(1..=2018).contains(&release)
+        && !e.unity_version.starts_with("2019.1.")
+        && !e.unity_version.starts_with("2019.2.")
+    {
         return;
     }
+    let old = release <= 2017;
     props::table(
         vm,
         e,
@@ -94,8 +98,8 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         e,
         TEXT,
         &["Internal_GetPixelOffset", "get_pixelOffset_Injected"],
-        1,
-        false,
+        if release == 1 { 2 } else { 1 },
+        release == 1,
         |e, vm, a| {
             let id = e.world()?.id(&a[0])?;
             e.layouts.put_vec2(vm, &a[1], offset(e, id)?)?;
@@ -173,6 +177,15 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
             ))
         },
     );
+    if release == 1 {
+        // 1.2 has no camera operand: the whole screen is the viewport.
+        on(vm, e, ELEMENT, &["HitTest"], 1, false, |e, vm, a| {
+            let id = e.world()?.id(&a[0])?;
+            let p = point(e, vm, &a[1], true)?;
+            let vp = viewport(e, vm, &Value::Null, true)?;
+            Ok(boolean(contains(vp, p) && contains(geometry(e, vm, id, vp)?.rect, p)))
+        });
+    }
     on(
         vm,
         e,
@@ -294,13 +307,20 @@ fn geometry(e: &Engine, vm: &mut Runtime, id: i32, [x, y, w, h]: Rect) -> R<Geom
     if class != 132 {
         return Err(host(format!("unknown GUIElement class {class}")));
     }
-    let origin = center + offset(e, id)?;
+    let mut origin = center + offset(e, id)?;
     let (fields, _) = props::component_fields(e, id)?;
     let body = fields.string("m_Text").unwrap_or("");
     let color = render::rgba_color(&fields, "m_Color", [1.; 4])
         .to_array()
         .map(|v| (v * 255.).round() as u8);
     let font = props::object_id(e, vm, id, "m_Font")?;
+    // 2.6.1 GUIText::GetTextOffset, 51e9c4: add Font +c8/+cc after
+    // positioning. Bounds and hit testing share the same displaced origin.
+    if let Some(font) = font
+        && (e.unity_version.starts_with("2.5.") || e.unity_version.starts_with("2.6."))
+    {
+        origin += Vec2::from_slice(&props::get_floats(e, font, "m_HackedOffset", &[0., 0.])?);
+    }
     let num = |field, d| props::get_num(e, id, field, d);
     let label = text::text_mesh_layout(
         e,
@@ -422,6 +442,7 @@ pub(crate) fn emit(e: &Engine, vm: &mut Runtime, screen: Vec2, groups: &mut Vec<
         }
         if !draws.is_empty() {
             groups.push(Group {
+                camera: None,
                 key: (0, i32::MAX, 0, order),
                 parts: draw::parts(&draws, screen, "GUILayer"),
             })
@@ -457,9 +478,14 @@ mod tests {
     #[ignore = "Requires LegacyGuiHarness, matching UnityEngine modules and a local test font"]
     fn managed_components() -> anyhow::Result<()> {
         let root = PathBuf::from(std::env::var_os("LEGACY_GUI_PROBES").unwrap());
-        for (profile, version) in [("2017", "2017.4.24f1"), ("2018", "2018.2.21f1")] {
+        let override_version = std::env::var("GUI_TEST_VERSION").ok();
+        let profiles = match override_version.as_deref() {
+            Some(version) => vec![("", version)],
+            None => vec![("2017", "2017.4.24f1"), ("2018", "2018.2.21f1")],
+        };
+        for (profile, version) in profiles {
             let mut vm = Runtime::with_game_config(Default::default());
-            let dir = PathBuf::from(std::env::var_os(format!("GUI_{profile}")).unwrap());
+            let dir = PathBuf::from(std::env::var_os(if profile.is_empty() { "GUI_MODULES".to_owned() } else { format!("GUI_{profile}") }).unwrap());
             for module in ["CoreModule", "TextRenderingModule", "IMGUIModule"] {
                 vm.load_assembly(&fs::read(dir.join(format!("UnityEngine.{module}.dll")))?)?;
             }

@@ -8,8 +8,7 @@
 //! tracks process lifetime separately from HP. Only live AI is
 //! stepped. Engine motion (path following, turning) is
 //! stepped by the host each frame; the native skill drives animation
-//! controllers with root motion, so the speeds here are approximations
-//! (SATD-nd-retail-runtime).
+//! controllers with root motion, so the speeds here are approximations.
 use glam::Vec3;
 use std::collections::HashMap;
 

@@ -163,7 +163,11 @@ fn clip_info(
     vm: &mut Runtime,
     entries: Vec<(super::overrides::Asset, f32)>,
 ) -> R<Vec<Value>> {
-    let layout = e.layouts.get(vm, "UnityEngine.AnimatorClipInfo")?;
+    let layout = e.layouts.get(vm, if e.unity_version.starts_with("4.") {
+        "UnityEngine.AnimationInfo"
+    } else {
+        "UnityEngine.AnimatorClipInfo"
+    })?;
     let mut out = Vec::with_capacity(entries.len());
     for (clip, weight) in entries {
         let obj = clip.wrapper(e, vm)?;
@@ -173,12 +177,13 @@ fn clip_info(
         };
         for f in &layout.fields {
             let v = match vm.assembly(f.assembly)?.field(f.token)?.name.as_str() {
-                "m_ClipInstanceID" => Value::I32(id),
+                "m_ClipInstanceID" | "m_ClipEntityId" => Value::I32(id),
                 "m_Weight" => Value::F32(weight),
                 n => return Err(host(format!("unknown AnimatorClipInfo field {n}"))),
             };
             s.fields.insert(f.clone(), v);
         }
+        crate::native::bind::entity_ids::fit(vm, &mut s)?;
         out.push(Value::Struct(s));
     }
     Ok(out)
@@ -204,7 +209,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     // These release players implement the logging-only name accessor by
     // returning the empty managed string, independent of layer/state. Its
     // native entry is RVA 0x757e40 in 2018.2 and 0x347820 in 2019.4.
-    if e.unity_version == "2018.2.21f1" || e.unity_version == "2019.4.9f1" {
+    if e.since(2018, 1) {
         on(
             vm,
             e,
@@ -241,6 +246,8 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         on(vm, e, ANIMATOR, &["Rebind"], arity, false, |e, _, a| {
             let id = e.world()?.id(&a[0])?;
             e.animators()?.instances.remove(&id);
+            let root = e.world()?.owner(id)?;
+            super::super::super::lock(&e.animated, "animated")?.remove(&root);
             Ok(None)
         });
     }
@@ -350,7 +357,45 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     // Transition info carries the active cross-fade's duration (seconds)
     // and progress. Transition identities are not tracked by playback, so
     // the name hashes and type are 0.
+    if e.unity_version.starts_with("4.") {
+        for (method, next) in [("GetCurrentAnimationClipState", false), ("GetNextAnimationClipState", true)] {
+            on(vm, e, ANIMATOR, &[method], 1, false, move |e, vm, a| {
+                let id = super::subject(e, vm, &a[0])?;
+                let entries = clips(e, id, a[1].as_i32()?, next)?;
+                let ty = e.managed_type(vm, "UnityEngine.AnimationInfo")?;
+                let values = clip_info(e, vm, entries)?;
+                Ok(Some(Value::Object(vm.new_array(ty, values)?)))
+            });
+        }
+    }
+    const OLD: &str = "UnityEngine.Experimental.Director.AnimatorControllerPlayable";
+    if e.unity_version.starts_with("5.") {
+        for (name, index) in [("INTERNAL_CALL_GetCurrentAnimatorStateInfoInternal", 0), ("INTERNAL_CALL_GetNextAnimatorStateInfoInternal", 1)] {
+            on(vm, e, OLD, &[name, name.trim_start_matches("INTERNAL_CALL_")], 2, true, move |e, vm, a| {
+                let id = super::subject(e, vm, &a[0])?;
+                state_info(e, vm, id, a[1].as_i32()?, index).map(Some)
+            });
+        }
+        on(vm,e,OLD,&["GetAnimatorClipInfoInternal"],4,false,|e,vm,a|{
+            let id=super::subject(e,vm,&a[1])?;
+            let entries=clips(e,id,a[2].as_i32()?,a[3].as_i32()? == 0)?;
+            let values=clip_info(e,vm,entries)?;
+            vm.list_assign(a[4].as_object()?,values)?;
+            Ok(None)
+        });
+        // The managed receiver precedes the actual handle only on this overload.
+        on(vm, e, OLD, &["INTERNAL_CALL_GetAnimatorClipInfoInternal"], 5, true, |e, vm, a| {
+            let id = super::subject(e, vm, &a[1])?;
+            let entries = clips(e, id, a[2].as_i32()?, a[3].as_i32()? == 0)?;
+            let values = clip_info(e, vm, entries)?;
+            vm.list_assign(a[4].as_object()?, values)?;
+            Ok(None)
+        });
+    }
     for (owner, name, arity, is_static) in [
+        (OLD, "GetAnimatorTransitionInfoInternal", 2, true),
+        (OLD, "INTERNAL_CALL_GetAnimatorTransitionInfoInternal", 2, true),
+        (ANIMATOR, "GetAnimatorTransitionInfo", 1, false),
         (ANIMATOR, "GetAnimatorTransitionInfo", 2, false),
         (super::ACP, "GetAnimatorTransitionInfoInternal_Injected", 3, true),
     ] {
@@ -371,6 +416,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     value.fields.insert(field.clone(), v);
                 }
             }
+            if arity == 1 || owner == OLD { return Ok(Some(Value::Struct(value))); }
             put(vm, &a[2], Value::Struct(value))?;
             Ok(None)
         });

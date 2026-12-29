@@ -2,7 +2,7 @@
 //! Built-in camera messages. Script callbacks can render another camera
 //! synchronously, so never hold a world/graphics lock across a managed call.
 use super::*;
-use crate::native::bind::{renderer, rendertexture};
+use crate::native::bind::{renderer, rendertexture, uir::intermediate};
 use crate::native::{lifecycle, render::static_world};
 
 #[derive(Default)]
@@ -34,6 +34,7 @@ pub(crate) struct Pass<'a> {
     previous: Option<i32>,
     previous_target: Option<i32>,
     view_projection_2017: Option<Mat4>,
+    ui_nodes: Option<intermediate::Batch>,
 }
 
 impl Drop for Pass<'_> {
@@ -62,9 +63,11 @@ impl<'a> Pass<'a> {
             previous,
             previous_target,
             view_projection_2017: None,
+            ui_nodes: None,
         };
         rendertexture::bind_target(e, target)?;
         pass.message(vm, "OnPreCull")?;
+        pass.ui_nodes = intermediate::collect(e, vm, camera)?;
         // Retail 34A238/34D75B sample the camera after pre-cull
         // and before rendering. This does not advance on query.
         if super::sorting_2017::active(e) {
@@ -122,6 +125,9 @@ impl<'a> Pass<'a> {
     pub(crate) fn finish(self, vm: &mut Runtime) -> R<()> {
         if let Some(matrix) = self.view_projection_2017 {
             super::sorting_2017::rendered(self.e, self.camera, matrix)?;
+        }
+        if let Some(batch) = &self.ui_nodes {
+            batch.draw(self.e, vm, self.camera)?;
         }
         self.message(vm, "OnRenderObject")?;
         self.message(vm, "OnPostRender")

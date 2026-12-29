@@ -3,6 +3,13 @@ use anyhow::{Context, Result, ensure};
 use crysirror_core::path::{Mount, VfsPath};
 use crysirror_runtime::model::Project;
 use std::path::Path;
+fn fallback_font(adapter: &str, config: &serde_json::Map<String, serde_json::Value>) -> Option<std::path::PathBuf> {
+    let chinese = adapter == "siglus" && config.get("scene")
+        .and_then(|v| v.as_str())
+        .is_some_and(|scene| scene.eq_ignore_ascii_case("SceneZH.pck"));
+    super::detect::system_font_for_locale(chinese.then_some("zh-CN"))
+}
+
 pub fn bind(
     project: &mut Project,
     assets: &Path,
@@ -11,9 +18,6 @@ pub fn bind(
 ) -> Result<()> {
     project.validate()?;
     let assets = assets.canonicalize().context("integrated asset root")?;
-    let fallback = font
-        .map(Path::to_path_buf)
-        .or_else(super::detect::system_font);
     for client in &mut project.clients {
         if client.adapter == "cmvs" {
             let config = client
@@ -32,7 +36,7 @@ pub fn bind(
                         .map(Into::into)
                 });
                 let declared = project.fonts.get("default").map(|path| assets.join(path));
-                if let Some(path) = explicit.or(declared).or_else(|| fallback.clone()) {
+                if let Some(path) = explicit.or(declared).or_else(|| fallback_font(&client.adapter, config)) {
                     let path = path.canonicalize().context("integrated runtime font")?;
                     ensure!(
                         path.is_file(),
@@ -97,7 +101,7 @@ pub fn bind(
             .and_then(|v| v.as_str())
             .unwrap_or("default");
         let declared = project.fonts.get(alias).map(|path| assets.join(path));
-        if let Some(path) = explicit.or(declared).or_else(|| fallback.clone()) {
+        if let Some(path) = explicit.or(declared).or_else(|| fallback_font(&client.adapter, config)) {
             let path = path.canonicalize().context("integrated runtime font")?;
             ensure!(
                 path.is_file(),
@@ -134,7 +138,7 @@ pub fn bind_network(project:&mut Project,state:&Path,font:Option<&Path>,origin:&
         config.insert("resource_root".into(),serde_json::to_value(local.canonicalize()?)?);
         config.insert("user_root".into(),serde_json::to_value(user.canonicalize()?)?);
         if c.adapter=="bgi"{config.insert("root".into(),serde_json::json!(""));}
-        if let Some(font)=font.map(Path::to_path_buf).or_else(super::detect::system_font){config.insert("font_file".into(),serde_json::to_value(font.canonicalize()?)?);}
+        if let Some(font)=font.map(Path::to_path_buf).or_else(|| fallback_font(&c.adapter, config)){config.insert("font_file".into(),serde_json::to_value(font.canonicalize()?)?);}
     }
     Ok(())
 }

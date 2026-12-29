@@ -221,3 +221,48 @@ mod stripe_tests {
         assert!(curtain.rgba[0] > curtain.rgba[16]);
     }
 }
+
+/// A one-row hard-edge rule for staggered vertical blinds. The compositor
+/// stretches this row over the viewport. Each pixel opens strictly after
+/// its phase, measured in the caller's integral units. Earlier phases are
+/// brighter. The start phase applies to the first pixel of the first band.
+pub fn staggered_blinds(
+    width: u32,
+    band_width: u32,
+    start: u32,
+    per_pixel: u32,
+    per_band: u32,
+    duration: u32,
+) -> Result<ImageSurface> {
+    ensure!(
+        (1..=crate::MAX_IMAGE_DIMENSION).contains(&width)
+            && (1..=width).contains(&band_width)
+            && duration > 0,
+        "invalid staggered blinds geometry or duration"
+    );
+    let mut rgba = Vec::with_capacity(width as usize * 4);
+    for x in 0..width {
+        let phase = u64::from(start)
+            + u64::from(x % band_width) * u64::from(per_pixel)
+            + u64::from(x / band_width) * u64::from(per_band);
+        let level = 254u64.saturating_sub(phase * 255 / u64::from(duration)) as u8;
+        rgba.extend_from_slice(&[level, level, level, 255]);
+    }
+    Ok(ImageSurface {
+        width,
+        height: 1,
+        rgba,
+    })
+}
+
+#[test]
+fn staggered_blinds_restart_and_delay_each_band() -> Result<()> {
+    let image = staggered_blinds(7, 3, 0, 3, 1, 8)?;
+    let levels: Vec<_> = image.rgba.chunks_exact(4).map(|p| p[0]).collect();
+    assert_eq!(levels, [254, 159, 63, 223, 127, 31, 191]);
+    assert!(staggered_blinds(2, 0, 0, 1, 1, 1).is_err());
+    assert!(staggered_blinds(2, 1, 0, 1, 1, 0).is_err());
+    let image = staggered_blinds(3, 1, 0, 1, u32::MAX, 1)?;
+    assert_eq!(image.rgba[8], 0);
+    Ok(())
+}

@@ -1,0 +1,41 @@
+{
+  "research": [
+    {
+      "repository": "https://github.com/nunuhara/ai5-sdl2",
+      "commit": "5530d045a24b7d53ef9c97626420a3bc595b0efd",
+      "license": "GPL-2.0-or-later",
+      "credit": "nunuhara (Nunuhara Cabbage)",
+      "paths": ["src/"],
+      "scope": "statements, system and utility calls of the titles it supports, surfaces, animations, saves; behaviour only, no code was copied"
+    },
+    {
+      "repository": "https://github.com/nunuhara/libai5",
+      "commit": "779913d775046787225b512b99f439639596d869",
+      "license": "GPL-2.0-or-later",
+      "credit": "nunuhara (Nunuhara Cabbage)",
+      "paths": ["src/"],
+      "scope": "archives, packed data, pictures, layout of the scripts; behaviour only, no code was copied"
+    },
+    {
+      "repository": "https://github.com/Plastic-time/elfhub",
+      "commit": "527ce3c49899e139b29f9ae6600f7999261e5050",
+      "license": "no licence file; the part below derives from ai5-sdl2, GPL-2.0-or-later",
+      "credit": "Plastic-time; ai5-sdl2 by nunuhara; GCC decoder after GARbro by morkt, MIT",
+      "paths": ["ai5_engine/ai5-sdl2/", "engine/ai6_vm.c", "engine/ai6_runtime.c", "engine/ai6_save.c"],
+      "scope": "titles that ai5-sdl2 does not have, AIWIN, the remakes, how titles are told apart, AI6WIN stack, save layout and service arguments. The Rust implementation uses the observed behaviour only."
+    },
+    {
+      "repository": "https://github.com/morkt/GARbro",
+      "commit": "master, read on 2026-12-26",
+      "license": "MIT",
+      "credit": "morkt",
+      "paths": ["ArcFormats/elf/ImageGCC.cs"],
+      "scope": "place of the mask of GCC pictures; behaviour only, no code was copied"
+    }
+  ],
+  "local": {
+    "implementation": "original Rust over CrySirror services",
+    "license": "GPL-2.0-or-later",
+    "tests": "constructed files only; no game data is included or was used"
+  }
+}

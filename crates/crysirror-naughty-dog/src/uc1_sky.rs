@@ -168,7 +168,7 @@ impl SkyPass {
         let spec=ProgramSpec{package,textures,samplers,uniforms:vec![
             UniformData{group:0,binding:0,words:vertex},UniformData{group:1,binding:0,words:fragment.to_vec()},
         ],state:ProgramState{blend:None,write_mask:15,depth_compare:Compare::LessEqual,
-            depth_write:false,cull:Cull::None,depth_bias:0,depth_bias_slope:0.},queue:1000,skin:None};
+            depth_write:false,cull:Cull::None,depth_bias:0,depth_bias_slope:0.},queue:1000,shared: Vec::new(), skin:None};
         spec.validate()?;
         Ok(spec)
     }

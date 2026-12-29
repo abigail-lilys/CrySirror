@@ -49,7 +49,7 @@ fn property_image(data: &mut UnityData, opener: &mut dyn UnityFiles, glb: &mut G
 
 /// Material of a Unity built-in or game shader, as engine material data.
 /// The CM3D2 lit shaders use the engine toon model (`crysirror-asset`
-/// `toon_parameters`); SATD-cm3d2-rendering: other shaders are
+/// `toon_parameters`); rendering: other shaders are
 /// approximated, a lightmapped renderer (`m_LightmapIndex` < 254) draws its
 /// albedo unlit.
 fn material(data: &mut UnityData, opener: &mut dyn UnityFiles, glb: &mut GlbBuilder, key: &ObjectKey, lightmapped: bool) -> Result<usize> {

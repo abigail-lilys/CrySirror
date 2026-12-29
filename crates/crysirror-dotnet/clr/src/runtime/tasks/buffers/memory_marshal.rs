@@ -105,10 +105,7 @@ fn output_address(vm: &mut Runtime, input: &Value, element: &TypeHandle) -> Resu
     if matches!(root, ManagedByRef::StringElement { .. })
         || matches!(
             root,
-            ManagedByRef::MemoryView {
-                read_only: true,
-                ..
-            }
+            ManagedByRef::MemoryView(view) if view.read_only
         )
         || matches!(root, ManagedByRef::Static(field) if field.owner.is_builtin())
     {
@@ -123,7 +120,7 @@ fn output_address(vm: &mut Runtime, input: &Value, element: &TypeHandle) -> Resu
             ObjectData::Boxed { ty, .. } => Some(ty),
             _ => return Err(invalid("MemoryMarshal.TryRead output box")),
         },
-        ManagedByRef::MemoryView { target_element, .. } => Some(target_element),
+        ManagedByRef::MemoryView(view) => { let MemoryView { target_element, .. } = &**view; Some(target_element) },
         _ => None,
     };
     if actual.is_some_and(|actual| actual != element) {

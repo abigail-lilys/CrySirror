@@ -6,10 +6,10 @@
 
 | Game or project | Status and evidence | What the test reached |
 | --- | --- | --- |
-| Ruru AVG | [Rendered](../../validation/tyranoscript-2026-12-02.md) | A 4,000-frame autoplay finished without a reported script error. Ending coverage is unknown. |
-| TyranoScript Demo | [Harness](../../validation/tyranoscript-2026-12-02.md) | The 4.61 demo ran for 4,000 frames with autoplay. |
-| Tyrano Example | [Harness](../../validation/tyranoscript-2026-12-02.md) | Version 6.00 ran for 4,000 frames with autoplay. |
-| TyranoScript Tech 1 and 2 | [Harness](../../validation/tyranoscript-2026-12-02.md) | Each 4.55 project ran for 4,000 frames with autoplay. |
+| Ruru AVG | Rendered | A 4,000-frame autoplay finished without a reported script error. Ending coverage is unknown. |
+| TyranoScript Demo | Harness | The 4.61 demo ran for 4,000 frames with autoplay. |
+| Tyrano Example | Harness | Version 6.00 ran for 4,000 frames with autoplay. |
+| TyranoScript Tech 1 and 2 | Harness | Each 4.55 project ran for 4,000 frames with autoplay. |
 
 <!-- vndb:begin -->
 
@@ -41,6 +41,3 @@ At least one release uses the listed engine. **Unverified** means this page has 
 - [Implementation](../../../crates/crysirror-tyrano/src)
 - [Installed-game detector](../../../crates/crysirror-launch/src/detect/tyrano.rs)
 
-## Validation
-
-- [Tyranoscript (2026-12-02)](../../validation/tyranoscript-2026-12-02.md)

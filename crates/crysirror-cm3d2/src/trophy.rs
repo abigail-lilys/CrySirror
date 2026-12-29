@@ -108,8 +108,7 @@ impl Screens for State {
         wf::set_text(game, &format!("{ROOT}/TotalInfo/TotalMaidPoint"), points.to_string())?;
         wf::reposition(game, grid);
         wf::reset_scroll(game, &format!("{ROOT}/List"))?;
-        // TutorialPanel.SetImage(Trophy): the tutorial overlay is not ported
-        // (SATD-cm3d2-game-logic).
+        // TutorialPanel.SetImage(Trophy): the tutorial overlay is not ported.
         Ok(())
     }
 

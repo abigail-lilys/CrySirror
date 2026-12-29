@@ -121,6 +121,7 @@ impl Room {
                 "saved VO outside a message wait"
             );
             track.rebind(storage)?;
+            self.check_transferred_curve(storage)?;
         }
         Ok(())
     }
@@ -299,6 +300,9 @@ impl Room {
                     "invalid saved message motion PC"
                 );
             }
+        }
+        if self.wait == Wait::Message {
+            self.validate_message_track(scenario, library)?;
         }
         let track = self.voice_track.as_ref();
         ensure!(

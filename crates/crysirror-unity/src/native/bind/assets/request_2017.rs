@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Unity 2017.4.24f1 Windows player AssetBundleCreateRequest compatibility.
+//! Unity 5.4 and 2017.4.24f1 Windows player AssetBundleCreateRequest compatibility.
 //! A request can bypass stripped type fingerprints before its completion,
 //! not the independent archive, CRC or player build-target checks.
 use super::{
@@ -12,13 +12,46 @@ const VERSION: &str = "2017.4.24f1";
 const REQUEST: &str = "UnityEngine.AssetBundleCreateRequest";
 
 pub(in crate::native) fn active(e: &Engine) -> bool {
-    e.unity_version == VERSION
+    e.unity_version == VERSION || e.unity_version.starts_with("5.4.")
 }
 
 pub(in crate::native) struct Pending(Option<(VfsPath, Bundle)>);
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if active(e) {
+    if e.unity_version.starts_with("5.4.") {
+        // 5.4.6f3 375500/375530 access +0x100 verbatim, even after completion.
+        on(
+            vm,
+            e,
+            REQUEST,
+            &["get_compatibilityChecks"],
+            0,
+            false,
+            |e, vm, a| {
+                let id = id(e, vm, &a[0])?;
+                Ok(Some(Value::I32(e.with_op(id, |op| op.bundle_check_mask)?)))
+            },
+        );
+        on(
+            vm,
+            e,
+            REQUEST,
+            &["set_compatibilityChecks"],
+            1,
+            false,
+            |e, vm, a| {
+                let id = id(e, vm, &a[0])?;
+                let flags = a[1].as_i32()?;
+                e.with_op(id, |op| {
+                    op.bundle_check_mask = flags;
+                    // TryToLoadAndInitializeAssetBundle at 1e3f0 tests bit 0
+                    // before TestAssetBundleCompatibility, never the full enum.
+                    op.skip_bundle_checks = flags & 1 == 0;
+                })?;
+                Ok(None)
+            },
+        );
+    } else if active(e) {
         // 63C8D0 clears the derived request's check flag, even if its native
         // operation already completed. A late call does not restart it.
         on(
@@ -69,6 +102,7 @@ pub(super) fn request(
         REQUEST,
         Operation {
             legacy_2017_bundle: Some(Pending(content)),
+            bundle_check_mask: 3, // 5.4.6f3 AssetBundleLoadFromAsyncOperation ctor 1d590
             ..Operation::default()
         },
     )?;

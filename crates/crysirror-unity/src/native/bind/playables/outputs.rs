@@ -16,6 +16,9 @@ use crysirror_dotnet::clr::heap::RootedObject;
 use crysirror_dotnet::clr::{Runtime, TypeHandle, Value};
 use std::sync::Arc;
 
+#[path = "data_output.rs"]
+pub(super) mod data;
+
 const OUTPUT: &str = "UnityEngine.Playables.PlayableOutputHandle";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,11 +27,13 @@ pub(super) enum OutputKind {
     Animation,
     Audio,
     Texture,
+    Data,
 }
 
 impl OutputKind {
     fn type_name(self) -> &'static str {
         match self {
+            Self::Data => data::TYPE,
             Self::Script => "UnityEngine.Playables.ScriptPlayableOutput",
             Self::Animation => "UnityEngine.Animations.AnimationPlayableOutput",
             Self::Audio => "UnityEngine.Audio.AudioPlayableOutput",
@@ -39,17 +44,18 @@ impl OutputKind {
 
 pub(super) struct Output {
     graph: isize,
-    kind: OutputKind,
-    source: isize,
+    pub(super) kind: OutputKind,
+    pub(super) source: isize,
     source_port: i32,
-    weight: f32,
+    pub(super) weight: f32,
     reference: Option<Arc<RootedObject>>,
     user_data: Option<Arc<RootedObject>>,
-    target: Option<Arc<RootedObject>>,
+    pub(super) target: Option<Arc<RootedObject>>,
     receivers: Vec<Arc<RootedObject>>,
     evaluate_on_seek: bool,
     sorting_order: i32,
     stream_source: i32,
+    data: Option<Box<data::State>>,
 }
 
 /// An AnimationPlayableOutput as the animation evaluator sees it.
@@ -81,7 +87,7 @@ pub(super) fn create(graph: isize, name: String, kind: OutputKind) -> R<Option<i
     }
     t.outputs.insert(h, Output {
         graph, kind, source: 0, source_port: 0, weight: 1.0, reference: None, user_data: None, target: None,
-        receivers: Vec::new(), evaluate_on_seek: true, sorting_order: 0, stream_source: 0,
+        receivers: Vec::new(), evaluate_on_seek: true, sorting_order: 0, stream_source: 0, data: None,
     });
     Ok(Some(h))
 }
@@ -91,7 +97,7 @@ pub(super) fn destroy(graph: isize, h: isize) -> R<()> {
     if let Some(g) = t.graphs.get_mut(&graph) {
         g.outputs.retain(|o| o.0 != h);
     }
-    t.outputs.remove(&h);
+    if t.outputs.get(&h).is_some_and(|o| o.graph == graph) { t.outputs.remove(&h); }
     Ok(())
 }
 
@@ -110,7 +116,7 @@ pub(super) fn kind_of_type(vm: &Runtime, ty: &Value) -> R<Option<OutputKind>> {
     if name == "UnityEngine.Playables.PlayableOutput" {
         return Ok(None);
     }
-    [OutputKind::Script, OutputKind::Animation, OutputKind::Audio, OutputKind::Texture]
+    [OutputKind::Script, OutputKind::Animation, OutputKind::Audio, OutputKind::Texture, OutputKind::Data]
         .into_iter()
         .find(|k| k.type_name() == name)
         .map(Some)
@@ -175,6 +181,7 @@ fn notify(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<()> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    data::install(vm, e);
     // ---- creation per kind ----
     on(vm, e, "UnityEngine.Animations.AnimationPlayableGraphExtensions", &["InternalCreateAnimationOutput"], 3, true, |_, vm, a| create_typed(vm, a, OutputKind::Animation));
     for owner in ["UnityEngine.Audio.AudioPlayableGraphExtensions", "UnityEngine.Playables.AudioPlayableGraphExtensions"] {
@@ -253,7 +260,15 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     });
     on(vm, e, OUTPUT, &["SetSourcePlayable_Injected"], 3, true, |_, vm, a| {
         let (h, port) = (handle(vm, &a[1])?, a[2].as_i32()?);
-        output(vm, &a[0], |o| { o.source = h; o.source_port = port })?;
+        let out = handle(vm, &a[0])?;
+        let mut t = tables()?;
+        if t.outputs.get(&out).is_some_and(|o| o.kind == OutputKind::Data) {
+            data::set_source(&mut t, out, h, port)?;
+        } else {
+            let o = t.outputs.get_mut(&out).ok_or_else(|| host("invalid PlayableOutputHandle"))?;
+            o.source = h;
+            o.source_port = port;
+        }
         Ok(None)
     });
     on(vm, e, OUTPUT, &["GetSourceOutputPort_Injected", "GetSourceInputPort_Injected"], 1, true, |_, vm, a| Ok(Some(Value::I32(output(vm, &a[0], |o| o.source_port)?))));

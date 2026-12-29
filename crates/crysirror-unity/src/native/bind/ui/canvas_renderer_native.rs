@@ -11,7 +11,7 @@ use crate::native::{
 };
 use crysirror_dotnet::clr::{Runtime, TypeHandle, Value, metadata::TypeSig, runtime::MethodKey};
 
-const UI: &str = "UnityEngine.UIModule";
+#[cfg(test)]
 const CORE: &str = "UnityEngine.CoreModule";
 const OWNER: &str = "UnityEngine.CanvasRenderer";
 const COLOR: &str = "UnityEngine.Color";
@@ -29,46 +29,21 @@ enum Op {
     DisableClip,
 }
 
-// MethodDef rows in the earlier two UIModules and in 6000.7 respectively.
-const CALLS: [([u32; 2], &str, Op); 8] = [
-    ([78, 98], "get_hasRectClipping_Injected", Op::HasClip),
-    ([80, 100], "get_cull_Injected", Op::Cull),
-    ([81, 101], "set_cull_Injected", Op::SetCull),
-    ([82, 102], "SetColor_Injected", Op::SetColor),
-    ([83, 103], "GetColor_Injected", Op::Color),
-    ([84, 104], "EnableRectClipping_Injected", Op::EnableClip),
-    ([87, 107], "DisableRectClipping_Injected", Op::DisableClip),
-    ([97, 122], "GetInheritedAlpha_Injected", Op::InheritedAlpha),
+const CALLS: [(&str, Op); 8] = [
+    ("get_hasRectClipping_Injected", Op::HasClip),
+    ("get_cull_Injected", Op::Cull),
+    ("set_cull_Injected", Op::SetCull),
+    ("SetColor_Injected", Op::SetColor),
+    ("GetColor_Injected", Op::Color),
+    ("EnableRectClipping_Injected", Op::EnableClip),
+    ("DisableRectClipping_Injected", Op::DisableClip),
+    ("GetInheritedAlpha_Injected", Op::InheritedAlpha),
 ];
 
 type Bindings = (TypeHandle, Vec<(MethodKey, Op, Option<TypeHandle>)>);
 
 fn profile(vm: &mut Runtime, version: &str) -> Option<Bindings> {
-    let (ui_mvid, core_mvid, column) = match version {
-        "2023.2.22f1" => (
-            0x02e147e720ea7ca54611f4e9fa52009c,
-            0xc5c09f0e1d1bdf9f4c555dd4bccdd72c,
-            0,
-        ),
-        "6000.0.85f2" => (
-            0x86617efe660045864a59ea7506b36279,
-            0x87c5c6478850618f431bae44afc2c449,
-            0,
-        ),
-        "6000.7.0f1" => (
-            0xe1f82c2360b8ccad4b595319daa42801,
-            0x11e8b35fc869ae884484aa3113cf12a7,
-            1,
-        ),
-        _ => return None,
-    };
-    let verified = |name, guid| {
-        vm.assemblies()
-            .find(|(_, a)| a.name == name && u128::from_le_bytes(a.module_version_id) == guid)
-            .map(|(asm, _)| asm)
-    };
-    let ui = verified(UI, ui_mvid)?;
-    let core = verified(CORE, core_mvid)?;
+    let (ui, core) = super::canvas_abi::modules(vm, version)?;
     let owner = vm.find_type(ui, OWNER).ok()?;
     if owner.assembly != ui {
         return None;
@@ -79,8 +54,16 @@ fn profile(vm: &mut Runtime, version: &str) -> Option<Bindings> {
         return None;
     }
     let mut calls = Vec::with_capacity(CALLS.len());
-    for (rows, name, op) in CALLS {
-        let token = 0x0600_0000 + rows[column];
+    for (name, op) in CALLS {
+        let arity = if matches!(
+            op,
+            Op::HasClip | Op::Cull | Op::DisableClip | Op::InheritedAlpha
+        ) {
+            1
+        } else {
+            2
+        };
+        let token = vm.find_method(ui, OWNER, name, arity).ok()?.token;
         let kind = match op {
             Op::Color | Op::SetColor => Some((&color, "UnityEngine.Color&")),
             Op::EnableClip => Some((&rect, "UnityEngine.Rect&")),
@@ -160,6 +143,171 @@ fn inherited_alpha(e: &Engine, id: i32) -> R<f32> {
         node = parent_go(&w, go);
     }
     Ok(alpha)
+}
+
+// The Linux 6000.7 player shares the submitted geometry (+0x40) with
+// a separate lazy Mesh (+0x148). Replacing or clearing the submission
+// destroys that view, even if the same source Mesh is submitted again.
+pub(super) fn replace_mesh(
+    e: &Engine,
+    vm: &mut Runtime,
+    id: i32,
+    mesh: Option<std::sync::Arc<crate::native::gfx::MeshData>>,
+) -> R<()> {
+    let old = {
+        let mut gfx = e.gfx()?;
+        let state = gfx.renderers.entry(id).or_default();
+        state.mesh = mesh;
+        state.mesh_view.take()
+    };
+    if let Some(view) = old
+        && let Some(obj) = e.world()?.forget(vm, view)?
+    {
+        e.gfx()?.forget_asset(view, obj.class);
+    }
+    Ok(())
+}
+
+// 2022.3.62f3 player.so UI::CanvasRenderer::GetMesh (0x1438140)
+// retains the view at +0x130, sharing vertex data (+0x48) with the
+// submission, then calls Mesh::RecalculateBounds at 0x1438866.
+fn mesh_view(e: &Engine, vm: &mut Runtime, id: i32, mesh_type: &TypeHandle) -> R<Option<i32>> {
+    let (mesh, view) = {
+        let gfx = e.gfx()?;
+        let Some(state) = gfx.renderers.get(&id) else {
+            return Ok(None);
+        };
+        let Some(mesh) = state.mesh.clone() else {
+            return Ok(None);
+        };
+        (mesh, state.mesh_view)
+    };
+    let mut w = e.world()?;
+    let view = if let Some(existing) = view.filter(|v| w.obj(*v).is_ok()) {
+        existing
+    } else {
+        let wrapper = vm.new_object(mesh_type)?;
+        let view = w.allocate_id(false);
+        w.insert(
+            vm,
+            view,
+            wrapper,
+            crate::native::bind::mesh::CLASS_MESH,
+            mesh_type.clone(),
+            String::new(),
+            Kind::Asset(crate::native::world::Asset {
+                source: None,
+                fields: None,
+            }),
+        )?;
+        // Preserve the shared revision until one Mesh writes via copy-on-write.
+        let mut gfx = e.gfx()?;
+        let mut mesh = mesh;
+        let bounds = mesh.geometry_bounds();
+        if mesh.bounds != bounds {
+            std::sync::Arc::make_mut(&mut mesh).bounds = bounds;
+        }
+        gfx.meshes.insert(view, mesh);
+        gfx.renderers.entry(id).or_default().mesh_view = Some(view);
+        view
+    };
+    Ok(Some(view))
+}
+
+fn install_direct_mesh(vm: &mut Runtime, e: &Shared) {
+    let Ok(owner) = e.managed_type(vm, OWNER) else {
+        return;
+    };
+    let Ok(get) = vm.find_method(owner.assembly, OWNER, "GetMesh", 0) else {
+        return;
+    };
+    let Ok(image) = vm.assembly(owner.assembly) else {
+        return;
+    };
+    let Ok(method) = image.method(get.token) else {
+        return;
+    };
+    let sig = &method.signature;
+    if method.owner != owner.token
+        || !sig.has_this
+        || method.impl_flags != 0x1000
+        || method.body.is_some()
+        || sig.generic_arity != 0
+        || !sig.params.is_empty()
+        || !matches!(sig.return_type, TypeSig::Class(t) if image.type_name(t).is_ok_and(|n| n=="UnityEngine.Mesh"))
+        || vm.has_any_binding(OWNER, "GetMesh", 0, false)
+    {
+        return;
+    }
+    let Ok(mesh_type) = e.managed_type(vm, "UnityEngine.Mesh") else {
+        return;
+    };
+    let e = e.clone();
+    vm.bind(
+        MethodKey::new(OWNER, "GetMesh", &[], false),
+        move |vm, a| {
+            let id = e.world()?.id(&a[0])?;
+            if e.world()?.obj(id)?.class != CLASS_CANVAS_RENDERER {
+                return Err(host("CanvasRenderer.GetMesh requires a CanvasRenderer"));
+            }
+            let view = mesh_view(&e, vm, id, &mesh_type)?;
+            Ok(Some(e.world()?.wrapper_opt(view)))
+        },
+    );
+}
+
+pub(super) fn install_mesh(vm: &mut Runtime, e: &Shared) {
+    install_direct_mesh(vm, e);
+    const GET: &str = "GetMesh_Injected";
+    // A procedural submission has no dependency on globalgamemanagers.
+    // Require the player target and both exact managed modules.
+    if e.build_target != Some(24) {
+        return;
+    }
+    let Some((ui, core)) = super::canvas_abi::modules(vm, &e.unity_version) else {
+        return;
+    };
+    let Ok(owner) = vm.find_type(ui, OWNER) else {
+        return;
+    };
+    if owner.assembly != ui {
+        return;
+    }
+    let Ok(get) = vm.find_method(ui, OWNER, GET, 1) else {
+        return;
+    };
+    if !vm
+        .assembly(ui)
+        .and_then(|a| a.method(get.token))
+        .is_ok_and(|m| {
+            m.owner == owner.token
+                && m.flags & 7 == 1
+                && matches_call(m, &[TypeSig::I], &TypeSig::I)
+        })
+        || vm.has_any_binding(OWNER, GET, 1, true)
+        || !crate::native::bind::props::mono6::install_owned_handle_marshaller(vm, e)
+    {
+        return;
+    }
+    let Ok(mesh_type) = vm.find_type(core, "UnityEngine.Mesh") else {
+        return;
+    };
+    let e = e.clone();
+    vm.bind(
+        MethodKey::new(OWNER, GET, &["System.IntPtr"], true),
+        move |vm, a| {
+            let [this] = a else {
+                return Err(host("CanvasRenderer.GetMesh expects a receiver"));
+            };
+            let this = component_receiver(&e, vm, &owner, CLASS_CANVAS_RENDERER, this)?;
+            let id = e.world()?.id(&this)?;
+            let Some(view) = mesh_view(&e, vm, id, &mesh_type)? else {
+                return Ok(Some(Value::NativeInt(0)));
+            };
+            let mut w = e.world()?;
+            Ok(Some(Value::NativeInt(w.marshal_handle(vm, view)?)))
+        },
+    );
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) -> bool {

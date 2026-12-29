@@ -708,7 +708,7 @@ impl Runtime {
             "get_Type" if result_name == "System.Type" => {
                 let ty = self.expr_type(&args[0], "expression")?;
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(ty))?,
+                    self.reflection_object(RuntimeToken::Type(ty.into()))?,
                 )))
             }
             "get_NodeType" if result_name == "System.Linq.Expressions.ExpressionType" => {
@@ -858,7 +858,7 @@ impl Runtime {
                 let ty = self.expr_type(&args[0], "lambda")?;
                 let (_, result) = self.reflection_delegate_signature(&ty)?;
                 Ok(Some(Value::Object(
-                    self.reflection_object(RuntimeToken::Type(result))?,
+                    self.reflection_object(RuntimeToken::Type(result.into()))?,
                 )))
             }
             _ => Err(expression_unsupported(e)),

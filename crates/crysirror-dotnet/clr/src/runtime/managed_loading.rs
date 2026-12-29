@@ -1321,7 +1321,7 @@ fn assembly_call(
         };
         return match found {
             Some(ty) => Ok(Some(Value::Object(
-                vm.reflection_object(RuntimeToken::Type(ty))?,
+                vm.reflection_object(RuntimeToken::Type(ty.into()))?,
             ))),
             None if !throw => Ok(Some(Value::Null)),
             None => Err(exception(
@@ -1367,7 +1367,7 @@ fn assembly_call(
         let mut values = Vec::new();
         for token in tokens {
             let value = Value::Object(
-                vm.reflection_object(RuntimeToken::Type(TypeHandle::new(id, token)))?,
+                vm.reflection_object(RuntimeToken::Type(TypeHandle::new(id, token).into()))?,
             );
             vm.transient_roots.push(value.clone());
             values.push(value);

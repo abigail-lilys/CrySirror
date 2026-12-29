@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Video-for-Windows RIFF/AVI with Cinepak video and optional PCM audio.
+//! Video-for-Windows RIFF/AVI video and optional audio.
 //!
 // Adopted from siglus_rs 256c398 crates/avg32/src/movie.rs (MPL-2.0).
-//! The demuxer walks one linear play-through of a `movi` list (no seeking,
+//! The shared [stream] reader serves both in-memory and seekable playback.
+//! The AVG32 packet API below walks one linear play-through of a `movi` list (no seeking,
 //! no OpenDML/index chunks; `rec ` lists are flattened) because the titles
 //! that ship these files always play start to finish. Frames are decoded
 //! with the pure-Rust `oxideav-cinepak` decoder into RGBA; audio is returned
 //! as interleaved little-endian PCM for the engine mixer. Nothing here owns
 //! a clock, a VM buffer or a device.
+mod audio;
+mod bitmap;
+mod mpeg4;
 pub mod stream;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use oxideav_cinepak::{CinepakDecoder, CinepakFrame, CinepakPixelFormat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,6 +241,10 @@ impl CinepakRgba {
 
     /// Decode one chunk into `(width, height, rgba)`.
     pub fn decode(&mut self, chunk: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+        // Validate before the decoder allocates its reference frame.
+        let header = oxideav_cinepak::header::FrameHeader::parse(chunk)
+            .map_err(|err| anyhow::anyhow!("Cinepak header: {err}"))?;
+        crysirror_image::rgba_len(header.width.into(), header.height.into())?;
         let frame = self
             .decoder
             .decode_frame(chunk, None)
@@ -278,79 +286,9 @@ fn expand_to_rgba(frame: &CinepakFrame) -> Result<Vec<u8>> {
     Ok(rgba)
 }
 
-/// [`crate::VideoStream`] over an AVI/Cinepak file.
-pub(crate) struct AviStream {
-    movie: AviMovie,
-    decoder: CinepakRgba,
-    info: crate::VideoInfo,
-    next: usize,
-    first: Option<crate::Frame>,
-}
-
-impl AviStream {
-    pub(crate) fn new(bytes: Vec<u8>) -> Result<Self> {
-        let movie = AviMovie::parse(&bytes)?;
-        movie.require_cinepak()?;
-        ensure!(!movie.video_frames.is_empty(), "AVI has no video frames");
-        let mut decoder = CinepakRgba::new();
-        let (width, height, rgba) = decoder
-            .decode(&movie.video_frames[0])
-            .context("AVI frame 0")?;
-        let fps = 1000. / movie.frame_ms();
-        Ok(Self {
-            info: crate::VideoInfo {
-                container: crate::Container::Avi,
-                width,
-                height,
-                fps: Some(fps),
-            },
-            movie,
-            decoder,
-            next: 1,
-            first: Some(crate::Frame {
-                pts_ms: 0,
-                width,
-                height,
-                rgba,
-            }),
-        })
-    }
-}
-
-impl crate::VideoStream for AviStream {
-    fn info(&self) -> &crate::VideoInfo {
-        &self.info
-    }
-    fn next_frame(&mut self) -> Result<Option<crate::Frame>> {
-        if let Some(first) = self.first.take() {
-            return Ok(Some(first));
-        }
-        let Some(chunk) = self.movie.video_frames.get(self.next) else {
-            return Ok(None);
-        };
-        let (width, height, rgba) = self
-            .decoder
-            .decode(chunk)
-            .with_context(|| format!("AVI frame {}", self.next))?;
-        let pts_ms = (self.next as f64 * self.movie.frame_ms()).round() as u64;
-        self.next += 1;
-        Ok(Some(crate::Frame {
-            pts_ms,
-            width,
-            height,
-            rgba,
-        }))
-    }
-    fn rewind(&mut self) -> Result<()> {
-        self.decoder.reset();
-        self.next = 0;
-        self.first = None;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    mod compressed;
     use super::*;
 
     fn chunk(id: &[u8; 4], body: Vec<u8>) -> Vec<u8> {
@@ -409,6 +347,326 @@ mod tests {
         body.extend_from_slice(&hdrl);
         body.extend_from_slice(&movi);
         chunk(b"RIFF", body)
+    }
+
+    fn format(w: u32, h: i32, bits: u16, codec: [u8; 4]) -> Vec<u8> {
+        let mut b = vec![0u8; 40];
+        b[..4].copy_from_slice(&40u32.to_le_bytes());
+        b[4..8].copy_from_slice(&w.to_le_bytes());
+        b[8..12].copy_from_slice(&h.to_le_bytes());
+        b[12..14].copy_from_slice(&1u16.to_le_bytes());
+        b[14..16].copy_from_slice(&bits.to_le_bytes());
+        b[16..20].copy_from_slice(&codec);
+        if bits <= 8 {
+            b[32..36].copy_from_slice(&3u32.to_le_bytes());
+            b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0]);
+        }
+        b
+    }
+
+    fn packets(format: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
+        let mut file = synthetic_avi(format);
+        let at = file.windows(4).position(|s| s == b"movi").unwrap();
+        file.truncate(at - 8);
+        file.extend(list(b"movi", data));
+        let len = (file.len() - 8) as u32;
+        file[4..8].copy_from_slice(&len.to_le_bytes());
+        file
+    }
+
+    #[test]
+    fn dib_recording_roundtrips_through_media_and_byte_api() -> Result<()> {
+        let mut writer = crate::avi_writer::DibAviWriter::new(1, 2, 25, None)?;
+        writer.push(0, vec![255, 0, 0, 0, 0, 0, 255, 255])?;
+        writer.push(2, vec![0, 0, 0, 0, 0, 255, 0, 0])?;
+        let bytes = writer.finish();
+        let mut reader = stream::Movie::open(std::io::Cursor::new(&bytes))?;
+        assert_eq!(reader.codec()?, "dib");
+        assert_eq!(reader.metadata().duration_ms, Some(120));
+        assert!(reader.next_picture(|| true)?.is_none());
+        let mut file = crate::open(bytes.clone())?;
+        for pts in [0, 80] {
+            let frame = file.next_frame()?.unwrap();
+            let other = reader.next_picture(|| false)?.unwrap();
+            assert_eq!(frame.pts_ms, pts);
+            assert_eq!(other.pts_ms, pts as i64);
+            assert_eq!(frame.rgba, other.rgba);
+            if pts == 0 {
+                assert_eq!(frame.rgba, [255, 0, 0, 255, 0, 0, 255, 255]);
+            }
+        }
+        assert!(file.next_frame()?.is_none());
+        file.rewind()?;
+        assert_eq!(file.next_frame()?.unwrap().pts_ms, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn avix_preserves_reference_pixels_and_pts_across_segments() -> Result<()> {
+        let mut file = packets(format(2, 1, 8, 1u32.to_le_bytes()), chunk(b"00dc", vec![2, 1, 0, 1]));
+        let delta = chunk(b"00dc", vec![0, 2, 1, 0, 1, 2, 0, 1]);
+        let continuation = list(b"movi", list(b"rec ", delta));
+        file.extend(chunk(b"RIFF", [b"AVIX".to_vec(), continuation].concat()));
+        let mut movie = crate::open(file)?;
+        for _ in 0..2 {
+            assert_eq!(movie.next_frame()?.unwrap().rgba, [255, 0, 0, 255].repeat(2));
+            let next = movie.next_frame()?.unwrap();
+            assert_eq!(next.pts_ms, 67);
+            assert_eq!(next.rgba, [255, 0, 0, 255, 0, 0, 255, 255]);
+            assert!(movie.next_frame()?.is_none());
+            movie.rewind()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn top_down_dib_padding_bitfields_and_truncated_rows() -> Result<()> {
+        let dib = format(1, -2, 24, [0; 4]);
+        let mut movie = crate::open(packets(
+            dib.clone(),
+            chunk(b"00db", vec![3, 2, 1, 0, 6, 5, 4, 0]),
+        ))?;
+        assert_eq!(movie.info().height, 2);
+        assert_eq!(
+            movie.next_frame()?.unwrap().rgba,
+            [1, 2, 3, 255, 4, 5, 6, 255]
+        );
+        let mut cut = crate::open(packets(dib, chunk(b"00db", vec![0; 7])))?;
+        assert!(cut.next_frame().is_err());
+        let mut masks = format(1, 1, 16, 3u32.to_le_bytes());
+        for mask in [0xf800u32, 0x07e0, 0x001f] {
+            masks.extend(mask.to_le_bytes());
+        }
+        let mut rgb = crate::open(packets(masks, chunk(b"00db", vec![0xe0, 0x07, 0, 0])))?;
+        assert_eq!(rgb.next_frame()?.unwrap().rgba, [0, 255, 0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn rle_delta_palette_change_and_rewind_keep_indices_and_timing() -> Result<()> {
+        let input = packets(
+            format(3, 1, 8, 1u32.to_le_bytes()),
+            [
+                chunk(b"00dc", vec![3, 1, 0, 1]),
+                chunk(b"00pc", vec![1, 1, 0, 0, 0, 255, 0, 0]),
+                chunk(b"00dc", vec![0, 2, 1, 0, 1, 2, 0, 1]),
+            ]
+            .concat(),
+        );
+        let mut movie = crate::open(input)?;
+        let first = movie.next_frame()?.unwrap();
+        assert_eq!(first.rgba, [255, 0, 0, 255].repeat(3));
+        let second = movie.next_frame()?.unwrap();
+        assert_eq!(second.pts_ms, 67);
+        assert_eq!(
+            second.rgba,
+            [0, 255, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255]
+        );
+        movie.rewind()?;
+        assert_eq!(movie.next_frame()?.unwrap().rgba, first.rgba);
+        let rle4 = format(5, 1, 4, 2u32.to_le_bytes());
+        let mut movie = crate::open(packets(
+            rle4.clone(),
+            chunk(b"00dc", vec![0, 5, 0x12, 0x12, 0x10, 0, 0, 1]),
+        ))?;
+        let out = movie.next_frame()?.unwrap();
+        assert_eq!(&out.rgba[..8], &[255, 0, 0, 255, 0, 0, 255, 255]);
+        for bad in [vec![6, 1, 0, 1], vec![0, 5, 0x12], vec![0, 2, 0, 2, 0, 1]] {
+            let mut movie = crate::open(packets(rle4.clone(), chunk(b"00dc", bad)))?;
+            assert!(movie.next_frame().is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn video1_solid_blocks_and_interframe_skip() -> Result<()> {
+        let input = packets(
+            format(8, 4, 16, *b"MSVC"),
+            [
+                chunk(b"00dc", vec![0, 0xfc, 0x1f, 0x80, 0, 0]),
+                chunk(b"00dc", vec![1, 0x84, 0xe0, 0x83, 0, 0]),
+            ]
+            .concat(),
+        );
+        let mut movie = crate::open(input)?;
+        let first = movie.next_frame()?.unwrap();
+        assert_eq!(&first.rgba[..4], &[255, 0, 0, 255]);
+        assert_eq!(&first.rgba[16..20], &[0, 0, 255, 255]);
+        let second = movie.next_frame()?.unwrap();
+        assert_eq!(&second.rgba[..4], &first.rgba[..4]);
+        assert_eq!(&second.rgba[16..20], &[0, 255, 0, 255]);
+        let input = packets(format(4, 4, 8, *b"CRAM"), chunk(b"00dc", vec![1, 0, 1, 2]));
+        let frame = crate::open(input)?.next_frame()?.unwrap();
+        assert_eq!(&frame.rgba[..4], &[0, 0, 255, 255]);
+        assert_eq!(&frame.rgba[48..52], &[255, 0, 0, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn mjpeg_with_and_without_huffman_tables() -> Result<()> {
+        let surface = crysirror_image::ImageSurface {
+            width: 8,
+            height: 8,
+            rgba: [225, 8, 10, 255].repeat(64),
+        };
+        let jpeg = crysirror_image::encode_jpeg(&surface, 95)?;
+        let mut short = jpeg[..2].to_vec();
+        let mut p = 2;
+        while jpeg[p + 1] != 0xda {
+            let len = u16::from_be_bytes(jpeg[p + 2..p + 4].try_into()?) as usize + 2;
+            if jpeg[p + 1] != 0xc4 {
+                short.extend_from_slice(&jpeg[p..p + len]);
+            }
+            p += len;
+        }
+        short.extend_from_slice(&jpeg[p..]);
+        assert!(short.len() < jpeg.len());
+        let mut movie = crate::open(packets(
+            format(8, 8, 24, *b"MJPG"),
+            [chunk(b"00dc", jpeg), chunk(b"00dc", short)].concat(),
+        ))?;
+        let first = movie.next_frame()?.unwrap();
+        assert!(first.rgba[0] > 200 && first.rgba[1] < 25);
+        assert_eq!(movie.next_frame()?.unwrap().rgba, first.rgba);
+        Ok(())
+    }
+
+    #[test]
+    fn interlaced_jpeg_honors_bottom_first_and_embedded_thumbnail() -> Result<()> {
+        let mut data = Vec::new();
+        for (field, color) in [(2, [10, 10, 230, 255]), (1, [230, 10, 10, 255])] {
+            let jpeg = crysirror_image::encode_jpeg(&crysirror_image::ImageSurface {
+                width: 8, height: 4, rgba: color.repeat(32),
+            }, 95)?;
+            data.extend_from_slice(b"\xff\xd8\xff\xe0\0\x07AVI1");
+            data.push(field);
+            data.extend_from_slice(b"\xff\xe1\0\x06\xff\xd8\xff\xd9");
+            data.extend_from_slice(&jpeg[2..]);
+            data.extend([0, 0]);
+        }
+        let mut movie = crate::open(packets(format(8, 8, 24, *b"MJPG"), chunk(b"00dc", data)))?;
+        let f = movie.next_frame()?.unwrap();
+        for (i, row) in f.rgba.chunks_exact(32).enumerate() {
+            assert!(row[(i % 2) * 2] > 200);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn open_dml_seek_checks_avix_offsets_before_changing_cursor() -> Result<()> {
+        check_segment_seek(false)?;
+        check_segment_seek(true)
+    }
+
+    fn check_segment_seek(fields: bool) -> Result<()> {
+        let mut stream_list = strl(b"vids", format(1, 1, 24, [0; 4]));
+        let mut index = vec![0; 56];
+        index[..12].copy_from_slice(b"\x04\0\0\0\x02\0\0\x0000db");
+        index[2] = u8::from(fields);
+        stream_list.extend(chunk(b"indx", index));
+        let size = (stream_list.len() - 8) as u32;
+        stream_list[4..8].copy_from_slice(&size.to_le_bytes());
+        let header = list(b"hdrl", stream_list);
+        let mut file = Vec::new();
+        let mut offsets = Vec::new();
+        for i in 0..2u8 {
+            let mut riff = if i == 0 {
+                [b"AVI ".to_vec(), header.clone()].concat()
+            } else {
+                b"AVIX".to_vec()
+            };
+            let base = file.len() + 8 + riff.len() + 12;
+            riff.extend(list(b"movi", chunk(b"00db", vec![i, 0, 0, 0])));
+            let mut table = vec![0; 32];
+            table[..12].copy_from_slice(b"\x02\0\0\x01\x01\0\0\x0000db");
+            table[12..20].copy_from_slice(&(base as u64).to_le_bytes());
+            table[24..28].copy_from_slice(&8u32.to_le_bytes());
+            table[28..32].copy_from_slice(&4u32.to_le_bytes());
+            if fields {
+                table[0] = 3;
+                table[2] = 1;
+                table.extend(10u32.to_le_bytes());
+            }
+            offsets.push(file.len() + 8 + riff.len());
+            riff.extend(chunk(b"ix00", table));
+            file.extend(chunk(b"RIFF", riff));
+        }
+        let at = file.windows(4).position(|b| b == b"indx").unwrap() + 32;
+        for (i, &offset) in offsets.iter().enumerate() {
+            let slot = at + i * 16;
+            file[slot..slot + 8].copy_from_slice(&(offset as u64).to_le_bytes());
+            file[slot + 8..slot + 12].copy_from_slice(&(if fields { 44u32 } else { 40 }).to_le_bytes());
+            file[slot + 12..slot + 16].copy_from_slice(&1u32.to_le_bytes());
+        }
+        if !fields {
+            // A nonzero high byte makes wLongsPerEntry 260, not a field index.
+            let mut invalid = file.clone();
+            invalid[at - 23] = 1;
+            let mut m = stream::Movie::open(std::io::Cursor::new(&invalid))?;
+            assert_eq!(m.next_picture(|| false)?.unwrap().pts_ms, 0);
+            assert!(!m.skip_to_keyframe(70, || false)?);
+            assert_eq!(m.next_picture(|| false)?.unwrap().pts_ms, 67);
+        }
+        for valid in [true, false] {
+            if !valid {
+                if fields {
+                    file[offsets[1] + 40] = 12; // first byte past the payload
+                } else {
+                    file[offsets[1] + 32] = 7;
+                }
+            }
+            let mut m = stream::Movie::open(std::io::Cursor::new(&file))?;
+            assert_eq!(m.next_picture(|| false)?.unwrap().pts_ms, 0);
+            assert_eq!(m.skip_to_keyframe(70, || false)?, valid);
+            let picture = m.next_picture(|| false)?.unwrap();
+            assert_eq!(picture.pts_ms, 67);
+            assert_eq!(picture.rgba, [0, 0, 1, 255]);
+            assert!(m.next_picture(|| false)?.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_seek_and_audio_ordinals() -> Result<()> {
+        use std::io::Cursor;
+        let mut writer = crate::avi_writer::AviWriter::new(2, 2, 25, None)?;
+        for i in [0, 1, 3, 7] { writer.push(i, vec![i as u8; 16])?; }
+        let mut m = stream::Movie::open(Cursor::new(writer.finish()))?;
+        m.next_picture(|| false)?;
+        assert!(!m.skip_to_keyframe(200, || true)?);
+        assert!(m.skip_to_keyframe(200, || false)?);
+        assert_eq!(m.next_picture(|| false)?.unwrap().pts_ms, 120);
+        let pcm = vec![1,0,1,0,0x40,0x1f,0,0,0x80,0x3e,0,0,2,0,16,0];
+        let hdrl = list(b"hdrl", [strl(b"auds", pcm.clone()), strl(b"vids", format(2, 2, 32, [0;4])), strl(b"auds", pcm)].concat());
+        let movi = list(b"movi", [chunk(b"00wb", vec![1,0]), chunk(b"02wb", vec![2,0])].concat());
+        let mut m = stream::Movie::open(Cursor::new(chunk(b"RIFF", [b"AVI ".to_vec(), hdrl, movi].concat())))?;
+        assert_eq!(m.audio_streams(), 2);
+        assert!(m.select_audio(2).is_err());
+        for index in [1, 0] {
+            m.select_audio(index)?;
+            let mut samples = vec![];
+            m.pcm(|| false, |_, _, _, s| { samples.extend(s); Ok(true) })?;
+            assert_eq!(samples, [index as i16 + 1]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn yuv_orders_are_equivalent_and_unknown_codecs_are_rejected() -> Result<()> {
+        for (codec, bytes) in [
+            (*b"YUY2", vec![81, 90, 81, 240]),
+            (*b"UYVY", vec![90, 81, 240, 81]),
+            (*b"I420", vec![81, 81, 90, 240]),
+            (*b"YV12", vec![81, 81, 240, 90]),
+        ] {
+            let mut movie = crate::open(packets(format(2, 1, 16, codec), chunk(b"00db", bytes)))?;
+            assert_eq!(
+                movie.next_frame()?.unwrap().rgba,
+                [255, 0, 0, 255].repeat(2)
+            );
+        }
+        assert!(crate::open(synthetic_avi(format(8, 8, 24, *b"XXXX"))).is_err());
+        Ok(())
     }
 
     #[test]

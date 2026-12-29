@@ -695,23 +695,6 @@ fn srpg_list_container_maps_class_before_execution() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[test]
-fn srpg_event_driver_container_debt_is_closed() {
-    // 06.9 closed the container entry and recorded its two successor gaps; the
-    // driver entry it replaced stays retired.
-    const SATD: &str = include_str!("../SATD.md");
-    assert!(
-        SATD.contains("SATD-srpgstudio-event-container (closed 2026-12-06)"),
-        "the container entry keeps its closure record"
-    );
-    assert!(SATD.contains("SATD-srpgstudio-event-loader-sequence"));
-    assert!(
-        !SATD.contains("SATD-srpgstudio-scenario-driver"),
-        "the retired driver entry is gone"
-    );
-    assert!(SATD.contains("SATD-srpgstudio-event-params"));
-}
-
 /// The event layer draws the running `MessageShow` line: one enter call, one
 /// move call that keeps the message waiting, and one text visual in the game
 /// area's bottom band committed through the frame's draw state.

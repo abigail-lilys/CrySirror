@@ -389,7 +389,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         broadcast(e, vm, "OnServerInitialized", server)?;
         Ok(Some(Value::I32(0)))
     });
-    net!(&["Internal_InitializeServerDeprecated"], 2, |e, vm, a, p| {
+    net!(&["Internal_InitializeServerDeprecated", "InitializeServer"], 2, |e, vm, a, p| {
         disconnect(e, vm, p)?;
         {
             let mut st = peer(p)?;
@@ -520,7 +520,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         if enabled { entry.1 &= !(1 << group) } else { entry.1 |= 1 << group }
         Ok(None)
     });
-    net!(&["Internal_SetSendingGlobal"], 2, |_e, _vm, a, p| {
+    net!(&["Internal_SetSendingGlobal", "SetSendingEnabled"], 2, |_e, _vm, a, p| {
         let (group, enabled) = (a[0].as_i32()? & 31, bool_arg(&a[1])?);
         let mut st = peer(p)?;
         if enabled { st.sending_disabled &= !(1 << group) } else { st.sending_disabled |= 1 << group }

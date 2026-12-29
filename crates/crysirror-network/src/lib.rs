@@ -11,6 +11,8 @@ mod nfs;
 pub use nfs::NfsRoot;
 #[cfg(feature = "http")]
 pub mod http;
+#[cfg(all(feature="http",not(any(target_arch="wasm32",target_os="horizon",target_os="vita"))))]
+pub mod loopback;
 
 use crysirror_core::{service::AssetReader, vfs::VfsProvider, Result};
 use std::sync::Arc;
@@ -108,6 +110,7 @@ impl crysirror_core::service::ClientStorage for Subdirectory {
     }
 }
 
+mod embedded;
 mod native_io;
 pub use native_io::{Directory, File};
 #[path="native_fs.rs"]

@@ -121,9 +121,45 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn fuzzy_return_prefers_following_lines_within_the_native_search_window() {
+        let mut p = KagParser::new();
+        p.enable_ext_kag();
+        p.load_scenario_text(
+            "main.ks",
+            "*start\n[call storage=callee.ks target=*save][done]",
+        )
+        .unwrap();
+        let mut host = Host;
+        p.next_tag_with(&mut host).unwrap();
+        let control = p.native_ext_control().unwrap();
+        let return_line = &control.calls[0].position.original_line;
+        let modified = format!("*start\n{return_line}\n; changed\n; inserted\n{return_line}");
+        p.cache_native_scenario("main.ks".into(), modified).unwrap();
+        let mut position = control.calls[0].position.clone();
+        position.offset = 2;
+        assert!(p.import_native_position(&position).is_err());
+
+        p.set_fuzzy_return(true).unwrap();
+        let (at, _) = p.import_native_position(&position).unwrap();
+        assert_eq!(p.line_pos_for_offset("main.ks", at).unwrap().0, 4);
+
+        let far = format!("*start\n{}{}", "; inserted\n".repeat(11), return_line);
+        p.cache_native_scenario("main.ks".into(), far).unwrap();
+        position.offset = 1;
+        assert!(p.import_native_position(&position).is_err());
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeLoop {
+    pub position: NativePosition,
+    pub expression: String,
+    pub each: String,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeCall {
+    pub loops: Vec<NativeLoop>,
     pub position: NativePosition,
     pub macro_base: usize,
     pub macro_depth: usize,
@@ -132,6 +168,7 @@ pub struct NativeCall {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeExtControl {
+    pub loops: Vec<NativeLoop>,
     pub current: NativePosition,
     pub calls: Vec<NativeCall>,
     pub macro_base: usize,
@@ -242,26 +279,45 @@ impl KagParser {
             conditions: Krkr2ConditionState::from_frames(conditions),
         })
     }
-    /// Native call/macro save projection. Active while loops remain explicit
-    /// unsupported positions until their original loop checkpoints are mapped.
+    fn native_loops(
+        &self,
+        storage: &str,
+        label: Option<&str>,
+        frames: &[WhileFrame],
+    ) -> Result<Vec<NativeLoop>> {
+        frames
+            .iter()
+            .map(|frame| {
+                Ok(NativeLoop {
+                    position: self.native_position(
+                        storage,
+                        frame.offset,
+                        label,
+                        &frame.macro_stack,
+                        &frame.conditions,
+                    )?,
+                    expression: frame.expression.clone(),
+                    each: frame.each.clone(),
+                })
+            })
+            .collect()
+    }
+    /// Each call saves a delimiter after its caller's loop checkpoints.
     pub fn native_ext_control(&self) -> Result<NativeExtControl> {
         let ext = self
             .ext
             .as_ref()
             .ok_or_else(|| KagError::host("ExtKAGParser dialect required"))?;
-        if !ext.while_stack.is_empty()
-            || self
-                .call_stack
-                .iter()
-                .any(|f| !f.resume.while_stack.is_empty())
-        {
-            return Err(KagError::host(
-                "active original while-loop save mapping is unsupported",
-            ));
-        }
+        let mut while_depth = 0;
         let mut base = 0;
         let mut calls = Vec::new();
-        for (index, frame) in self.call_stack.iter().enumerate() {
+        for frame in &self.call_stack {
+            let loops = self.native_loops(
+                &frame.storage,
+                frame.current_label.as_deref(),
+                &frame.resume.while_stack,
+            )?;
+            while_depth += loops.len() + 1;
             let depth = base + arg_frames(&frame.resume.macro_stack);
             calls.push(NativeCall {
                 position: self.native_position(
@@ -273,12 +329,25 @@ impl KagParser {
                 )?,
                 macro_base: base,
                 macro_depth: depth,
-                while_depth: index + 1,
-                local_count: frame.resume.local_depth + 1,
+                while_depth,
+                loops,
+                local_count: if self.uses_parameter_pairs() {
+                    1
+                } else {
+                    frame.resume.local_depth + 1
+                },
             });
             base = depth;
         }
+        if while_depth + ext.while_stack.len() > 1024 {
+            return Err(KagError::host("native Ext while stack budget"));
+        }
         Ok(NativeExtControl {
+            loops: self.native_loops(
+                self.current_storage_name()?,
+                self.current_label.as_deref(),
+                &ext.while_stack,
+            )?,
             current: self.native_position(
                 self.current_storage_name()?,
                 self.cursor.offset,
@@ -315,6 +384,80 @@ impl KagParser {
         host.sync_parser_state(self)?;
         host.on_scenario_loaded(ScenarioLoadEvent { storage: &name })
     }
+    // ExtKAGParser 0.1.4.3 PopCallStack/CanReturn. Keep the old scenario
+    // available until the saved physical line and UTF-16 column resolve.
+    pub(super) fn refresh_native_caller<H: KagHost>(&mut self, host: &mut H) -> Result<bool> {
+        let frame = self.call_stack.last().ok_or(KagError::ReturnStackEmpty)?;
+        let storage = frame.storage.clone();
+        if self.current_storage.as_deref() == Some(storage.as_str()) {
+            return Ok(true);
+        }
+        let source = match host.on_scenario_load(ScenarioLoadEvent { storage: &storage })? {
+            Some(source) => source,
+            None => host.load_scenario(&storage)?,
+        };
+        let current = self
+            .scenarios
+            .get(&storage)
+            .ok_or_else(|| KagError::ScenarioNotLoaded {
+                storage: storage.clone(),
+            })?;
+        let replacement = Scenario::new(storage.clone(), source)?;
+        if current.source != replacement.source {
+            // Recursive calls can share a storage. Relocate all affected
+            // cursors before committing the new source to the scenario cache.
+            let mut staged = self.clone();
+            Arc::make_mut(&mut staged.scenarios).insert(storage.clone(), replacement);
+            for (index, caller) in self.call_stack.iter().enumerate() {
+                if caller.storage != storage {
+                    continue;
+                }
+                let saved = self.native_position(
+                    &storage,
+                    caller.offset,
+                    caller.current_label.as_deref(),
+                    &caller.resume.macro_stack,
+                    &caller.resume.condition_stack,
+                )?;
+                let offset = match staged.import_native_position(&saved) {
+                    Ok((offset, _)) => offset,
+                    Err(KagError::ReturnLostSync { .. })
+                        if !self.return_error_storage.is_empty() =>
+                    {
+                        return Ok(false);
+                    }
+                    Err(e) => return Err(e),
+                };
+                for (n, checkpoint) in self
+                    .native_loops(
+                        &storage,
+                        caller.current_label.as_deref(),
+                        &caller.resume.while_stack,
+                    )?
+                    .iter()
+                    .enumerate()
+                {
+                    let (at, _) = staged.import_native_position(&checkpoint.position)?;
+                    staged.call_stack[index].resume.while_stack[n].offset = at;
+                }
+                let entry = &mut staged.call_stack[index];
+                entry.offset = offset;
+                entry.line_text = staged.scenarios[&storage].line_text_at(offset).to_owned();
+            }
+            self.scenarios = staged.scenarios;
+            self.call_stack = staged.call_stack;
+        }
+        self.current_storage = Some(storage.clone());
+        self.cursor = Cursor::default();
+        self.current_label = None;
+        self.condition_stack.clear();
+        self.macro_stack.clear();
+        self.macro_params.clear();
+        host.sync_parser_state(self)?;
+        host.on_scenario_loaded(ScenarioLoadEvent { storage: &storage })?;
+        Ok(true)
+    }
+
     fn import_native_position(
         &self,
         value: &NativePosition,
@@ -334,15 +477,30 @@ impl KagParser {
         let line = base
             .checked_add(value.offset)
             .ok_or_else(|| KagError::host("native return line overflow"))?;
-        let start = *source
-            .line_starts
-            .get(line)
-            .ok_or_else(|| KagError::host("native return line outside scenario"))?;
-        if source.line_text_at(start) != value.original_line {
-            return Err(KagError::ReturnLostSync {
+        let matching_line = |index: usize| {
+            source
+                .line_starts
+                .get(index)
+                .copied()
+                .filter(|&start| source.line_text_at(start) == value.original_line)
+        };
+        let start = matching_line(line)
+            .or_else(|| {
+                // CanReturn in ExtKAGParser 0.1.4.3 tries the ten following
+                // lines before the ten preceding lines. Resolve the same target
+                // during preflight, before replacing the live parser state.
+                if self.fuzzy_return() {
+                    (1..=10)
+                        .filter_map(|delta| line.checked_add(delta))
+                        .chain((1..=10).filter_map(|delta| line.checked_sub(delta)))
+                        .find_map(matching_line)
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| KagError::ReturnLostSync {
                 storage: value.storage.clone(),
-            });
-        }
+            })?;
         if value.using_buffer {
             if value.line_buffer.len() > 4 * 1024 * 1024 {
                 return Err(KagError::host("native line buffer budget"));
@@ -367,7 +525,8 @@ impl KagParser {
         }
     }
     /// Restore original label/call/macro data, with the original top-level
-    /// label rewind. Current active macro buffers and true while loops fail.
+    /// label rewind. LoadScenario clears the current scope and retains all
+    /// loop checkpoints below the latest call delimiter.
     pub fn restore_native_ext_control(
         &mut self,
         value: NativeExtControl,
@@ -377,22 +536,25 @@ impl KagParser {
         if value.calls.len() > 128
             || args.len() > 1024
             || value.macro_depth != args.len()
-            || value.macro_base != value.macro_depth
+            || value.macro_base > value.macro_depth
+            || value.macro_depth - value.macro_base > self.options.max_macro_depth
             || !(1..=1024).contains(&value.local_count)
         {
-            return Err(KagError::host(
-                "native Ext save bounds or current active macro unsupported",
-            ));
+            return Err(KagError::host("native Ext save bounds"));
         }
         let mut calls = Vec::new();
         let mut base = 0;
-        for (index, call) in value.calls.iter().enumerate() {
+        let mut while_depth = 0;
+        for call in &value.calls {
+            while_depth += call.loops.len() + 1;
             if call.macro_base != base
                 || call.macro_depth < base
                 || call.macro_depth > args.len()
                 || call.macro_depth - base > self.options.max_macro_depth
-                || call.while_depth != index + 1
-                || call.local_count < 2
+                || call.while_depth != while_depth
+                || while_depth > 1024
+                || call.loops.len() > 256
+                || call.local_count < if self.uses_parameter_pairs() { 1 } else { 2 }
                 || call.local_count > value.local_count
             {
                 return Err(KagError::host("native Ext call stack bounds"));
@@ -427,6 +589,39 @@ impl KagParser {
                 }
                 frames.push(expansion);
             }
+            let conditions = call.position.conditions.to_frames();
+            let mut while_stack = Vec::new();
+            for checkpoint in &call.loops {
+                let pos = &checkpoint.position;
+                let depth = pos.conditions.if_level as usize;
+                if pos.storage != call.position.storage || depth >= conditions.len() {
+                    return Err(KagError::host("native caller loop bounds"));
+                }
+                let (at, mut stack) = self.import_native_position(pos)?;
+                if let Some(active) = stack.last_mut() {
+                    // A native line buffer collapses its parent expansions.
+                    // Keep the argument unwinding frames owned by the caller.
+                    if count > 0 {
+                        active.previous_params =
+                            frames.last().and_then(|f| f.previous_params.clone());
+                        stack.splice(0..0, frames[..count - 1].iter().cloned());
+                    }
+                }
+                while_stack.push(WhileFrame {
+                    offset: at,
+                    macro_params: if stack.is_empty() {
+                        Vec::new()
+                    } else {
+                        call.macro_depth
+                            .checked_sub(1)
+                            .map_or_else(Vec::new, |n| args[n].clone())
+                    },
+                    macro_stack: stack,
+                    conditions: conditions[..depth].to_vec(),
+                    expression: checkpoint.expression.clone(),
+                    each: checkpoint.each.clone(),
+                });
+            }
             let source = &self.scenarios[&call.position.storage];
             calls.push(CallFrame {
                 storage: call.position.storage.clone(),
@@ -440,9 +635,9 @@ impl KagParser {
                         .macro_depth
                         .checked_sub(1)
                         .map_or_else(Vec::new, |n| args[n].clone()),
-                    condition_stack: call.position.conditions.to_frames(),
-                    while_stack: Vec::new(),
-                    local_depth: call.local_count - 1,
+                    condition_stack: conditions,
+                    while_stack,
+                    local_depth: if self.uses_parameter_pairs() { 1 } else { call.local_count - 1 },
                 },
             });
             base = call.macro_depth;
@@ -462,8 +657,15 @@ impl KagParser {
         snapshot.current_label = label;
         snapshot.call_stack = calls;
         snapshot.macro_stack.clear();
-        snapshot.macro_params = args.last().cloned().unwrap_or_default();
-        snapshot.condition_stack = value.current.conditions.to_frames();
+        // Both Ext and Exb ClearBuffer call BreakConditionAndMacro before
+        // reloading the saved label. Only arguments owned by callers survive.
+        snapshot.macro_params = args[..base].last().cloned().unwrap_or_default();
+        snapshot.condition_stack = if value.loops.is_empty() {
+            value.current.conditions.to_frames()
+        } else {
+            // The rewound label re-enters the current loop and runs its init.
+            Vec::new()
+        };
         snapshot.interrupted = false;
         let ext = snapshot
             .ext
@@ -471,10 +673,12 @@ impl KagParser {
             .ok_or_else(|| KagError::host("Ext dialect required"))?;
         ext.local_depth = value.local_count;
         ext.while_stack.clear();
-        snapshot.macros = macros
-            .into_iter()
-            .map(|(name, source)| (name, MacroDefinition { source }))
-            .collect();
+        snapshot.macros = Arc::new(
+            macros
+                .into_iter()
+                .map(|(name, source)| (name, MacroDefinition { source }))
+                .collect(),
+        );
         self.restore(snapshot)
     }
 }

@@ -15,8 +15,8 @@
 //! | 0x00 | `BSXScript 3.3\0` (NUL-padded to 0x10) |
 //! | 0x10 | `0x400`; meaning unassigned ❓ |
 //! | 0x14 `3`, 0x18 `0x56`, 0x1C `1`, 0x24 `0` | measured; meaning unassigned |
-//! | 0x20 | API-variable alias table offset (`0xA8` in the sample, right after the descriptor block; the runtime CScript keeps the same table pointer at +0x50 — 0x57E00C8 in the dump) |
-//! | 0x28 | alias-table entry count (`0xA` = 10 in the sample; the runtime count at +0x54 is 10; entries are 8 bytes `{u16 id, u16 kind, u32 slot}`) |
+//! | 0x20 | script-variable count (`0xA8` = 168 in the 3.3 sample, `0x41` = 65 in 3.1 installs, matching descriptor 6/7) |
+//! | 0x28 | alias-table entry count (`0xA` = 10 in the 3.3 sample, `8` in 3.1 installs; the table itself starts immediately after the 14 descriptors at `HEADER_END = 0xA8`, with 8-byte entries `{u16 id, u16 kind, u32 slot}`) |
 //! | 0x2C | code offset (`0x100` in the sample) |
 //! | 0x30 | code length (`0x169369` in the sample) |
 //! | 0x34 | `0x90DE` = 37,086; the text-string count (⚠️ by position) |
@@ -57,30 +57,41 @@
 //! under the label count; code-offset operands (`0x04`/`0x05`/`0x06`) must lie
 //! on an instruction boundary. Every violation fails by name.
 //!
-//! Only `bishop-bsx-3.3` is accepted. Any other header version fails by name so
-//! an unclassified container never reaches the machine.
+//! Only the versions in [`SUPPORTED_PROFILES`] are accepted. Any other header
+//! version fails by name so an unclassified container never reaches the machine.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeSet;
 
-/// The one container profile with evidence in this sample.
+/// The container profile of this crate's own sample.
 pub const PROFILE: &str = "bishop-bsx-3.3";
 /// Name of the executable region inside [`ScriptPack::chunks`].
 pub const CODE_CHUNK: &str = "code";
 
 const MAGIC: &[u8] = b"BSXScript ";
 const HEADER_LEN: usize = 0x10;
-const SUPPORTED_VERSION: &str = "3.3";
+/// The accepted container versions and their profile ids.
+///
+/// 3.1 and 3.2 share the header, table and instruction layout of 3.3: the
+/// opcode byte tables of five programs from 2014 to 2020 equal the 2023 one's
+/// byte for byte, and bsxx-rs walks the scripts of eleven 3.1/3.2 games with
+/// no gap. Nothing older was checked, so everything else is refused.
+pub const SUPPORTED_PROFILES: [(&str, &str); 3] = [
+    ("3.1", "bishop-bsx-3.1"),
+    ("3.2", "bishop-bsx-3.2"),
+    ("3.3", PROFILE),
+];
 /// End of the fixed header, the 14 descriptors included (design §02.10.6).
 pub const HEADER_END: usize = 0xA8;
-/// The API-variable alias table: a `(offset, count)` header pair pointing at
-/// `count` 8-byte entries `{u16 id, u16 kind, u32 slot}`. The runtime CScript
-/// object keeps the table pointer and count at +0x50/+0x54 (dump: 0x57E00C8 /
-/// 10, i.e. file+0xA8 for this sample) and resolves an API id through it
-/// (`0x44B7A0`: kind 0x102 → the engine cell array at +0x38, kind 0x103 → the
-/// script-variable array at +0x40). The 0x34 selection write-back names API
-/// id 1000, which the sample maps to script-variable slot 4 (`#select_type`).
-const ALIAS_TABLE_OFFSET_FIELD: usize = 0x20;
+/// Header @0x20 carries the script-variable count (168 == 0xA8 in the 3.3
+/// sample, 65 == 0x41 in 3.1 installs). The API-variable alias table always
+/// starts directly after the 14 descriptors at [`HEADER_END`] (`0xA8`), with
+/// `@0x28` giving its count of 8-byte entries `{u16 id, u16 kind, u32 slot}`.
+/// The runtime CScript object keeps the table pointer and count at +0x50/+0x54
+/// and resolves an API id through it (`0x44B7A0`: kind 0x102 → the engine cell
+/// array at +0x38, kind 0x103 → the script-variable array at +0x40). The 0x34
+/// selection write-back names API id 1000, which the sample maps to
+/// script-variable slot 4 (`#select_type`).
 const ALIAS_COUNT_FIELD: usize = 0x28;
 const ALIAS_ENTRY_LEN: usize = 8;
 const ALIAS_KIND_ENGINE: u16 = 0x102;
@@ -142,7 +153,7 @@ pub struct ScriptChunk {
 }
 
 /// An opened `BSXScript` container. `profile` is the canonical profile id, not
-/// the header text: an accepted container always reports [`PROFILE`].
+/// the header text: see [`SUPPORTED_PROFILES`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptPack {
     pub profile: &'static str,
@@ -270,6 +281,7 @@ pub struct BsxVariableAlias {
 /// unproven opcode by name.
 #[derive(Clone, Debug)]
 pub struct BsxProgram {
+    profile: &'static str,
     code: Vec<u8>,
     code_offset: u32,
     descriptors: Vec<(u32, u32)>,
@@ -286,7 +298,7 @@ pub struct BsxProgram {
     /// Descriptor 10/11 speaker names, the operands `0x1D` variant `>= 1`
     /// sites index.
     speakers: Vec<String>,
-    /// The header's API-variable alias table (0x20/0x28), in file order.
+    /// The header's API-variable alias table (`HEADER_END`, count @0x28), in file order.
     aliases: Vec<BsxVariableAlias>,
     /// Descriptor 12 message offsets (UTF-16 code units).
     message_offsets: Vec<u32>,
@@ -296,13 +308,10 @@ pub struct BsxProgram {
 }
 
 impl BsxProgram {
-    /// Opens a `BSXScript 3.3` container and decodes its program.
+    /// Opens a supported `BSXScript` container and decodes its program.
     pub fn open(bytes: &[u8]) -> Result<Self> {
         let version = profile(bytes)?;
-        ensure!(
-            version == SUPPORTED_VERSION,
-            "unsupported BSXScript profile {version}"
-        );
+        let profile = profile_id(version)?;
         ensure!(
             bytes.len() >= HEADER_END,
             "BSXScript table header is truncated"
@@ -396,8 +405,11 @@ impl BsxProgram {
         )?;
 
         // The API-variable alias table the engine resolves ids through
-        // (`0x44B7A0`): header @0x20 offset / @0x28 count, 8-byte entries.
-        let alias_offset = field(bytes, ALIAS_TABLE_OFFSET_FIELD) as usize;
+        // (`0x44B7A0`) starts immediately after the 14 descriptors at
+        // `HEADER_END` (`0xA8`), with `@0x28` giving its entry count (header
+        // `@0x20` stores the variable count, which happens to equal `0xA8` in
+        // the 168-variable 3.3 sample).
+        let alias_offset = HEADER_END;
         let alias_count = field(bytes, ALIAS_COUNT_FIELD) as usize;
         let alias_span = alias_count
             .checked_mul(ALIAS_ENTRY_LEN)
@@ -406,7 +418,7 @@ impl BsxProgram {
             .checked_add(alias_span)
             .context("BSXScript alias table span overflows")?;
         ensure!(
-            alias_offset >= HEADER_END && alias_end <= code_start,
+            alias_end <= code_start,
             "BSXScript alias table 0x{alias_offset:x}..0x{alias_end:x} leaves the header \
              (0x{HEADER_END:x}..0x{code_start:x})"
         );
@@ -419,13 +431,13 @@ impl BsxProgram {
             ensure!(
                 kind == ALIAS_KIND_ENGINE || kind == ALIAS_KIND_VARIABLE,
                 "BSXScript alias {index} (id {id}) carries kind 0x{kind:04x}, not the measured \
-                 engine-cell 0x102 / script-variable 0x103 forms (SATD-bishop-variable-init)"
+                 engine-cell 0x102 / script-variable 0x103 forms"
             );
             if kind == ALIAS_KIND_VARIABLE {
                 ensure!(
                     (slot as usize) < variables.len(),
                     "BSXScript alias {index} (id {id}) names script variable {slot}, outside the \
-                     {}-entry descriptor 6/7 table (SATD-bishop-variable-init)",
+                     {}-entry descriptor 6/7 table",
                     variables.len()
                 );
             }
@@ -451,6 +463,7 @@ impl BsxProgram {
         let message_block = bytes[message_block_offset as usize..].to_vec();
 
         Ok(Self {
+            profile,
             code,
             code_offset,
             descriptors,
@@ -465,6 +478,11 @@ impl BsxProgram {
             message_offsets,
             message_block,
         })
+    }
+
+    /// The container profile id (`bishop-bsx-3.1`, `3.2`, or `3.3`).
+    pub fn profile(&self) -> &'static str {
+        self.profile
     }
 
     /// The container's `@0x2C` code offset (the sample's `0x100`).
@@ -521,7 +539,7 @@ impl BsxProgram {
     pub fn label_body(&self, name: &str) -> Result<LabelBody> {
         let label = self.label_named(name).with_context(|| {
             format!(
-                "Bishop BSXScript program has no label `{name}`; the {}-entry label table defines the bodies the adapter may run (SATD-bishop-title-scene)",
+                "Bishop BSXScript program has no label `{name}`; the {}-entry label table defines the bodies the adapter may run",
                 self.labels.len()
             )
         })?;
@@ -624,7 +642,7 @@ impl BsxProgram {
     pub fn message(&self, index: u32) -> Result<String> {
         let offset = *self.message_offsets.get(index as usize).ok_or_else(|| {
             anyhow::anyhow!(
-                "Bishop BSXScript message {index} is outside the {}-entry message table (bishop:bsxx.dat#msg:{index}, SATD-bishop-game-scene)",
+                "Bishop BSXScript message {index} is outside the {}-entry message table (bishop:bsxx.dat#msg:{index})",
                 self.message_offsets.len()
             )
         })? as usize;
@@ -633,14 +651,14 @@ impl BsxProgram {
         })?;
         ensure!(
             start < self.message_block.len(),
-            "Bishop BSXScript message {index} offset 0x{offset:x} leaves the 0x{:x}-byte message block (SATD-bishop-game-scene)",
+            "Bishop BSXScript message {index} offset 0x{offset:x} leaves the 0x{:x}-byte message block",
             self.message_block.len()
         );
         let mut end = start;
         loop {
             ensure!(
                 end + 1 < self.message_block.len(),
-                "Bishop BSXScript message {index} at 0x{start:x} is not NUL-terminated inside the message block (SATD-bishop-game-scene)"
+                "Bishop BSXScript message {index} at 0x{start:x} is not NUL-terminated inside the message block"
             );
             if self.message_block[end] == 0 && self.message_block[end + 1] == 0 {
                 break;
@@ -653,7 +671,7 @@ impl BsxProgram {
             .collect();
         String::from_utf16(&units).map_err(|_| {
             anyhow::anyhow!(
-                "Bishop BSXScript message {index} at 0x{start:x} is not decodable UTF-16LE (bishop:bsxx.dat#msg:{index}, SATD-bishop-game-scene)"
+                "Bishop BSXScript message {index} at 0x{start:x} is not decodable UTF-16LE (bishop:bsxx.dat#msg:{index})"
             )
         })
     }
@@ -705,7 +723,7 @@ impl BsxProgram {
     /// The first `0x1D` display-message instruction of the program, in code
     /// order.
     ///
-    /// The retail scene selection is unreadable (`SATD-bishop-bsx-semantics`),
+    /// The retail scene selection is unreadable,
     /// so the adapter's declared game-text start needs a measured anchor rather
     /// than a guessed flow: this is the first site in the block, the same site
     /// the message pool's entry 0 belongs to (measured on the sample: pc
@@ -765,7 +783,7 @@ impl BsxProgram {
     /// This is a *may-reach* closure over the decoded label operands, not an
     /// execution: the four opcodes' transfer semantics and the `0x04`–`0x06`
     /// offset branches stay undecoded (design §02.10.6 ❓,
-    /// `SATD-bishop-bsx-semantics`), so the closure follows label operands only
+    /// `BSX semantics`), so the closure follows label operands only
     /// and never offset operands.
     pub fn label_closure(&self, id: u32) -> Result<BTreeSet<u32>> {
         ensure!(
@@ -791,15 +809,11 @@ impl BsxProgram {
 
 /// Opens a `BSXScript` container and exposes the executable region.
 ///
-/// The 02.4 profile gate: only `bishop-bsx-3.3` opens and the returned chunk is
-/// the code block `[0x2C, 0x2C + 0x30)`. Decoding the block is
-/// [`BsxProgram::open`]'s job; this view never claims the bytes are aligned.
+/// For each entry in [`SUPPORTED_PROFILES`], the fields at 0x2C and 0x30
+/// give the code offset and length. [`BsxProgram::open`] decodes the block.
 pub fn open_script_pack(bytes: &[u8]) -> Result<ScriptPack> {
     let version = profile(bytes)?;
-    ensure!(
-        version == SUPPORTED_VERSION,
-        "unsupported BSXScript profile {version}"
-    );
+    let profile = profile_id(version)?;
     ensure!(
         bytes.len() >= HEADER_END,
         "BSXScript table header is truncated"
@@ -820,7 +834,7 @@ pub fn open_script_pack(bytes: &[u8]) -> Result<ScriptPack> {
     );
     let code = bytes[code_offset..code_end].to_vec();
     Ok(ScriptPack {
-        profile: PROFILE,
+        profile,
         chunks: vec![ScriptChunk {
             name: CODE_CHUNK.to_string(),
             bytes: code,
@@ -829,6 +843,14 @@ pub fn open_script_pack(bytes: &[u8]) -> Result<ScriptPack> {
 }
 
 /// The header version text, checked for the signature and the NUL framing.
+fn profile_id(version: &str) -> Result<&'static str> {
+    SUPPORTED_PROFILES
+        .iter()
+        .find(|(supported, _)| *supported == version)
+        .map(|(_, id)| *id)
+        .with_context(|| format!("unsupported BSXScript profile {version}"))
+}
+
 fn profile(bytes: &[u8]) -> Result<&str> {
     ensure!(bytes.len() >= HEADER_LEN, "BSXScript header is truncated");
     ensure!(

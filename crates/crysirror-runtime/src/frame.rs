@@ -186,6 +186,11 @@ impl PendingFrame {
 }
 impl Runtime {
     pub fn schedule_render_snapshot(&mut self) -> Result<PendingFrame> {
+        self.schedule_capture_snapshot(None)
+    }
+    /// Exclusion applies only to the frozen scene. The host's live layer,
+    /// ordering and dirty state remain untouched during readback.
+    pub fn schedule_capture_snapshot(&mut self, omit: Option<(ClientId,u32)>) -> Result<PendingFrame> {
         self.vfx.update(
             &self.host.engine.world,
             self.host.now_ms(),
@@ -198,7 +203,11 @@ impl Runtime {
         let model_lease = self
             .model_leases
             .acquire(generated_world_models(&self.host.engine.world, &vfx));
-        let state = Arc::new(self.host.engine.clone());
+        let mut frozen = self.host.engine.clone();
+        if let Some((client,id))=omit && frozen.layers.get(client,id).is_some() {
+            frozen.layers.set_visible(client,id,false)?;
+        }
+        let state = Arc::new(frozen);
         let base = self.project.scene3d.clone();
         let mut graph = FrameGraph::new(self.profiler.clone(), frame);
         let state1 = state.clone();

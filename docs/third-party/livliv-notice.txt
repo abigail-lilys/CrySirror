@@ -1,0 +1,13 @@
+krkrlivliv
+
+This product includes software developed by LivLiv (https://livliv.ai).
+
+  LivLiv Player
+  Copyright 2026 LivLiv
+  https://github.com/livliv-dev/player
+  Licensed under the Apache License, Version 2.0
+
+Changes: src/core/ is a C++ port of LivLiv Player 0.7.4's runtime (TypeScript / WebGL2). The WebGL drawing was
+replaced by lists of meshes that the Kirikiri Z engine draws, and the parts that need a web browser were left out.
+
+LivLiv's featured characters are not part of this product. They have their own terms.

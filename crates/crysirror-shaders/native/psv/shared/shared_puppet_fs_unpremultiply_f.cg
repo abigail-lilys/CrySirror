@@ -56,7 +56,11 @@ struct Out {
     float4 position : WPOS;
     float2 uv : TEXCOORD0;
     float4 color : TEXCOORD1;
+    float3 screen : TEXCOORD2;
+    float2 alpha_transfer : TEXCOORD3;
 };
+
+static const bool stored_channels = false;
 
 uniform sampler2D image : TEXUNIT0;
 uniform float4 cg_size_image;
@@ -64,6 +68,8 @@ uniform float4 cg_size_image;
 struct FragmentInput_fs_unpremultiply {
     float2 uv : TEXCOORD0;
     float4 color : TEXCOORD1;
+    float3 screen : TEXCOORD2;
+    float2 alpha_transfer : TEXCOORD3;
     float4 position : WPOS;
 };
 
@@ -73,10 +79,15 @@ int2 naga_f2i32(float2 value) {
 
 float4 main(FragmentInput_fs_unpremultiply fragmentinput_fs_unpremultiply) : COLOR
 {
-    Out i = { fragmentinput_fs_unpremultiply.position, fragmentinput_fs_unpremultiply.uv, fragmentinput_fs_unpremultiply.color };
+    Out i = { fragmentinput_fs_unpremultiply.position, fragmentinput_fs_unpremultiply.uv, fragmentinput_fs_unpremultiply.color, fragmentinput_fs_unpremultiply.screen, fragmentinput_fs_unpremultiply.alpha_transfer };
     float4 _e6 = cg_load(image,int3(naga_f2i32(i.position.xy), int(0)),cg_size_image);
     if ((_e6.w <= 1e-5)) {
         return (0.0).xxxx;
     }
-    return float4((_e6.xyz / (_e6.w).xxx), _e6.w);
+    float3 _e15 = (_e6.xyz / (_e6.w).xxx);
+    if (stored_channels) {
+        float3 _e21 = clamp(_e15, (0.0).xxx, (1.0).xxx);
+        return float4(((_e21 <= (0.04045).xxx) ? (_e21 / (12.92).xxx) : pow(((_e21 + (0.055).xxx) / (1.055).xxx), (2.4).xxx)), _e6.w);
+    }
+    return float4(_e15, _e6.w);
 }

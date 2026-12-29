@@ -16,6 +16,7 @@ pub struct WindowRequests {
     pub position: Option<(u32, [i32; 2])>,
     pub visible: Option<(u32, bool)>,
     pub minimized: Option<(u32, bool)>,
+    pub topmost: Option<(u32, bool)>,
     pub icon: Option<(u32, WindowIcon)>,
 }
 impl WindowRequests {

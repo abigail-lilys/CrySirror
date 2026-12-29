@@ -3,6 +3,7 @@
 //! translation to WGSL, so original D3D10/11 programs run through wgpu on
 //! Metal, Vulkan and D3D12. Hull, domain and geometry stages have no
 //! WebGPU equivalent and are rejected.
+pub mod compute;
 pub mod container;
 pub mod decode;
 pub mod wgsl;

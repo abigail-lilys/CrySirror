@@ -86,6 +86,36 @@
       ]
     },
     {
+      "adapter": "entisgds",
+      "config": [
+        {
+          "doc": "Asset-relative GDE file containing CLW scenario resources.",
+          "name": "script",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Asset-relative copy of the original EGLD1 image from the installation.",
+          "name": "codec",
+          "rust_type": "String"
+        }
+      ]
+    },
+    {
+      "adapter": "entisgls",
+      "config": [
+        {
+          "doc": "Asset-relative path to the CSX program, preserving the installed spelling.",
+          "name": "script",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Initial, separately mounted asset namespaces in search order.",
+          "name": "archives",
+          "rust_type": "Vec<String>"
+        }
+      ]
+    },
+    {
       "adapter": "flash",
       "config": [
         {
@@ -364,6 +394,11 @@
           "rust_type": "Option<LauncherOverlay>"
         },
         {
+          "doc": "Optional asset directory containing basename replacements from a local launcher.",
+          "name": "loose_override_directory",
+          "rust_type": "Option<String>"
+        },
+        {
           "doc": "Engine-published protected-bootstrap profile (`hxv4_bootstrap_profile` for `Plugins.linkZ`, or `cxdec_bootstrap_profile` for the startup `Storages.setupArchiveData` facade) the natives must match.",
           "name": "bootstrap_profile",
           "rust_type": "Option<String>"
@@ -377,6 +412,86 @@
           "doc": "User locale reported by getLangName.dll (`ja-JP`, `en-US`). Absent, the process locale environment is used, then `en-US`.",
           "name": "locale",
           "rust_type": "Option<String>"
+        },
+        {
+          "doc": "Local startup API profile selected for a matching installed edition.",
+          "name": "offline_steam_app_id",
+          "rust_type": "Option<u32>"
+        }
+      ]
+    },
+    {
+      "adapter": "leaf",
+      "config": [
+        {
+          "doc": "The game's folder in the asset mount; empty for its root.",
+          "name": "root",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Font alias of the host, for the menus and for text without the game's own font.",
+          "name": "font",
+          "rust_type": "String"
+        },
+        {
+          "doc": "`sjis` for the Japanese text, `gbk` for the Chinese edition, or `auto`.",
+          "name": "encoding",
+          "rust_type": "Edition"
+        },
+        {
+          "doc": "Goes on past functions of unknown name, and logs each once.",
+          "name": "lenient",
+          "rust_type": "bool"
+        }
+      ]
+    },
+    {
+      "adapter": "luca",
+      "config": [
+        {
+          "doc": "Asset directory containing files/ or the configured direct script archive.",
+          "name": "root",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Select both pictures and dialogue with ja, en or zh-CN.",
+          "name": "language",
+          "rust_type": "Language"
+        },
+        {
+          "doc": "Project font alias for the plain text window.",
+          "name": "font",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Direct LUCA script player. Omit for the native Harmonia FHD profile.",
+          "name": "scenario",
+          "rust_type": "Option<crate::profile::ScriptConfig>"
+        },
+        {
+          "doc": "Show the Harmonia title menu before entering the story.",
+          "name": "title",
+          "rust_type": "bool"
+        },
+        {
+          "doc": "Play the localized warning and studio cards once on a cold title boot.",
+          "name": "intro",
+          "rust_type": "bool"
+        },
+        {
+          "doc": "Timing sliders for MESSAGE auto playback. Press A to activate.",
+          "name": "auto_timing",
+          "rust_type": "AutoTiming"
+        }
+      ]
+    },
+    {
+      "adapter": "mages",
+      "config": [
+        {
+          "doc": "The folder of the archives in the asset mount; empty for its root.",
+          "name": "root",
+          "rust_type": "String"
         }
       ]
     },
@@ -447,6 +562,61 @@
           "doc": "",
           "name": "entry",
           "rust_type": "Entry"
+        }
+      ]
+    },
+    {
+      "adapter": "system3",
+      "config": [
+        {
+          "doc": "The game folder in the asset mount. Empty for its root.",
+          "name": "root",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Font aliases. The second one is not used by these engines.",
+          "name": "fonts",
+          "rust_type": "[String; 2]"
+        },
+        {
+          "doc": "Encoding of the text: `sjis`, `gbk` or `utf8`.",
+          "name": "encoding",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Name of the title, for a changed copy whose files do not tell it.",
+          "name": "title",
+          "rust_type": "Option<String>"
+        },
+        {
+          "doc": "Show text letter by letter.",
+          "name": "typing",
+          "rust_type": "bool"
+        }
+      ]
+    },
+    {
+      "adapter": "system35",
+      "config": [
+        {
+          "doc": "The game folder in the asset mount. Empty for its root.",
+          "name": "root",
+          "rust_type": "String"
+        },
+        {
+          "doc": "Font aliases for the gothic and the mincho face.",
+          "name": "fonts",
+          "rust_type": "[String; 2]"
+        },
+        {
+          "doc": "Encoding of the scenario text: `sjis`, `gbk`, `utf8`, or `auto` to judge by the scenario itself.",
+          "name": "encoding",
+          "rust_type": "String"
+        },
+        {
+          "doc": "`toushin2` for the one title whose name does not tell its quirk.",
+          "name": "quirk",
+          "rust_type": "Option<String>"
         }
       ]
     },
@@ -8117,9 +8287,27 @@
         },
         {
           "default": null,
+          "doc": "Exact 32-bit pixel comparison: equal pixels become transparent zero, others take the source (YU-RIS 0.555 CGACT XOR, `0x43a04c`). Composite-layer opacity must be 255.",
+          "name": "MatchClear",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "Exact 32-bit pixel comparison: equal pixels are kept, others become transparent zero (YU-RIS 0.555 CGACT AND, `0x43a1f0`).",
+          "name": "MatchKeep",
+          "rust_type": ""
+        },
+        {
+          "default": null,
           "doc": "Photoshop-like colour blend (krkr `tvpps.c` tables); `hold_alpha` keeps the destination alpha, otherwise alpha is written as zero.",
           "name": "Ps",
           "rust_type": "blend: PsBlend, hold_alpha: bool"
+        },
+        {
+          "default": null,
+          "doc": "Byte-table operation at its own 0..=256 opacity (see `image_blend::ByteTableBlend`); the layer opacity only gates it.",
+          "name": "ByteTable",
+          "rust_type": "blend: crate::image_blend::ByteTableBlend, opacity: u16, alpha_channel: bool"
         }
       ],
       "name": "ImageCompositeMath",
@@ -8504,6 +8692,24 @@
     {
       "doc": "Reusable image operations. All channels are straight RGBA bytes; RGB-only transforms preserve alpha. Effects never silently select a different effect. Variants are tagged by `\"kind\"`.",
       "fields": [
+        {
+          "default": null,
+          "doc": "Replace alpha by RGB inequality. An omitted key uses the first row.",
+          "name": "color_key",
+          "rust_type": "rgb: Option<[u8; 3]>"
+        },
+        {
+          "default": null,
+          "doc": "Select a transparent source index before palette information is lost.",
+          "name": "palette_key",
+          "rust_type": "index: u8"
+        },
+        {
+          "default": null,
+          "doc": "Composite straight alpha on a constant opaque color in byte space.",
+          "name": "alpha_matte",
+          "rust_type": "rgb: [u8; 3]"
+        },
         {
           "default": null,
           "doc": "Remove alpha-marked border and resize nine retained image cells.",
@@ -8932,6 +9138,12 @@
         },
         {
           "default": null,
+          "doc": "Integer bitmap filters of the YU-RIS 0.555 CGACT family.",
+          "name": "bitmap_filter",
+          "rust_type": "spec: crate::bitmap_filter::BitmapFilterSpec"
+        },
+        {
+          "default": null,
           "doc": "Exact stored-channel bitmap kernels over two immutable resources.",
           "name": "integer_raster",
           "rust_type": "spec: crate::integer_raster::IntegerRaster"
@@ -8980,15 +9192,21 @@
         },
         {
           "default": null,
-          "doc": "Two-input whole-pixel row copy; preserves uncovered destination pixels. Midpoint-circle discs copied from the raster source (second input).",
+          "doc": "Midpoint-circle discs copied from the raster source (second input).",
           "name": "disc_copies",
           "rust_type": "spec: crate::disc_copy::DiscCopies"
         },
         {
           "default": null,
-          "doc": "",
+          "doc": "Two-input whole-pixel row copy, preserving uncovered pixels.",
           "name": "sine_row_copy",
-          "rust_type": "spec: crate::row_copy::SineRowCopy"
+          "rust_type": "spec: crate::row_copy::SineRowCopy, clip: Option<[u32; 4]>"
+        },
+        {
+          "default": null,
+          "doc": "One-input, left-to-right row copy with overlapping reads and writes.",
+          "name": "sine_row_copy_in_place",
+          "rust_type": "spec: crate::row_copy::SineRowCopy, clip: [u32; 4]"
         },
         {
           "default": null,
@@ -9040,6 +9258,12 @@
         },
         {
           "default": null,
+          "doc": "Two-input fixed-point area-average reduction (layerExAreaAverage).",
+          "name": "stretch_copy_aa",
+          "rust_type": "spec: crate::area_average::StretchCopyAa"
+        },
+        {
+          "default": null,
           "doc": "Two-input block glitch with per-channel horizontal offsets.",
           "name": "channel_shift_blocks",
           "rust_type": "spec: crate::channel_shift::ChannelShiftBlocks"
@@ -9067,6 +9291,24 @@
           "doc": "Engine vector path on the existing image with source-over composition.",
           "name": "vector",
           "rust_type": "path: crate::vector::VectorPath"
+        },
+        {
+          "default": null,
+          "doc": "Shared vector scene nodes drawn over the existing image (source-over; untouched pixels keep their bytes). No bitmap/texture brushes.",
+          "name": "vector_scene",
+          "rust_type": "nodes: Vec<crate::vector_scene::VectorNode>"
+        },
+        {
+          "default": null,
+          "doc": "Two-input vector scene: the second input is bitmap id 0 for bitmap and texture brushes (image draws, texture fills).",
+          "name": "vector_scene_pair",
+          "rust_type": "nodes: Vec<crate::vector_scene::VectorNode>"
+        },
+        {
+          "default": null,
+          "doc": "Two-input perspective copy: map `source` (x, y, w, h) of the second input onto the destination quad (top-left, top-right, bottom-right, bottom-left) and composite it over the destination.",
+          "name": "perspective_copy",
+          "rust_type": "spec: crate::warp::PerspectiveCopy"
         },
         {
           "default": null,
@@ -9108,7 +9350,7 @@
           "default": null,
           "doc": "HSL modulate: hue degrees, saturation/luminance percent (-100..100).",
           "name": "hsl_modulate",
-          "rust_type": "hue: i32, saturation: i32, luminance: i32"
+          "rust_type": "hue: i32, saturation: i32, luminance: i32, rect: Option<[u32; 4]>"
         },
         {
           "default": null,
@@ -9142,9 +9384,27 @@
         },
         {
           "default": null,
+          "doc": "Strength of the difference from a smoothed copy. Alpha is preserved.",
+          "name": "unsharp_mask",
+          "rust_type": "radius: f32, amount: f32"
+        },
+        {
+          "default": null,
+          "doc": "Exclusive right and bottom edges in source pixel coordinates.",
+          "name": "red_eye_correction",
+          "rust_type": "areas: Vec<[i32; 4]>"
+        },
+        {
+          "default": null,
           "doc": "Deterministic signed uniform RGB noise. Alpha is unchanged.",
           "name": "noise",
           "rust_type": "seed: u32, amplitude: u8, monochrome: bool"
+        },
+        {
+          "default": null,
+          "doc": "Sample a seeded neighbour independently for every destination pixel. Each coordinate is bounded by the radius and clamped to the image.",
+          "name": "pixel_scatter",
+          "rust_type": "radius: u16, seed: u32"
         },
         {
           "default": null,
@@ -9169,6 +9429,12 @@
           "doc": "Bilinear resize of straight RGBA to a new size.",
           "name": "resize",
           "rust_type": "width: u32, height: u32"
+        },
+        {
+          "default": null,
+          "doc": "Resample the sub-pixel source rectangle `[x, y, width, height]` (edge-clamped) to `width`×`height`. `filter` selects nearest (default), `bilinear` (centre-aligned), `linear_aligned` (first and last samples on the range ends), `bicubic` (cubic convolution, a = -1) or `lanczos2` (sinc·sinc(x/2), widened when shrinking, mirrored edges); the last three map ends to ends.",
+          "name": "resize_region",
+          "rust_type": "source: [f64; 4], width: u32, height: u32, bilinear: bool, filter: Option<String>"
         },
         {
           "default": null,
@@ -12322,6 +12588,12 @@
           "doc": "",
           "name": "warnings",
           "rust_type": "Vec<String>"
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "code_page",
+          "rust_type": "CodePage"
         }
       ],
       "name": "System4IniDocument",
@@ -12390,6 +12662,12 @@
           "doc": "",
           "name": "mixers",
           "rust_type": "Vec<System4Mixer>"
+        },
+        {
+          "default": null,
+          "doc": "The encoding of the settings.",
+          "name": "code_page",
+          "rust_type": "CodePage"
         }
       ],
       "name": "System4Bootstrap",
@@ -12420,6 +12698,30 @@
           "default": null,
           "doc": "",
           "name": "data",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "voice",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "Moving pictures of the interface.",
+          "name": "flat",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "Windows of the interface, ready made.",
+          "name": "pact",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "flash",
           "rust_type": ""
         }
       ],
@@ -12568,6 +12870,12 @@
           "doc": "",
           "name": "text_line_height",
           "rust_type": "i32"
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "later",
+          "rust_type": "Later"
         }
       ],
       "name": "System4Sprite",
@@ -13350,6 +13658,12 @@
           "default": null,
           "doc": "",
           "name": "Head",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "An HTTP extension verb. The transport validates it again before sending.",
+          "name": "Extension",
           "rust_type": ""
         }
       ],
@@ -16461,7 +16775,7 @@
       "used_by": "Bitmap.transitionAsync options"
     },
     {
-      "doc": "Whole-image copy profile. Unlike sampling distortion, uncovered destination pixels retain their old values. Displacement truncates toward zero; the phase advances per row from -omega*time/cycle*(image_height/2), with integer height/2.",
+      "doc": "Sine row displacement. Unlike sampling distortion, uncovered destination pixels retain their old values. Displacement truncates toward zero; the phase advances per row from -omega*time/cycle*(image_height/2), with integer height/2.",
       "fields": [
         {
           "default": null,
@@ -16554,7 +16868,7 @@
       "used_by": "RegisterScore.writes (output sample clock)"
     },
     {
-      "doc": "One Unicode scalar at an unwrapped floating-point baseline. Synthetic bold does not change this simple layout's advance; shaping has a separate API.",
+      "doc": "One Unicode scalar at a floating-point baseline. Synthetic bold does not change this simple layout's advance; shaping has a separate API.",
       "fields": [
         {
           "default": null,
@@ -17528,6 +17842,12 @@
         },
         {
           "default": null,
+          "doc": "Max 20111129 voice PCM16 splice, preserving the decoded sample rate and layout; short and stereo clips are not compressed.",
+          "name": "RealLiveMaxVoice",
+          "rust_type": "percent: u16, control_gain: u8"
+        },
+        {
+          "default": null,
           "doc": "Ordered integer stereo filter chain applied to the decoded PCM16 (at most 16 stages); see [`PcmFilter`].",
           "name": "PcmFilters",
           "rust_type": ""
@@ -17543,6 +17863,12 @@
           "doc": "Independently gained stereo stems (1..=64) of one voice, mixed in lockstep; see [`MultiTrackStem`] and `AudioRequest::SetTrackGains`.",
           "name": "MultiTrack",
           "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "Apply codec policy before the ordered filters, independently per stem. Empty stems select the primary source. Empty filters retain streaming.",
+          "name": "WavePipeline",
+          "rust_type": "decode: AudioDecodePolicy, stems: alloc::sync::Arc<[MultiTrackStem]>, filters: alloc::sync::Arc<[WaveFilter]>"
         }
       ],
       "name": "AudioResourceTransform",
@@ -18913,9 +19239,15 @@
       "fields": [
         {
           "default": null,
-          "doc": "",
+          "doc": "A clip at its ordinary decode gain.",
           "name": "Clip",
           "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "A clip with independent attenuation. Silence retains the entire duration.",
+          "name": "ClipWithGain",
+          "rust_type": "index: u16, gain: f32"
         },
         {
           "default": null,
@@ -21669,6 +22001,18 @@
         },
         {
           "default": null,
+          "doc": "Equal 32-bit pixels become zero, others take the source.",
+          "name": "match_clear",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "Equal 32-bit pixels are kept, others become zero.",
+          "name": "match_keep",
+          "rust_type": ""
+        },
+        {
+          "default": null,
           "doc": "Conventional straight RGBA source-over, including destination alpha.",
           "name": "source_over",
           "rust_type": ""
@@ -21744,6 +22088,12 @@
           "doc": "Premultiplied RGB + byte mask: src + floor((256-mask)*dst/256), saturating; mask zero skips, destination alpha is retained. Only opacity=255 is supported; native fade parameters need a separate operation.",
           "name": "premultiplied_mask256",
           "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "Byte-table operation (`rgb_lut::byte_table::pixel`) at its own 0..=256 opacity; the blit opacity only gates the draw.",
+          "name": "byte_table",
+          "rust_type": "blend: crysirror_core::image_blend::ByteTableBlend, opacity: u16, alpha_channel: bool"
         }
       ],
       "name": "PixelMath",
@@ -22445,6 +22795,12 @@
           "rust_type": "Option<PostFogLayers>"
         },
         {
+          "default": null,
+          "doc": "The original opaque HDR screen fog pass, without reduced particles.",
+          "name": "native_scene_fog",
+          "rust_type": "bool"
+        },
+        {
           "default": 0.04,
           "doc": "Bloom mix strength (0 disables).",
           "name": "bloom",
@@ -22970,19 +23326,19 @@
         },
         {
           "default": null,
-          "doc": "Attributes, active effects, tags and abilities (ADR 0014).",
+          "doc": "Attributes, active effects, tags and abilities.",
           "name": "gameplay",
           "rust_type": "Option<crate::gameplay::GameplayState>"
         },
         {
           "default": null,
-          "doc": "Behaviour tree instance and blackboard (ADR 0014).",
+          "doc": "Behaviour tree instance and blackboard.",
           "name": "ai",
           "rust_type": "Option<crate::ai::AiState>"
         },
         {
           "default": null,
-          "doc": "Particle emitter (visual; ADR 0014).",
+          "doc": "Particle emitter (visual).",
           "name": "particles",
           "rust_type": "Option<crate::components::EmitterSpec>"
         },
@@ -24743,7 +25099,7 @@
       "used_by": "`ClientPhysicsScene.joints`"
     },
     {
-      "doc": "A CPU particle emitter (ADR 0014). The spec is saved; particle state is a visual simulation rebuilt by the renderer and never saved.",
+      "doc": "A CPU particle emitter. The spec is saved; particle state is a visual simulation rebuilt by the renderer and never saved.",
       "fields": [
         {
           "default": 20.0,
@@ -24864,7 +25220,7 @@
         }
       ],
       "name": "EmitterSpec",
-      "used_by": "`EntitySpec.particles`, `Entity.setParticles` (ADR 0014)"
+      "used_by": "`EntitySpec.particles`, `Entity.setParticles`"
     },
     {
       "doc": "A scoped multi-emitter effect with typed parameters and a fixed simulation clock.",
@@ -27266,7 +27622,7 @@
           "default": null,
           "doc": "A positioned-glyph source view. Geometry/filter/opacity belong to this layer; content and reveal state remain owned by the source layer.",
           "name": "glyph_view",
-          "rust_type": "source: u32, range: Option<[usize;2]>"
+          "rust_type": "source: u32, range: Option<[usize;2]>, raster_size: Option<[u32;2]>"
         },
         {
           "default": null,
@@ -27351,6 +27707,56 @@
       "used_by": "`LayerSpec.paint`"
     },
     {
+      "doc": "Edge at which the incoming image enters a scroll transition.",
+      "fields": [
+        {
+          "default": null,
+          "doc": "",
+          "name": "left",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "top",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "right",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "bottom",
+          "rust_type": ""
+        }
+      ],
+      "name": "ScrollEdge",
+      "used_by": "Entering edge of a subtree scroll"
+    },
+    {
+      "doc": "Input that remains stationary as the other slides across it.",
+      "fields": [
+        {
+          "default": null,
+          "doc": "",
+          "name": "outgoing",
+          "rust_type": ""
+        },
+        {
+          "default": null,
+          "doc": "",
+          "name": "incoming",
+          "rust_type": ""
+        }
+      ],
+      "name": "ScrollInput",
+      "used_by": "Stationary input of a subtree scroll"
+    },
+    {
       "doc": "A scoped, renderer-owned transition between two isolated subtree inputs. Filters use encoded byte-domain pixels, edge replication and bounded radii. Variants are tagged by `\"kind\"`.",
       "fields": [
         {
@@ -27370,6 +27776,24 @@
           "doc": "Block/line displacement with channel splitting (KiriKiri GlitchEffect `glitch`/`fadeglitch`). Each frame regenerates its field from `seed + elapsed_ms`; inputs are recaptured every frame. A `fade` transition may use its destination as its own source.",
           "name": "glitch",
           "rust_type": "params: GlitchParams, mode: GlitchTransition, seed: u64"
+        },
+        {
+          "default": null,
+          "doc": "Slide two subtrees across a shared rectangle, copying one input per pixel.",
+          "name": "scroll",
+          "rust_type": "from: ScrollEdge, stationary: Option<ScrollInput>"
+        },
+        {
+          "default": null,
+          "doc": "Centered zoom of the old and new subtrees with a byte-domain dissolve.",
+          "name": "zoom_fade",
+          "rust_type": "outgoing_percent: u32, incoming_percent: u32"
+        },
+        {
+          "default": null,
+          "doc": "A divisible scanline program (wave, mosaic, turn, rotate, ripple, row slide, channel fade, column spin) evaluated into a per-frame integer table over the destination root rectangle.",
+          "name": "scanline",
+          "rust_type": "program: ScanlineProgram"
         }
       ],
       "name": "SubtreeTransitionEffect",
@@ -27952,7 +28376,7 @@
           "default": null,
           "doc": "Copy `rect` of `source` through an affine map of source-surface coordinates (`[a, b, c, d, tx, ty]`: x' = a·x + c·y + tx, y' = b·x + d·y + ty) without skew. `replace` replaces the covered destination region; it requires an axis-aligned result.",
           "name": "transform_copy",
-          "rust_type": "source: u32, destination: u32, rect: [f32; 4], matrix: [f32; 6], replace: bool, clip: Option<[f32; 4]>, opacity: u8"
+          "rust_type": "source: u32, destination: u32, rect: [f32; 4], matrix: [f32; 6], replace: bool, clip: Option<[f32; 4]>, opacity: u8, atop: Option<AtopMode>"
         },
         {
           "default": null,
@@ -28060,6 +28484,12 @@
         },
         {
           "default": null,
+          "doc": "Decode colour in the left half and alpha from the blue channel of the right half of each picture (KiriKiri layerExMovie alpha movies). Geometry is half the encoded width.",
+          "name": "PlaySideAlpha",
+          "rust_type": "id: u32, asset: String, looping: bool, audio: bool, gain: f32"
+        },
+        {
+          "default": null,
           "doc": "",
           "name": "Stop",
           "rust_type": "id: u32"
@@ -28099,6 +28529,12 @@
           "doc": "Restart decoding and present the picture at `position_ms` on the stream's own timeline; a paused resource stays paused there.",
           "name": "Seek",
           "rust_type": "id: u32, position_ms: u64"
+        },
+        {
+          "default": null,
+          "doc": "Change the AVI audio ordinal without moving the presentation clock.",
+          "name": "SelectAudioStream",
+          "rust_type": "id: u32, stream: u32"
         },
         {
           "default": null,
@@ -28203,6 +28639,12 @@
           "default": false,
           "doc": "Top colour/bottom green-channel alpha packed pictures. Disabled by default; applies before publication and survives seek/loop/restart.",
           "name": "packed_alpha",
+          "rust_type": "bool"
+        },
+        {
+          "default": false,
+          "doc": "Left colour/right blue-channel alpha pictures; exclusive with `packed_alpha`.",
+          "name": "side_alpha",
           "rust_type": "bool"
         },
         {
@@ -28916,6 +29358,12 @@
       "doc": "",
       "fields": [
         {
+          "default": null,
+          "doc": "Image content in the widget box, clipped along with the control.",
+          "name": "bitmap",
+          "rust_type": "Option<menu::MenuBitmap>"
+        },
+        {
           "default": [],
           "doc": "Optional retained key events. Only the topmost eligible binding widget receives them, within the current modal subtree and client owner.",
           "name": "key_events",
@@ -29094,6 +29542,12 @@
           "default": false,
           "doc": "Display committed text without accepting edits.",
           "name": "read_only",
+          "rust_type": "bool"
+        },
+        {
+          "default": false,
+          "doc": "Paint one bullet per grapheme and keep the original edit buffer.",
+          "name": "password",
           "rust_type": "bool"
         },
         {
@@ -30216,6 +30670,18 @@
         },
         {
           "default": null,
+          "doc": "Replace the words of existing constant blocks of a program draw, by index into its `uniforms`. Each block keeps its binding and size; per-frame constants change without resending the whole program.",
+          "name": "set_program_uniforms",
+          "rust_type": "id: u32, blocks: Vec<(u32, Vec<u32>)>"
+        },
+        {
+          "default": null,
+          "doc": "Set (or remove) data that program draws of this client read through [`crate::program::SharedData`]. A block keeps its size while it exists.",
+          "name": "set_program_block",
+          "rust_type": "block: u32, words: Option<std::sync::Arc<Vec<u32>>>"
+        },
+        {
+          "default": null,
           "doc": "",
           "name": "set_diffuse_probe",
           "rust_type": "id: u32, probe: Option<Box<[[f32; 3]; 9]>>"
@@ -30586,7 +31052,7 @@
           "default": null,
           "doc": "Open a modal message dialog; its choice arrives as `dialog_result`.",
           "name": "open_dialog",
-          "rust_type": "dialog: dialog::DialogSpec"
+          "rust_type": "dialog: dialog::DialogSpec, help: Option<u32>"
         },
         {
           "default": null,
@@ -30813,6 +31279,12 @@
         {
           "default": null,
           "doc": "",
+          "name": "set_bitmap",
+          "rust_type": "id: u32, bitmap: Option<menu::MenuBitmap>"
+        },
+        {
+          "default": null,
+          "doc": "",
           "name": "set_text",
           "rust_type": "id: u32, text: String, font: Option<String>"
         },
@@ -30912,6 +31384,12 @@
           "doc": "Display text without native platform mnemonics.",
           "name": "label",
           "rust_type": "String"
+        },
+        {
+          "default": null,
+          "doc": "Optional client asset or 14 by 14 RGBA menu preview.",
+          "name": "bitmap",
+          "rust_type": "Option<MenuBitmap>"
         },
         {
           "default": true,
@@ -31756,7 +32234,7 @@
       "used_by": "UiEvent.widget client/local identity"
     }
   ],
-  "fingerprint": "127d16f4e4da3184",
+  "fingerprint": "7270a90469ea3b02",
   "generated_by": "crysirror-engine api_doc (tests/api_docs.rs)",
   "globals": [
     {

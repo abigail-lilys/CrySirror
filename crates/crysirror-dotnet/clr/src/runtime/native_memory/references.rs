@@ -21,6 +21,10 @@ pub(super) struct FramePin {
     pub frame: u64,
     pub object: ObjectRef,
     pub handle: isize,
+    // Only the allocating core-library frame can initialize the contents
+    // of a FastAllocateString result through wstrcpy.
+    initializing_string: bool,
+    base: usize,
     frame_owned: bool,
     lease_users: usize,
 }
@@ -220,10 +224,52 @@ impl Runtime {
             frame,
             object,
             handle,
+            initializing_string: false,
+            base: address,
             frame_owned: explicit,
             lease_users: 0,
         });
         Ok((address, Some(LeaseResource::Pin(handle))))
+    }
+
+    pub(in crate::runtime) fn pin_new_corlib_string(&mut self, object: ObjectRef) -> Result<()> {
+        let frame = self.frames.last().ok_or_else(|| invalid("missing string allocation frame"))?.id;
+        self.pin_address_owner(object, frame, true)?;
+        let pin = self.native_memory.frame_pins.iter_mut()
+            .find(|pin| pin.frame == frame && pin.object == object)
+            .ok_or_else(|| invalid("missing allocated string pin"))?;
+        pin.initializing_string = true;
+        Ok(())
+    }
+
+    fn checked_utf16_pin(&self, address: usize, count: usize, write: bool) -> Result<()> {
+        let frame = self.frames.last().ok_or_else(|| invalid("missing UTF-16 copy frame"))?.id;
+        for pin in &self.native_memory.frame_pins {
+            if pin.frame != frame || !pin.frame_owned {
+                continue;
+            }
+            let Some(offset) = address.checked_sub(pin.base) else { continue };
+            if offset % 2 != 0 { continue; }
+            let length = match self.heap.get(pin.object)? {
+                ObjectData::String(units) if !write || pin.initializing_string => units.len(),
+                ObjectData::Array {element_type, elements, ..}
+                    if *element_type == TypeHandle::builtin(3) => elements.len(),
+                _ => continue,
+            };
+            if (offset / 2).checked_add(count).is_some_and(|end| end <= length) {
+                return Ok(());
+            }
+        }
+        Err(invalid("UTF-16 copy requires an in-frame char[] or string pin of sufficient length"))
+    }
+
+    pub(in crate::runtime) fn copy_corlib_chars(&mut self, dst: usize, src: usize, count: usize) -> Result<()> {
+        if count == 0 { return Ok(()); }
+        let bytes = count.checked_mul(2).ok_or_else(|| invalid("UTF-16 copy length overflow"))?;
+        self.checked_utf16_pin(src, count, false)?;
+        self.checked_utf16_pin(dst, count, true)?;
+        let data = self.heap.read_native_bytes(src, bytes)?;
+        self.heap.write_native_bytes(dst, &data)
     }
 
     pub(crate) fn byref_to_native(&mut self, address: &ManagedByRef) -> Result<usize> {
@@ -257,28 +303,26 @@ impl Runtime {
                     .checked_mul(2)
                     .ok_or_else(|| invalid("string offset overflow"))?,
             )?,
-            ManagedByRef::MemoryView {
-                owner, byte_offset, ..
-            } => add_pointer_offset(
+            ManagedByRef::MemoryView(view) => { let MemoryView { owner, byte_offset, .. } = &**view; add_pointer_offset(
                 self.pin_address_owner(*owner, frame, explicit)?,
                 *byte_offset,
-            )?,
+            )? },
             ManagedByRef::Boxed(object) => self.pin_address_owner(*object, frame, explicit)?,
-            ManagedByRef::Reinterpreted {
-                base, byte_offset, ..
-            } => {
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, byte_offset, .. } = &**view;
                 let (pointer, resource) = self.byref_to_native_in_frame(base, frame, explicit)?;
                 (pointer.wrapping_add_signed(*byte_offset), resource)
             }
-            ManagedByRef::StructField { parent, field } => {
-                let element = self.address_element_type(parent)?;
+            ManagedByRef::StructField { parent, field }
+                if let element = self.address_element_type(parent)?
+                    && self.has_byte_layout(&element)? =>
+            {
                 let layout = self.reference_free_value_layout(&element)?;
                 let NativeValueKind::Fields(fields) = &layout.kind else {
                     return Err(invalid("native struct field parent"));
                 };
                 let offset = fields
                     .iter()
-                    .find(|(candidate, ..)| candidate == field)
+                    .find(|(candidate, ..)| *candidate == **field)
                     .map(|(_, offset, _)| *offset)
                     .ok_or_else(|| invalid("native struct field offset"))?;
                 add_pointer_offset(
@@ -520,7 +564,7 @@ impl Runtime {
                 self.frames.iter().any(|candidate| candidate.id == *frame)
             }
             ManagedByRef::StructField { parent, .. } => self.native_mirror_current_context(parent),
-            ManagedByRef::Reinterpreted { base, .. } => self.native_mirror_current_context(base),
+            ManagedByRef::Reinterpreted(view) => { let Reinterpreted { base, .. } = &**view; self.native_mirror_current_context(base) },
             _ => true,
         }
     }
@@ -546,6 +590,9 @@ impl Runtime {
     }
 
     pub(crate) fn release_native_frame(&mut self, frame: u64) -> Result<()> {
+        if self.native_memory.frames_own_nothing() {
+            return Ok(());
+        }
         for pin in &mut self.native_memory.frame_pins {
             if pin.frame == frame {
                 pin.frame_owned = false;

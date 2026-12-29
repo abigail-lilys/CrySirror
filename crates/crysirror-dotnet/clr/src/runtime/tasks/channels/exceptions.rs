@@ -31,6 +31,17 @@ impl Runtime {
             value => value.as_i32().map(Some),
         }
     }
+
+    /// `Exception.Data`, created by the first read.
+    pub(in crate::runtime) fn exception_data(&mut self, object: ObjectRef) -> Result<Value> {
+        let known = read(self, object, DATA)?;
+        if known != Value::Null {
+            return Ok(known);
+        }
+        let table = regex::object_table(self)?;
+        store(self, object, &[(DATA, table.clone())])?;
+        Ok(table)
+    }
 }
 
 fn store(vm: &mut Runtime, object: ObjectRef, values: &[(u32, Value)]) -> Result<()> {

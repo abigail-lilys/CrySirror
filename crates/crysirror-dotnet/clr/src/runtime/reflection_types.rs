@@ -91,6 +91,21 @@ impl Runtime {
         Ok(())
     }
 
+    // Mono can implement an intrinsic type whose definition isn't in the
+    // CoreCLR catalogue (e.g. mscorlib's COM reflection interfaces). Use
+    // its actual TypeDef for metadata, keeping the runtime handle for calls.
+    fn uncatalogued_corlib_type(&self, ty: &TypeHandle) -> Option<TypeHandle> {
+        if !ty.is_builtin() || self.corlib_il.is_none()
+            || self.intrinsic_type_known(&self.base_type_name(ty).ok()?)
+        {
+            return None;
+        }
+        let (assembly, token) = self.corlib_reflection_type_origin(ty)?;
+        let mut definition = TypeHandle::new(assembly, token);
+        definition.generic_args = ty.generic_args.clone();
+        Some(definition)
+    }
+
     fn type_intrinsic_metadata(&self, ty: &TypeHandle) -> Result<&'static IntrinsicMetadata> {
         let name = self.base_type_name(ty)?;
         let assembly = self.intrinsic_type_assembly_name(&name).ok_or_else(|| {
@@ -253,6 +268,8 @@ impl Runtime {
                 CompoundTypeKind::ByRef | CompoundTypeKind::Pointer => 1,
             });
         }
+        let origin = self.uncatalogued_corlib_type(ty);
+        let ty = origin.as_ref().unwrap_or(ty);
         if ty.is_builtin() {
             Ok(self.type_intrinsic_metadata(ty)?.attributes)
         } else {
@@ -267,6 +284,8 @@ impl Runtime {
         if self.compound_elements.contains_key(ty) {
             return Ok(None);
         }
+        let origin = self.uncatalogued_corlib_type(ty);
+        let ty = origin.as_ref().unwrap_or(ty);
         if ty.is_builtin() {
             return Ok(self
                 .type_intrinsic_metadata(ty)?
@@ -316,6 +335,8 @@ impl Runtime {
             });
         }
         let args = self.reflection_type_context(ty)?;
+        let origin = self.uncatalogued_corlib_type(ty);
+        let ty = origin.as_ref().unwrap_or(ty);
         if ty.is_builtin() {
             self.type_intrinsic_metadata(ty)?
                 .base
@@ -336,7 +357,7 @@ impl Runtime {
         if self.compound_elements.contains_key(ty) {
             return Ok(false);
         }
-        if ty.is_builtin() {
+        if ty.is_builtin() && self.uncatalogued_corlib_type(ty).is_none() {
             return Ok(self.type_intrinsic_metadata(ty)?.value_type);
         }
         Ok(match self.type_base(ty, 0)? {
@@ -489,6 +510,8 @@ impl Runtime {
                 return Ok(result);
             }
             let args = self.reflection_type_context(ty)?;
+            let origin = self.uncatalogued_corlib_type(ty);
+            let ty = origin.as_ref().unwrap_or(ty);
             if ty.is_builtin() {
                 let descriptors = self.type_intrinsic_metadata(ty)?.interfaces;
                 for descriptor in descriptors {
@@ -538,6 +561,8 @@ impl Runtime {
         if self.compound_elements.contains_key(ty) {
             return Ok(Vec::new());
         }
+        let origin = self.uncatalogued_corlib_type(ty);
+        let ty = origin.as_ref().unwrap_or(ty);
         if ty.is_builtin() {
             let names = self.type_intrinsic_metadata(ty)?.nested;
             return Ok(names.iter().map(|name| self.builtin_type(name)).collect());
@@ -559,7 +584,7 @@ impl Runtime {
         for nested in self.type_nested(ty, 0)? {
             let public = matches!(self.type_attributes(&nested)? & 7, 1 | 2);
             if flags & if public { 16 } else { 32 } != 0 {
-                values.push(Value::Object(self.reflection_object(RuntimeToken::Type(nested))?));
+                values.push(Value::Object(self.reflection_object(RuntimeToken::Type(nested.into()))?));
             }
         }
         Ok(values)
@@ -577,7 +602,7 @@ impl Runtime {
                 .try_reserve_exact(types.len())
                 .map_err(|e| Error::ResourceLimit(e.to_string()))?;
             for ty in types {
-                let value = Value::Object(self.reflection_object(RuntimeToken::Type(ty))?);
+                let value = Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?);
                 self.transient_roots.push(value.clone());
                 values.push(value);
             }
@@ -643,7 +668,7 @@ impl Runtime {
             }
         }
         Ok(Some(match found {
-            Some(ty) => Value::Object(self.reflection_object(RuntimeToken::Type(ty))?),
+            Some(ty) => Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?),
             None => Value::Null,
         }))
     }
@@ -823,7 +848,7 @@ impl Runtime {
                     };
                     Ok(Some(match other {
                         Some(other) => {
-                            Value::Object(self.reflection_object(RuntimeToken::Type(other))?)
+                            Value::Object(self.reflection_object(RuntimeToken::Type(other.into()))?)
                         }
                         None => Value::Null,
                     }))
@@ -846,6 +871,8 @@ impl Runtime {
                         } else {
                             return Err(unsupported(e));
                         }
+                    } else if let Some(definition) = self.uncatalogued_corlib_type(&ty) {
+                        definition.token
                     } else if ty.is_builtin() {
                         self.type_intrinsic_metadata(&ty)?.token
                     } else {
@@ -857,6 +884,7 @@ impl Runtime {
                     !self.is_generic_parameter(&ty)
                         && !self.compound_elements.contains_key(&ty)
                         && ty.is_builtin()
+                        && self.uncatalogued_corlib_type(&ty).is_none()
                         && self.type_intrinsic_metadata(&ty)?.primitive,
                 ),
                 "get_IsEnum" => {
@@ -864,7 +892,7 @@ impl Runtime {
                         || self.compound_elements.contains_key(&ty)
                     {
                         false
-                    } else if ty.is_builtin() {
+                    } else if ty.is_builtin() && self.uncatalogued_corlib_type(&ty).is_none() {
                         self.type_intrinsic_metadata(&ty)?.is_enum
                     } else {
                         match self.type_base(&ty, 0)? {

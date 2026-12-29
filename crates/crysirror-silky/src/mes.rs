@@ -1,7 +1,7 @@
 //! Checked code-relative addresses for Silky's MES/LIB instruction stream.
 pub(crate) mod machine;
 use crate::profile;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 fn string_at<'a>(bytes: &mut &'a [u8]) -> Result<&'a [u8]> {
     let end = bytes
@@ -68,12 +68,22 @@ pub(crate) struct Module {
     labels: Vec<u32>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ChoiceIndex {
+    AfterMarker,
+    PrimaryLabel,
+}
+
 impl Module {
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     pub(crate) fn parse(name: &str, bytes: Vec<u8>) -> Result<Self> {
+        Self::checked(name, bytes, ChoiceIndex::AfterMarker)
+    }
+
+    pub(crate) fn checked(name: &str, bytes: Vec<u8>, index: ChoiceIndex) -> Result<Self> {
         ensure!(
             bytes.len() <= 2 << 20,
             "{name}: module exceeds profile limit"
@@ -98,8 +108,7 @@ impl Module {
             let pc = code.len() - cursor.len();
             let op = cursor[0];
             ensure!(
-                matches!(op, 0x00..=0x06 | 0x0a..=0x11 | 0x14..=0x1c |
-                0x32..=0x38 | 0x3a..=0x43),
+                matches!(op, 0x00..=0x06 | 0x0a..=0x11 | 0x14..=0x1c | 0x32..=0x43),
                 "{name}:{pc:#x}: unsupported MES opcode {op:#04x}"
             );
             let ins = instruction(code, pc, &mut cursor)
@@ -108,9 +117,35 @@ impl Module {
             match ins.op {
                 0x14..=0x16 | 0x1b => targets.push((pc, ins.op, ins.integer)),
                 0x1a => {
+                    // A marker starts a block and always falls through, even when
+                    // the table stores a different, same-numbered primary label.
                     let id = ins.integer as usize;
-                    ensure!(secondary.get(id) == Some(&((code.len() - cursor.len()) as u32)),
-                        "{name}:{pc:#x}: choice label does not match header");
+                    let Some(&offset) = secondary.get(id) else {
+                        bail!(
+                            "{name}:{pc:#x}: choice {} outside secondary table",
+                            ins.integer
+                        );
+                    };
+                    ensure!(!seen_secondary[id], "{name}:{pc:#x}: duplicate choice {id}");
+                    let expected = match index {
+                        ChoiceIndex::AfterMarker => {
+                            ensure!(!cursor.is_empty(), "{name}:{pc:#x}: missing choice body");
+                            (code.len() - cursor.len()) as u32
+                        }
+                        ChoiceIndex::PrimaryLabel => {
+                            ensure!(
+                                cursor.first() == Some(&0x19),
+                                "{name}:{pc:#x}: expected label after choice {id}"
+                            );
+                            *labels.get(id).with_context(|| {
+                                format!("{name}:{pc:#x}: no primary label for choice {id}")
+                            })?
+                        }
+                    };
+                    ensure!(
+                        offset == expected,
+                        "{name}:{pc:#x}: choice {id} points to {offset:#x}, expected {expected:#x}"
+                    );
                     seen_secondary[id] = true;
                 }
                 0x19 => {
@@ -180,6 +215,120 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires external unpacked Fuyukuru modules"]
+    fn installed_indexed_modules() -> Result<()> {
+        let mut scenarios = std::collections::BTreeSet::new();
+        let mut library = None;
+        for entry in std::fs::read_dir(std::env::var("FUYUKURU_SCRIPTS")?)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
+            if name == "_SAMPLE.MES" || !(name.ends_with(".MES") || name.ends_with(".LIB")) {
+                continue;
+            }
+            let module = Module::checked(
+                &name,
+                std::fs::read(entry.path())?,
+                ChoiceIndex::PrimaryLabel,
+            )?;
+            if name.ends_with(".LIB") {
+                assert_eq!(name, "LIBLARY.LIB");
+                assert!(library.is_none());
+                library = Some(machine::Library::load(module)?);
+            } else {
+                assert!(scenarios.insert(name));
+            }
+        }
+        let library = library.context("missing LIBLARY.LIB")?;
+        assert_eq!(library.registration_count(), 45);
+        assert_eq!(scenarios.len() + 1, 58);
+        Ok(())
+    }
+
+    fn indexed(primary: &[u32], secondary: &[u32], code: &[u8]) -> Vec<u8> {
+        let mut bytes = (primary.len() as u32).to_le_bytes().to_vec();
+        bytes.extend((secondary.len() as u32).to_le_bytes());
+        for pc in primary.iter().chain(secondary) {
+            bytes.extend(pc.to_le_bytes());
+        }
+        bytes.extend(code);
+        bytes
+    }
+
+    #[test]
+    fn secondary_indices_have_one_verified_layout_per_profile() {
+        // Choice 0 refers to primary label 0 even though label 1 follows it.
+        let code = [0x19, 0, 0, 0, 0, 0x1a, 0, 0, 0, 0, 0x19, 0, 0, 0, 1, 0];
+        let fixture = |pc| indexed(&[0, 10], &[pc], &code);
+        let primary = |b| Module::checked("test", b, ChoiceIndex::PrimaryLabel);
+        assert!(primary(fixture(0)).is_ok());
+        assert!(Module::parse("test", fixture(0)).is_err());
+        assert!(Module::parse("test", fixture(10)).is_ok());
+        assert!(primary(fixture(10)).is_err());
+        let mut unknown = code;
+        unknown[9] = 2;
+        assert!(primary(indexed(&[0, 10], &[0], &unknown)).is_err());
+        for bad in [1, 5, 11, 255, u32::MAX] {
+            assert!(primary(fixture(bad)).is_err());
+            assert!(Module::parse("test", fixture(bad)).is_err());
+        }
+        let no_label = [0x19, 0, 0, 0, 0, 0x1a, 0, 0, 0, 0, 0];
+        assert!(primary(indexed(&[0], &[0], &no_label)).is_err());
+        assert!(Module::parse("test", indexed(&[0], &[10], &no_label)).is_ok());
+    }
+
+    #[test]
+    fn choice_indices_require_unique_markers_and_real_primary_labels() {
+        let primary = |b| Module::checked("broken", b, ChoiceIndex::PrimaryLabel);
+        let pair = [0x1a, 0, 0, 0, 0, 0x19, 0, 0, 0, 0];
+        let mut two = [pair, pair].concat();
+        two[19] = 1;
+        // Both markers claim the same valid primary address.
+        assert!(primary(indexed(&[5, 15], &[5], &two)).is_err());
+        two[14] = 1;
+        assert!(primary(indexed(&[5, 15], &[5, 15], &two)).is_ok());
+        for (labels, choices) in [
+            (&[5, 15][..], &[5][..]), // missing secondary for marker 1
+            (&[5], &[5, 15]),         // no primary for marker 1
+            (&[5, 15], &[5, 15, 0]),  // missing marker
+            (&[5, 16], &[5, 16]),     // both tables point inside the label operand
+        ] {
+            let err = primary(indexed(labels, choices, &two)).unwrap_err();
+            assert!(err.to_string().contains("broken"), "{err}");
+        }
+        for id in [2, u32::MAX] {
+            two[11..15].copy_from_slice(&id.to_be_bytes());
+            let data = indexed(&[5, 15], &[5, 15], &two);
+            assert!(primary(data.clone()).is_err());
+            assert!(Module::parse("test", data).is_err());
+        }
+    }
+
+    #[test]
+    fn a_choice_marker_falls_through_in_both_layouts() -> Result<()> {
+        use machine::{Event, Library, Machine};
+        let lib = Library::load(Module::parse("lib", script(&[0]))?)?;
+        let code = [0x19, 0, 0, 0, 0, 0x1a, 0, 0, 0, 0, 0x19, 0, 0, 0, 1, 0];
+        for (layout, pc) in [
+            (ChoiceIndex::AfterMarker, 10),
+            (ChoiceIndex::PrimaryLabel, 0),
+        ] {
+            let module = Module::checked("choice", indexed(&[0, 10], &[pc], &code), layout)?;
+            let mut vm = Machine::new(0);
+            assert_eq!(vm.run(&module, &lib, &mut 4)?, Event::End);
+            assert_eq!((vm.label, vm.pc), (Some(1), 15));
+            vm.prepare_choices()?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn after_marker_requires_a_following_instruction() {
+        let bytes = indexed(&[], &[5], &[0x1a, 0, 0, 0, 0]);
+        let err = Module::parse("trailing", bytes).unwrap_err();
+        assert!(err.to_string().contains("trailing:0x0"), "{err}");
+    }
+
+    #[test]
     fn multiplication_leaves_the_following_bitwise_or_as_an_instruction() {
         let module = Module::parse("expression", script(&[0x36, 0x3d, 0])).unwrap();
         assert_eq!(module.fetch(0).unwrap().1, 1);
@@ -210,6 +359,22 @@ mod tests {
             assert!(error.contains("broken:0x1"), "{error}");
         }
         assert!(Module::parse("bad table", vec![255; 12]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the external Kimaten script catalog"]
+    fn installed_original_layout_checks_the_whole_catalog() -> Result<()> {
+        let mut checked = 0;
+        for entry in std::fs::read_dir(std::env::var("KIMATEN_SCENE_SCRIPTS")?)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
+            if name.ends_with(".MES") || name.ends_with(".LIB") {
+                Module::parse(&name, std::fs::read(entry.path())?)?;
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 67);
+        Ok(())
     }
 
     #[test]

@@ -118,3 +118,38 @@ fn player_file_tree_coverage() {
     eprintln!("classes without a tree {missing:?}");
     eprintln!("{scripts} MonoBehaviours; {} script ids without a bundle tree", scripts_missing.len());
 }
+
+/// `MONO_DATA=<Game_Data>`: every engine object of a player without type trees
+/// decodes completely under the built-in class layouts.
+#[test]
+#[ignore = "needs MONO_DATA"]
+fn built_in_layouts_decode_every_engine_object() {
+    let data = PathBuf::from(std::env::var_os("MONO_DATA").unwrap());
+    let mut names: Vec<_> = std::fs::read_dir(&data)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p.file_name().unwrap().to_string_lossy().to_string();
+            (n.starts_with("level") && !n.contains('.')) || n.ends_with(".assets") || n == "globalgamemanagers"
+        })
+        .collect();
+    names.sort();
+    let mut decoded = 0;
+    let mut failures: BTreeMap<(i32, String), usize> = BTreeMap::new();
+    for path in names {
+        let file = SerializedFile::open(open(&path)).unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+        let mut registry = TreeRegistry::default();
+        for (class, tree) in crysirror_unity::layouts::for_version(&file.unity_version) {
+            registry.insert_class(class, tree);
+        }
+        for info in file.objects.iter().filter(|i| i.class_id != class_id::MONO_BEHAVIOUR) {
+            match file.decode_using(info, &registry) {
+                Ok(_) => decoded += 1,
+                Err(e) => *failures.entry((info.class_id, format!("{e:#}").replace(&info.path_id.to_string(), "#"))).or_default() += 1,
+            }
+        }
+    }
+    eprintln!("{decoded} objects decoded; failures {failures:#?}");
+    assert!(failures.is_empty());
+}

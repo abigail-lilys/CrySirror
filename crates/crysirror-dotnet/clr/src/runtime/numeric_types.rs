@@ -434,7 +434,8 @@ fn output_ref(vm: &Runtime, input: &Value, kind: Option<Kind>) -> Result<Managed
             return Err(invalid("numeric output array element type"));
         }
     }
-    if let ManagedByRef::MemoryView { target_element, .. } = address {
+    if let ManagedByRef::MemoryView(view) = address {
+        let MemoryView { target_element, .. } = &**view;
         let correct = if let Some(kind) = kind {
             target_element.is_builtin()
                 && target_element.generic_args.is_empty()

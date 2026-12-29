@@ -88,6 +88,17 @@ fn decoder_registry() -> RuntimeContext {
     ctx
 }
 
+/// Probe the AVC decoder registered for MP4 playback without decoding a frame.
+pub fn avc_decoder_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        decoder_registry()
+            .codecs
+            .first_decoder(&CodecParameters::video("h264".into()))
+            .is_ok()
+    })
+}
+
 /// Can this build instantiate the same software HEVC decoder used by
 /// MP4 playback? This is not a claim that all bitstreams or profiles play.
 pub fn hevc_decoder_available() -> bool {

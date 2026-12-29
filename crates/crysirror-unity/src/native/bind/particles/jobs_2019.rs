@@ -85,7 +85,7 @@ fn commit(e: &Engine, vm: &mut Runtime, id: i32) -> R<()> {
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
-    if e.unity_version != "2019.4.9f1" {
+    if !e.since(2019, 1) {
         return;
     }
     on(vm, e, PS, &["GetManagedJobData"], 0, false, |e, vm, a| {

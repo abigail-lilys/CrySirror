@@ -144,7 +144,7 @@ impl Runtime {
                 let handle = FieldHandle::new(index, token, TypeHandle::new(index, owner_token));
                 self.emit_field_types.insert(handle.clone(), declared);
                 // The FieldInfo of the new row, typed as a FieldBuilder.
-                let object = self.reflection_object(RuntimeToken::Field(handle))?;
+                let object = self.reflection_object(RuntimeToken::Field(handle.into()))?;
                 let builder = self.builtin_type(FIELD_BUILDER);
                 if let ObjectData::Reflection { ty, .. } = self.heap.get_mut(object)? {
                     *ty = builder;
@@ -173,7 +173,7 @@ impl Runtime {
                 if !matches!(init, Value::Null) {
                     self.emit_execute(&init, &[])?;
                 }
-                let object = Value::Object(self.reflection_object(RuntimeToken::Type(ty))?);
+                let object = Value::Object(self.reflection_object(RuntimeToken::Type(ty.into()))?);
                 self.emit_set(&args[0], B_CREATED, object.clone())?;
                 Ok(Some(object))
             }

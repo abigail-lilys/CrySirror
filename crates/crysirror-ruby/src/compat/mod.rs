@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MPL-2.0
 //! The standard library pieces MRI 1.8 / 1.9 programs expect and mruby lacks: Zlib, string
 //! encodings and transcoding, and the methods each generation had (or still had). Installed
 //! once per VM after [`Vm::dialect`] is set.

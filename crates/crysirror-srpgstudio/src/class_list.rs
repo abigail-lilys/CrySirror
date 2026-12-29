@@ -94,7 +94,7 @@
 //! `+0x154` over `+0x58` (class 4, skills), `+0x150` over `+0x5C` (class
 //! `0xCB`) and `+0x158` over `+0x60` (class `0xDD`). Which of the latter two is
 //! the weapon-type list and which the race list is not proven, so those two
-//! member bindings stay `SATD-srpgstudio-class-list`; the `+0x154` list is
+//! member bindings stay `class list`; the `+0x154` list is
 //! `getSkillReferenceList` (slot 21, `0x42DBB0`). The `+0xC4`/`+0xC8`/`+0xCC`
 //! `0x9D0` lists are arrays built by `0x476AA0`, not these reference lists.
 
@@ -102,16 +102,16 @@ use anyhow::{Result, bail};
 
 use crate::event::DataSection;
 
-/// Debt id: the `IScriptClass` member bindings the probe did not prove, the
+/// Gap: the `IScriptClass` member bindings the probe did not prove, the
 /// `+0x144` wrapper's writer and the two-word `getMaxLv` choice.
-pub const SATD_CLASS_LIST: &str = "SATD-srpgstudio-class-list";
+pub const GAP_CLASS_LIST: &str = "class list";
 
-/// Debt id: the class record's `+0x130` custom-data text, which the binder
+/// Gap: the class record's `+0x130` custom-data text, which the binder
 /// `0x4778D0` evaluates through `sys_getObjectFromString` (`0x46F8C0`) into the
 /// `+0x15C` object `IScriptClass.custom` (`0x42E040`) answers. This port does
 /// not run a record's custom-data text, so the member fails by name instead of
 /// answering an empty object the record does not describe.
-pub const SATD_CLASS_CUSTOM: &str = "SATD-srpgstudio-class-custom";
+pub const GAP_CLASS_CUSTOM: &str = "class custom";
 
 /// Upper bound on one list count, so a corrupt count fails by name.
 const MAX_RECORDS: u32 = 1 << 16;
@@ -319,7 +319,7 @@ pub fn decode(section: &DataSection, tag: u32, from: usize) -> Result<ClassList>
         bail!(
             "srpgstudio class list: the container tag {tag:#x} is below {MIN_TAG:#x}; the \
              presence reader (0x483B50) and the three 0x9D0 lists (0x476AA0) change shape \
-             below it and this port does not price those branches ({SATD_CLASS_LIST})"
+             below it and this port does not price those branches ({GAP_CLASS_LIST})"
         );
     }
     let bytes = section.bytes();
@@ -347,7 +347,7 @@ pub fn decode(section: &DataSection, tag: u32, from: usize) -> Result<ClassList>
         Some(list) => Ok(list),
         None => bail!(
             "srpgstudio class list: the section carries no class-0 list followed by a class-1 \
-             list; the base-data block is not addressed ({SATD_CLASS_LIST})"
+             list; the base-data block is not addressed ({GAP_CLASS_LIST})"
         ),
     }
 }
@@ -549,7 +549,7 @@ impl Cursor<'_> {
             bail!(
                 "srpgstudio class: the record at {at:#x} is read at tag {:#x}; below 0x43F the \
                  three 0x9D0 lists are built as arrays by 0x476AA0, which this port does not \
-                 price ({SATD_CLASS_LIST})",
+                 price ({GAP_CLASS_LIST})",
                 self.tag
             );
         }

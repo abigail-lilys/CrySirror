@@ -62,10 +62,28 @@ fn opacity_reports_the_actual_applied_byte_during_automatic_tick_and_finish() {
     assert!(restored.motion_status(ClientId(1),1).unwrap().tracks.is_empty());
 }
 #[test]
+fn depth_scale_can_flatten_and_reverse_without_hiding_a_flat_sprite() {
+    let mut layers = LayerSystem::default();
+    let owner = ClientId(1);
+    put(&mut layers, owner);
+    for target in [0., -1.] {
+        let batch = commands(json!([{
+            "op": "begin_motion", "id": 1,
+            "track": {"property": "scale_z", "to": target, "duration": 10}
+        }]));
+        layers.apply_batch(owner, &batch).unwrap();
+        layers.tick(10);
+        layers.validate().unwrap();
+        assert_eq!(layers.get(owner, 1).unwrap().transform.scale_z, target);
+        assert_eq!(layers.frame([64, 64]).unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn invalid_visual_endpoints_and_ui_transform_tracks_roll_back() {
     let mut layers=LayerSystem::default();put(&mut layers,ClientId(1));
     let before=serde_json::to_value(&layers).unwrap();
-    for (property,to) in [("opacity",256.),("opacity",-1.),("scale_z",0.),("scale_z",-1.)] {
+    for (property,to) in [("opacity",256.),("opacity",-1.),("scale_z",4097.),("scale_z",-4097.)] {
         let batch=commands(json!([
             {"op":"set_visible","id":1,"visible":false},
             {"op":"begin_motion","id":1,"track":{"property":property,"to":to,"duration":10}}

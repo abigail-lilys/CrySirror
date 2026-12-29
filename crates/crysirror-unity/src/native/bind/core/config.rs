@@ -101,7 +101,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             }
         },
     );
-    if e.unity_version.starts_with("2019.") {
+    if e.since(2019, 1) {
         localization(vm, e);
     }
 }

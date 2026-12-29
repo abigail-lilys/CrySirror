@@ -10,11 +10,10 @@ programs rely on. It is a language runtime rather than an engine adapter; the RG
 | Part | Origin | Licence |
 | --- | --- | --- |
 | VM (`src/` except `compile/`, `compat/`, `regexp/engine.rs`) | SabiRuby 0.9.0 from crates.io, repository commit `a3a798df4626e747ac913a9e7b590207b411c223` (`github.com/sabiruby/sabiruby`) | MIT ([LICENSE](LICENSE)), mruby core library bytecode MIT ([LICENSE-mruby](LICENSE-mruby)) |
-| `src/compile/` | CrySirror. The code generator follows mruby-compiler `codegen.c` (mruby 4.1.0-rc, commit `3cf73ee`, MIT) for register, call, catch-table and loop layouts | MIT |
-| `src/regexp/engine.rs`, `src/compat/` | CrySirror | MIT |
+| `src/compile/` | CrySirror. The code generator follows mruby-compiler `codegen.c` (mruby 4.1.0-rc, commit `3cf73ee`, MIT) for register, call, catch-table and loop layouts | MPL-2.0 |
+| `src/regexp/engine.rs`, `src/compat/` | CrySirror | MPL-2.0 |
 
-The crate keeps the upstream licence so that the forked files stay under their original
-terms. Upstream documentation is kept in [`docs/`](docs) and [UPSTREAM-README.md](UPSTREAM-README.md).
+The forked SabiRuby files keep their upstream MIT licence; CrySirror's own files are MPL-2.0. Upstream documentation is kept in [`docs/`](docs) and [UPSTREAM-README.md](UPSTREAM-README.md).
 
 ## What CrySirror changed
 

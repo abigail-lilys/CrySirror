@@ -72,6 +72,7 @@ pub(super) struct Instances {
     entries: BTreeMap<i32, Registered>,
     links: BTreeMap<i32, Link>,
     next_link: i32,
+    scene_links: BTreeMap<i32, i32>,
     scenes: BTreeMap<i32, Option<Baked>>,
     next: i32,
     /// Surfaces built at run time, by NavMeshData asset.
@@ -112,8 +113,8 @@ pub(super) fn data_pose(e: &Engine, id: i32) -> R<(Vec3, Quat)> {
 }
 
 /// Make `surface` the data of asset `id`: its registered instances use it
-/// from now on, and its source bounds and build climb are recorded.
-pub(super) fn install_built(e: &Engine, id: i32, surface: Surface, center: Vec3, extents: Vec3, climb: f32) -> R<()> {
+/// from now on, and its source bounds and build settings are recorded.
+pub(super) fn install_built(e: &Engine, id: i32, surface: Surface, center: Vec3, extents: Vec3, built: &crate::navmesh::build::Settings) -> R<()> {
     let surface = Arc::new(surface);
     {
         let mut w = e.world()?;
@@ -125,7 +126,14 @@ pub(super) fn install_built(e: &Engine, id: i32, surface: Surface, center: Vec3,
                 ("m_Center".into(), Field::Floats(center.to_array().to_vec())),
                 ("m_Extent".into(), Field::Floats(extents.to_array().to_vec())),
             ])));
-            f.set("m_NavMeshBuildSettings", Field::Struct(Fields(vec![("agentClimb".into(), Field::Float(f64::from(climb)))])));
+            f.set("m_NavMeshBuildSettings", Field::Struct(Fields([
+                ("agentRadius", built.radius),
+                ("agentHeight", built.height),
+                ("agentSlope", built.slope_degrees),
+                ("agentClimb", built.climb),
+                ("cellSize", built.cell),
+                ("minRegionArea", built.min_region_area),
+            ].map(|(name, v)| (name.into(), Field::Float(f64::from(v)))).to_vec())));
         }
     }
     let mut settings = data(e)?;
@@ -204,11 +212,12 @@ fn sync_scenes(e: &Engine) -> R<()> {
         let mut baked = None;
         if let Some(info) = info {
             let bytes = files.files[file].file.bytes(info).map_err(anyhow_err)?;
-            if bytes.len() != 12 {
+            if !matches!(bytes.len(), 8 | 12) {
                 return Err(host("unsupported NavMeshSettings PPtr layout"));
             }
             let file_id = i32::from_le_bytes(bytes[0..4].try_into().unwrap());
-            let path_id = i64::from_le_bytes(bytes[4..12].try_into().unwrap());
+            let path_id = if bytes.len() == 8 {i64::from(i32::from_le_bytes(bytes[4..8].try_into().unwrap()))}
+                else {i64::from_le_bytes(bytes[4..12].try_into().unwrap())};
             if path_id != 0 {
                 let file = files
                     .resolve(file, file_id)
@@ -487,7 +496,66 @@ pub(super) fn project(e: &Engine, at: Vec3, radius: f32, agent: Option<i32>, are
     Ok(placement(e, at, radius, agent, areas)?.map(|(hit, _)| hit.point))
 }
 
+// In the early API the scene asks the manager to publish all authored
+// OffMeshLink components. Keep their handles stable across repeated calls.
+fn publish_scene_links(e: &Engine, vm: &mut Runtime) -> R<()> {
+    use crate::native::bind::props;
+    let ids = {
+        let w = e.world()?;
+        w.component_ids(191).iter().copied().filter(|&id| {
+            w.obj(id).is_ok_and(|o| matches!(&o.kind, Kind::Component(c) if c.enabled && w.active_in_hierarchy(c.go)
+                && w.go(c.go).is_ok_and(|go| go.scene != crate::native::loader::ASSET_SCENE)))
+        }).collect::<Vec<_>>()
+    };
+    let mut found = Vec::new();
+    for id in ids {
+        let Some(a) = props::object_id(e, vm, id, "m_Start")? else {continue};
+        let Some(b) = props::object_id(e, vm, id, "m_End")? else {continue};
+        let (start, end) = {let w = e.world()?; (w.world_position(a)?, w.world_position(b)?)};
+        let (f, _) = props::component_fields(e, id)?;
+        let area = f.int("m_NavMeshLayer").or_else(|| f.int("m_Area")).unwrap_or(0);
+        if !(0..32).contains(&area) {return Err(host("invalid OffMeshLink area"));}
+        found.push((id, Link {
+            active: f.bool("m_Activated").unwrap_or(true), area: area as u32,
+            agent: f.int("m_AgentTypeID").unwrap_or(0) as i32,
+            cost: f.float("m_CostOverride").unwrap_or(-1.) as f32,
+            bidirectional: f.bool("m_BiDirectional").unwrap_or(true),
+            start, end, width: 0., owner: id,
+        }));
+    }
+    let mut settings = data(e)?;
+    let inst = &mut settings.baked;
+    let mut old = std::mem::take(&mut inst.scene_links);
+    for (id, link) in found {
+        let handle = match old.remove(&id) {
+            Some(i) => i,
+            None => {
+                inst.next_link = inst.next_link.checked_add(1).ok_or_else(||host("NavMesh link handle space exhausted"))?;
+                inst.next_link
+            }
+        };
+        inst.scene_links.insert(id, handle);
+        inst.links.insert(handle, link);
+    }
+    for handle in old.values() {inst.links.remove(handle);}
+    settings.agent_runtime.invalidate(None);
+    Ok(())
+}
+
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    on(vm, e, NAV, &["AddOffMeshLinks"], 0, true, |e, vm, _| {
+        publish_scene_links(e, vm)?;
+        Ok(None)
+    });
+    on(vm, e, NAV, &["RestoreNavMesh"], 0, true, |e, _, _| {
+        let old = std::mem::take(&mut data(e)?.baked.scenes);
+        if let Err(err) = sync_scenes(e) {
+            data(e)?.baked.scenes = old;
+            return Err(err);
+        }
+        data(e)?.agent_runtime.invalidate(None);
+        Ok(None)
+    });
     on(
         vm,
         e,
@@ -723,6 +791,21 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
     on(vm, e, NAV, &["IsValidLinkHandle"], 1, true, |e, _, a| {
         Ok(Some(Value::I32(i32::from(data(e)?.baked.links.contains_key(&a[0].as_i32()?)))))
     });
+    // From 2023 links are switched and queried through their handle. No
+    // agent reserves a link, so none is occupied.
+    on(vm, e, NAV, &["SetOffMeshConnectionActive"], 2, true, |e, _, a| {
+        let active = crate::native::math::bool_arg(&a[1])?;
+        let mut settings = data(e)?;
+        let changed = settings.baked.links.get_mut(&a[0].as_i32()?).is_some_and(|l| std::mem::replace(&mut l.active, active) != active);
+        if changed {
+            settings.agent_runtime.invalidate(None);
+        }
+        Ok(None)
+    });
+    on(vm, e, NAV, &["IsOffMeshConnectionActive"], 1, true, |e, _, a| {
+        Ok(Some(Value::I32(i32::from(data(e)?.baked.links.get(&a[0].as_i32()?).is_some_and(|l| l.active)))))
+    });
+    on(vm, e, NAV, &["IsOffMeshConnectionOccupied"], 1, true, |_, _, _| Ok(Some(Value::I32(0))));
     on(vm, e, NAV, &["InternalSetLinkOwner"], 2, true, |e, _, a| {
         let mut settings = data(e)?;
         let Some(link) = settings.baked.links.get_mut(&a[0].as_i32()?) else { return Ok(Some(Value::I32(0))) };
@@ -741,6 +824,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         let baked = &mut settings.baked;
         baked.entries.clear();
         baked.links.clear();
+        baked.scene_links.clear();
         for scene in baked.scenes.values_mut() {
             *scene = None;
         }
@@ -766,7 +850,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
     }
     for is_static in [true, false] {
-        on(vm, e, "UnityEngine.AI.OffMeshLinkData", &["GetOffMeshLinkInternal"], 1, is_static, move |e, _, a| {
+        on(vm, e, "UnityEngine.AI.OffMeshLinkData", &["GetOffMeshLinkInternal", "GetLinkOwnerInternal"], 1, is_static, move |e, _, a| {
             let id = a[usize::from(!is_static)].as_i32()?;
             let w = e.world()?;
             Ok(Some(w.wrapper_opt(w.objects.contains_key(&id).then_some(id))))
@@ -823,4 +907,52 @@ pub(super) fn closest_edge_hit(e: &Engine, vm: &mut Runtime, at: Vec3, agent: Op
         result.fields.insert(field, value);
     }
     Ok((Value::Struct(result), found.is_some()))
+}
+
+#[test]
+#[ignore = "requires installed Mono UnityEngine AI modules"]
+fn original_transformed_navigation_arrays() -> anyhow::Result<()> {
+    use crate::{managed::Value as Field, native::{bind, session}};
+    use std::{env, fs, path::PathBuf};
+    let dir = PathBuf::from(env::var("UNITY_FRAMEWORK_DIR")?);
+    let version = env::var("UNITY_FRAMEWORK_VERSION")?;
+    let mut vm = Runtime::with_game_config(Default::default());
+    for name in ["mscorlib", "netstandard", "UnityEngine.ScriptingModule", "UnityEngine.CoreModule"] {
+        let file = dir.join(format!("{name}.dll"));
+        if file.is_file() { vm.load_assembly(&fs::read(file)?)?; }
+    }
+    let ai = vm.load_assembly(&fs::read(dir.join("UnityEngine.AIModule.dll"))?)?;
+    let e = session::empty_engine_for_target(&version,[800,600],Some(24));
+    bind::install(&mut vm,&e);
+    let call = vm.find_method(ai, NAV, "CalculateTriangulation", 0)?;
+    let read = |vm: &mut Runtime| -> anyhow::Result<_> {
+        let value = vm.invoke(call.clone(), &[])?.unwrap();
+        let array = |name| {
+            let v = bind::extras::get_field(vm,&value,name)?;
+            vm.array_values(&v)
+        };
+        Ok((array("vertices")?, array("indices")?, array("areas")?))
+    };
+    assert_eq!(read(&mut vm)?, (vec![],vec![],vec![]));
+    let surface = Surface::decode(&Fields(vec![("m_NavMeshTiles".into(),
+        Field::Array(vec![crate::navmesh::tests::rectangle(0,0,0)])),
+        ("m_NavMeshBuildSettings".into(), Field::Struct(Fields(vec![
+            ("agentClimb".into(),Field::Float(0.3))
+        ]))) ]))?;
+    // Registered data exists independently of the loaded scene set.
+    data(&e)?.baked.entries.insert(1, Registered { asset: 1, owner: 0, baked: Baked {
+        surface: Arc::new(surface), has_height_adjustments:false, agent:0,
+        position:Vec3::new(3.,4.,5.), rotation:Quat::IDENTITY,
+    }});
+    let (vertices, indices, areas) = read(&mut vm)?;
+    assert_eq!(vertices.len(),4);
+    for (key, n) in [("x",3.),("y",4.),("z",5.)] {
+        assert_eq!(bind::extras::get_field(&vm, &vertices[0], key)?, Value::F32(n));
+    }
+    assert_eq!(indices, [0,1,2,0,2,3].map(Value::I32));
+    // The rectangle has area mask 1, i.e. area index 0.
+    assert_eq!(areas, [Value::I32(0),Value::I32(0)]);
+    data(&e)?.baked.entries.remove(&1);
+    assert_eq!(read(&mut vm)?, (vec![],vec![],vec![]));
+    Ok(())
 }

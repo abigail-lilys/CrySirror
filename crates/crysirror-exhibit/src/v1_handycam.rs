@@ -20,7 +20,7 @@
 //!
 //! The native random source is the C runtime's; this module uses its own
 //! generator. A positive blur blends frames with the previous output,
-//! which the host does not reproduce (SATD-exhibit-rld).
+//! which the host does not reproduce.
 use crate::clip::offset;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};

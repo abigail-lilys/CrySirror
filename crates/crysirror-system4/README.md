@@ -2,14 +2,23 @@
 
 [Opcode and syscall implementation list](../../docs/native-api/system4.md).
 
-Mode: `adopt`. Current source/parameter coverage and remaining limits:
+Mode: `adopt`. The adapter preserves the original sprite library across VM
+resets. Chipmunk view offsets use shared presentation layers so scripts can
+still read the unshifted native window surface.
+
+Current source/parameter coverage and remaining limits:
 [developer reference](../../docs/native-api/system4.md). Rance7's351 declared HLL names have
 semantic routes; this is not full-parameter or complete-game acceptance.
 
-`crysirror-system4` reads original AIN v5 and executes a bounded native VM
+`crysirror-system4` reads original AIN v0 to v10 and executes a bounded native VM
 subset. It is a first-class Rust workspace crate under GPL-2.0-or-later. No
 original C engine, renderer, SDL loop, font renderer, mixer or composed screen
 is embedded. See SOURCE.json and LICENSE for exact pinned provenance.
+
+The DALK opening and dungeon event textures use the shared
+[`alk` directory reader](../crysirror-formats-arc/src/alk.rs) on resident
+files. Empty slots retain their original numbers. Directory overlaps,
+truncated tables and out-of-range payloads fail before image decoding.
 
 The VM retains original byte PCs and i32/f32 bits, heap slot identity, sequence
 and reference counts, typed global/local/struct/array pages, two-word variable
@@ -198,3 +207,9 @@ shared input profile (Rance7 polls them), and AJP encoded-image metadata
 (libsys4 `ajp_init_metrics`). This is not complete-game acceptance.
 Diagnostics: `SYSTEM4_TRACE` logs HLL calls and input returns;
 `SYSTEM4_TRACE_CALLS=<substring>` logs matching script calls.
+
+Native libraries without an engine actor of their own are in `src/library`; how they
+are written, what they cover and what is missing is in the
+[developer reference](../../docs/native-api/system4.md#libraries). They follow xsystem4 at
+5d7336a6eee9 and were tested on constructed data only. `examples/system4_inspect.rs`
+reports what an owned copy needs, without running it.

@@ -13,7 +13,7 @@
 //! member the 255 script units actually reach — 98 of the 131 — because a
 //! declared member the copy never calls has no call site to read; the 33 that
 //! are declared and never reached are listed in
-//! [`SATD_DENOMINATOR`] and are not rows.
+//! [`GAP_DENOMINATOR`] and are not rows.
 //!
 //! The 06.1 probe reported 101 distinct members. An exhaustive pass over the
 //! same store finds 98: three matches sat in comment text (`// Only this
@@ -53,8 +53,7 @@
 //!   reached: the handler leaves the port for a renderer, a scene driver, an
 //!   object graph, a handle table or a cursor warp the port does not have. A
 //!   call fails by name and names the recorded debt; it never reaches
-//!   the adapter with a guessed value. Every such row is registered in
-//!   `SATD.md`.
+//!   the adapter with a guessed value.
 //! * [`Status::OriginalNoop`] — the retail default provably does nothing. Only
 //!   used where the original's own definition shows it (an empty
 //!   `ScriptCall_Initialize` body, `ScriptCall_GetFriendDirectoryName`'s bare
@@ -105,14 +104,13 @@ use anyhow::{Result, bail};
 /// The embedded `MyScriptLib` library holds 169 type infos; interface
 /// `IRootItem` declares 131 functions, one per row of its `FUNCDESC` array.
 /// [`ROOT_MEMBERS`] holds the 98 of them this copy's 255 units reach, so the
-/// exercised set is a subset of the declared one and the gap is 33 members
-/// (`SATD-srpgstudio-host-denominator`).
+/// exercised set is a subset of the declared one and the gap is 33 members.
 pub const DENOMINATOR: &str = "131";
 
-/// Open contract for [`ROOT_MEMBERS`] rows (`SATD.md`).
-pub const SATD_ROOT_OPEN: &str = "SATD-srpgstudio-root-open";
-/// Open declared total for the host surface (`SATD.md`).
-pub const SATD_DENOMINATOR: &str = "SATD-srpgstudio-host-denominator";
+/// Open contract for [`ROOT_MEMBERS`] rows.
+pub const GAP_ROOT_OPEN: &str = "root open";
+/// Open declared total for the host surface.
+pub const GAP_DENOMINATOR: &str = "host denominator";
 /// Marker for the documented column: no official reference was consulted.
 pub const DOCUMENTED_UNCHECKED: &str =
     "not consulted: no official script reference is matched to 1.316";
@@ -233,8 +231,8 @@ pub struct RootMember {
     pub statically: &'static str,
     pub inferred: &'static str,
     pub status: Status,
-    /// Debt id when `status` is [`Status::Open`], empty otherwise.
-    pub satd: &'static str,
+    /// What is missing when `status` is [`Status::Open`], empty otherwise.
+    pub gap: &'static str,
 }
 
 const fn root_row(
@@ -245,7 +243,7 @@ const fn root_row(
     statically: &'static str,
     inferred: &'static str,
     status: Status,
-    satd: &'static str,
+    gap: &'static str,
 ) -> RootMember {
     RootMember {
         name,
@@ -257,7 +255,7 @@ const fn root_row(
         statically,
         inferred,
         status,
-        satd,
+        gap,
     }
 }
 
@@ -275,7 +273,7 @@ pub struct Hook {
     pub statically: &'static str,
     pub inferred: &'static str,
     pub status: Status,
-    pub satd: &'static str,
+    pub gap: &'static str,
 }
 
 const fn hook_row(
@@ -285,7 +283,7 @@ const fn hook_row(
     statically: &'static str,
     inferred: &'static str,
     status: Status,
-    satd: &'static str,
+    gap: &'static str,
 ) -> Hook {
     Hook {
         name,
@@ -296,7 +294,7 @@ const fn hook_row(
         statically,
         inferred,
         status,
-        satd,
+        gap,
     }
 }
 
@@ -348,7 +346,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Undefined,
         Dependency::Unset,
         "type library IRootItem slot 35 (vtable 0x00A8) declares drawAsyncEventData(); shapes [0]; 1 call site in 1 unit; e.g. executive\\executive-scriptcall.js:117",
-        "handler 0x426810 draws the event layer through 0x405280/0x448710/0x448FB0; the port has no renderer: the screen effect has no Visual variant (ADR 0105) and the port registers no async event list, so the call draws nothing and answers Undefined",
+        "handler 0x426810 draws the event layer through 0x405280/0x448710/0x448FB0; the port has no renderer: the screen effect has no Visual variant and the port registers no async event list, so the call draws nothing and answers Undefined",
         Status::Handled,
         "",
     ),
@@ -568,7 +566,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 58 (vtable 0x0104) declares getCurrentSession([RetVal] session As Object*); handler 0x426660 tests the base scene record's type at [0x502FB4]+0x56FB8 (TITLE 0 / EVENTTEST 9 answer null when the engine mode [0x502FB4] is -1; scene 6 chooses [0x5032C8] or [0x5032CC], every other scene [0x5032CC]), AddRefs the interface and answers it; the interface is constructed at 0x409F3F (wrapper vtable 0x4DEB70); shapes [0]; 229 call sites in 65 units; e.g. base\\base-listcommand.js:159",
-        "Object: the session interface the port holds from start-up. The stock SetupControl.setup reaches it before any map exists (MapLayer.prepareMapLayer -> UnitRangePanel.initialize asks for a map simulator), so an empty-map session is a native state; the port answers that object. getCurrentMapInfo answers null before newGame installs a map and otherwise the full IScriptMapInfo object over the installed record's cells (record cells, fixed background, reinforcements, forced sorties, local switches, conditions, shops, unit groups and the project map-colour table); getStartEndType/setStartEndType (+0x56F70) and getMapBoundaryValue/setMapBoundaryValue (+0x4F200, negative clamps to 0) answer the two session words the battle-setup entry stores; drawMapSet/drawMapGrid/drawUnitSet consume their native argument shapes and draw from the installed record (the chip set and its 32-pixel cells, the grid boundaries as one-pixel fills, and the unit char-chip cells), with an empty cell/unit set as the native empty state under SATD-srpgstudio-map-scene; getTerrainFromPos consumes its native (x, y, flag) shape, answers null before a map is installed and outside the map, and names the undecoded class-0x12C chip lists ([0x503270]+0x490/+0x4D0) and terrain tables (+0x210/+0x214) for an in-bounds cell under SATD-srpgstudio-map-scene; createMapSimulator answers the simulator's configuration setters, and the scroll/turn/unit members fail by name as the map scene is not stepped",
+        "Object: the session interface the port holds from start-up. The stock SetupControl.setup reaches it before any map exists (MapLayer.prepareMapLayer -> UnitRangePanel.initialize asks for a map simulator), so an empty-map session is a native state; the port answers that object. getCurrentMapInfo answers null before newGame installs a map and otherwise the full IScriptMapInfo object over the installed record's cells (record cells, fixed background, reinforcements, forced sorties, local switches, conditions, shops, unit groups and the project map-colour table); getStartEndType/setStartEndType (+0x56F70) and getMapBoundaryValue/setMapBoundaryValue (+0x4F200, negative clamps to 0) answer the two session words the battle-setup entry stores; drawMapSet/drawMapGrid/drawUnitSet consume their native argument shapes and draw from the installed record (the chip set and its 32-pixel cells, the grid boundaries as one-pixel fills, and the unit char-chip cells), with an empty cell/unit set as the native empty state under map scene; getTerrainFromPos consumes its native (x, y, flag) shape, answers null before a map is installed and outside the map, and names the undecoded class-0x12C chip lists ([0x503270]+0x490/+0x4D0) and terrain tables (+0x210/+0x214) for an in-bounds cell under map scene; createMapSimulator answers the simulator's configuration setters, and the scroll/turn/unit members fail by name as the map scene is not stepped",
         Status::Handled,
         "",
     ),
@@ -580,7 +578,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         "type library IRootItem slot 79 (vtable 0x0158) declares getDataEditor([RetVal] editor As Object*); shapes [0]; 4 call sites in 3 units; e.g. attack\\attack_flow.js:982",
         "handler 0x426560 copies the interface at [0x5032A4] with AddRef; the port models no data-editor object",
         Status::Open,
-        SATD_ROOT_OPEN,
+        GAP_ROOT_OPEN,
     ),
     root_row(
         "getDefaultMessageLayout",
@@ -638,7 +636,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 59 (vtable 0x0108) declares getExternalData([RetVal] data As Object*); shapes [0]; 40 call sites in 8 units; e.g. scene\\scene-title.js:851",
-        "handler 0x4266E0 copies the interface at [0x5032D4] with AddRef; the port answers the external-data object from in-memory state (new install: no clear point, no registered unit, empty env namespace; the on-disk user-data format and the env writers are Open, SATD-srpgstudio-user-data)",
+        "handler 0x4266E0 copies the interface at [0x5032D4] with AddRef; the port answers the external-data object from in-memory state (new install: no clear point, no registered unit, empty env namespace; the on-disk user-data format and the env writers are Open)",
         Status::Handled,
         "",
     ),
@@ -670,7 +668,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         "type library IRootItem slot 39 (vtable 0x00B8) declares getGlobalCustomRenderer([RetVal] obj As Object*); shapes [0]; 2 call sites in 1 unit; e.g. singleton\\singleton-rendercontrol.js:237",
         "handler 0x426B00 copies the interface at [0x503070] with AddRef; the port models no custom renderer",
         Status::Open,
-        SATD_ROOT_OPEN,
+        GAP_ROOT_OPEN,
     ),
     root_row(
         "getGraphicsManager",
@@ -678,7 +676,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 67 (vtable 0x0128) declares getGraphicsManager([RetVal] manager As Object*); shapes [0]; 53 call sites in 18 units; e.g. attack\\attack_commonbattle.js:962",
-        "Object: handler 0x4265C0 copies the interface at [0x5032A8]; the title path's drawable subset (drawText/drawCharText/drawTextRange/createCacheGraphics/setRenderCache/resetRenderCache) answers through the per-frame DrawList of src/draw.rs. fill/fillRange have no Visual variant (ADR 0105) and the cache pixel effects (setColor/drawParts) stay unread, so those members fail by name",
+        "Object: handler 0x4265C0 copies the interface at [0x5032A8]; the title path's drawable subset (drawText/drawCharText/drawTextRange/createCacheGraphics/setRenderCache/resetRenderCache) answers through the per-frame DrawList of src/draw.rs. fill/fillRange have no Visual variant and the cache pixel effects (setColor/drawParts) stay unread, so those members fail by name",
         Status::Handled,
         "",
     ),
@@ -688,7 +686,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 44 (vtable 0x00CC) declares getHpDecoration(type As Long, [RetVal] p As Object*); handler 0x426C80 builds a decoration through 0x4659D0 and the factory at [0x502FB4]; shapes [1]; 1 call site in 1 unit; e.g. singleton\\singleton-currentmap.js:438",
-        "Object: the decoration object's configuration half (beginDecoration/setFillColor/setStrokeInfo/addRectangle/addGauge/addHp/endDecoration, the members MapHpDecorator reaches at Setup); the object records each request and nothing rasterises because the port presents no map (SATD-srpgstudio-map-scene)",
+        "Object: the decoration object's configuration half (beginDecoration/setFillColor/setStrokeInfo/addRectangle/addGauge/addHp/endDecoration, the members MapHpDecorator reaches at Setup); the object records each request and nothing rasterises because the port presents no map",
         Status::Handled,
         "",
     ),
@@ -698,7 +696,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 46 (vtable 0x00D4) declares getIconDecoration([RetVal] p As Object*); handler 0x426D60 allocates through 0x49ADC7 and the factory at [0x50323C]; shapes [0]; 1 call site in 1 unit; e.g. singleton\\singleton-currentmap.js:565",
-        "Object: the decoration object's configuration half (beginDecoration/setCounterMax/addObjectType/endDecoration, the members MapIconDecorator reaches at Setup); the object records each request and nothing rasterises because the port presents no map (SATD-srpgstudio-map-scene)",
+        "Object: the decoration object's configuration half (beginDecoration/setCounterMax/addObjectType/endDecoration, the members MapIconDecorator reaches at Setup); the object records each request and nothing rasterises because the port presents no map",
         Status::Handled,
         "",
     ),
@@ -778,7 +776,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 70 (vtable 0x0134) declares getMaterialManager([RetVal] manager As Object*); handler 0x426620 copies the interface at [0x5032B4] with AddRef; shapes [0]; 23 call sites in 8 units; e.g. utility\\utility-messageanalyze.js:231",
-        "Object: the manager answers createImage(material, image) as an opaque image handle (the project material tables and their pixel resolution are not decoded, so the handle refuses every member by name); voicePlay/voiceStop need the material voice tables, which are a different list from the project sound table (SATD-srpgstudio-material-voice)",
+        "Object: the manager answers createImage(material, image) as an opaque image handle (the project material tables and their pixel resolution are not decoded, so the handle refuses every member by name); voicePlay/voiceStop need the material voice tables, which are a different list from the project sound table",
         Status::Handled,
         "",
     ),
@@ -798,7 +796,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 57 (vtable 0x0100) declares getMetaSession([RetVal] session As Object*); shapes [0]; 146 call sites in 25 units; e.g. eventcommand\\eventcommand-bonuschange.js:36",
-        "handler 0x4266C0 copies the interface at [0x5032D0] with AddRef; the port answers an in-memory meta-session singleton (new-session defaults: gold 0, empty variable/switch tables, empty global map). getDifficulty (0x425080) walks the runtime difficulty records at [0x503270]+0x230, matches the record id (+8) against the selected cell [0x502FB4]+4 and answers the record's wrapper (+0x34), falling back to the first record; the port answers the selection initializeMetaSession stored (null on this copy). The user-data persistence and the first-startup environment initialisation are Open (SATD-srpgstudio-user-data)",
+        "handler 0x4266C0 copies the interface at [0x5032D0] with AddRef; the port answers an in-memory meta-session singleton (new-session defaults: gold 0, empty variable/switch tables, empty global map). getDifficulty (0x425080) walks the runtime difficulty records at [0x503270]+0x230, matches the record id (+8) against the selected cell [0x502FB4]+4 and answers the record's wrapper (+0x34), falling back to the first record; the port answers the selection initializeMetaSession stored (null on this copy). The user-data persistence and the first-startup environment initialisation are Open",
         Status::Handled,
         "",
     ),
@@ -830,7 +828,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         "type library IRootItem slot 76 (vtable 0x014C) declares getObjectGenerator([RetVal] generator As Object*); shapes [0]; 1 call site in 1 unit; e.g. map\\map-turnchange.js:1171",
         "handler 0x426400 allocates through 0x49ADC7 and the factory at [0x50323C]; the port models no object generator",
         Status::Open,
-        SATD_ROOT_OPEN,
+        GAP_ROOT_OPEN,
     ),
     root_row(
         "getRandomNumber",
@@ -850,7 +848,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         "type library IRootItem slot 75 (vtable 0x0148) declares getResourceProfiler([RetVal] profiler As Object*); shapes [0]; 1 call site in 1 unit; e.g. utility\\utility-anime.js:979",
         "handler 0x426370 allocates through 0x49ADC7 and the factory at [0x50323C]; the port models no resource profiler",
         Status::Open,
-        SATD_ROOT_OPEN,
+        GAP_ROOT_OPEN,
     ),
     root_row(
         "getRestPreference",
@@ -868,7 +866,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 78 (vtable 0x0154) declares getSceneController([RetVal] manager As Object*); shapes [0]; 29 call sites in 14 units; e.g. attack\\attack_flow.js:283",
-        "handler 0x426540 copies the interface at [0x5032A0] with AddRef; the port answers the controller object: initializeMetaSession (member 0, handler 0x438F50, title gate, stores the selection at [0x502FB4]+4 through 0x416360) stores the difficulty in the meta session, getSceneBackgroundImage reads the project scene table (not decoded yet, so it answers null — the stock null branch leaves the scroll background empty), the other session-start entry points fail by name (SATD-srpgstudio-scene-table)",
+        "handler 0x426540 copies the interface at [0x5032A0] with AddRef; the port answers the controller object: initializeMetaSession (member 0, handler 0x438F50, title gate, stores the selection at [0x502FB4]+4 through 0x416360) stores the difficulty in the meta session, getSceneBackgroundImage reads the project scene table (not decoded yet, so it answers null — the stock null branch leaves the scroll background empty), the other session-start entry points fail by name",
         Status::Handled,
         "",
     ),
@@ -878,7 +876,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 80 (vtable 0x015C) declares getScreenEffect([RetVal] effect As Object*); shapes [0]; 9 call sites in 4 units; e.g. attack\\attack_easybattle.js:95",
-        "handler 0x426580 copies the interface at [0x503304] out of the engine object; the port answers the state object whose setAlpha/setRange store the requested fade and draw nothing — the full-screen fade has no Visual variant (ADR 0105)",
+        "handler 0x426580 copies the interface at [0x503304] out of the engine object; the port answers the state object whose setAlpha/setRange store the requested fade and draw nothing — the full-screen fade has no Visual variant",
         Status::Handled,
         "",
     ),
@@ -908,7 +906,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Object,
         Dependency::Unset,
         "type library IRootItem slot 45 (vtable 0x00D0) declares getSymbolDecoration(type As Long, [RetVal] p As Object*); handler 0x426CF0 builds a decoration through 0x4659D0 and the factory at [0x502FB4]; shapes [1]; 1 call site in 1 unit; e.g. singleton\\singleton-currentmap.js:513",
-        "Object: the decoration object's configuration half (beginDecoration/setFillColor/setLargeSize/addEllipse/endDecoration, the members MapSymbolDecorator reaches at Setup); the object records each request and nothing rasterises because the port presents no map (SATD-srpgstudio-map-scene)",
+        "Object: the decoration object's configuration half (beginDecoration/setFillColor/setLargeSize/addEllipse/endDecoration, the members MapSymbolDecorator reaches at Setup); the object records each request and nothing rasterises because the port presents no map",
         Status::Handled,
         "",
     ),
@@ -930,7 +928,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         "type library IRootItem slot 69 (vtable 0x0130) declares getVideoManager([RetVal] manager As Object*); shapes [0]; 4 call sites in 1 unit; e.g. attack\\attack_realbattle.js:2398",
         "handler 0x426600 copies the interface at [0x5032B0] with AddRef; the port models no video manager",
         Status::Open,
-        SATD_ROOT_OPEN,
+        GAP_ROOT_OPEN,
     ),
     root_row(
         "getViewportX",
@@ -1128,7 +1126,7 @@ pub const ROOT_MEMBERS: &[RootMember] = &[
         ResultClass::Boolean,
         Dependency::Unset,
         "type library IRootItem slot 26 (vtable 0x0084) declares openMap(mapId As Long, [RetVal] result As Boolean*); shapes [1]; 1 call site in 1 unit; e.g. utility\\utility-event.js:417",
-        "handler 0x427B40 pushes a map scene onto the stack at [0x502FB4]; the port steps no map scene, so an open request answers false and the demo entry degrades to NotEnter (SATD-srpgstudio-map-scene)",
+        "handler 0x427B40 pushes a map scene onto the stack at [0x502FB4]; the port steps no map scene, so an open request answers false and the demo entry degrades to NotEnter",
         Status::Handled,
         "",
     ),
@@ -1575,7 +1573,7 @@ pub fn call_root(
             "srpgstudio host_api: root member \"{member_name}\" is Open ({}); the type \
              library declares its shape but its handler's answer is not reached, so the \
              call fails instead of answering a guessed value",
-            member.satd
+            member.gap
         ),
         Status::OriginalNoop => return Ok(Variant::Undefined),
         Status::Handled => {}
@@ -1622,7 +1620,7 @@ pub fn call_hook(
             "srpgstudio host_api: hook \"ScriptCall_{hook_name}\" is Open ({}); its \
              argument shape is not established, so the call fails instead of passing \
              a guessed argument list",
-            hook.satd
+            hook.gap
         );
     }
     if args.len() != hook.args.len() {

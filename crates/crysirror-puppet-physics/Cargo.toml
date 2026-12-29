@@ -1,0 +1,12 @@
+[package]
+name = "crysirror-puppet-physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared puppet secondary motion (ragdoll physics) for Live2D, E-mote, LivLiv and engine rigs: pendulum strands, spring chains, normalisation, fixed steps and state snapshots"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

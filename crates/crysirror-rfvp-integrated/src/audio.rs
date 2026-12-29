@@ -1,12 +1,12 @@
 //! Native RFVP mixing over CrySirror's streaming codec API, without devices.
+use super::rfvp;
 use anyhow::{Result, ensure};
 use crysirror_audio::decoder::{self, AudioSource};
-use crysirror_rfvp_native as rfvp;
 use rfvp::host_api::*;
 use std::{collections::BTreeMap, sync::Arc};
-struct Source {
-    stream: AudioByteStream,
-    len: u64,
+pub(super) struct Source {
+    pub(super) stream: AudioByteStream,
+    pub(super) len: u64,
 }
 impl crysirror_core::service::AssetReader for Source {
     fn len(&self) -> crysirror_core::Result<u64> {
@@ -18,8 +18,8 @@ impl crysirror_core::service::AssetReader for Source {
             .map_err(|e| crysirror_core::Error::Io(format!("RFVP audio read: {e:?}")))
     }
 }
-struct Codecs;
-struct Decoder {
+pub(super) struct Codecs;
+pub(super) struct Decoder {
     source: Box<dyn AudioSource>,
     scratch: Vec<[f32; 2]>,
 }
@@ -52,7 +52,7 @@ impl SoftAudioVorbis for Codecs {
         )
     }
     fn open_stream(&mut self, stream: AudioByteStream) -> RfvpResult<(Decoder, AudioStreamDesc)> {
-        let len = stream.len()?;
+        let len = super::stream_len(&stream)?;
         Self::open_reader(
             decoder::open_asset(Arc::new(Source { stream, len }), None)
                 .map_err(|_| RfvpError::InvalidData)?,
@@ -73,8 +73,8 @@ impl SoftAudioVorbis for Codecs {
     fn close(&mut self, _: Decoder) {}
 }
 pub(super) struct Audio {
-    mixer: SoftAudioMixer<Codecs>,
-    loaded: BTreeMap<u32, usize>,
+    pub(super) mixer: SoftAudioMixer<Codecs>,
+    pub(super) loaded: BTreeMap<u32, usize>,
     carry: u64,
 }
 impl Audio {
@@ -90,12 +90,6 @@ impl Audio {
             loaded: BTreeMap::new(),
             carry: 0,
         }
-    }
-    pub fn observations(&self) -> Vec<(AudioStreamId, bool)> {
-        self.loaded
-            .keys()
-            .map(|&id| (AudioStreamId(id), self.mixer.is_playing(AudioStreamId(id))))
-            .collect()
     }
     pub fn render(&mut self, ms: u64) -> Result<Vec<[f32; 2]>> {
         ensure!(ms <= 100, "RFVP audio time budget");
@@ -207,12 +201,4 @@ impl RfvpAudio for Audio {
     fn tick(&mut self, _: u64) -> RfvpResult<()> {
         Ok(())
     }
-}
-
-/// The same seekable native source can be retained by the managed movie worker.
-pub(super) fn media_reader(
-    stream: AudioByteStream,
-) -> RfvpResult<Arc<dyn crysirror_core::service::AssetReader>> {
-    let len = stream.len()?;
-    Ok(Arc::new(Source { stream, len }))
 }

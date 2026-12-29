@@ -19,7 +19,7 @@ fn reflected(vm: &Runtime, value: &Value) -> crysirror_dotnet::clr::Result<TypeH
         ObjectData::Reflection {
             target: RuntimeToken::Type(t),
             ..
-        } => Ok(t.clone()),
+        } => Ok(std::sync::Arc::unwrap_or_clone(t.clone())),
         _ => Err(Error::InvalidProgram(
             "Unity component call requires System.Type".into(),
         )),

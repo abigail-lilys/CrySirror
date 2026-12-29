@@ -17,7 +17,7 @@
 //! * [`State::Unsupported`] — a deliberate refusal with a reason. The call
 //!   fails visibly and issues no network, process or platform side effect.
 //! * [`State::Open`] — the contract is not established. The call fails
-//!   visibly; the entry is registered in `SATD.md`.
+//!   visibly.
 //!
 //! `OriginalNoop` is not used: no native call in this sample was confirmed to
 //! be a no-op.
@@ -262,7 +262,7 @@ pub const NATIVE_TAGS: &[Entry] = &[
     // the named `BOWS` slot plus `saveg.dat`/`system.dat` back into the
     // variable store, then `onLoad` (0x1ce3d9). The envelope is read; the
     // script-position frames and the container tails are named Open in
-    // `SATD-artemis-native-save`.
+    // `native save`.
     Entry { name: "load", route: Route::ClientSave },
     Entry { name: "unison", route: Route::Input },
     // Handler 0x15afe0 (0x50 bytes, `ret 8`) reads no attribute and makes
@@ -279,7 +279,7 @@ pub const NATIVE_TAGS: &[Entry] = &[
     // is the temporary-variable clear. Only that third call has an adapter
     // substrate: the save family keeps no in-memory slot map here (the
     // manager's table is rebuilt from the Save mount on demand,
-    // `SATD-artemis-native-save`) and `Boot` is read once at boot, so the two
+    // `native save`) and `Boot` is read once at boot, so the two
     // are named in the handler arm instead of fabricated. The retail sites are
     // the framework's `reset()` wrapper (`system/adv/func.lua:95`, called by
     // `system/adv/system.lua:156` on the quick return to title) and the Android
@@ -630,7 +630,7 @@ pub const SEPLAY_HANDLER: u32 = 0x175280;
 /// (`system/ui/button.lua:202`), whose `seplay` carries `id="901"`
 /// (`csv_android.tbl`, `sysse` rows) — so rejecting them makes every button
 /// hover a hard error. Mapping them into the shared mixer stays
-/// `SATD-artemis-audio-record`.
+/// `audio record`.
 pub const SEPLAY_ATTRIBUTES: &[&str] =
     &["file", "loop", "gain", "buffer", "time", "id", "skippable"];
 
@@ -675,7 +675,7 @@ pub const SESTOP_HANDLER: u32 = 0x175fb0;
 ///
 /// `id` has no shared counterpart: the shared mixer has one SFX channel and no
 /// id-keyed SE registry, so the value is recorded and the stop targets the
-/// channel (`SATD-artemis-audio-record`).
+/// channel.
 pub const SESTOP_ATTRIBUTES: &[&str] = &["id", "time"];
 
 /// The native `sxfade` handler (RVA 0x174490).
@@ -697,7 +697,7 @@ pub const SXFADE_ATTRIBUTES: &[&str] = &["file", "loop", "buffer", "time", "gain
 ///
 /// No constructor pair is isolated for this name on its own. The RVA is the one
 /// `docs/native-api/artemis.md` (Sound records) and this crate's
-/// `SATD-artemis-audio-record` record give for `sfadein` — "carries the full
+/// `audio record` record give for `sfadein` — "carries the full
 /// `splay` record" — and it is the body [`SXFADE_HANDLER`] registers under
 /// `sxfade`. Two names on one body is why the fade-in and the cross-fade keep
 /// the same vocabulary.
@@ -719,7 +719,7 @@ pub const SFADEIN_ATTRIBUTES: &[&str] = &["file", "loop", "buffer", "time", "gai
 /// takes ([`SSTOP_ATTRIBUTES`], handler 0x174320). A fade-out is that ramp
 /// toward silence followed by the stop, which the shared mixer expresses as one
 /// `AudioRequest::Stop { fade_ms }`. The unread fade curve stays
-/// `SATD-artemis-audio-record`.
+/// `audio record`.
 pub const SFADEOUT_ATTRIBUTES: &[&str] = &["time"];
 
 /// The native `sfade` handler (RVA 0x174be0).
@@ -762,8 +762,7 @@ pub const SEFADEIN_ATTRIBUTES: &[&str] = SEPLAY_ATTRIBUTES;
 /// The SE half of [`SFADEOUT_ATTRIBUTES`]: `id` is the registry key every SE
 /// record carries (the handler would resolve it, as `sestop`/`sefade` do) and
 /// `time` is the ramp. The shared mixer has one SFX channel and no id-keyed
-/// registry, so `id` is recorded and the stop targets the channel
-/// (`SATD-artemis-audio-record`).
+/// registry, so `id` is recorded and the stop targets the channel.
 pub const SEFADEOUT_ATTRIBUTES: &[&str] = &["id", "time"];
 
 /// The native `sepan` handler (RVA 0x1768a0).
@@ -1092,7 +1091,7 @@ pub const LAYOUT_ATTRIBUTES: &[(&str, &[&str])] = &[
 /// the `scetween` registration at init.lua:447-454), `ruby` (the ruby face
 /// key the same block maps to `rubyface`), `stack`, `prohibit` and `indent`.
 /// The adapter accepts those names because the framework sends them; their
-/// shared destinations are unestablished (`SATD-artemis-message-text`), while
+/// shared destinations are unestablished, while
 /// `layered` is the container's layered flag the batch-2 record already
 /// names. The real boot queues `font` with `show`/`stack`/`layered` at
 /// `top:9` item 311.
@@ -1150,9 +1149,9 @@ pub const FONT_ATTRIBUTES: &[&str] = &[
 /// handlers, so the accepted keys are the adapter's own closed contract rather
 /// than a disassembled literal list. Every key outside the constant fails by
 /// name, so an unread field can never be dropped silently. The residual native
-/// semantics are named in `SATD-artemis-ui-widgets`,
-/// `SATD-artemis-link-spans`, `SATD-artemis-macro-table` and
-/// `SATD-artemis-font-stack`.
+/// semantics are named in `UI widgets`,
+/// `link spans` and
+/// `font stack`.
 
 /// The `avoid` input-suppression window (`time`, milliseconds; absent = one
 /// frame).
@@ -1687,8 +1686,8 @@ pub struct UsedName {
 }
 
 /// The used surface the 2026-12-05 census of the installed title recorded:
-/// 20 native tags and 28 `e:` methods (`docs/validation/artemis.md`,
-/// `native_tags_used=20`, `clua_used=28`).
+/// 20 native tags and 28 `e:` methods (`native_tags_used=20`,
+/// `clua_used=28`).
 ///
 /// Every one has an inventory row; the test
 /// `artemis_used_surface_contract_complete` pins the state of each so a route

@@ -1,14 +1,6 @@
 # ADR 0091: Authenticated HXV4 resources and explicit executable bootstrap
 
-Date: 2026-10-28
-Status: implemented bounded HXV4/bootstrap profile; other protection families remain separate
-
-## Follow-up bootstrap boundary
-
-The validated native HXV4 bootstrap now proceeds beyond the initial linkZ
-frontier; see [native API reference](../native-api/krkr.md) and dated
-[archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) entries. This does not complete arbitrary protection
-callbacks; the interpreted/lifted approach in ADR 0097 remains proposed.
+Status: accepted.
 
 ## Source and ownership
 
@@ -121,8 +113,5 @@ The actual embedded startup now passes its archive-directory request and reaches
 Plugins.linkZ, a separate compressed-PE/bootstrap registration protocol. It is not
 aliased to Plugins.link or replaced by a success stub. See
 [the native API reference](../native-api/krkr.md) and `crysirror_resource::compound` for the admitted signature and CompoundStorage requirements; neither
-resource authentication nor a rendered sentinel is a completed native boot.
-
-Compilation, unit/contract behavior, external 32-sample validation and actual
-native startup outcomes are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md). No game data,
+resource authentication nor a rendered sentinel is a completed native boot. No game data,
 executables, DLLs, keys, fonts or generated captures enter tracked assets.

@@ -11,6 +11,36 @@ pub enum Surface {
     Solid([u8; 4]),
     Image(String),
 }
+/// What only the last sprite engine sets.
+#[derive(Clone, Debug)]
+pub struct Later {
+    pub multiply: [u8; 3],
+    pub add: [u8; 3],
+    /// The rectangle of the surface that shows, at the sprite's place; one
+    /// without a size is all of it.
+    pub area: [i32; 4],
+    /// Four corners on the screen, each with its place in the surface: x, y, u, v.
+    pub corners: Option<[[f32; 4]; 4]>,
+    pub suspended: bool,
+}
+impl Default for Later {
+    fn default() -> Self {
+        Self { multiply: [255; 3], add: [0; 3], area: [0; 4], corners: None, suspended: false }
+    }
+}
+/// The affine matrix that brings the surface to the first three corners that do
+/// not lie on one line. The fourth follows them.
+fn placed(corners: &[[f32; 4]; 4]) -> Option<[f32; 6]> {
+    let [ax, ay, au, av] = corners[0];
+    [(1, 2), (1, 3), (2, 3)].into_iter().find_map(|(b, c)| {
+        let [[bx, by, bu, bv], [cx, cy, cu, cv]] = [corners[b], corners[c]].map(|p| [p[0] - ax, p[1] - ay, p[2] - au, p[3] - av]);
+        let whole = bu * cv - cu * bv;
+        let flat = |x1: f32, x2: f32| [(x1 * cv - x2 * bv) / whole, (x2 * bu - x1 * cu) / whole];
+        let ([a, c], [b, d]) = (flat(bx, cx), flat(by, cy));
+        let out = [a, b, c, d, ax - a * au - c * av, ay - b * au - d * av];
+        (whole.abs() > 1e-6 && out.iter().all(|n| n.is_finite()) && (a * d - b * c).abs() > 1e-9).then_some(out)
+    })
+}
 #[derive(Clone, Debug)]
 pub struct Sprite {
     pub position: [i32; 2],
@@ -27,6 +57,7 @@ pub struct Sprite {
     pub text_char_space: i32,
     pub text_line_space: i32,
     pub text_line_height: i32,
+    pub later: Later,
 }
 impl Default for Sprite {
     fn default() -> Self {
@@ -46,6 +77,7 @@ impl Default for Sprite {
             text_char_space: 0,
             text_line_space: 0,
             text_line_height: 0,
+            later: Later::default(),
         }
     }
 }
@@ -56,6 +88,15 @@ pub struct Sprites {
     window: Sprite,
     capacity: i32,
 }
+// Stoat and Chipmunk exchange the screen and additive numbers in both directions.
+fn stoat_method(method: i32) -> i32 {
+    match method {
+        1 => 3,
+        3 => 1,
+        other => other,
+    }
+}
+
 fn layer(number: i32) -> Result<u32> {
     ensure!((-1..65536).contains(&number), "System4 sprite index budget");
     Ok(if number == -1 {
@@ -84,6 +125,7 @@ impl Sprite {
                 1 | 2 => json!({"stored_byte":{
                     "mode":if self.draw_method==1 {"opaque_screen255"} else {"opaque_multiply255"}
                 }}),
+                3 => json!("add"),
                 _ => anyhow::bail!("unknown native sprite draw method {}", self.draw_method),
             }
         };
@@ -121,9 +163,59 @@ impl Sprite {
         } else {
             1.0
         };
+        if let Some(op) = self.later_layer(number, &paint, &blend)? {
+            return Ok(Some(op));
+        }
         Ok(Some(
             json!({"op":"put","layer":{"id":layer(number)?,"parent":parent,"rect":[self.position[0],self.position[1],width,height],"clip":clip,"paint":paint,"order":[self.z,number],"tie_order":0,"visible":self.visible,"opacity":opacity,"blend":blend,"filter":{"multiply":[brightness,brightness,brightness]}}}),
         ))
+    }
+}
+impl Sprite {
+    /// The layer when one of the later settings is not as it was at first.
+    fn later_layer(&self, number: i32, paint: &Value, blend: &Value) -> Result<Option<Value>> {
+        let Later { multiply, add, area, corners, .. } = &self.later;
+        if (multiply, add, area, corners) == (&[255; 3], &[0; 3], &[0; 4], &None) {
+            return Ok(None);
+        }
+        let [width, height] = self.size.map(|n| n.max(1) as i32);
+        let mut layer = json!({
+            "id":layer(number)?,"parent":crate::sact::BACK_SCENE,"paint":paint,"blend":blend,
+            "order":[self.z,number],"tie_order":0,"visible":self.visible,"opacity":self.opacity
+        });
+        // Corners show the surface as it is.
+        if let Some(corners) = corners {
+            let place = placed(corners).filter(|_| self.surface.is_some());
+            layer["visible"] = json!(self.visible && place.is_some());
+            layer["opacity"] = json!(255);
+            layer["rect"] = json!([0, 0, width, height]);
+            if let Some([a, b, c, d, x, y]) = place {
+                layer["transform"] = json!({"local_matrix":
+                    [a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, 0.0, 1.0]});
+            }
+            return Ok(Some(json!({"op":"put","layer":layer})));
+        }
+        let [x, y, w, h] = *area;
+        let [left, top] = [x.clamp(0, width), y.clamp(0, height)];
+        let clip = if w == 0 && h == 0 {
+            [0, 0, width, height]
+        } else {
+            let end = |from: i32, size: i32, most: i32| from.saturating_add(size).clamp(0, most);
+            [left, top, (end(x, w, width) - left).max(0), (end(y, h, height) - top).max(0)]
+        };
+        let place = [self.position[0].saturating_sub(x), self.position[1].saturating_sub(y)];
+        let dark = if self.draw_method == 0 { f64::from(self.brightness) / 255.0 } else { 1.0 };
+        let multiply = multiply.map(|c| f64::from(c) / 255.0 * dark);
+        // The original adds before it multiplies.
+        let add: [f64; 3] = std::array::from_fn(|i| f64::from(add[i]) / 255.0 * multiply[i]);
+        layer["rect"] = json!([place[0], place[1], width, height]);
+        layer["filter"] = json!({"multiply":multiply,"add":add});
+        if clip[2] <= 0 || clip[3] <= 0 {
+            layer["visible"] = json!(false);
+        } else if self.surface.is_some() {
+            layer["clip"] = json!(clip);
+        }
+        Ok(Some(json!({"op":"put","layer":layer})))
     }
 }
 impl Sprites {
@@ -296,6 +388,13 @@ impl Sprites {
         args: &[i32],
         host: &mut dyn HostServices,
     ) -> Result<Option<i32>> {
+        self.scalar_for_engine(client, name, args, host, false)
+    }
+
+    pub(crate) fn scalar_for_engine(
+        &mut self, client: ClientId, name: &[u8], args: &[i32],
+        host: &mut dyn HostServices, stoat: bool,
+    ) -> Result<Option<i32>> {
         ensure!(client == self.owner, "foreign System4 sprite owner");
         let get = |n: i32, f: fn(&Sprite) -> i32| self.get(n).map(f).unwrap_or(0);
         let value = match (name, args) {
@@ -416,17 +515,20 @@ impl Sprites {
                 s.text_line_height = 0;
                 Ok(())
             })?,
-            (b"SP_GetDrawMethod", [n]) => get(*n, |s| s.draw_method),
+            (b"SP_GetDrawMethod", [n]) => {
+                let method = get(*n, |s| s.draw_method);
+                if stoat { stoat_method(method) } else if method == 3 { 0 } else { method }
+            }
             (b"SP_SetDrawMethod", [n, method]) => {
                 ensure!(
-                    (0..=2).contains(method),
+                    (0..=2).contains(method) || (stoat && *method == 3),
                     "unknown System4 sprite draw method {method}"
                 );
                 if *n < 1 {
                     0
                 } else {
                     self.update(client, *n, host, |s| {
-                        s.draw_method = *method;
+                        s.draw_method = if stoat { stoat_method(*method) } else { *method };
                         Ok(())
                     })?
                 }

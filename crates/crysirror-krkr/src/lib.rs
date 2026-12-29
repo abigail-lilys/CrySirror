@@ -19,6 +19,12 @@
 #![forbid(unsafe_code)]
 // TjsError is the vendored VM's error type; its size is not ours to change.
 #![allow(clippy::result_large_err)]
+#[cfg(not(target_arch = "wasm32"))]
+mod sqlite_plugin;
+mod script_plugins;
+mod clipboard;
+#[cfg(all(feature="flash",not(target_arch="wasm32")))]
+mod flash_player;
 mod province;
 mod native_pad;
 mod fftgraph;
@@ -30,6 +36,7 @@ mod exe_options;
 mod kag;
 mod kag_save;
 pub mod host;
+mod window_stack;
 mod menus;
 pub mod natives;
 mod native_members;
@@ -47,6 +54,11 @@ mod layer_movie;
 pub mod storage;
 
 pub use adapter::{Config, KrkrFactory, KrkrVm, register};
+
+/// Whether this build supplies the named DLL or TPM without a registration-only shell.
+pub fn has_builtin_plugin(name: &str) -> bool {
+    plugins::canonical(name).is_ok_and(|name| plugins::is_facade(&name))
+}
 
 mod image_api;
 
@@ -72,17 +84,43 @@ mod wf_plugins;
 mod layer_ex;
 mod province_ex;
 mod system_ex;
+mod binary_stream;
+mod classic_device;
+mod pocket;
+mod magick;
+mod plugin_images;
+mod irrlicht;
+mod classic_plugins;
+mod regex_plugin;
+mod memfile_plugin;
+mod media;
+mod minizip_plugin;
+mod sigcheck_plugin;
+mod layer_ex_save;
+mod record_plugins;
+mod host_plugins;
+mod expat_plugin;
 mod wv_decoder;
 mod multitrack;
 mod msdf_plugin;
+mod richtext_plugin;
 
 mod plugin_ports;
 
 mod surfaces;
 mod system_plugins;
 mod offline_plugins;
+mod ole;
 mod get_sample;
 mod http_plugin;
+mod httpserv;
+mod visual_plugins;
+mod gles;
+mod gpu_canvas;
+mod resource_rw;
+mod tft_save;
+mod messenger;
+mod progress;
 mod wrapper_plugins;
 
 mod storage_plugins;

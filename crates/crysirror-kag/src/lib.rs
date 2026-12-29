@@ -10,7 +10,7 @@ pub mod tyrano;
 pub use error::{KagError, Result};
 pub use parser::{
     CallFrame, DebugLevel, KagHost, KagParser, Krkr2CallFrame, Krkr2ConditionState, Label,
-    LabelEvent, NativeCall, NativeExtControl, NativePosition, ParserOptions, ParserSnapshot, ScenarioLoadEvent, ScriptEvent,
+    LabelEvent, NativeCall, NativeExtControl, NativeLoop, NativePosition, ParserOptions, ParserSnapshot, ScenarioLoadEvent, ScriptEvent,
 };
 pub use source::{SourceLocation, SourceSpan};
 pub use tag::{Attribute, AttributeValue, Tag, TagOrigin};

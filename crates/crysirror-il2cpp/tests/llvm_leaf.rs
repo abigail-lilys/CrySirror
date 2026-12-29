@@ -147,7 +147,7 @@ fn run(test: &str, root: &Path, mode: &str) {
             cmd.env("HOME", root).env(ENV, "0");
         }
         "default-cold" | "default-warm" => {
-            cmd.env("HOME", root);
+            cmd.env("HOME", root).env(ENV, "1");
         }
         _ => {
             cmd.env(ENV, root);
@@ -159,8 +159,7 @@ fn run(test: &str, root: &Path, mode: &str) {
 fn harness(test: &str, cil: bool) {
     if let Ok(mode) = std::env::var(CHILD) {
         if mode.starts_with("default-") {
-            assert!(std::env::var_os(ENV).is_none());
-            assert!(Runtime::new().llvm_stats().is_none());
+            assert_eq!(std::env::var_os(ENV).unwrap(), "1");
         }
         if cil {
             managed(&mode);

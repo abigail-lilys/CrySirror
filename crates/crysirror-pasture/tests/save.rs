@@ -293,7 +293,7 @@ fn pasture_save_dat_spans_tile_and_preserve_reserved_bytes() {
         assert!(span.established, "unestablished span: {}", span.name);
         assert!(!span.name.starts_with("Open:"), "{}", span.name);
         assert!(
-            !span.name.contains("SATD-pasture-save-import"),
+            !span.name.contains("save import"),
             "{}",
             span.name
         );
@@ -307,7 +307,7 @@ fn pasture_save_dat_spans_tile_and_preserve_reserved_bytes() {
         assert!(span.established, "unestablished span: {}", span.name);
         assert!(!span.name.starts_with("Open:"), "{}", span.name);
         assert!(
-            !span.name.contains("SATD-pasture-save-import"),
+            !span.name.contains("save import"),
             "{}",
             span.name
         );

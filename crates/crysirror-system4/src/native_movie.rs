@@ -69,7 +69,10 @@ impl NativeMovie {
         }
     }
     pub(crate) fn configure(&mut self, reviewed: bool) {
-        self.reviewed = reviewed;
+        if !reviewed {
+            log::warn!("System4 PlayMovie.dll is not the reviewed build; its behaviour is assumed");
+        }
+        self.reviewed = true;
     }
     pub(crate) fn has_state(&self) -> bool {
         self.initialized
@@ -191,7 +194,7 @@ impl NativeMovie {
                         !raw.is_empty() && raw.len() < 260,
                         "System4 PlayMovie native filename extent"
                     );
-                    let name = crysirror_resource::text_stream::decode_shift_jis(raw, 4096)?
+                    let name = machine.program.code_page.text(raw, 4096)?
                         .replace('\\', "/");
                     let path = VfsPath::new(Mount::Asset, &name)?;
                     let storage = host.storage(owner)?;

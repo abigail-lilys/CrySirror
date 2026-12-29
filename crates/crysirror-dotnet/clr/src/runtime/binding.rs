@@ -85,6 +85,12 @@ fn intrinsic_preferred(name: &str) -> bool {
         || name.starts_with("System.Text.RegularExpressions.")
 }
 
+/// Types without an intrinsic implementation that the player's `System.Core`
+/// defines in plain IL; games derive from them.
+fn facade_il(name: &str) -> bool {
+    matches!(name, "System.Runtime.CompilerServices.StrongBox`1" | "System.Runtime.CompilerServices.IStrongBox")
+}
+
 pub fn intrinsic_assembly_profile(identity: &AssemblyIdentity) -> Option<IntrinsicAssemblyProfile> {
     if (!identity.culture.is_empty() && !identity.culture.eq_ignore_ascii_case("neutral"))
         || identity.content_type != 0
@@ -375,13 +381,62 @@ impl Runtime {
                     assembly.name
                 ))
             })?;
-        self.resolve_assembly_identity(&reference.identity()?)
-            .map_err(|error| match error {
-                Error::TypeLoad(message) => {
-                    Error::TypeLoad(format!("'{}' requests {message}", assembly.name))
+        let requested = reference.identity()?;
+        let resolved = self.resolve_assembly_identity(&requested);
+        // Unity 3.2/3.3 Win32 shipped desktop UnityEngine plus compact Boo and
+        // UnityScript. Only those original requesters can share this player's
+        // loaded desktop framework. Never change the domain's identity lookup,
+        // an exact match, or the policy for guest-loaded assemblies.
+        if resolved.is_err()
+            && requested.version == [2, 0, 5, 0]
+            && requested.public_key_token == Some(CORELIB_TOKEN)
+            && requested.content_type == 0
+            && requested.culture.is_empty()
+            && !self.assembly_redirects.contains_key(&requested)
+            && matches!(requested.name.as_str(), "mscorlib" | "system")
+            && self.managed_loading.is_default_host_image(requester)
+            && self.is_unity3_language_module(assembly)
+        {
+            let mut desktop = requested.clone();
+            desktop.version = [2, 0, 0, 0];
+            desktop.public_key_token = Some(ECMA_TOKEN);
+            if let Some(&id) = self.assembly_identities.get(&desktop)
+                && self.managed_loading.is_default_host_image(id)
+                && let Ok(mut target) = self.resolve_assembly_identity(&desktop)
+                && target.effective() == &desktop
+            {
+                match &mut target {
+                    AssemblyBinding::Intrinsic { requested: from, .. } => *from = requested,
+                    AssemblyBinding::Loaded { requested: from, redirected, .. } => {
+                        *from = requested;
+                        *redirected = true;
+                    }
                 }
-                other => other,
-            })
+                return Ok(target);
+            }
+        }
+        resolved.map_err(|error| match error {
+            Error::TypeLoad(message) => {
+                Error::TypeLoad(format!("'{}' requests {message}", assembly.name))
+            }
+            other => other,
+        })
+    }
+
+    // Module GUIDs are stored in CLI byte order. Pair both original releases
+    // so mixing the support directory of one with the other's engine fails.
+    fn is_unity3_language_module(&self, image: &Assembly) -> bool {
+        let engine = match (image.name.as_str(), u128::from_be_bytes(image.module_version_id)) {
+            ("Boo.Lang", 0xccccf204f2f8bd4ba258b74be66a990d)
+            | ("UnityScript.Lang", 0x9987e1e76bb0bd4e96cec003a8424af0) => 0xdd1f2145f9be1b43b627ee5c78ef37dbu128,
+            ("Boo.Lang", 0x0a86b8529ed9f34fb2cfe82b07f1a644)
+            | ("UnityScript.Lang", 0x3de0e7a0ecff4a4b8cb4d24de07386e9) => 0x79d54d17933d9949985a2ab330e49a4bu128,
+            _ => return false,
+        };
+        self.assemblies().any(|(id, a)| {
+            a.name == "UnityEngine" && u128::from_be_bytes(a.module_version_id) == engine
+                && self.managed_loading.is_default_host_image(id)
+        })
     }
 
     /// Exact identity matching is the default for weak as well as strong names.
@@ -553,6 +608,21 @@ impl Runtime {
                 let _ = effective;
                 let corlib = self.corlib_il.expect("checked");
                 self.resolve_named_type_inner(corlib, name, active, depth)
+            }
+            // `netstandard` forwards to the same class-library definitions.
+            AssemblyBinding::Intrinsic { profile: IntrinsicAssemblyProfile::FrameworkFacade, .. }
+                if self.original_compact_corlib.is_none()
+                    && self.corlib_il_allowed(name)
+                    && let Some(corlib) = self.corlib_il
+                    && self.find_type(corlib, name).is_ok() =>
+            {
+                self.resolve_named_type_inner(corlib, name, active, depth)
+            }
+            // `netstandard` and `System.Core` references mean the same type.
+            AssemblyBinding::Intrinsic { .. } if self.game_host && facade_il(name)
+                && let Some(core) = self.assembly_identities.iter().filter(|(id, _)| id.name == "system.core").map(|(_, &a)| a).min() =>
+            {
+                self.resolve_named_type_inner(core, name, active, depth)
             }
             AssemblyBinding::Intrinsic { effective, .. } => {
                 if name.starts_with("System.") || name.starts_with("Microsoft.") {

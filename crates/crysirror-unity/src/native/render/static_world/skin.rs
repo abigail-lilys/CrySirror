@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A renderer's ordered bone palette and live hierarchy. The GLB keeps the
 //! inverse bind matrices and weights; only the local pose changes each tick.
+pub(crate) mod buffers;
 use super::{Engine, Runtime, gltf};
 use crate::{
     managed::{Fields, Value as Field},
@@ -97,7 +98,7 @@ fn morph_weights(shapes: &[BlendShape], weights: &[f32]) -> Result<BTreeMap<Stri
 }
 
 /// Nonzero (channel, frame, weight) of [`morph_weights`].
-pub(super) fn frame_weights(shapes: &[BlendShape], weights: &[f32]) -> Result<Vec<(usize, usize, f32)>> {
+pub(crate) fn frame_weights(shapes: &[BlendShape], weights: &[f32]) -> Result<Vec<(usize, usize, f32)>> {
     let mut out = Vec::new();
     for (i, s) in shapes.iter().enumerate() {
         let w = weights.get(i).copied().unwrap_or(0.);
@@ -379,6 +380,8 @@ mod pose_tests {
             ..Default::default()
         };
         p.skin = Some(Arc::new(MeshSkin {
+            weight_layout: None,
+            packed_weights: Default::default(),
             joints: vec![[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0]],
             weights: vec![[1., 0., 0., 0.], [1., 0., 0., 0.], [0.25, 0.75, 0., 0.]],
             bind_poses: vec![
@@ -418,6 +421,7 @@ mod pose_tests {
             atlas: None,
             mesh: 1,
             revision: 1,
+            level: 0,
             batch: None,
             materials: vec![Some(UnityMaterial {
                 shader: "Unlit/Color".into(),
@@ -498,6 +502,8 @@ mod pose_tests {
             *p *= 0.5;
         }
         d.skin = Some(Arc::new(MeshSkin {
+            weight_layout: None,
+            packed_weights: Default::default(),
             joints: vec![[0, 60000, 60000, 60000]; 3],
             weights: vec![[1., 0., 0., 0.]; 3],
             bind_poses: vec![Mat4::IDENTITY.to_cols_array()],

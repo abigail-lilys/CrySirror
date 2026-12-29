@@ -294,7 +294,7 @@ impl Runtime {
                             (FUNCTION, args[at].clone()),
                             (
                                 KEY_TYPE,
-                                Value::Token(RuntimeToken::Type(e.method_args[1].clone())),
+                                Value::Token(RuntimeToken::Type((e.method_args[1].clone()).into())),
                             ),
                             (COMPARER, args.get(at + 1).cloned().unwrap_or(Value::Null)),
                         ],
@@ -314,14 +314,14 @@ impl Runtime {
                             (SECOND, args[1].clone()),
                             (
                                 INNER_TYPE,
-                                Value::Token(RuntimeToken::Type(e.method_args[1].clone())),
+                                Value::Token(RuntimeToken::Type((e.method_args[1].clone()).into())),
                             ),
                             (THIRD, args.get(2).cloned().unwrap_or(Value::Null)),
                             (
                                 THIRD_TYPE,
                                 e.method_args
                                     .get(2)
-                                    .map(|t| Value::Token(RuntimeToken::Type(t.clone())))
+                                    .map(|t| Value::Token(RuntimeToken::Type(t.clone().into())))
                                     .unwrap_or(Value::Null),
                             ),
                         ],
@@ -348,11 +348,11 @@ impl Runtime {
                             (SECOND, args[inner].clone()),
                             (
                                 INNER_TYPE,
-                                Value::Token(RuntimeToken::Type(e.method_args[inner].clone())),
+                                Value::Token(RuntimeToken::Type((e.method_args[inner].clone()).into())),
                             ),
                             (
                                 KEY_TYPE,
-                                Value::Token(RuntimeToken::Type(e.method_args[2].clone())),
+                                Value::Token(RuntimeToken::Type((e.method_args[2].clone()).into())),
                             ),
                             (FUNCTION, args[outer + 2].clone()),
                             (INNER_KEY_SELECTOR, args[inner + 2].clone()),

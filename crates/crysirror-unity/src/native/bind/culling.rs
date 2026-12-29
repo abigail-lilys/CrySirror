@@ -10,7 +10,7 @@ use crate::native::{Engine, R, Shared, host, lifecycle, math::{bool_arg, f32_arg
 use crysirror_dotnet::clr::{MethodHandle, Runtime, Value, heap::RootedObject, value::{ManagedByRef, ObjectData}};
 use glam::{Mat4, Vec3, Vec4};
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{atomic::{AtomicIsize, Ordering}, MutexGuard};
 
 const CG: &str = "UnityEngine.CullingGroup";
 const VISIBLE: u8 = 128;
@@ -35,9 +35,20 @@ enum Reference {
     Transform(i32),
 }
 
-fn groups() -> R<MutexGuard<'static, BTreeMap<isize, Group>>> {
-    static G: std::sync::OnceLock<Mutex<BTreeMap<isize, Group>>> = std::sync::OnceLock::new();
-    G.get_or_init(Default::default).lock().map_err(|_| host("CullingGroup lock"))
+// Managed roots are meaningful only in the CLR that created them.
+#[derive(Default)]
+pub(crate) struct Groups(BTreeMap<isize, Group>);
+static NEXT: AtomicIsize = AtomicIsize::new(0x4347_0000);
+fn groups(e: &Engine) -> R<MutexGuard<'_, Groups>> {
+    e.culling.lock().map_err(|_| host("CullingGroup lock"))
+}
+
+fn classify(planes: Option<&[Vec4; 6]>, origin: Vec3, distances: &[f32], centre: Vec3, radius: f32) -> u8 {
+    let nearest = (centre.distance(origin) - radius).max(0.0);
+    let band = distances.iter().position(|&b| nearest < b).unwrap_or(distances.len());
+    let visible = (distances.is_empty() || band < distances.len())
+        && planes.is_some_and(|pl| pl.iter().all(|q| q.truncate().dot(centre) + q.w >= -radius));
+    band.min(127) as u8 | if visible { VISIBLE } else { 0 }
 }
 
 fn ptr(vm: &mut Runtime, this: &Value) -> R<isize> {
@@ -54,15 +65,20 @@ pub(super) fn frustum_planes(m: Mat4) -> [Vec4; 6] {
 
 /// Recompute every enabled group and raise state-change events.
 pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<()> {
-    let handles: Vec<isize> = groups()?.iter().filter(|(_, g)| g.enabled && g.spheres.is_some()).map(|(&p, _)| p).collect();
+    let handles: Vec<isize> = groups(e)?.0.iter().filter(|(_, g)| g.enabled && g.spheres.is_some()).map(|(&p, _)| p).collect();
     for p in handles {
         let (spheres, count, distances, reference, camera, managed) = {
-            let g = groups()?;
-            let Some(g) = g.get(&p) else { continue };
+            let g = groups(e)?;
+            let Some(g) = g.0.get(&p) else { continue };
             (g.spheres.as_ref().map(|r| r.object()), g.count, g.distances.clone(), g.reference, g.camera, g.managed.as_ref().map(|r| r.object()))
         };
         let Some(spheres) = spheres else { continue };
-        let items = vm.array_values(&Value::Object(spheres))?;
+        #[cfg(feature = "il2cpp-guest")]
+        crate::player_il2cpp::refresh_culling(e, vm, spheres, managed, count)?;
+        let ObjectData::Array { elements, .. } = vm.heap.get(spheres)? else {
+            return Err(host("CullingGroup spheres are not an array"));
+        };
+        let items = elements.iter().take(count).collect::<Vec<_>>();
         let planes = match camera {
             Some(c) if e.world()?.obj(c).is_ok() => {
                 let v = super::camera::view(e, c)?;
@@ -75,18 +91,15 @@ pub(crate) fn frame(e: &Engine, vm: &mut Runtime) -> R<()> {
             Reference::Point(p) => p,
             Reference::Transform(t) => e.world()?.world_position(t).unwrap_or(Vec3::ZERO),
         };
-        let mut states = Vec::with_capacity(count);
+        let mut states = Vec::with_capacity(count.min(items.len()));
         for v in items.iter().take(count) {
             let centre = e.layouts.vec3(vm, &member(vm, v, "position")?)?;
             let radius = f32_arg(&member(vm, v, "radius")?)?;
-            let visible = planes.is_some_and(|pl| pl.iter().all(|q| q.truncate().dot(centre) + q.w >= -radius));
-            let d = (centre.distance(origin) - radius).max(0.0);
-            let band = distances.iter().position(|&b| d < b).unwrap_or(distances.len()).min(127) as u8;
-            states.push(band | if visible { VISIBLE } else { 0 });
+            states.push(classify(planes.as_ref(), origin, &distances, centre, radius));
         }
         let changes: Vec<(usize, u8, u8)> = {
-            let mut g = groups()?;
-            let Some(g) = g.get_mut(&p) else { continue };
+            let mut g = groups(e)?;
+            let Some(g) = g.0.get_mut(&p) else { continue };
             let old = std::mem::replace(&mut g.states, states.clone());
             states.iter().enumerate().filter_map(|(i, &s)| {
                 let prev = old.get(i).copied().unwrap_or(0);
@@ -132,32 +145,30 @@ fn event(e: &Engine, vm: &mut Runtime, index: usize, prev: u8, this: u8) -> R<Va
 }
 
 pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
-    on(vm, e, CG, &["Init"], 1, true, |_, vm, a| {
-        static NEXT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0x4347_0000);
-        let p = NEXT.fetch_add(16, std::sync::atomic::Ordering::Relaxed);
+    on(vm, e, CG, &["Init"], 1, true, |e, vm, a| {
+        let p = NEXT.fetch_add(16, Ordering::Relaxed);
         let managed = if a[0].is_null() { None } else { Some(vm.root(a[0].as_object()?)?) };
-        groups()?.insert(p, Group { managed, enabled: true, ..Default::default() });
+        groups(e)?.0.insert(p, Group { managed, enabled: true, ..Default::default() });
         Ok(Some(Value::NativeInt(p)))
     });
     // 2017.4: `Init()` sets `m_Ptr` on the group itself; `Dispose` frees it.
-    on(vm, e, CG, &["Init"], 0, false, |_, vm, a| {
-        static NEXT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0x4347_8000);
-        let p = NEXT.fetch_add(16, std::sync::atomic::Ordering::Relaxed);
+    on(vm, e, CG, &["Init"], 0, false, |e, vm, a| {
+        let p = NEXT.fetch_add(16, Ordering::Relaxed);
         let this = a[0].as_object()?;
-        groups()?.insert(p, Group { managed: Some(vm.root(this)?), enabled: true, ..Default::default() });
+        groups(e)?.0.insert(p, Group { managed: Some(vm.root(this)?), enabled: true, ..Default::default() });
         vm.set_field(this, "m_Ptr", Value::NativeInt(p))?;
         Ok(None)
     });
-    on(vm, e, CG, &["Dispose"], 0, false, |_, vm, a| {
+    on(vm, e, CG, &["Dispose"], 0, false, |e, vm, a| {
         if let Ok(p) = ptr(vm, &a[0]) {
-            groups()?.remove(&p);
+            groups(e)?.0.remove(&p);
         }
         vm.set_field(a[0].as_object()?, "m_Ptr", Value::NativeInt(0))?;
         Ok(None)
     });
-    on(vm, e, CG, &["DisposeInternal"], 0, false, |_, vm, a| {
+    on(vm, e, CG, &["DisposeInternal"], 0, false, |e, vm, a| {
         if let Ok(p) = ptr(vm, &a[0]) {
-            groups()?.remove(&p);
+            groups(e)?.0.remove(&p);
         }
         Ok(None)
     });
@@ -165,87 +176,92 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         e.warn("A CullingGroup was not disposed before its finalizer ran");
         Ok(None)
     });
-    fn with<T>(vm: &mut Runtime, this: &Value, f: impl FnOnce(&mut Group) -> T) -> R<T> {
+    fn with<T>(e: &Engine, vm: &mut Runtime, this: &Value, f: impl FnOnce(&mut Group) -> T) -> R<T> {
         let p = ptr(vm, this)?;
-        let mut g = groups()?;
-        Ok(f(g.get_mut(&p).ok_or_else(|| host("CullingGroup handle"))?))
+        let mut g = groups(e)?;
+        Ok(f(g.0.get_mut(&p).ok_or_else(|| host("CullingGroup handle"))?))
     }
-    on(vm, e, CG, &["SetBoundingSpheres"], 1, false, |_, vm, a| {
+    on(vm, e, CG, &["SetBoundingSpheres"], 1, false, |e, vm, a| {
         let root = if a[1].is_null() { None } else { Some(vm.root(a[1].as_object()?)?) };
-        let len = if a[1].is_null() { 0 } else { vm.array_values(&a[1])?.len() };
-        with(vm, &a[0], |g| { g.spheres = root; g.count = len; g.states.clear(); })?;
+        let len = if let Some(r) = &root {
+            let ObjectData::Array { elements, .. } = vm.heap.get(r.object())? else {return Err(host("CullingGroup spheres"))};
+            elements.len()
+        } else { 0 };
+        with(e, vm, &a[0], |g| { g.spheres = root; g.count = len; g.states.clear(); })?;
         Ok(None)
     });
-    on(vm, e, CG, &["SetBoundingSphereCount"], 1, false, |_, vm, a| {
+    on(vm, e, CG, &["SetBoundingSphereCount"], 1, false, |e, vm, a| {
         let n = a[1].as_i32()?.max(0) as usize;
-        with(vm, &a[0], |g| { g.count = n; g.states.truncate(n); })?;
+        with(e, vm, &a[0], |g| { g.count = n; g.states.truncate(n); })?;
         Ok(None)
     });
-    on(vm, e, CG, &["EraseSwapBack"], 1, false, |_, vm, a| {
+    on(vm, e, CG, &["EraseSwapBack"], 1, false, |e, vm, a| {
         let i = a[1].as_i32()?.max(0) as usize;
-        with(vm, &a[0], |g| {
+        with(e, vm, &a[0], |g| {
             if i < g.states.len() {
                 g.states.swap_remove(i);
             }
-            g.count = g.count.saturating_sub(1);
+            if i < g.count {
+                g.count -= 1;
+            }
         })?;
         Ok(None)
     });
-    on(vm, e, CG, &["SetBoundingDistances"], 1, false, |_, vm, a| {
+    on(vm, e, CG, &["SetBoundingDistances"], 1, false, |e, vm, a| {
         let d: Vec<f32> = if a[1].is_null() { Vec::new() } else { vm.array_values(&a[1])?.iter().map(|v| f32_arg(v).unwrap_or(0.0)).collect() };
-        with(vm, &a[0], |g| g.distances = d)?;
+        with(e, vm, &a[0], |g| g.distances = d)?;
         Ok(None)
     });
     on(vm, e, CG, &["SetDistanceReferencePoint_InternalTransform"], 1, false, |e, vm, a| {
         let t = e.world()?.try_id(&a[1]);
-        with(vm, &a[0], |g| g.reference = t.map_or(Reference::Origin, Reference::Transform))?;
+        with(e, vm, &a[0], |g| g.reference = t.map_or(Reference::Origin, Reference::Transform))?;
         Ok(None)
     });
     on(vm, e, CG, &["SetDistanceReferencePoint"], 1, false, |e, vm, a| {
         let t = e.world()?.try_id(&a[1]);
-        with(vm, &a[0], |g| g.reference = t.map_or(Reference::Origin, Reference::Transform))?;
+        with(e, vm, &a[0], |g| g.reference = t.map_or(Reference::Origin, Reference::Transform))?;
         Ok(None)
     });
     on(vm, e, CG, &["INTERNAL_CALL_SetDistanceReferencePoint"], 2, true, |e, vm, a| {
         let p = e.layouts.vec3(vm, &a[1])?;
-        with(vm, &a[0], |g| g.reference = Reference::Point(p))?;
+        with(e, vm, &a[0], |g| g.reference = Reference::Point(p))?;
         Ok(None)
     });
     on(vm, e, CG, &["SetDistanceReferencePoint_InternalVector3_Injected"], 1, false, |e, vm, a| {
         let p = e.layouts.vec3(vm, &a[1])?;
-        with(vm, &a[0], |g| g.reference = Reference::Point(p))?;
+        with(e, vm, &a[0], |g| g.reference = Reference::Point(p))?;
         Ok(None)
     });
     on(vm, e, CG, &["set_targetCamera"], 1, false, |e, vm, a| {
         let c = e.world()?.try_id(&a[1]);
-        with(vm, &a[0], |g| g.camera = c)?;
+        with(e, vm, &a[0], |g| g.camera = c)?;
         Ok(None)
     });
     on(vm, e, CG, &["get_targetCamera"], 0, false, |e, vm, a| {
-        let c = with(vm, &a[0], |g| g.camera)?;
+        let c = with(e, vm, &a[0], |g| g.camera)?;
         Ok(Some(e.world()?.wrapper_opt(c)))
     });
-    on(vm, e, CG, &["get_enabled"], 0, false, |_, vm, a| Ok(Some(Value::I32(i32::from(with(vm, &a[0], |g| g.enabled)?)))));
-    on(vm, e, CG, &["set_enabled"], 1, false, |_, vm, a| {
+    on(vm, e, CG, &["get_enabled"], 0, false, |e, vm, a| Ok(Some(Value::I32(i32::from(with(e, vm, &a[0], |g| g.enabled)?)))));
+    on(vm, e, CG, &["set_enabled"], 1, false, |e, vm, a| {
         let v = bool_arg(&a[1])?;
-        with(vm, &a[0], |g| g.enabled = v)?;
+        with(e, vm, &a[0], |g| g.enabled = v)?;
         Ok(None)
     });
-    on(vm, e, CG, &["IsVisible"], 1, false, |_, vm, a| {
+    on(vm, e, CG, &["IsVisible"], 1, false, |e, vm, a| {
         let i = a[1].as_i32()?.max(0) as usize;
-        Ok(Some(Value::I32(i32::from(with(vm, &a[0], |g| g.states.get(i).is_some_and(|s| s & VISIBLE != 0))?))))
+        Ok(Some(Value::I32(i32::from(with(e, vm, &a[0], |g| g.states.get(i).is_some_and(|s| s & VISIBLE != 0))?))))
     });
-    on(vm, e, CG, &["GetDistance"], 1, false, |_, vm, a| {
+    on(vm, e, CG, &["GetDistance"], 1, false, |e, vm, a| {
         let i = a[1].as_i32()?.max(0) as usize;
-        Ok(Some(Value::I32(with(vm, &a[0], |g| g.states.get(i).map_or(0, |s| i32::from(s & !VISIBLE)))?)))
+        Ok(Some(Value::I32(with(e, vm, &a[0], |g| g.states.get(i).map_or(0, |s| i32::from(s & !VISIBLE)))?)))
     });
     // CullingQueryOptions: Normal, IgnoreVisibility, IgnoreDistance.
-    on(vm, e, CG, &["QueryIndices"], 5, false, |_, vm, a| {
+    on(vm, e, CG, &["QueryIndices"], 5, false, |e, vm, a| {
         let visible = bool_arg(&a[1])?;
         let band = a[2].as_i32()?;
         let options = a[3].as_i32()?;
         let first = a[5].as_i32()?.max(0) as usize;
-        let states = with(vm, &a[0], |g| g.states.clone())?;
+        let states = with(e, vm, &a[0], |g| g.states.clone())?;
         if a[4].is_null() {
             return Err(host("CullingGroup.QueryIndices result array is null"));
         }
@@ -266,3 +282,6 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         Ok(Some(Value::I32(n as i32)))
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,29 @@
+{
+  "research": [
+    {
+      "repository": "https://github.com/kichikuou/system3-sdl2",
+      "commit": "01e40a156673295da28b266f8799dd855c5e8670",
+      "license": "GPL-2.0-or-later",
+      "credit": "kichikuou; System3 for Win32 by Takeda Toshiya",
+      "paths": ["src/sys/", "src/generic/", "game_compatibility.md"],
+      "scope": "System 1 to 3.0 volumes, scenario commands, titles and their checksums, pictures, tunes, save files; behaviour only, no code was copied"
+    },
+    {
+      "repository": "https://github.com/kichikuou/system3-sdl2",
+      "commit": "13dbdfc4c1b4811aaee99800b5ebf11b986358e3",
+      "license": "GPL-2.0-or-later",
+      "credit": "kichikuou; System3 for Win32 by Takeda Toshiya",
+      "paths": [
+        "src/sys/ags.cpp",
+        "src/sys/ags_draw.cpp",
+        "src/sys/ags_bmp.cpp"
+      ],
+      "scope": "Historical loose BMP file selection, page numbering and J consumption. The upstream image extraction stub provides no pixel or colour-key policy."
+    }
+  ],
+  "local": {
+    "implementation": "original Rust over CrySirror services",
+    "license": "GPL-2.0-or-later",
+    "tests": "constructed files only; no game data is included or was used"
+  }
+}

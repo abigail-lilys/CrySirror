@@ -69,4 +69,4 @@ for first-order reflections. This replaces the earlier whole-scene flattening
 strategy. Affine ray distances/negative-scale normals have independent tests.
 The top-level index is rebuilt, not refitted. Cross-ID prototype sharing and
 vertex deformation remain open. Exact inspected files and registry archive
-checksum verification: docs/acoustic-instances-source-audit.json.
+checksum verification: audit/acoustic-instances-source-audit.json.

@@ -38,7 +38,7 @@ const MAX_REF_DEPTH: usize = 4;
 /// Codec word of MP3 tones.
 const TONE_MP3: u32 = 3;
 /// The rate bank samples play at. The tone's centre-note bytes are not
-/// decoded (SATD-nd-retail-runtime), so samples play at the PS3 mixer
+/// decoded, so samples play at the PS3 mixer
 /// rate.
 pub const SAMPLE_RATE: u32 = 48_000;
 

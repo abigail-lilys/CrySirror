@@ -29,8 +29,7 @@ rejected instead of being collected as a message.
 Only those reading rules were used; the tool's Lua table parser, text
 extraction and patch writer were not. The rules were re-checked against the
 real `system/first.iet` and `system/{save,script,ui}.asb` bytes of the sample
-game; the counts and the commands that produced them are in
-`docs/validation/artemis.md`.
+game.
 
 MIT License
 

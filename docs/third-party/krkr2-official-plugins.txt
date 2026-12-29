@@ -1,0 +1,75 @@
+KRKR2 official layerEx plugins — facades in crates/crysirror-krkr
+
+CrySirror's facades for the plugins below were written in Rust after
+inspecting their complete sources. No original DLL, GDI+, Cairo or AGG code is
+embedded or executed; rasterization, geometry and image effects are shared
+engine capabilities (crysirror-core vector_scene, crysirror-image
+vector_scene, vector_geometry, agg_svg and warp).
+
+  Repository  https://github.com/krkrz/krkr2
+  Revision    dec49af97e174d31059c3ccd7efc700ba3c6b788
+  Paths       kirikiri2/trunk/kirikiri2/src/plugins/win32/<plugin>
+
+Plugin              Author (readme)   Facade
+------------------  ----------------  ------------------------------------------
+layerExDraw         わたなべごう       draw_plugin.rs, draw_plugin/{classes,paint}.rs
+layerExGdiPlus      (none given)      draw_plugin/gdiplus.rs
+layerExAgg          わたなべごう       draw_plugin/agg.rs over crysirror-image agg_svg.rs
+layerExPerspective  わたなべごう       layer_ex.rs over crysirror-image warp.rs
+layerExCairo        渡邊剛            no script members (plugins.rs)
+
+layerExDraw, layerExAgg and layerExPerspective state that they follow the
+KiriKiri licence; layerExGdiPlus (marked obsolete in favour of layerExDraw)
+states no licence and is distributed in the same repository. The KiriKiri
+copyright notice, conditions and disclaimer are the ones retained in
+krkrz.txt.
+
+layerExAgg and layerExPerspective link Anti-Grain Geometry 2.3. CrySirror
+does not include AGG code; the SVG subset (crysirror-image agg_svg.rs) and
+the perspective copy filter (crysirror-image warp.rs) were written from a
+reading of the AGG sources (the ghaerr/agg-2.6 mirror at
+c4f36b4432142f22c0bf82c6fbdb41567a236be2 for the SVG viewer, minus later
+additions). The AGG 2.3 notice reproduced by the plugins:
+
+  Anti-Grain Geometry - Version 2.3
+  Copyright (C) 2002-2005 Maxim Shemanarev (McSeem)
+
+  Permission to copy, use, modify, sell and distribute this software
+  is granted provided this copyright notice appears in all copies.
+  This software is provided "as is" without express or implied
+  warranty, and with no claim as to its suitability for any purpose.
+
+layerExCairo links cairo/pixman and its readme asks for LGPL source
+distribution together with cairo; it exposes no script members, and
+CrySirror uses neither its code nor cairo.
+
+GDI+ parameters not stated in the plugin sources (arc and curve
+construction, line-cap anchor sizes, dash patterns, hatch rows, blend
+shapes, path-gradient defaults) were taken from a reading of Wine's
+gdiplus reimplementation (https://gitlab.winehq.org/wine/wine, mirror
+revision 8233e7e4bd1561efabb57705300cf413f03c2f64, dlls/gdiplus). No Wine
+source code was copied.
+
+sqlite3_xp3_vfs (T.Imoto, 2008; "same licence as KiriKiri") is the
+read-only `xp3` SQLite VFS that sqlite3.dll registers for
+`new Sqlite(name, true)`. Its xp3_vfs.cpp was also read at
+https://github.com/krkrz/sqlite3_xp3_vfs revision
+86c255fc50fa0bcc86dee0721c621371d3c4e5e1 (identical source). CrySirror
+copies no code: the storage-image connection is crysirror-io
+src/sqlite_image.rs and the open semantics are in crysirror-krkr
+src/sqlite_plugin.rs. The sqlite3.dll facade follows
+https://github.com/uyjulian/krkr2_extra_plugin revision
+a2b1f666e2729f44541ff9512094dbb50c033640, sqlite3/Main.cpp.
+
+gameswf (krkr2_extra_plugin a2b1f666e2729f44541ff9512094dbb50c033640,
+gameswf/; the same files are in krkr2 dec49af9 under
+kirikiri2/trunk/kirikiri2/src/plugins/win32/gameswf; author 渡邊剛, no
+separate licence stated) exposes SWFMovie and Layer.drawSWF over tu-testbed
+gameswf and layerExCairo. The clock, frame and transport rules were read
+from tu-testbed gameswf (https://github.com/kphillisjr/tu-testbed, a mirror
+of the SourceForge repository, revision
+e3f0d8fcc9dcde9787fb6da762c7ad17ebcaea0d, gameswf/gameswf.h and
+gameswf_impl.cpp), which Thatcher Ulrich donated to the public domain. No
+gameswf, Cairo or plug-in code is included: crysirror-krkr
+src/flash_player/gameswf.rs drives the shared Ruffle player in
+crysirror-flash.

@@ -32,6 +32,7 @@ pub(super) fn payload(
         source,
         offset,
         range,
+        raster_size,
     } = &paint
     {
         let source = owner
@@ -47,7 +48,7 @@ pub(super) fn payload(
             "glyph view range exceeds source run"
         );
         let translation = [source.rect[0] + offset[0], source.rect[1] + offset[1]];
-        if freeze {
+        if freeze || raster_size.is_some() {
             if let Some(phase) = reveal.take() {
                 glyphs.truncate(phase.status(glyphs.len()).visible);
             }
@@ -73,6 +74,7 @@ pub(super) fn payload(
         }
         glyphs.truncate(end.min(glyphs.len()));
         glyphs.drain(..start.min(glyphs.len()));
+        let empty = glyphs.is_empty();
         for glyph in glyphs {
             for axis in 0..2 {
                 glyph.baseline[axis] += translation[axis];
@@ -82,8 +84,46 @@ pub(super) fn payload(
                     crop[axis] += translation[axis];
                 }
             }
+            if let Some(image) = &mut glyph.image {
+                for axis in 0..2 {
+                    image.rect[axis] += translation[axis];
+                }
+            }
         }
-        paint = value;
+        paint = if let Some(size) = *raster_size {
+            let inner = LayerSpec {
+                pose_copies: None,
+                clock_paused: false,
+                id: 1,
+                parent: None,
+                rect: [0., 0., size[0] as f32, size[1] as f32],
+                paint: if empty {
+                    Paint::Solid { color: [0; 4] }
+                } else {
+                    value
+                },
+                transform: SpriteTransform::default(),
+                order: [0, 0],
+                tie_order: None,
+                clip: None,
+                viewport_clip: None,
+                source_crop: None,
+                opacity: 255,
+                visible: true,
+                blend: Blend::Normal,
+                uv: None,
+                sampling: ImageSampling::default(),
+                filter: None,
+            };
+            let snapshot = Paint::Snapshot {
+                size,
+                layers: Arc::new(vec![inner]),
+            };
+            snapshot.validate()?;
+            snapshot
+        } else {
+            value
+        };
     }
     Ok((paint, operation))
 }
@@ -105,6 +145,7 @@ mod tests {
             source: 1,
             offset: [1., 2.],
             range: Some([2, 4]),
+            raster_size: None,
         };
         for (elapsed, visible) in [(0, 0), (100, 0), (200, 0), (300, 1), (400, 2)] {
             let Paint::GlyphRun {
@@ -151,7 +192,8 @@ mod tests {
                 &Paint::GlyphView {
                     source: 1,
                     offset: [0.; 2],
-                    range: Some([2, 5])
+                    range: Some([2, 5]),
+                    raster_size: None,
                 },
                 false
             )
@@ -170,6 +212,7 @@ mod tests {
             source: 1,
             offset: [0.; 2],
             range: Some([2, 4]),
+            raster_size: None,
         };
         let (
             Paint::GlyphRun {
@@ -184,5 +227,123 @@ mod tests {
         };
         assert_eq!(phase.prefix_steps, Some(vec![1, 2]));
         assert_eq!(phase.visible_count(glyphs.len()), 1);
+    }
+
+    #[test]
+    fn raster_glyph_view_freezes_reveal_into_snapshot_and_supports_subtree_capture() {
+        let root: LayerSpec = serde_json::from_value(serde_json::json!({
+            "id": 10,
+            "rect": [0, 0, 640, 480],
+            "paint": {"kind": "group"}
+        }))
+        .unwrap();
+        let source: LayerSpec = serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "parent": 10,
+            "rect": [4, 6, 300, 70],
+            "visible": false,
+            "paint": {
+                "kind": "glyph_run",
+                "font": "fixture",
+                "size": 16,
+                "glyphs": [
+                    {
+                        "character": "a",
+                        "baseline": [10, 20],
+                        "image": {
+                            "asset": "sheet.png",
+                            "rect": [10, 4, 16, 16],
+                            "uv": [0, 0, 1, 1]
+                        }
+                    },
+                    {"character": "b", "baseline": [30, 20]}
+                ],
+                "reveal": {"interval_ms": 100, "initial_visible": 0}
+            }
+        }))
+        .unwrap();
+        let view: LayerSpec = serde_json::from_value(serde_json::json!({
+            "id": 2,
+            "parent": 10,
+            "rect": [20, 30, 160, 80],
+            "uv": [0.25, 0.0, 0.75, 1.0],
+            "paint": {
+                "kind": "glyph_view",
+                "source": 1,
+                "offset": [2, 3],
+                "raster_size": [320, 80]
+            },
+            "filter": {
+                "mask": {
+                    "asset": "rule.png",
+                    "channel": "red",
+                    "offset": 640.0,
+                    "scale": -4.0,
+                    "preserve_source_alpha": true
+                }
+            }
+        }))
+        .unwrap();
+        let mut system = LayerSystem::default();
+        system.install(ClientId(1), &[root, source, view]).unwrap();
+
+        // At elapsed_ms == 0 no glyph is revealed yet: raster view emits a
+        // transparent snapshot while keeping the outer UV and rule mask.
+        let frame0 = system.frame([640, 480]).unwrap();
+        assert_eq!(frame0.len(), 1);
+        assert_eq!(frame0[0].uv, [0.25, 0.0, 0.75, 1.0]);
+        assert!(frame0[0].filter.as_ref().and_then(|f| f.mask.as_ref()).is_some());
+        match &frame0[0].paint {
+            Paint::Snapshot { size, layers } => {
+                assert_eq!(*size, [320, 80]);
+                assert_eq!(layers.len(), 1);
+                assert!(matches!(layers[0].paint, Paint::Solid { color: [0, 0, 0, 0] }));
+            }
+            other => panic!("expected raster snapshot, got {other:?}"),
+        }
+
+        // Advancing one reveal tick freezes only the visible prefix (1 glyph)
+        // and shifts both baseline and inline picture rect by source.rect + offset.
+        system
+            .apply_batch(ClientId(1), &[LayerCommand::AdvanceTime { delta_ms: 100 }])
+            .unwrap();
+        let frame1 = system.frame([640, 480]).unwrap();
+        assert_eq!(frame1.len(), 1);
+        match &frame1[0].paint {
+            Paint::Snapshot { size, layers } => {
+                assert_eq!(*size, [320, 80]);
+                match &layers[0].paint {
+                    Paint::GlyphRun { glyphs, reveal, .. } => {
+                        assert!(reveal.is_none());
+                        assert_eq!(glyphs.len(), 1);
+                        assert_eq!(glyphs[0].character, 'a');
+                        assert_eq!(glyphs[0].baseline, [16., 29.]);
+                        assert_eq!(
+                            glyphs[0].image.as_ref().unwrap().rect,
+                            [16., 13., 16., 16.]
+                        );
+                    }
+                    other => panic!("expected frozen glyph run, got {other:?}"),
+                }
+            }
+            other => panic!("expected raster snapshot, got {other:?}"),
+        }
+
+        // Subtree capture succeeds even while the source reveal is incomplete.
+        let captured = system.snapshot_subtree_specs(ClientId(1), 10).unwrap();
+        let view_node = captured.iter().find(|l| l.id == 2).unwrap();
+        assert!(matches!(view_node.paint, Paint::Snapshot { size: [320, 80], .. }));
+
+        // Invalid zero raster dimensions fail validation.
+        assert!(
+            Paint::GlyphView {
+                source: 1,
+                offset: [0., 0.],
+                range: None,
+                raster_size: Some([0, 80]),
+            }
+            .validate()
+            .is_err()
+        );
     }
 }

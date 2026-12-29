@@ -158,7 +158,7 @@ fn create_rows(game: &mut Game, opener: &mut Opener, s: &mut ScheduleUi) -> Resu
                 text(game, status, "Status/ContractType/Value", crate::params::enum_text(crate::params::CONTRACT_TEXT, st.contract_type))?;
                 let reader = wf::child(game, status, "Status/Reader")?;
                 icon(game, reader, st.leader.then_some("cm3d2_management_maidchou"));
-                // SATD-cm3d2-game-logic: Figure/Icon is the maid thumbnail (ThumShot).
+                // TODO: Figure/Icon is the maid thumbnail (ThumShot).
                 let fig = wf::child(game, status, "Figure/Icon")?;
                 icon(game, fig, None);
                 let noon = d.schedule.noon.get(&st.noon_work_id).map(|w| w.icon.clone());

@@ -1,7 +1,6 @@
 # 0044 — Capability archive resources and explicit format plugins
 
-Date: 2026-10-25. Status: implemented first archive families at acceptance.
-The expanded migration and current per-format limits are recorded in [ADR 0065](0065-native-resource-codecs-and-async-decode.md).
+Status: accepted.
 
 ## Decision
 
@@ -41,21 +40,6 @@ ADR 0065 subsequently completed the named migration scope with per-variant
 limitations. Current support is defined by its ledgers, not this first batch.
 The often quoted source count 290 includes the registration helper's template
 definition. The inventory is a migration ledger, never a registration list.
-
-## Validation evidence
-
-Implementation, compilation and behavior are recorded separately in the
-plugin's UPSTREAM document. At the original checkpoint the plugin compiled;
-seven self-authored behavior tests pass; an explicitly executed ignored
-external-corpus test passes over 14 upstream synthetic fixtures against the
-original C++ tests' expected outputs. The C++ executable was not built or run.
-No game asset, font, embedded title key, proprietary SDK, device or hardware
-result is distributed or claimed by these tests.
-
-The expanded archive/image/audio/file migration is recorded in ADR 0065.
-Per-format updates still require an actual implementation and behavior evidence;
-registration alone is not sufficient. Unsupported variants and title-specific
-cryptographic profiles remain explicit in the current ledgers.
 
 ## Engine integration
 

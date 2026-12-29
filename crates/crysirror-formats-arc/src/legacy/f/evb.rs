@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MPL-2.0
 //! Read-only zero-copy parser for unencrypted Enigma Virtual Box (`EVB\0`)
 //! containers (standalone `.evb` files, PE overlays, or `.enigma1` sections).
 use super::*;

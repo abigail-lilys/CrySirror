@@ -72,7 +72,7 @@ pub struct PhysicsWorld {
     pipeline: PhysicsPipeline,
     islands: IslandManager,
     broad: BroadPhaseMultiSap,
-    narrow: NarrowPhase,
+    pub(crate) narrow: NarrowPhase,
     ccd: CCDSolver,
     pub(crate) impulse_joints: ImpulseJointSet,
     multibody_joints: MultibodyJointSet,
@@ -83,19 +83,20 @@ pub struct PhysicsWorld {
     ids: HashMap<u32, BodyKey>,
     pub(crate) collider_owner: HashMap<ColliderHandle, (RigidBodyHandle, u32)>,
     pub(crate) joint_bodies: HashMap<ImpulseJointHandle, (RigidBodyHandle, RigidBodyHandle)>,
+    pub(crate) axis_joints: HashMap<ImpulseJointHandle, crate::axis_joint::Kept>,
     shapes: ShapeCache,
     config: WorldConfig,
-    integration: IntegrationParameters,
+    pub(crate) integration: IntegrationParameters,
     accumulator: f64,
     pub(crate) pending_changes: bool,
     dirty: HashSet<ColliderHandle>,
     removed: Vec<ColliderHandle>,
     collector: Collector,
     events: VecDeque<PhysicsEvent>,
-    pairs: HashMap<(ColliderHandle, ColliderHandle), bool>,
+    pub(crate) pairs: HashMap<(ColliderHandle, ColliderHandle), bool>,
     stats: PhysicsStats,
     /// Collider tags and the tag pairs whose contacts and triggers are ignored.
-    tags: HashMap<ColliderHandle, u32>,
+    pub(crate) tags: HashMap<ColliderHandle, u32>,
     ignored: HashSet<(u32, u32)>,
 }
 
@@ -259,6 +260,7 @@ impl PhysicsWorld {
             ids: HashMap::new(),
             collider_owner: HashMap::new(),
             joint_bodies: HashMap::new(),
+            axis_joints: HashMap::new(),
             shapes: ShapeCache::new(config.shape_cache_capacity),
             integration,
             accumulator: 0.,
@@ -506,7 +508,7 @@ impl PhysicsWorld {
                 let mut builder = ColliderBuilder::new(shape)
                     .position(iso(c.local_pose))
                     .sensor(c.sensor)
-                    .active_collision_types(if c.sensor {
+                    .active_collision_types(if c.sensor || c.all_contacts {
                         ActiveCollisionTypes::all()
                     } else {
                         ActiveCollisionTypes::default()
@@ -560,7 +562,7 @@ impl PhysicsWorld {
                 }
                 collider.set_position_wrt_parent(iso(c.local_pose));
                 collider.set_sensor(c.sensor);
-                collider.set_active_collision_types(if c.sensor {
+                collider.set_active_collision_types(if c.sensor || c.all_contacts {
                     ActiveCollisionTypes::all()
                 } else {
                     ActiveCollisionTypes::default()
@@ -697,6 +699,7 @@ impl PhysicsWorld {
         self.ids.remove(&key.id);
         self.joint_bodies
             .retain(|_, (a, b)| *a != handle && *b != handle);
+        self.axis_joints.retain(|h, _| self.joint_bodies.contains_key(h));
         self.stats.bodies_removed += 1;
         Ok(true)
     }
@@ -941,6 +944,7 @@ impl PhysicsWorld {
             return;
         }
         self.stats.pipeline_steps += 1;
+        self.refresh_axis_joints();
         self.pipeline.step(
             &vector(self.config.gravity),
             &self.integration,

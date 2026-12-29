@@ -278,12 +278,9 @@ serialisation.
 ## 4. Implementation tables
 
 The tables below are the porting inventory. Every row is a native behaviour
-group with its RVA anchor and an implementation size estimate
-(S ≤ 1 day of logic work, M = a few days, L = weeks). Rows are behaviours, not
-functions: thousands of inlined call sites collapse into one row. The
-`Status::Open` source rows of `rules::BEHAVIOURS` keep their source label; their
-terminal adjudication and evidence are recorded in
-`crates/crysirror-pasture/open-ledger.tsv` (checked by `tests/open_ledger.rs`).
+group with its RVA anchor and an implementation size estimate (S ≤ 1 day of
+logic work, M = a few days, L = weeks). Rows are behaviours, not functions:
+thousands of inlined call sites collapse into one row.
 
 ### 4.1 Host and platform (replaceable by CrySirror services)
 
@@ -431,7 +428,7 @@ Measured censuses used by the tables:
   `output.color = input.color`; `Shaders/PixelShader.hlsl` is
   `color * Texture.Sample(...)`.
 
-## 7. `.tad` container decode (port evidence, 2026-12-05)
+## 7. `.tad` container decode
 
 Static re-measurement of the installed containers and the port's decode
 contract. No game file is stored in the repository, and nothing here is
@@ -504,7 +501,7 @@ content is printed. The picture keys come from decoding every `.tad` under
 `pic` (§7) and the save key from parsing `system\system.dat` (§9), so one run
 re-checks the three measured censuses against the user's own installation. The
 tool only reads.
-## 9. Port save notes (08.4)
+## 9. Port save notes
 
 - Installed `system/system.dat`: 1,044 B, every word in `{0,1}`, slots 0–4
   zero and slots 5–260 one — the §6 census re-confirmed on this digest.
@@ -522,12 +519,12 @@ tool only reads.
   `save::SLOT_SPANS`/`save::RECORD_SPANS`; every other span is byte-preserved.
   `save::OriginalSaveDat::{decode_slot, encode_slot, restore_game_state,
   load_into_game_state, export_game_state}` maps the image into `GameState`
-  losslessly (04.4, 2026-12-12; `SATD-pasture-save-import` resolved).
+  losslessly (04.4, 2026-12-12 resolved).
 - Behaviour evidence: `tests/save.rs::test_system_table_real_file_parses_261_slots`
   over `PASTURE_TITLE_DIR` (2026-12-05), plus the synthetic round trips and the
   import round trip in the same file (2026-12-06).
 
-## 10. Audio trigger inventory (08.11)
+## 10. Audio trigger inventory
 
 One row per direct `call` into the WAV loader `0x6e60`: **186 calls**, the
 count §4.2 carries, each registered in `crates/crysirror-pasture/src/audio_sites.rs`
@@ -606,7 +603,7 @@ tick ordinal (`TriggerContext::roll`). The native stream is seeded by the C
 runtime and is not reproducible from static bytes, so no draw is claimed to be
 the original's; the site's modulus and base are exact.
 
-## 11. Scene command stream (08.18a)
+## 11. Scene command stream
 
 The dialogue scenes are a static array of 24-byte records inside `game.exe`
 `.data`. A page is read on its own 24-byte grid from the page base; it runs to
@@ -693,11 +690,11 @@ Evidence:
   command state machine (`0x36bd0`) executes kinds 2/3/4/`0x0a`/`0x0b`/`0x0c`/
   `0x0d`/`0x11`/`0x14`, and the five scene bodies
   `0x42c9f`/`0x10000a`/`0x1baa0`/`0xf1bd`/`0x421d5` route through
-  `resolve_scene`/`open_scene` (`SATD-pasture-dialogue-residual` resolved);
+  `resolve_scene`/`open_scene` (`dialogue residual` resolved);
   record kinds outside the admitted set (such as `0x0e`/`0x0f`) still fail by
   name with their arm RVA.
 
-## 12. Delivery item matrix (08.19, 2026-12-07)
+## 12. Delivery item matrix
 
 The nine remaining delivery items, each decided once against the installed
 binary (read-only bytes + `objdump -d`, LLVM, PE32 i386, 926,720 B; the program
@@ -996,7 +993,7 @@ hover (`0x419492`–`0x41949c`, `0x41f8ea`–`0x41f8f4`), i.e. the same
 close-box (`x 1029..1067`, `y 102..140`) plus right-press convention as the
 commission board, item box and DATA screen.
 
-### 15.1 Network hub (state 6)
+### Network hub (state 6)
 
 The body has two input paths, selected by the in-game word `0xc4bc338`
 (`cmpl $1` @ `0x4191fe`; the same word gates the map overlay draw at
@@ -1074,7 +1071,7 @@ reports its `(item, quantity)` rows; the item-box cells it feeds
 helper and the overlay reset stay named boundaries, and a live cell's page load
 is a story-delivery item (04.3).
 
-### 15.2 Skills page (state 7)
+### Skills page (state 7)
 
 Table `0x47bfa8`: nine rows of seven dwords — prerequisite id (1-based, 0 =
 none), research-point cost, funds cost, name pool id, first description id,
@@ -1216,7 +1213,7 @@ against the click helper's five-column layout, the overlay reset
 `0xc4be030`, which of the two `0x477d50` blocks the original shows, and the
 writers of the skills page's two counters (`0xc4bc34c`, `0xc4bc318`).
 
-### 15.3 Title gallery (title sub-state 3)
+### Title gallery (title sub-state 3)
 
 Title item 2 stores controller destination 1 / target 2 (`0x44078`); the
 controller's target-2 branch `0x82d6` initialises the gallery object at
@@ -1239,7 +1236,7 @@ word voice bank `0x1ac1`, dispatched by the adapter with `TriggerContext
 is recorded but its float semantics are not fixed, so the viewer centres the
 case's icon-atlas thumbnail instead of guessing the quad.
 
-## 16. Story record census and the picture surface (08.23, 2026-12-11)
+## 16. Story record census and the picture surface
 
 The device acceptance of 2026-12-11 shows every in-game story frame as a black
 background under the dialogue line, the command bar and the `DAY   %d` HUD. This
@@ -1254,7 +1251,7 @@ address that names a mapped object or a stored literal keeps the absolute VA
 the instruction encodes (`0xc4…` for the globals and the `.data` block,
 `0x47c2…` for the effect table, `0x45…`/`0x47…` for `.rdata` literals).
 
-### 16.1 The record walk
+### The record walk
 
 The page keys are the 263 `page_rva`s of `schedule::ROWS` (§11). A page is the
 24-byte record grid from its base to its `0x16` boundary (§11's table); a choice
@@ -1289,7 +1286,7 @@ the voice word and leave `+0x00`-relative `+0x04`/`+0x08`/`+0x10`/`+0x14` at
 zero: they read as voice cues, and what consumes them is unrecovered. They are
 outside the walked pages too.
 
-### 16.2 The pages the intro/prologue walk plays
+### The pages the intro/prologue walk plays
 
 The chain is the measured one (§11, `story::PageScheduler`): the new-game arm
 loads `0x488a78`; its row plays se 7 and stores transition 1, and the closed
@@ -1330,7 +1327,7 @@ question and is recorded here rather than fixed. The measured `0x088e38` word
 `0xc4f7150` (§11) is the same shape and is *rejected* because the units found at
 its alias fall outside the repertoire, which is why only this one page rebuilds.
 
-### 16.3 The picture-load census
+### The picture-load census
 
 §4.2's literal census found every `pic\*.tad` path literal of the build inside
 two `.rdata` ranges (`0x45096c`–`0x4523f0` and `0x476348`–`0x4766c0`). A load or
@@ -1364,7 +1361,7 @@ atlas `0x84bbdd0` and takes its colour from the vertex buffer) and text
 `0x425de3`, whose colour is the literal `0x477780` = `(0.0, 0.0, 0.0, 1.0)`.
 **The black background is the native frame**, not a port omission.
 
-### 16.4 The effect object and the two tables
+### The effect object and the two tables
 
 The one arm that writes an animation state is kind `0x11` (`0x36fae`). It
 clears `obj+0x30/0x34`, resets the voice object `obj+0xb0`, sets
@@ -1397,7 +1394,7 @@ and the text dispatcher `0x44c0dc`: **the effect arm draws no picture either**.
 The 19-dword clear `0x407190` that every command arm calls on its voice or quad
 object is the same helper the scheduler rows carry as `Op::Reset` (§11).
 
-### 16.5 Verdict
+### Verdict
 
 The pages the acceptance walk plays carry no picture, background, sprite or
 effect record, and no draw body of a story frame binds a `pic\*.tad` picture.
@@ -1414,10 +1411,10 @@ presentation and are not implemented here.
 command and effect arms execute the recovered record kinds (`story::KIND_ARMS`),
 the five scene bodies `0x42c9f`/`0x10000a`/`0x1baa0`/`0xf1bd`/`0x421d5` route
 through `resolve_scene`/`open_scene`, and record kinds outside the admitted set
-still fail by name with their arm RVA (`SATD-pasture-dialogue-residual`
+still fail by name with their arm RVA (`dialogue residual`
 resolved).
 
-### 16.6 Rerun
+### Rerun
 
 ```
 EXE="<game-root>/game.exe"
@@ -1519,7 +1516,7 @@ These tables cover the checked-in catalogues and explicit dispatch branches. An 
 
 Patterns retain their source namespace and guards. `_` is the fallback of that table. Boolean/optional results follow the function's return contract. Call-site names identify the implementation to inspect, including indirect service calls.
 
-### examination.rs / Step::from_code
+### Examination.rs / Step::from_code
 
 ```rust
 fn from_code(code: u8) -> Result<Self>
@@ -1532,7 +1529,7 @@ fn from_code(code: u8) -> Result<Self>
 | `code` | `2..=4` | Step::Test, usize::from | Handled | [324](../../crates/crysirror-pasture/src/examination.rs#L324) |
 | `code` | `other` | Local state/value operations | Unsupported: Unconditional rejection | [325](../../crates/crysirror-pasture/src/examination.rs#L325) |
 
-### game.rs / CommissionRow::action
+### Game.rs / CommissionRow::action
 
 ```rust
 fn action(self) -> CommissionAction
@@ -1544,7 +1541,7 @@ fn action(self) -> CommissionAction
 | `self.id` | `6` | Local state/value operations | Handled | [1067](../../crates/crysirror-pasture/src/game.rs#L1067) |
 | `self.id` | `_` | Local state/value operations | Handled | [1070](../../crates/crysirror-pasture/src/game.rs#L1070) |
 
-### game.rs / CommissionRow::new
+### Game.rs / CommissionRow::new
 
 ```rust
 fn new(id: u32, deadline: u32, fee: u32, segment: u32) -> Result<Self>
@@ -1554,7 +1551,7 @@ fn new(id: u32, deadline: u32, fee: u32, segment: u32) -> Result<Self>
 | --- | --- | --- | --- | --- |
 | `condition` | `!(1..=7).contains(&id)` | Local state/value operations | Unsupported: Unconditional rejection | [1024](../../crates/crysirror-pasture/src/game.rs#L1024) |
 
-### rooms.rs / Assignments::clear
+### Rooms.rs / Assignments::clear
 
 ```rust
 fn clear(&mut self, id: u32) -> ()
@@ -1564,7 +1561,7 @@ fn clear(&mut self, id: u32) -> ()
 | --- | --- | --- | --- | --- |
 | `condition` | `let Some(at) = id.checked_sub(1).map(\|at\| at as usize) && let Some(entry) = self.by_commission.get_mut(at)` | Local state/value operations | Handled | [176](../../crates/crysirror-pasture/src/rooms.rs#L176) |
 
-### rooms.rs / LiveRoom::draw
+### Rooms.rs / LiveRoom::draw
 
 ```rust
 fn draw(
@@ -1580,7 +1577,7 @@ fn draw(
 | --- | --- | --- | --- | --- |
 | `condition` | `self.cells[index].kind == 0` | Local state/value operations | Handled | [901](../../crates/crysirror-pasture/src/rooms.rs#L901) |
 
-### rooms.rs / LiveRoom::update
+### Rooms.rs / LiveRoom::update
 
 ```rust
 fn update(&mut self, pointer: &DataPointer) -> LiveUpdate
@@ -1590,7 +1587,7 @@ fn update(&mut self, pointer: &DataPointer) -> LiveUpdate
 | --- | --- | --- | --- | --- |
 | `condition` | `cell.kind == 0 \|\| !game::in_box(&Self::cell_box(index), pointer.x, pointer.y)` | Local state/value operations | Handled | [872](../../crates/crysirror-pasture/src/rooms.rs#L872) |
 
-### rules.rs / Stage::from_code
+### Rules.rs / Stage::from_code
 
 ```rust
 fn from_code(code: i32) -> Result<Self>
@@ -1603,7 +1600,7 @@ fn from_code(code: i32) -> Result<Self>
 | `code` | `2` | Local state/value operations | Handled | [2044](../../crates/crysirror-pasture/src/rules.rs#L2044) |
 | `code` | `other` | Local state/value operations | Unsupported: Unconditional rejection | [2045](../../crates/crysirror-pasture/src/rules.rs#L2045) |
 
-### schedule.rs / SchedState::apply_stat
+### Schedule.rs / SchedState::apply_stat
 
 ```rust
 fn apply_stat(&mut self, kind: u32, slot: u32, delta: i32) -> ()
@@ -1623,7 +1620,7 @@ fn apply_stat(&mut self, kind: u32, slot: u32, delta: i32) -> ()
 | `kind` | `9` | self.records.get_mut | Handled | [956](../../crates/crysirror-pasture/src/schedule.rs#L956) |
 | `kind` | `_` | Local state/value operations | Empty handler: Original no-op status not established | [978](../../crates/crysirror-pasture/src/schedule.rs#L978) |
 
-### settings.rs / Settings::update
+### Settings.rs / Settings::update
 
 ```rust
 fn update(&mut self, input: &DataPointer, mode: SettingsMode) -> SettingsUpdate
@@ -1633,7 +1630,7 @@ fn update(&mut self, input: &DataPointer, mode: SettingsMode) -> SettingsUpdate
 | --- | --- | --- | --- | --- |
 | `condition` | `button == 1 && mode != SettingsMode::Game` | Local state/value operations | Handled | [424](../../crates/crysirror-pasture/src/settings.rs#L424) |
 
-### story.rs / PageEffect::last_store
+### Story.rs / PageEffect::last_store
 
 ```rust
 fn last_store(&self, addr: u32) -> Option<u32>
@@ -1645,7 +1642,7 @@ fn last_store(&self, addr: u32) -> Option<u32>
 | `*op` | `schedule::ResolvedOp::QuadStore { addr: base, words, .. } if addr >= base && addr < base + 16 && (addr - base) % 4 == 0` | Local state/value operations | Handled | [1026](../../crates/crysirror-pasture/src/story.rs#L1026) |
 | `*op` | `_` | Local state/value operations | Return only: Boolean/optional result interpreted by the caller | [1031](../../crates/crysirror-pasture/src/story.rs#L1031) |
 
-### story.rs / PageScheduler::execute_record_step
+### Story.rs / PageScheduler::execute_record_step
 
 ```rust
 fn execute_record_step(
@@ -1674,7 +1671,7 @@ fn execute_record_step(
 | `kind` | `0x14` | self.sched.write_global, self.unlock_cg_if_valid, StepControl::Advance | Handled | [2569](../../crates/crysirror-pasture/src/story.rs#L2569) |
 | `kind` | `other` | Local state/value operations | Unsupported: Open: behaviour `{}` at RVA {:#x} has no handler for script record kind {other:#x} | [2663](../../crates/crysirror-pasture/src/story.rs#L2663) |
 
-### story.rs / ScriptPage::rebuild
+### Story.rs / ScriptPage::rebuild
 
 ```rust
 fn rebuild(exe_bytes: &[u8], base_rva: u32) -> Result<Self>

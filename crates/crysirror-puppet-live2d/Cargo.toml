@@ -8,6 +8,7 @@ description = "Live2D Cubism models (moc3, moc) as crysirror-puppet sources: par
 
 [dependencies]
 crysirror-puppet.workspace = true
+crysirror-puppet-physics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

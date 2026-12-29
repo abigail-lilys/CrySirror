@@ -54,8 +54,41 @@ pub(super) struct Coordinator {
     validation_pool: crysirror_tasks::TaskPool,
     entries: BTreeMap<u64, Entry>,
     active: BTreeMap<ClientId, u64>,
+    font_leases: BTreeMap<ClientId, BTreeMap<String, crysirror_text::TextSystem>>,
+}
+fn font_dependencies(
+    engine: &crysirror_scene::EngineSystems,
+    scene: &crysirror_core::state::SceneState,
+    client: ClientId,
+) -> BTreeSet<String> {
+    let mut fonts = BTreeSet::new();
+    engine.visit_font_dependencies(&mut |owner, font| {
+        if owner == client {
+            fonts.insert(font.to_owned());
+        }
+    });
+    for (id, node) in scene.visuals() {
+        if id.client == client {
+            if let crysirror_core::state::Visual::Text(text) = &node.visual {
+                fonts.insert(text.font.clone());
+            }
+        }
+    }
+    fonts
 }
 impl Coordinator {
+    pub(super) fn has_font_leases(&self) -> bool {
+        !self.font_leases.is_empty()
+    }
+
+    pub(super) fn retire_unused_fonts(&mut self, host: &SharedHost) {
+        self.font_leases.retain(|client, leases| {
+            let used = font_dependencies(&host.engine, &host.scene, *client);
+            leases.retain(|alias, _| used.contains(alias));
+            !leases.is_empty()
+        });
+    }
+
     pub(super) fn new() -> Result<Self> {
         Ok(Self {
             owner: NEXT_OWNER
@@ -67,6 +100,7 @@ impl Coordinator {
             validation_pool: crysirror_tasks::TaskPool::new("native-restore-validate", 1, 64)?,
             entries: BTreeMap::new(),
             active: BTreeMap::new(),
+            font_leases: BTreeMap::new(),
         })
     }
     pub(super) fn active(&self, client: ClientId) -> bool {
@@ -635,30 +669,15 @@ impl Runtime {
                     Error::Unsupported("native restore external producer ownership").into(),
                 );
             }
-            let mut fonts = BTreeSet::new();
-            engine.visit_font_dependencies(&mut |owner, font| {
-                if owner == client {
-                    fonts.insert(font.to_owned());
+            // Only existing client publications are eligible. Never expose
+            // font registration to the detached preparation host.
+            let mut leases = BTreeMap::new();
+            for font in font_dependencies(&engine, &scene, client) {
+                if self.host.text.static_font_alias(&font).as_deref() == Some(font.as_str()) {
+                    continue;
                 }
-            });
-            for (id, node) in scene.visuals() {
-                if id.client == client {
-                    if let crysirror_core::state::Visual::Text(text) = &node.visual {
-                        fonts.insert(text.font.clone());
-                    }
-                }
-            }
-            for font in fonts {
-                // A dynamic catalog can be released by a capability on another
-                // thread. is_loaded() alone is not a transactional font lease.
-                // This profile accepts only the host-owned immutable static
-                // aliases, which cannot change under this exclusive Runtime.
-                if self.host.text.static_font_alias(&font).as_deref() != Some(font.as_str()) {
-                    return Err(Error::Unsupported(
-                        "native restore needs an installed static font or prepared font ownership",
-                    )
-                    .into());
-                }
+                let lease = self.host.fonts.pin_for_restore(client, &font)?;
+                leases.insert(font, lease);
             }
             let epoch = self.native_restores.next_epoch()?;
             let restored = self.restored.checked_add(1).context("restore counter")?;
@@ -730,6 +749,11 @@ impl Runtime {
             }
             self.restored = restored;
             self.host.engine = engine;
+            if leases.is_empty() {
+                self.native_restores.font_leases.remove(&client);
+            } else {
+                self.native_restores.font_leases.insert(client, leases);
+            }
             self.host.scene_checkpoint_epochs.remove(&client);
             self.host.text_input.retire_client(client);
             self.host.scene = scene;

@@ -84,7 +84,7 @@ the `cocos2d-x X.Y` string in shipped runtime binaries, else the layout
 
 Unit tests: `cargo test --release -p crysirror-cocos2d` (17). Behaviour on
 open-source games, headless with the real player
-([docs/validation/cocos2d-lua-2026-12-01.md](../../docs/validation/cocos2d-lua-2026-12-01.md)):
+:
 a 3.2 shooter (loading, home menu, settings, play with physics contacts,
 particles, score), a 3.x Flappy-style game running on the packed engine
 scripts (ready, play, game over) and a 2.2.x card game (deal, touch

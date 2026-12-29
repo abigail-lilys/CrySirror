@@ -48,6 +48,7 @@ fn make(e: &Engine, vm: &mut Runtime, ty: &str, mut value: impl FnMut(&mut Runti
             s.fields.insert(field, v);
         }
     }
+    crate::native::bind::entity_ids::fit(vm, &mut s)?;
     Ok(Value::Struct(s))
 }
 
@@ -64,6 +65,13 @@ pub(super) fn int(map: &HashMap<String, Value>, name: &str) -> i32 {
     match map.get(name) {
         Some(Value::I32(v)) => *v,
         _ => 0,
+    }
+}
+
+fn object_id(vm: &mut Runtime, map: &HashMap<String, Value>, names: &[&str]) -> R<i32> {
+    match names.iter().find_map(|n| map.get(*n)) {
+        Some(v) => crate::native::bind::entity_ids::decode(vm, v),
+        None => Ok(0),
     }
 }
 
@@ -296,11 +304,8 @@ fn update(e: &Engine, vm: &mut Runtime, data: &Value, settings: &Value, sources:
     let b = named(vm, bounds)?;
     let center = e.layouts.vec3(vm, b.get("m_Center").ok_or_else(|| host("Bounds.m_Center"))?)?;
     let extents = e.layouts.vec3(vm, b.get("m_Extents").ok_or_else(|| host("Bounds.m_Extents"))?)?;
-    // A List<NavMeshBuildSource> (the managed wrappers) or an array.
-    let list = match vm.list_values(sources.as_object()?) {
-        Ok(v) => v,
-        Err(_) => vm.array_values(sources)?,
-    };
+    // A List<NavMeshBuildSource>, an array, or from 6000.5 a span.
+    let list = crate::native::bind::renamed6000::elements(vm, sources)?;
     let mut parsed = Vec::with_capacity(list.len());
     for item in &list {
         let f = named(vm, item)?;
@@ -309,8 +314,8 @@ fn update(e: &Engine, vm: &mut Runtime, data: &Value, settings: &Value, sources:
             size: e.layouts.vec3(vm, f.get("m_Size").ok_or_else(|| host("NavMeshBuildSource.m_Size"))?)?,
             shape: int(&f, "m_Shape"),
             area: int(&f, "m_Area"),
-            object: int(&f, "m_InstanceID"),
-            component: int(&f, "m_ComponentID"),
+            object: object_id(vm, &f, &["m_InstanceID", "m_EntityId"])?,
+            component: object_id(vm, &f, &["m_ComponentID"])?,
         });
     }
     let id = e.world()?.id(data)?;
@@ -334,7 +339,7 @@ fn bake(e: &Engine, id: i32, parsed: &[Source], s: &build::Settings, center: Vec
         }
     }
     let surface = build::build(&tris, &modifiers, (center - extents, center + extents), s);
-    super::baked::install_built(e, id, surface, center, extents, s.climb)
+    super::baked::install_built(e, id, surface, center, extents, s)
 }
 
 /// `NavMeshBuildMarkup`s as (root transform, override area, area, ignore).
@@ -345,7 +350,7 @@ fn markups(vm: &mut Runtime, array: &Value) -> R<Vec<(i32, bool, i32, bool)>> {
     let mut out = Vec::new();
     for v in vm.array_values(array)? {
         let f = named(vm, &v)?;
-        out.push((int(&f, "m_InstanceID"), int(&f, "m_OverrideArea") != 0, int(&f, "m_Area"), int(&f, "m_IgnoreFromBuild") != 0));
+        out.push((object_id(vm, &f, &["m_InstanceID", "m_EntityId"])?, int(&f, "m_OverrideArea") != 0, int(&f, "m_Area"), int(&f, "m_IgnoreFromBuild") != 0));
     }
     Ok(out)
 }
@@ -374,7 +379,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
                     "m_Size" => e.layouts.new_vec3(vm, s.size)?,
                     "m_Shape" => Value::I32(s.shape),
                     "m_Area" => Value::I32(s.area),
-                    "m_InstanceID" => Value::I32(s.object),
+                    "m_InstanceID" | "m_EntityId" => Value::I32(s.object),
                     "m_ComponentID" => Value::I32(s.component),
                     _ => return Ok(None),
                 }))
@@ -383,6 +388,24 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
         }
         Ok(Some(Value::Object(vm.new_array(ty, values)?)))
     });
+    // 5.6 adds debug-visualization settings after the build bounds.
+    // They do not alter the baked mesh. Do not silently discard requests
+    // for the editor's intermediate overlays.
+    for (method, asynchronous) in [("INTERNAL_CALL_UpdateNavMeshDataListInternal", false),
+        ("INTERNAL_CALL_UpdateNavMeshDataAsyncListInternal", true)] {
+        on(vm,e,BUILDER,&[method],5,true,move |e,vm,a| {
+            for name in ["m_ShowInputGeom","m_ShowVoxels","m_ShowRegions","m_ShowRawContours","m_ShowContours","m_ShowPolyMesh","m_ShowPolyMeshDetail","m_UseFocus"] {
+                if crate::native::bind::extras::get_field(vm,&a[4],name)?.as_i32()? != 0 {
+                    e.warn(format!("NavMesh build debug overlay {name} unavailable in standalone player"));
+                }
+            }
+            let ok = update(e,vm,&a[0],&a[1],&a[2],&a[3])?;
+            if !asynchronous {return Ok(Some(Value::I32(i32::from(ok))))}
+            let (obj,op)=e.new_operation(vm,"UnityEngine.AsyncOperation",super::super::scenes::Operation::default())?;
+            e.complete_op(vm,op)?;
+            Ok(Some(Value::Object(obj)))
+        });
+    }
     on(vm, e, BUILDER, &["UpdateNavMeshDataListInternal_Injected", "INTERNAL_CALL_UpdateNavMeshDataListInternal"], 4, true, |e, vm, a| {
         Ok(Some(Value::I32(i32::from(update(e, vm, &a[0], &a[1], &a[2], &a[3])?))))
     });

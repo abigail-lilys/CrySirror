@@ -152,7 +152,7 @@ impl Capture {
     fn due(&self, now: f64) -> u64 {
         (((now - self.epoch) * RATE as f64).round() as u64).saturating_sub(self.frames)
     }
-    fn mix(&mut self, e: &Engine, n: usize) -> anyhow::Result<Vec<Vec<[f32; 2]>>> {
+    pub(in crate::native::bind::audio) fn mix(&mut self, e: &Engine, n: usize) -> anyhow::Result<Vec<Vec<[f32; 2]>>> {
         let voices: BTreeMap<i32, Voice> = e
             .audio()?
             .voices

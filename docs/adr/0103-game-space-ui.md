@@ -1,7 +1,6 @@
 # ADR 0103: Game-space UI and presentation boundaries
 
-Date: 2026-11-11
-Status: accepted
+Status: accepted.
 
 ## Context
 
@@ -104,12 +103,3 @@ requirement in ADR 0050. ADR 0102 continues to govern onboarding modes:
 `adopt` adapters translate native UI semantics into shared services;
 `integrated` runtimes retain their documented internal UI and managed frame/input
 boundary. This ADR does not change an adapter's onboarding mode.
-
-## Acceptance
-
-A control design covers appearance, layout, input, focus, modal behavior,
-async publication and cleanup together. Adapter acceptance additionally covers
-the original action/value policy and skin. Correct coordinates at different
-viewport scales, usable slider interaction, modal close/return and resource
-lifetime are independent of whether an entry point merely stopped reporting
-an unsupported operation.

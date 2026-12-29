@@ -16,6 +16,7 @@ fn main() {
     let gpu = Gpu::new(Arc::new(Null::default()), Arc::new(Capture::new(&out)));
     let gpu = Arc::new(crysirror_wgpu::Gpu { adapter: gpu.adapter.clone(), device: gpu.device.clone(), queue: gpu.queue.clone() });
     let mut renderer = crysirror_wgpu::Renderer::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    renderer.prewarm_layer_pipelines();
     println!("renderer created");
     for project in projects {
         if project == "--effekseer-programs" {

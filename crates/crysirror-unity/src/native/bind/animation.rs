@@ -11,15 +11,24 @@ mod director;
 mod info;
 mod commands_mono;
 mod evaluation_mono;
-pub(super) use info::install_modern_queries;
+pub(super) fn install_modern_queries(vm: &mut Runtime, e: &Shared, spans: super::binding_spans::Allocator) {
+    legacy::install_event_info(vm, e, spans.clone());
+    info::install_modern_queries(vm, e, spans);
+}
 mod layers;
 mod legacy;
+pub(super) use legacy::play_clip;
+mod native_event;
 mod overrides;
 mod parameters;
 mod pose;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use pose::verify_raycast_target;
 mod runtime_state;
+mod slots;
+pub(crate) use slots::{ObjectTable, generic::BoundProperties};
+/// Resolved bindings by animated root GameObject.
+pub(crate) type BoundRoots = HashMap<i32, slots::Bound>;
 pub(crate) mod stream;
 
 use super::{on, props};
@@ -57,6 +66,9 @@ struct Motion {
     clip_assets: Vec<Option<overrides::Asset>>,
     /// MonoScript identities belong to the clip's serialized file.
     script_types: Vec<String>,
+    /// Per state of the base layer: the channels other states animate and
+    /// this one returns to their defaults.
+    defaulted: Vec<Vec<layers::Channel>>,
 }
 struct Instance {
     source: Source,
@@ -94,6 +106,7 @@ fn read_clip(
 ) -> R<Clip> {
     let f = files.decode(src).map_err(anyhow_err)?;
     let mut clip = Clip::decode(&f).map_err(anyhow_err)?;
+    slots::intern(files, Some(src.file), &mut clip);
     for b in &mut clip.bindings {
         if b.script.is_null() {
             continue;
@@ -154,7 +167,8 @@ fn read_motion(
             }
             overrides::Asset::Live(id) => {
                 let (f, _) = props::component_fields(e, id)?;
-                let clip = Clip::decode(&f).map_err(anyhow_err)?;
+                let mut clip = Clip::decode(&f).map_err(anyhow_err)?;
+                slots::intern(&mut files, None, &mut clip);
                 if clip.bindings.iter().any(|b| !b.script.is_null()) {
                     return Err(host("runtime clip requires live script bindings"));
                 }
@@ -167,7 +181,8 @@ fn read_motion(
     let (defaults, trees) = blend::decode(&fields, &mut controller)?;
     let parameters = parameters::Table::decode(&fields, &controller, &defaults)?;
     let layers = info::layers(&fields, &controller)?;
-    Ok(Motion {
+    let mut motion = Motion {
+        defaulted: Vec::new(),
         controller,
         defaults,
         parameters,
@@ -176,7 +191,9 @@ fn read_motion(
         clips,
         clip_assets,
         script_types,
-    })
+    };
+    motion.defaulted = motion.defaulted_channels();
+    Ok(motion)
 }
 
 /// AnimatorControllerPlayable instances: playable handle -> (subject id,
@@ -199,15 +216,37 @@ const PLAYABLE_SUBJECT_BASE: i32 = i32::MIN / 2;
 pub(super) const ANIMATOR: &str = "UnityEngine.Animator";
 pub(super) const ACP: &str = "UnityEngine.Animations.AnimatorControllerPlayable";
 
-/// The controller-state key of an Animator wrapper or an
-/// AnimatorControllerPlayable handle.
-pub(super) fn subject(e: &Engine, vm: &Runtime, v: &Value) -> R<i32> {
-    match v {
-        Value::Object(_) => e.world()?.id(v),
-        _ => {
-            let h = super::playables::handle_value(vm, v)?;
-            controller_playables()?.by_handle.get(&h).copied().ok_or_else(|| host("invalid AnimatorControllerPlayable"))
+pub(super) fn create_controller_node(e: &Engine, graph: isize, value: &Value) -> R<isize> {
+    let controller = if value.is_null() { None } else { Some(overrides::Asset::id(e, e.world()?.id(value)?)?) };
+    let h = super::playables::create_playable(graph)?;
+    super::playables::controller_kind(h, ACP)?;
+    {
+        let mut p = controller_playables()?;
+        if p.next >= 1 << 24 {
+            return Err(host("AnimatorControllerPlayable limit"));
         }
+        let id = PLAYABLE_SUBJECT_BASE + p.next;
+        p.next += 1;
+        p.by_handle.insert(h, id);
+        p.controllers.insert(id, controller);
+    }
+    Ok(h)
+}
+
+/// The controller-state key of an Animator wrapper or a controller playable.
+pub(super) fn subject(e: &Engine, vm: &Runtime, v: &Value) -> R<i32> {
+    if let Value::Object(_) = v && let Some(id) = e.world()?.try_id(v) {
+        return Ok(id);
+    }
+    let h = super::playables::handle_value(vm, v)?;
+    controller_playables()?.by_handle.get(&h).copied().ok_or_else(|| host("invalid AnimatorControllerPlayable"))
+}
+
+pub(super) fn release_controller_node(handle: isize) {
+    if let Ok(mut p) = controller_playables()
+        && let Some(id) = p.by_handle.remove(&handle)
+    {
+        p.controllers.remove(&id);
     }
 }
 
@@ -337,6 +376,7 @@ fn update(e: &Engine, vm: &mut Runtime, id: i32, delta: f32) -> R<()> {
             .ok_or_else(|| host("Animator component released"))?;
         let commanded = commands_mono::consume(e, instance)?;
         let motion = &instance.motion;
+        instance.mixer.capture(e, vm, go, motion)?;
         instance.playback.advance_without_conditions_on(
             &motion.controller,
             &|i| motion.length(i, &instance.params),
@@ -359,8 +399,12 @@ fn update(e: &Engine, vm: &mut Runtime, id: i32, delta: f32) -> R<()> {
                     i,
                     instance
                         .playback
-                        .sample_layer(&motion.controller, i, &|s, t| {
-                            motion.pose(s, t, &instance.params)
+                        .sample_layer(&motion.controller, i, &|state, slot, t| {
+                            let mut pose = slot.map(|s| motion.pose(s, t, &instance.params)).unwrap_or_default();
+                            if i == 0 {
+                                instance.mixer.write_defaults(motion, state, &mut pose);
+                            }
+                            pose
                         }),
                 )
             })
@@ -416,7 +460,8 @@ fn tick(e: &Engine, vm: &mut Runtime, fixed: bool) -> R<()> {
                 active.push((*id, c.fields.int("m_UpdateMode").unwrap_or(0)));
             } else if !c
                 .fields
-                .bool("m_KeepAnimatorControllerStateOnDisable")
+                .bool("m_KeepAnimatorStateOnDisable")
+                .or_else(|| c.fields.bool("m_KeepAnimatorControllerStateOnDisable"))
                 .unwrap_or(false)
             {
                 animators.instances.remove(id);
@@ -481,12 +526,14 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     avatar::install(vm, e);
     human_pose::install(vm, e);
     clips::install(vm, e);
+    native_event::install(vm, e);
     constraints::install(vm, e);
     human_trait::install(vm, e);
     legacy::install(vm, e);
     overrides::install(vm, e);
     runtime_state::install(vm, e);
     stream::install(vm, e);
+    slots::generic::install(vm, e);
     props::table(
         vm,
         e,
@@ -518,18 +565,7 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
     // ---- AnimatorControllerPlayable creation and controller ----
     on(vm, e, ACP, &["CreateHandleInternal_Injected"], 3, true, |e, vm, a| {
         let graph = super::playables::handle_value(vm, &a[0])?;
-        let controller = if a[1].is_null() { None } else { Some(overrides::Asset::id(e, e.world()?.id(&a[1])?)?) };
-        let h = super::playables::create_playable(graph)?;
-        {
-            let mut p = controller_playables()?;
-            if p.next >= 1 << 24 {
-                return Err(host("AnimatorControllerPlayable limit"));
-            }
-            let id = PLAYABLE_SUBJECT_BASE + p.next;
-            p.next += 1;
-            p.by_handle.insert(h, id);
-            p.controllers.insert(id, controller);
-        }
+        let h = create_controller_node(e, graph, &a[1])?;
         super::playables::put_handle_value(vm, &a[2], h)?;
         Ok(Some(Value::I32(1)))
     });
@@ -542,7 +578,19 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         }
     });
     // Parameters are never curve-driven here (as for the Animator).
-    on(vm, e, ACP, &["IsParameterControlledByCurveString", "IsParameterControlledByCurveID"], 2, true, |_, _, _| Ok(Some(Value::I32(0))));
+    for (name, by_name) in [("IsParameterControlledByCurveString", true), ("IsParameterControlledByCurveID", false)] {
+        on_twin(vm, e, &[name], 1, &[name], move |e, vm, a| {
+            let id = subject(e, vm, &a[0])?;
+            let hash = if by_name {
+                crc32fast::hash(crate::native::text(vm, &a[1])?.as_bytes())
+            } else { a[1].as_i32()? as u32 };
+            // Animator parameters are bound against the controller's clip set,
+            // not Transform bindings which happen to have the same attribute.
+            let bound = prepare(e, id)? && e.animators()?.instances[&id].motion.clips.iter().flatten()
+                .any(|c| c.bindings.iter().any(|b| b.class_id == 95 && b.attribute == hash));
+            Ok(Some(Value::I32(i32::from(bound))))
+        });
+    }
     on(vm, e, ACP, &["StringToHash"], 1, true, |_, vm, a| {
         Ok(Some(Value::I32(crc32(&text(vm, &a[0])?) as i32)))
     });

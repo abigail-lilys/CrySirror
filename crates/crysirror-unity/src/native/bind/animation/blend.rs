@@ -215,6 +215,40 @@ impl Tree {
     }
 }
 impl Motion {
+    fn channels(&self, slot: usize, out: &mut std::collections::HashSet<super::layers::Channel>) {
+        if let Some(clip) = self.clips.get(slot) {
+            for b in clip.iter().flat_map(|c| &c.bindings) {
+                // Humanoid muscles and the root's own placement are motion,
+                // not properties with a default.
+                if b.class_id != 95 && !(b.path == 0 && b.class_id == 4 && b.attribute != 3) {
+                    out.extend((0..b.curves).map(|k| (b.clone(), k)));
+                }
+            }
+        } else if let Some(tree) = self.trees.get(slot - self.clips.len()) {
+            for leaf in &tree.leaves {
+                self.channels(leaf.slot, out);
+            }
+        }
+    }
+
+    pub(super) fn defaulted_channels(&self) -> Vec<Vec<super::layers::Channel>> {
+        let Some(layer) = self.controller.layers.first() else { return Vec::new() };
+        let own: Vec<std::collections::HashSet<_>> = layer.states.iter().map(|s| {
+            let mut out = std::collections::HashSet::new();
+            if let Some(slot) = s.clip {
+                self.channels(slot, &mut out);
+            }
+            out
+        }).collect();
+        let all: std::collections::HashSet<_> = own.iter().flatten().collect();
+        layer.states.iter().zip(&own).map(|(s, own)| {
+            if !s.write_defaults {
+                return Vec::new();
+            }
+            all.iter().filter(|c| !own.contains(**c)).map(|c| (*c).clone()).collect()
+        }).collect()
+    }
+
     /// Return only contributing AnimationClip slots, combining repeated leaves.
     pub(super) fn clip_weights(
         &self,
@@ -356,7 +390,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             } else {
                 1
             },
-            if damped { &[] } else { std::slice::from_ref(&name) },
+            std::slice::from_ref(&name),
             move |e, vm, a| {
                 let id = super::subject(e, vm, &a[0])?;
                 let hash = match &a[1] {

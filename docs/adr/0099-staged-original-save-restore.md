@@ -1,6 +1,6 @@
 # ADR 0099: Staged original-save restoration
 
-Status: implemented bounded coordinator; native engine consumers remain in progress.
+Status: accepted.
 
 ## Context
 
@@ -52,13 +52,7 @@ producers in the restored client stay unsupported. These require their own
 prepared ownership/install contracts. Native consumers must not advertise
 complete save compatibility merely because the shared coordinator is available.
 
-## Validation and consequences
-
-`tests/original_restore.rs` uses synthetic VMs and real engine ImageJobs; it does
-not use a legacy engine, game data, device or private renderer. Checks cover
-pending/ready publication, unchanged state on error, read-only preparation,
-client/runtime isolation, cancellation, epoch invalidation, old-image lifetime
-and unrelated producers. Exact completed release results are in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+## Consequences
 
 This API is a shared Rust capability boundary, not a serialized project command
 or a new script class. Native format/layout/wait policy remains in its adapter.

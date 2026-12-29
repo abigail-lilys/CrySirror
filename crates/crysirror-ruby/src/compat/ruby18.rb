@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: MPL-2.0
 # Ruby 1.8 behaviour on top of the VM's byte strings (Dialect::Ruby18).
 
 $KCODE = "NONE" unless $KCODE

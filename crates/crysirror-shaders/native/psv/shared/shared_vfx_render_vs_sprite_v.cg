@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: MPL-2.0
+// Generated from canonical WGSL by crysirror-shader-tools.
+int min(int a,int b){return a<b?a:b;}
+int max(int a,int b){return a>b?a:b;}
+int clamp(int a,int lo,int hi){return min(max(a,lo),hi);}
+int2 min(int2 a,int2 b){return a<b?a:b;}
+int2 max(int2 a,int2 b){return a>b?a:b;}
+int2 clamp(int2 a,int2 lo,int2 hi){return min(max(a,lo),hi);}
+int3 min(int3 a,int3 b){return a<b?a:b;}
+int3 max(int3 a,int3 b){return a>b?a:b;}
+int3 clamp(int3 a,int3 lo,int3 hi){return min(max(a,lo),hi);}
+int4 min(int4 a,int4 b){return a<b?a:b;}
+int4 max(int4 a,int4 b){return a>b?a:b;}
+int4 clamp(int4 a,int4 lo,int4 hi){return min(max(a,lo),hi);}
+
+
+// SGX has no general integer divide. Bias a full-width float estimate
+// below the quotient, refine its small remainder, then correct in integers.
+// The 2^-20 bias dominates f32 conversion/division error (all inputs normal).
+// The refinement quotient is below 2048, so three corrections are sufficient.
+int cg_div_positive(int a,int b){
+ if(b==1)return a;
+ bool negative=a<0;
+ int n=negative?-(a+1):a;
+ float estimate=float(n)/float(b);
+ int q=int(max(floor(estimate-max(estimate*0.00000095367431640625,2.0)),0.0));
+ int r=n-q*b;
+ int correction=max(int(floor(float(r)/float(b)))-2,0);
+ q+=correction;r-=correction*b;
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(r>=b){r-=b;q+=1;}
+ if(negative)return -q-int(r==b-1);
+ return q;
+}
+int cg_div(int a,int b){
+ if(b==0)return a;
+ if(b==(-2147483647-1))return a==b?1:0;
+ if(a==(-2147483647-1)&&b==-1)return a;
+ return b<0?-cg_div_positive(a,-b):cg_div_positive(a,b);
+}
+int2 cg_div(int2 a,int2 b){return int2(cg_div(a.x,b.x),cg_div(a.y,b.y));}
+int3 cg_div(int3 a,int3 b){return int3(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z));}
+int4 cg_div(int4 a,int4 b){return int4(cg_div(a.x,b.x),cg_div(a.y,b.y),cg_div(a.z,b.z),cg_div(a.w,b.w));}
+float4 cg_load(sampler2D tex,int3 p,float4 size){
+ if(any(p.xy<0)||any(p.xy>=int2(size.xy))||p.z!=0)return float4(0,0,0,0);
+ return tex2Dlod(tex,float4((float2(p.xy)+0.5)*size.zw,0,0));
+}
+// Naga uses these for signed/unsigned integer wrapping, never float bitcasts.
+int asint(int v){return int(v);} int2 asint(int2 v){return int2(v);}
+int3 asint(int3 v){return int3(v);} int4 asint(int4 v){return int4(v);}
+int asuint(int v){return int(v);} int2 asuint(int2 v){return int2(v);}
+int3 asuint(int3 v){return int3(v);} int4 asuint(int4 v){return int4(v);}
+
+struct View {
+    row_major float4x4 view_projection;
+    row_major float4x4 inverse_view_projection;
+    row_major float4x4 view;
+    row_major float4x4 model;
+    float4 camera;
+    float4 emitter_right;
+    float4 emitter_up;
+    int4 mode;
+    float4 animation;
+    float4 axis;
+    float4 screen;
+    float4 fog_color;
+    float4 fog_params;
+    float4 coverage;
+    float4 density_uv;
+    float4 density;
+    float4 density_keys[16];
+    float4 volume_uv[5];
+    float4 volume_params[6];
+    float4 volume_bank[5];
+};
+
+struct Particle {
+    float4 position_age;
+    float4 velocity_lifetime;
+    float4 previous_position_rotation;
+    float4 color;
+    float4 size;
+    int4 metadata;
+};
+
+struct Out {
+    float4 clip_ : POSITION;
+    float2 uv : TEXCOORD0;
+    float4 color : TEXCOORD1;
+    float3 world : TEXCOORD2;
+    float4 tile : TEXCOORD3;
+    float4 shader_params : TEXCOORD4;
+    float3 tangent : TEXCOORD5;
+    float3 bitangent : TEXCOORD6;
+};
+
+uniform View frame;
+uniform Particle particle;
+
+struct VertexOutput_vs_sprite {
+    float2 uv_1 : TEXCOORD0;
+    float4 color_1 : TEXCOORD1;
+    float3 world_1 : TEXCOORD2;
+    float4 tile_1 : TEXCOORD3;
+    float4 shader_params : TEXCOORD4;
+    float3 tangent : TEXCOORD5;
+    float3 bitangent : TEXCOORD6;
+    float4 clip_ : POSITION;
+};
+
+float3 safe_normal(float3 v, float3 fallback)
+{
+    return ((dot(v, v) > 1e-10) ? (v * rsqrt(max(dot(v, v), 1e-12))) : fallback);
+}
+
+Out output_at(float3 world, float2 uv, float4 color)
+{
+    Out o_1 = (Out)0;
+
+    o_1.world = world;
+    o_1.uv = uv;
+    o_1.color = color;
+    o_1.tile = float4(0.0, 0.0, 1.0, 1.0);
+    o_1.shader_params = (0.0).xxxx;
+    o_1.tangent = float3(1.0, 0.0, 0.0);
+    o_1.bitangent = float3(0.0, 1.0, 0.0);
+    float4x4 _e29 = frame.view_projection;
+    o_1.clip_ = mul(float4(world, 1.0), _e29);
+    Out _e33 = o_1;
+    const Out out_ = _e33;
+    return out_;
+}
+
+int naga_mod(int lhs,int rhs) {
+ int overflow=int(lhs==int(-2147483647-1)) & int(rhs==int(-1));
+ int invalid=overflow | int(rhs==int(0));
+ int divisor=invalid?int(1):rhs;
+ return lhs-cg_div(lhs,divisor)*divisor;
+}
+
+int naga_div(int lhs,int rhs){return cg_div(lhs,rhs);}
+
+int naga_f2u32(float value) {
+    return int(clamp(value, 0.0, 2147483500.0));
+}
+
+VertexOutput_vs_sprite main(float cg_vertex_index : ATTR0)
+{
+ int vertex=int(cg_vertex_index);
+    bool local = (bool)0;
+    bool local_1 = (bool)0;
+    bool local_2 = (bool)0;
+    float3 right = (float3)0;
+    float3 up = (float3)0;
+    float3 axis = (float3)0;
+    int tile = (int)0;
+    float2 cell_uv = (float2)0;
+    Out o = (Out)0;
+
+    Particle _e2 = particle;
+    if (!((vertex == 1))) {
+        local = (vertex == 2);
+    } else {
+        local = true;
+    }
+    bool _e11 = local;
+    if (!(_e11)) {
+        local_1 = (vertex == 4);
+    } else {
+        local_1 = true;
+    }
+    bool _e18 = local_1;
+    if (!((vertex == 2))) {
+        local_2 = (vertex >= 4);
+    } else {
+        local_2 = true;
+    }
+    bool _e30 = local_2;
+    float2 _e34 = float2((_e18 ? 1.0 : -1.0), (_e30 ? 1.0 : -1.0));
+    float4x4 _e37 = frame.model;
+    float3 _e43 = mul(float4(_e2.position_age.xyz, 1.0), _e37).xyz;
+    float _e48 = frame.view[0].x;
+    float _e53 = frame.view[1].x;
+    float _e58 = frame.view[2].x;
+    right = float3(_e48, _e53, _e58);
+    float _e65 = frame.view[0].y;
+    float _e70 = frame.view[1].y;
+    float _e75 = frame.view[2].y;
+    up = float3(_e65, _e70, _e75);
+    int _e81 = frame.mode.y;
+    if ((_e81 == 3)) {
+        float4 _e86 = frame.emitter_right;
+        float3 _e88 = right;
+        const float3 _e89 = safe_normal(_e86.xyz, _e88);
+        right = _e89;
+        float4 _e92 = frame.emitter_up;
+        float3 _e94 = up;
+        const float3 _e95 = safe_normal(_e92.xyz, _e94);
+        up = _e95;
+    } else {
+        int _e99 = frame.mode.y;
+        if ((_e99 > 0)) {
+            float4x4 _e104 = frame.model;
+            axis = mul(float4(_e2.velocity_lifetime.xyz, 0.0), _e104).xyz;
+            int _e115 = frame.mode.y;
+            if ((_e115 == 2)) {
+                float4 _e120 = frame.axis;
+                axis = _e120.xyz;
+            }
+            float3 _e122 = axis;
+            float3 _e123 = up;
+            const float3 _e124 = safe_normal(_e122, _e123);
+            up = _e124;
+            float3 _e125 = up;
+            float4 _e128 = frame.camera;
+            float3 _e132 = right;
+            const float3 _e133 = safe_normal(cross(_e125, (_e128.xyz - _e43)), _e132);
+            right = _e133;
+        }
+    }
+    float _e136 = cos(_e2.previous_position_rotation.w);
+    float _e137 = sin(_e2.previous_position_rotation.w);
+    float2 _e142 = ((_e34 * _e2.size.xy) * 0.5);
+    float2 _e153 = float2(((_e136 * _e142.x) - (_e137 * _e142.y)), ((_e137 * _e142.x) + (_e136 * _e142.y)));
+    float4 _e157 = frame.model[0];
+    float4 _e163 = frame.model[1];
+    float2 _e166 = float2(length(_e157.xyz), length(_e163.xyz));
+    float3 _e167 = right;
+    float3 _e173 = up;
+    float _e186 = frame.animation.x;
+    int _e189 = max(naga_f2u32(_e186), 1);
+    tile = min(naga_f2u32((clamp((_e2.position_age.w / max(_e2.velocity_lifetime.w, 1e-6)), 0.0, 0.999999) * float(_e189))), (_e189 - 1));
+    float _e206 = frame.animation.y;
+    if ((_e206 > 0.0)) {
+        float _e216 = frame.animation.y;
+        tile = naga_mod(naga_f2u32((max(_e2.position_age.w, 0.0) * _e216)), _e189);
+    }
+    int _e223 = frame.mode.z;
+    int _e225 = max(_e223, 1);
+    int _e229 = frame.mode.w;
+    int _e231 = max(_e229, 1);
+    cell_uv = float2(((_e34.x * 0.5) + 0.5), (0.5 - (_e34.y * 0.5)));
+    float _e247 = frame.animation.y;
+    if ((_e247 < 0.0)) {
+        tile = naga_f2u32(_e2.size.z);
+        int _e255 = naga_f2u32(_e2.size.w);
+        if (((_e255 & 1) != 0)) {
+            float _e262 = cell_uv.x;
+            cell_uv.x = (1.0 - _e262);
+        }
+        if (((_e255 & 2) != 0)) {
+            float _e271 = cell_uv.y;
+            cell_uv.y = (1.0 - _e271);
+        }
+    }
+    float2 _e274 = cell_uv;
+    int _e275 = tile;
+    int _e278 = tile;
+    const Out _e288 = output_at(((_e43 + ((_e167 * _e153.x) * _e166.x)) + ((_e173 * _e153.y) * _e166.y)), ((_e274 + float2(float(naga_mod(_e275, _e225)), float(naga_div(_e278, _e225)))) / float2(float(_e225), float(_e231))), _e2.color);
+    o = _e288;
+    int _e290 = tile;
+    int _e293 = tile;
+    float2 _e300 = (float2(float(naga_mod(_e290, _e225)), float(naga_div(_e293, _e225))) / float2(float(_e225), float(_e231)));
+    o.tile = float4(_e300, (_e300 + ((1.0).xx / float2(float(_e225), float(_e231)))));
+    Out _e310 = o;
+    const Out out_1 = _e310;
+    const VertexOutput_vs_sprite out_1_ = { out_1.uv, out_1.color, out_1.world, out_1.tile, out_1.shader_params, out_1.tangent, out_1.bitangent, out_1.clip_ };
+    return out_1_;
+}

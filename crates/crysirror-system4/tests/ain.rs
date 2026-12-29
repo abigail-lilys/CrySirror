@@ -73,6 +73,79 @@ fn truncated_duplicate_unknown_and_excessive_sections_fail() {
     word(&mut huge, u32::MAX);
     assert!(Program::parse(&huge).is_err());
 }
+/// One function with a parameter, one global, one message and a string.
+fn versioned(version: u32) -> Vec<u8> {
+    let mut b = b"VERS".to_vec();
+    word(&mut b, version);
+    b.extend(b"CODE");
+    word(&mut b, 2);
+    b.extend([0x2f, 0]);
+    b.extend(b"FUNC");
+    word(&mut b, 1);
+    word(&mut b, 0);
+    b.extend(b"main\0");
+    if (2..7).contains(&version) {
+        word(&mut b, 1);
+    }
+    for n in [10, u32::MAX, 2, 2] {
+        word(&mut b, n);
+    }
+    if version > 1 {
+        word(&mut b, 77);
+    }
+    for (name, kind) in [(&b"a\0"[..], 10), (b"s\0", 12)] {
+        b.extend(name);
+        for n in [kind, u32::MAX, 0] {
+            word(&mut b, n);
+        }
+        if version >= 8 {
+            word(&mut b, 1);
+            if kind == 12 {
+                b.extend(b"text\0");
+            } else {
+                word(&mut b, 9);
+            }
+        }
+    }
+    b.extend(b"GLOB");
+    word(&mut b, 1);
+    b.extend(b"g\0");
+    for n in [10, u32::MAX, 0] {
+        word(&mut b, n);
+    }
+    if version >= 5 {
+        word(&mut b, 3);
+    }
+    b.extend(b"MAIN");
+    word(&mut b, 0);
+    if version >= 6 {
+        b.extend(b"MSG1");
+        word(&mut b, 1);
+        word(&mut b, 0);
+        word(&mut b, 3);
+        b.extend(b"abc".iter().enumerate().map(|(i, c)| c.wrapping_add(i as u8).wrapping_add(0x60)));
+    } else {
+        b.extend(b"MSG0");
+        word(&mut b, 1);
+        b.extend(b"abc\0");
+    }
+    b
+}
+#[test]
+fn programs_of_versions_0_to_10_are_read() {
+    for version in 0..=10 {
+        let p = Program::parse(&versioned(version)).unwrap();
+        assert_eq!(p.version, version);
+        assert_eq!(p.functions[0].variables.len(), 2);
+        assert_eq!(p.functions[0].variables[1].kind, 12);
+        assert_eq!(p.functions[0].is_label, (2..7).contains(&version));
+        assert_eq!(p.functions[0].crc, if version > 1 { 77 } else { 0 });
+        assert_eq!(p.globals[0].group, (version >= 5).then_some(3));
+        assert_eq!(p.messages, [b"abc".to_vec()]);
+        assert_eq!(p.keeps_receiver, version >= 6);
+    }
+    assert!(Program::parse(&versioned(11)).is_err());
+}
 #[test]
 #[ignore = "reads owner-installed AIN at runtime; no game files committed"]
 fn owner_rance7_program() {
@@ -92,4 +165,21 @@ fn owner_rance7_program() {
     }
     assert_eq!(p.version, 5);
     assert!(!p.messages.is_empty());
+}
+#[test]
+fn the_texts_tell_the_encoding_and_later_versions_are_named() {
+    use crysirror_system4::code_page::CodePage;
+    let with = |text: &[u8]| {
+        let mut b = minimal();
+        b.extend(b"MSG0");
+        word(&mut b, 1);
+        b.extend(text);
+        b.push(0);
+        Program::parse(&b).unwrap().code_page
+    };
+    assert_eq!(with(&encoding_rs::SHIFT_JIS.encode("戦国ランスは攻撃した。").0), CodePage::ShiftJis);
+    assert_eq!(with(&encoding_rs::GBK.encode("战国兰斯发动了攻击。").0), CodePage::Gbk);
+    let mut later = b"VERS".to_vec();
+    word(&mut later, 14);
+    assert!(Program::parse(&later).unwrap_err().to_string().contains("AIN version 14"));
 }

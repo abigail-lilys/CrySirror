@@ -33,6 +33,7 @@ pub(super) struct ResetState {
     irreversible: bool,
 }
 struct Snapshot {
+    sprite_libraries: crate::library::SpriteLibraries,
     owner: ClientId,
     config: Config,
     program: Arc<Program>,
@@ -211,18 +212,18 @@ impl NativeAdapter {
         call: &crate::vm::ExternalCall,
         host: &mut dyn HostServices,
     ) -> Result<VmYield> {
-        self.machine
-            .as_ref()
-            .context("System4 reset original VM absent")?
-            .validate_system(call)?;
         ensure!(
-            matches!(call.target, crate::vm::ExternalTarget::System(5)),
+            self.machine
+                .as_ref()
+                .context("System4 reset original VM absent")?
+                .asks_for_reset(call),
             "System4 reset call target"
         );
         if self.restart.is_none() {
             let permit = self.pool.reserve()?;
             let m = self.machine.as_ref().unwrap();
             let snapshot = Snapshot {
+                sprite_libraries: self.bridge.sprite_libraries.clone(),
                 owner: self.client,
                 config: self.config.clone(),
                 program: m.program.clone(),
@@ -235,7 +236,7 @@ impl NativeAdapter {
             let nonce = NEXT_RESET
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| anyhow::anyhow!("System4 reset nonce exhausted"))?;
-            let mut todo = BTreeSet::from([1, 2, 16,crate::sact::BACK_SCENE]);
+            let mut todo = BTreeSet::from([1, 2, 16, crate::sact::BACK_SCENE, crate::sact::VIEW_CLEAR]);
             if let Some(sprites) = self.bridge.sact.as_ref().and_then(|s| s.sprites.as_ref()) {
                 todo.extend(sprites.owned_layer_ids()?);
             }
@@ -245,6 +246,7 @@ impl NativeAdapter {
                 images.push(path.to_owned());
             }
             images.extend(self.native_text.published_paths());
+            images.extend(self.libraries.published_paths());
             images.sort();
             images.dedup();
             ensure!(
@@ -310,6 +312,7 @@ impl NativeAdapter {
         self.native_effect.cancel();
         self.native_save_cg.cancel();
         self.native_csv.cancel();
+        self.libraries.cancel();
         self.native_audio.close(host)?;
         let end = (state.next + 128).min(state.todo.len());
         for id in &state.todo[state.next..end] {
@@ -360,6 +363,7 @@ fn prepare(
 ) -> Result<Prepared> {
     cancel.check()?;
     let mut adapter = NativeAdapter::new(snapshot.owner, snapshot.config.clone())?;
+    let code_page = snapshot.program.code_page;
     let mut machine = Machine::new(snapshot.program)?;
     machine.reset_once = true;
     adapter.machine = Some(machine);
@@ -367,6 +371,8 @@ fn prepare(
     adapter.boot_ready = true;
     adapter.stop = Some(Step::Advanced);
     adapter.factory_created = snapshot.factory_created;
+    // Program libraries were already normalized on the first boot.
+    adapter.bridge.sprite_libraries = snapshot.sprite_libraries;
     adapter.bridge.assets = snapshot.assets;
     adapter.bridge.debug_log = snapshot.debug_log;
     if let Some(bootstrap) = snapshot.bootstrap {
@@ -405,6 +411,7 @@ fn prepare(
             .native_audio
             .configure(&bootstrap, volume, metadata)?;
         adapter.native_files.configure(&bootstrap)?;
+        adapter.native_files.set_code_page(code_page);
         adapter.native_system.configure(&bootstrap)?;
         let draw_profile=crate::native_draw_profile::load(&document,storage.as_ref(),cancel)?;
         adapter.native_draw.configure_original_profile(draw_profile);
@@ -462,4 +469,44 @@ fn scope_batches(
     ensure!(batches.len() <= 128, "System4 reset engine batch budget");
     cancel.check()?;
     Ok(batches)
+}
+
+#[cfg(all(test, feature = "runtime"))]
+#[test]
+fn reset_preserves_chipmunk_identity_for_the_normalized_program() {
+    use crate::library::SpriteEngine;
+
+    let (_tmp, mut runtime, _, _) = crate::native_audio::tests::setup();
+    let (mut machine, _) = crate::native_audio::tests::pending("Init", &[0, 16]);
+    let program = Arc::make_mut(&mut machine.program);
+    program.libraries[0].name = b"ChipmunkSpriteEngine".to_vec();
+    let sprite_libraries = crate::library::unify(program);
+    assert_eq!(program.libraries[0].name, b"SACT2");
+    let owner = ClientId(1);
+    let snapshot = Snapshot {
+        sprite_libraries,
+        owner,
+        program: machine.program.clone(),
+        config: serde_json::from_value(serde_json::json!({
+            "program": "game.ain", "canvas": [1, 1]
+        }))
+        .unwrap(),
+        assets: None,
+        bootstrap: None,
+        debug_log: None,
+        factory_created: false,
+    };
+    let reset = prepare(
+        snapshot,
+        runtime.host.storage(owner).unwrap(),
+        &crysirror_tasks::Cancellation::default(),
+    )
+    .unwrap()
+    .adapter;
+    assert_eq!(
+        reset.bridge.sprite_libraries.get(&0),
+        Some(&SpriteEngine::Chipmunk)
+    );
+    assert_eq!(reset.native_cg.view_offset, [0, 0]);
+    assert!(reset.machine.unwrap().reset_once);
 }

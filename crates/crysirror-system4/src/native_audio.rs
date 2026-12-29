@@ -135,6 +135,15 @@ enum Pending {
         reported_position: Option<u64>,
     },
 }
+/// A sound that has no number and no file of its own, and how it plays.
+#[derive(Clone, Debug)]
+pub(crate) struct Loose {
+    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) group: usize,
+    /// 0 for one that never ends.
+    pub(crate) times: u32,
+    pub(crate) range: Option<[i32; 2]>,
+}
 pub(crate) struct NativeAudio {
     owner: ClientId,
     metadata: AudioMetadata,
@@ -148,6 +157,8 @@ pub(crate) struct NativeAudio {
     hann:crysirror_audio::analysis::HannWindow,
     error_output:[u8;2],
     error_notice:Option<errors::Notice>,
+    /// What `Sound_PrepareLoose` takes.
+    pub(crate) loose: Option<Loose>,
     // File lookup belongs on this shared IO pool; no ambient filesystem exists.
     _pool: TaskPool,
 }
@@ -166,6 +177,7 @@ impl NativeAudio {
             hann:Default::default(),
             error_output:[0;2],
             error_notice:None,
+            loose: None,
             _pool: pool,
         }
     }
@@ -185,7 +197,10 @@ impl NativeAudio {
             .iter()
             .map(|m| {
                 Ok(Group {
-                    name: cp932(&m.name)?,
+                    name: bootstrap
+                        .code_page
+                        .encode(&m.name)
+                        .context("System4 native audio name cannot be encoded")?,
                     volume: m.volume,
                     default_volume: m.volume,
                     muted: false,
@@ -297,12 +312,8 @@ impl NativeAudio {
         {
             return Ok(None);
         }
-        if self.metadata.reviewed_music.is_none()
-            && matches!(
-                function.name.as_slice(),
-                b"Music_GetLoopCount" | b"Music_GetSamplePos" | b"Music_GetSampleLength"
-            )
-        {
+        // Later builds have these interfaces: `dispatch` answers them.
+        if self.metadata.reviewed_music.is_none() {
             return Ok(None);
         }
         ensure!(
@@ -552,6 +563,21 @@ impl NativeAudio {
             playing: false,
         })
     }
+    /// How loud a group of sounds is with all that it belongs to.
+    pub(crate) fn group_volume(&self, number: i32) -> f32 {
+        let (mut out, mut next) = (1., usize::try_from(number).ok());
+        for _ in 0..self.groups.len() {
+            let Some(group) = next.and_then(|n| self.groups.get(n)) else { break };
+            out *= if group.muted { 0. } else { group.volume.clamp(0, 100) as f32 / 100. };
+            next = group.parent;
+        }
+        out
+    }
+    /// The mixer that the game's own list gives a sound.
+    pub(crate) fn group_of_sound(&self, number: i32) -> i32 {
+        let entry = u32::try_from(number).ok().and_then(|n| self.metadata.wave.as_ref()?.entry(n));
+        entry.map_or(0, |e| e.mixer_group)
+    }
     fn retire(&mut self, key: Key, host: &mut dyn HostServices) -> Result<bool> {
         let Some(channel) = self.channels.get(&key) else {
             return Ok(false);
@@ -655,8 +681,17 @@ impl NativeAudio {
             return Ok(Some(dispatch));
         }
         if function.name == b"Sound_PrepareFromFile" {
+            self.loose = None;
             return Ok(Some(self.prepare_file(machine, call, &arguments, host)?));
         }
+        // No game has this name: a library of this player asks with it. What a
+        // call left that was given up counts no more.
+        if let (b"Sound_PrepareLoose", [Argument::Scalar { bits, .. }], true) =
+            (function.name.as_slice(), arguments.as_slice(), self.loose.is_some())
+        {
+            return Ok(Some(self.prepare_loose(*bits, call, host)?));
+        }
+        self.loose = None;
         let values = arguments
             .iter()
             .map(|a| match a {
@@ -700,8 +735,10 @@ impl NativeAudio {
         let arity = match local_name {
             b"IsExist" | b"Unprepare" | b"Play" | b"Stop" | b"IsPlay" | b"GetLoopCount"
             | b"ReverseLR" | b"GetVolume" | b"GetPos" | b"GetLength" | b"GetTimeLength"
-            | b"GetSamplePos" | b"GetSampleLength" | b"GetGroupNum" | b"StopFade" | b"IsFade" => 1,
+            | b"GetSamplePos" | b"GetSampleLength" | b"GetGroupNum" | b"StopFade" | b"IsFade"
+            | b"Pause" | b"Restart" | b"IsPause" => 1,
             b"Prepare"
+            | b"Seek"
             | b"SetLoopCount"
             | b"SetLoopStartPos"
             | b"SetLoopEndPos"
@@ -855,6 +892,7 @@ impl NativeAudio {
                         | b"Pause"
                         | b"Restart"
                         | b"IsPause"
+                        | b"Seek"
                         | b"GetPos"
                         | b"GetLength"
                         | b"GetSamplePos"
@@ -871,8 +909,24 @@ impl NativeAudio {
             return Ok(Some(Dispatch::Completed));
         }
         let info = self.observe(key, host)?;
+        if let (b"Seek", [_, milliseconds]) = (name, values.as_slice()) {
+            let paused = info.is_some_and(|i| i.paused);
+            return Ok(Some(self.seek(key, *milliseconds, paused, call, host)?));
+        }
         let channel = self.channels.get_mut(&key).unwrap();
         let returned = match (name, values.as_slice()) {
+            (b"Pause" | b"Restart", [_]) => {
+                host.submit_audio(
+                    owner,
+                    AudioRequest::Pause {
+                        channel: key.channel()?,
+                        paused: name == b"Pause",
+                        fade_ms: 0.,
+                    },
+                )?;
+                1
+            }
+            (b"IsPause", [_]) => i32::from(info.is_some_and(|i| i.paused)),
             (b"Play", [_]) => {
                 if channel.playing {
                     if key.kind == Kind::Music && self.metadata.reviewed_music.is_some() {
@@ -1019,11 +1073,6 @@ impl NativeAudio {
         Ok(Some(Dispatch::Completed))
     }
 }
-fn cp932(text: &str) -> Result<Vec<u8>> {
-    let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(text);
-    ensure!(!errors, "System4 native audio name cannot be encoded");
-    Ok(bytes.into_owned())
-}
 
 #[cfg(all(test, feature = "runtime"))]
 pub(crate) mod tests {
@@ -1114,7 +1163,8 @@ pub(crate) mod tests {
         bridge.sact = Some(sact);
         bridge.assets = Some(Arc::new(assets));
         let config = Bootstrap {
-            program: "game.ain".into(),
+            code_page: Default::default(),
+                program: "game.ain".into(),
             game_name: "test".into(),
             save_folder: "SaveData".into(),
             native_vm: None,
@@ -1372,21 +1422,20 @@ pub(crate) mod tests {
         assert_eq!(call(&mut a, &mut r, &b, "Sound_Prepare", &[2, 1]), 1);
         assert_eq!(call(&mut a, &mut r, &b, "Sound_Prepare", &[2, 999]), 0);
         assert!(a.channels.is_empty());
-        let (mut m, c) = pending("Music_Seek", &[0, 100]);
-        assert!(a
-            .dispatch(ClientId(1), &mut m, &c, &b, &mut r.host)
-            .is_err());
-        assert_eq!(m.pc, c.pc);
+        // A channel without a prepared source answers 0.
+        assert_eq!(call(&mut a, &mut r, &b, "Music_Seek", &[0, 100]), 0);
     }
     #[test]
     fn reviewed_optional_music_family_requires_actual_version_profile_and_does_not_claim_pause_support(
     ) {
         let (_t, mut r, b, mut a) = setup();
+        // Without the reviewed pair the ordinary family answers.
         let (mut m, c) = pending("Music_Pause", &[7]);
-        assert!(a
-            .dispatch_reviewed_unavailable(ClientId(1), &mut m, &c, &b, &mut r.host)
-            .is_err());
-        assert_eq!(m.pc, c.pc);
+        assert_eq!(
+            a.dispatch_reviewed_unavailable(ClientId(1), &mut m, &c, &b, &mut r.host)
+                .unwrap(),
+            None
+        );
         assert_eq!(m.stack, vec![7]);
         a.metadata.reviewed_music =
             Some(crate::native_audio_profile::ReviewedMusic::Rance7Original);

@@ -2,11 +2,85 @@
 use crate::{GamepadEvent, GamepadFamily, MAX_GAMEPADS, PadAxis, PadButton};
 use anyhow::{Context, Result};
 use gilrs::{Axis, Button, EventType, Gilrs};
-use std::{collections::BTreeSet, time::SystemTime};
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant, SystemTime},
+};
+
+// Two persistent effects per active pad. Finite playback stops the hardware
+// even if the player stops polling while paused or during teardown.
+struct Motors {
+    effects: [Effect; 2],
+    levels: [u16; 2],
+    last: Option<Instant>,
+}
+impl Motors {
+    fn new(gilrs: &mut Gilrs, pad: gilrs::GamepadId) -> Option<Self> {
+        let duration = Ticks::from_ms(500);
+        let mut make = |kind| {
+            EffectBuilder::new()
+                .gamepads(&[pad])
+                .add_effect(BaseEffect {
+                    kind,
+                    scheduling: Replay {
+                        play_for: duration,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .repeat(Repeat::For(duration))
+                .finish(gilrs)
+                .ok()
+        };
+        Some(Self {
+            effects: [
+                make(BaseEffectType::Strong {
+                    magnitude: u16::MAX,
+                })?,
+                make(BaseEffectType::Weak {
+                    magnitude: u16::MAX,
+                })?,
+            ],
+            levels: [0; 2],
+            last: None,
+        })
+    }
+    fn update(&mut self, levels: [u16; 2]) -> std::result::Result<(), gilrs::ff::Error> {
+        let renew = self
+            .last
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(250));
+        for (index, effect) in self.effects.iter().enumerate() {
+            let level = levels[index];
+            if level != self.levels[index] {
+                effect.set_gain(f32::from(level) / f32::from(u16::MAX))?;
+                if level == 0 {
+                    effect.stop()?;
+                }
+            }
+            if level > 0 && (renew || self.levels[index] == 0) {
+                effect.play()?;
+            }
+        }
+        if renew {
+            self.last = Some(Instant::now());
+        }
+        self.levels = levels;
+        Ok(())
+    }
+}
+impl Drop for Motors {
+    fn drop(&mut self) {
+        for effect in &self.effects {
+            let _ = effect.stop();
+        }
+    }
+}
 
 pub(super) type DeviceEvent = (SystemTime, GamepadEvent);
 
 pub(super) struct Driver {
+    motors: BTreeMap<u32, Motors>,
     gilrs: Gilrs,
     pending: Vec<DeviceEvent>,
     announced: BTreeSet<u32>,
@@ -126,6 +200,7 @@ impl Driver {
         let gilrs = Gilrs::new()
             .map_err(|e| anyhow::anyhow!("initialize optional gamepad backend: {e}"))?;
         let mut driver = Self {
+            motors: BTreeMap::new(),
             gilrs,
             pending: Vec::new(),
             announced: BTreeSet::new(),
@@ -134,6 +209,34 @@ impl Driver {
         driver.enumerate(&mut initial)?;
         driver.pending = initial;
         Ok(driver)
+    }
+
+    pub fn set_rumble(&mut self, levels: BTreeMap<u32, [u16; 2]>) {
+        self.motors
+            .retain(|id, _| levels.get(id).is_some_and(|v| *v != [0; 2]));
+        for (key, pair) in levels {
+            if pair == [0, 0] || !self.announced.contains(&key) {
+                continue;
+            }
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.motors.entry(key) {
+                let Some(pad) = self.gilrs.gamepads().find_map(|(native, pad)| {
+                    (id(native).ok() == Some(key) && pad.is_ff_supported()).then_some(native)
+                }) else {
+                    continue;
+                };
+                let Some(motors) = Motors::new(&mut self.gilrs, pad) else {
+                    continue;
+                };
+                slot.insert(motors);
+            }
+            if self
+                .motors
+                .get_mut(&key)
+                .is_some_and(|motor| motor.update(pair).is_err())
+            {
+                self.motors.remove(&key);
+            }
+        }
     }
 
     fn enumerate(&mut self, out: &mut Vec<DeviceEvent>) -> Result<()> {
@@ -170,6 +273,7 @@ impl Driver {
             };
             let id = id(event.id)?;
             if matches!(event.event, EventType::Disconnected) {
+                self.motors.remove(&id);
                 if self.announced.remove(&id) {
                     out.push((event.time, GamepadEvent::Disconnected { id }));
                     slot_freed = true;

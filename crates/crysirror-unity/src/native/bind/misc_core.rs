@@ -56,10 +56,10 @@ pub(crate) fn sorting_key(e: &Engine, fields: &Fields) -> (i32, i32) {
 }
 
 pub(super) fn bind_sorting(vm: &mut Runtime, e: &Shared, ty: &'static str) {
-    props::table(vm, e, ty, &[
-        ("sortingLayerID", "m_SortingLayerID", props::P::Int(0)),
-        ("sortingOrder", "m_SortingOrder", props::P::Int(0)),
-    ]);
+    props::table(vm, e, ty, &[("sortingLayerID", "m_SortingLayerID", props::P::Int(0))]);
+    if ty != super::sorting::SG || !e.since(2022, 3) {
+        props::table(vm, e, ty, &[("sortingOrder", "m_SortingOrder", props::P::Int(0))]);
+    }
     on(vm, e, ty, &["get_sortingLayerName"], 0, false, |e, vm, a| {
         let id = e.world()?.id(&a[0])?;
         let layer = props::with_fields(e, id, |f, _| f.int("m_SortingLayerID").unwrap_or(0) as i32)?;
@@ -215,8 +215,14 @@ pub(crate) fn spooky128(data: &[u8], seed1: u64, seed2: u64) -> (u64, u64) {
     (s[0], s[1])
 }
 
-fn hash_bytes(vm: &Runtime, v: &Value) -> R<[u8; 16]> {
+pub(super) fn hash_bytes(vm: &Runtime, v: &Value) -> R<[u8; 16]> {
     let mut out = [0u8; 16];
+    // Two 64-bit halves since 2020.1, four words before.
+    if let Ok(low) = get_field(vm, v, "u64_0") {
+        out[..8].copy_from_slice(&low.as_i64()?.to_le_bytes());
+        out[8..].copy_from_slice(&get_field(vm, v, "u64_1")?.as_i64()?.to_le_bytes());
+        return Ok(out);
+    }
     for i in 0..4 {
         let w = get_field(vm, v, &format!("m_u32_{i}"))?.as_i32()? as u32;
         out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
@@ -225,6 +231,10 @@ fn hash_bytes(vm: &Runtime, v: &Value) -> R<[u8; 16]> {
 }
 
 pub(super) fn put_hash(vm: &mut Runtime, out: &Value, b: [u8; 16]) -> R<()> {
+    if get_field(vm, out, "u64_0").is_ok() {
+        let half = |i: usize| Value::I64(i64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().expect("8 bytes")));
+        return put_fields(vm, out, &[("u64_0", half(0)), ("u64_1", half(1))]);
+    }
     let w = |i: usize| Value::I32(u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().expect("4 bytes")) as i32);
     put_fields(vm, out, &[("m_u32_0", w(0)), ("m_u32_1", w(1)), ("m_u32_2", w(2)), ("m_u32_3", w(3))])
 }
@@ -298,12 +308,49 @@ pub(crate) fn install(vm: &mut Runtime, e: &Shared) {
         put_hash(vm, &a[1], b)?;
         Ok(None)
     });
+    // Since 2020.1 a hash accumulates: its current value seeds the next one.
+    fn append(vm: &mut Runtime, hash: &Value, data: &[u8]) -> R<Option<Value>> {
+        let seed = hash_bytes(vm, hash)?;
+        let half = |i: usize| u64::from_le_bytes(seed[i..i + 8].try_into().expect("8 bytes"));
+        let (h1, h2) = spooky128(data, half(0), half(8));
+        let mut b = [0u8; 16];
+        b[..8].copy_from_slice(&h1.to_le_bytes());
+        b[8..].copy_from_slice(&h2.to_le_bytes());
+        put_hash(vm, hash, b)?;
+        Ok(None)
+    }
+    fn span(start: &Value, count: &Value, size: &Value) -> R<(usize, usize)> {
+        let word = |v: &Value| -> R<usize> { usize::try_from(v.as_i32()?).map_err(|_| host("negative hash range")) };
+        let (start, count, size) = (word(start)?, word(count)?, word(size)?);
+        Ok((start * size, count * size))
+    }
+    on(vm, e, H, &["ComputeFromString"], 2, true, |_, vm, a| {
+        let s = if a[0].is_null() { String::new() } else { text(vm, &a[0])? };
+        append(vm, &a[1], s.as_bytes())
+    });
+    on(vm, e, H, &["ComputeFromPtr"], 5, true, |_, vm, a| {
+        let (start, len) = span(&a[1], &a[2], &a[3])?;
+        let data = if len == 0 { Vec::new() } else { vm.read_native(a[0].as_native_int()? as usize + start, len)? };
+        append(vm, &a[4], &data)
+    });
+    on(vm, e, H, &["ComputeFromSpan"], 5, true, |_, vm, a| {
+        let (start, len) = span(&a[1], &a[2], &a[3])?;
+        let bytes = vm.span_image(&a[0])?;
+        let data = bytes.get(start..start + len).ok_or_else(|| host("hash range outside its span"))?;
+        append(vm, &a[4], data)
+    });
+    on(vm, e, H, &["ComputeFromArray"], 5, true, |_, vm, a| {
+        let (start, len) = span(&a[1], &a[2], &a[3])?;
+        let bytes = super::material::volume::array_bytes(vm, &a[0])?;
+        let data = bytes.get(start..start + len).ok_or_else(|| host("hash range outside its array"))?;
+        append(vm, &a[4], data)
+    });
     on(vm, e, H, &["Parse_Injected", "INTERNAL_CALL_Parse"], 2, true, |_, vm, a| {
         let s = if a[0].is_null() { String::new() } else { text(vm, &a[0])? };
         put_hash(vm, &a[1], parse_hash(&s))?;
         Ok(None)
     });
-    on(vm, e, H, &["Internal_Hash128ToString_Injected"], 1, true, |e, vm, a| { let b = hash_bytes(vm, &a[0])?; e.string(vm, &hex(&b)) });
+    on(vm, e, H, &["Internal_Hash128ToString_Injected", "Hash128ToStringImpl_Injected"], 1, true, |e, vm, a| { let b = hash_bytes(vm, &a[0])?; e.string(vm, &hex(&b)) });
     on(vm, e, H, &["Internal_Hash128ToString"], 4, true, |e, vm, a| {
         let mut b = [0u8; 16];
         for i in 0..4 {

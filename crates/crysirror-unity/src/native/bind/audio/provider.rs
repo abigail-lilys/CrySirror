@@ -27,6 +27,7 @@ pub(super) struct Providers {
 }
 #[derive(Default)]
 struct Provider {
+    speed: f32,
     channels: usize,
     rate: u32,
     samples: VecDeque<f32>,
@@ -68,6 +69,7 @@ pub(crate) fn create(e: &Engine, channels: usize, rate: u32) -> R<i32> {
     reg.entries.insert(
         reg.next,
         Provider {
+            speed: 1.0,
             channels,
             rate,
             ..Default::default()
@@ -75,8 +77,18 @@ pub(crate) fn create(e: &Engine, channels: usize, rate: u32) -> R<i32> {
     );
     Ok(reg.next)
 }
+/// Provider speed belongs to the producer. The nominal PCM rate remains unchanged.
+pub(crate) fn set_speed(e: &Engine, id: i32, speed: f32) -> R<()> {
+    with(e, id, |p| {
+        p.speed = speed;
+        Ok(())
+    })
+}
+
 pub(crate) fn remove(e: &Engine, id: i32) -> R<()> {
-    e.audio()?.providers.entries.remove(&id);
+    let mut audio = e.audio()?;
+    audio.providers.entries.remove(&id);
+    audio.provider_sources.remove(&id);
     Ok(())
 }
 pub(crate) fn flush(e: &Engine, id: i32) -> R<()> {
@@ -100,6 +112,27 @@ pub(crate) fn format(e: &Engine, id: i32) -> R<Option<(usize, u32)>> {
     Ok(e.audio()?.providers.entries.get(&id).map(|p| (p.channels, p.rate)))
 }
 /// Dequeue up to `samples` interleaved samples (whole frames) for a
+/// DSPGraph requests interleaved samples. Only commit the dequeue after
+/// the complete, frame-aligned transfer succeeds in guest memory.
+pub(crate) fn copy_samples(
+    e: &Engine, vm: &mut Runtime, id: i32, dst: usize, limit: usize,
+) -> R<usize> {
+    with(e, id, |p| {
+        let count = (limit / p.channels).min(p.available()) * p.channels;
+        if count != 0 {
+            let bytes = count * 4;
+            vm.check_owned_guest_range(dst, bytes)?;
+            let mut pcm = Vec::with_capacity(bytes);
+            for sample in p.samples.iter().take(count) {
+                pcm.extend_from_slice(&sample.to_le_bytes());
+            }
+            vm.write_native(dst, &pcm)?;
+            p.samples.drain(..count);
+        }
+        Ok(count)
+    })
+}
+
 /// DSPGraph reader. None when the id is not a live provider.
 pub(crate) fn take_samples(e: &Engine, id: i32, samples: usize) -> R<Option<Vec<f32>>> {
     let mut audio = e.audio()?;
@@ -121,6 +154,12 @@ fn consume(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
     let id = a[0].as_i32()?;
     let address = a[1].as_native_int()? as usize;
     let requested = a[2].as_i32()? as u32 as usize;
+    consume_frames(e, vm, id, address, requested)
+}
+
+pub(in crate::native::bind) fn consume_frames(
+    e: &Engine, vm: &mut Runtime, id: i32, address: usize, requested: usize,
+) -> R<Option<Value>> {
     with(e, id, |p| {
         let read = requested.min(p.available());
         let written = if p.padding { requested } else { read };
@@ -266,19 +305,28 @@ fn queue(e: &Engine, vm: &mut Runtime, a: &[Value]) -> R<Option<Value>> {
 // Standalone Mono signature sets: the original 18 calls, then three
 // queue/ownership calls in 2019.1. DSPGraph's format getters appear later.
 pub(in crate::native::bind) fn supported(version: &str) -> bool {
-    matches!(
-        version,
-        "2018.1.9f2"
-            | "2018.3.14f1"
-            | "2018.4.36f1"
-            | "2019.1.15f1"
-            | "2019.2.23f1"
-            | "2019.3.17f1"
-    ) || version.starts_with("2018.2.")
-        || version.starts_with("2019.4.")
+    let mut parts = version.split('.').map_while(|p| p.parse::<u32>().ok());
+    parts.next().is_some_and(|year| year >= 2018)
 }
 
 pub(super) fn install(vm: &mut Runtime, e: &Shared) {
+    // Linux 2022.3.62f3: 813230 -> 112d190 resolves the provider id.
+    // 1109200 initializes +1d0, 110a008 writes and 110a020 reads it.
+    if e.since(2020, 1) {
+        on(vm, e, "UnityEngine.Experimental.Audio.AudioSampleProviderExtensionsInternal",
+            &["InternalGetAudioSampleProviderSpeed"], 1, true, |e, _, a| {
+                let id = a[0].as_i32()?;
+                let audio = e.audio()?;
+                let Some(p) = audio.providers.entries.get(&id) else {
+                    return Err(crysirror_dotnet::clr::Error::Managed {
+                        type_name: "System.ArgumentException".into(),
+                        message: "Invalid provider.".into(),
+                        stack_trace: vec![],
+                    });
+                };
+                Ok(Some(Value::F32(p.speed)))
+            });
+    }
     if !supported(&e.unity_version) {
         return;
     }
@@ -309,7 +357,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             Ok(Some(Value::NativeInt(handle)))
         },
     );
-    if e.unity_version.starts_with("2019.") && e.unity_version != "2019.1.15f1" {
+    if e.since(2019, 2) {
         for (name, rate) in [
             ("Internal_GetChannelCountById", false),
             ("Internal_GetSampleRateById", true),
@@ -333,7 +381,7 @@ pub(super) fn install(vm: &mut Runtime, e: &Shared) {
             );
         }
     }
-    if e.unity_version.starts_with("2019.") {
+    if e.since(2019, 1) {
         on(
             vm,
             e,

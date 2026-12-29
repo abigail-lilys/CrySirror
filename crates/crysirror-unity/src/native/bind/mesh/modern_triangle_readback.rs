@@ -175,9 +175,9 @@ fn write_out(
 }
 
 #[derive(Clone)]
-pub(super) struct ArrayCapsule {
+pub(in crate::native::bind) struct ArrayCapsule {
     owners: NativeArrayOwners,
-    pub(super) ty: TypeHandle,
+    pub(in crate::native::bind) ty: TypeHandle,
     nested: bool,
 }
 
@@ -199,7 +199,7 @@ impl ArrayCapsule {
         result
     }
 
-    pub(super) fn write_words(
+    pub(in crate::native::bind) fn write_words(
         &self,
         vm: &mut Runtime,
         out: &Value,
@@ -319,16 +319,16 @@ fn install_with_owners(
             return Err(host("unexpected Mesh triangle array arguments"));
         };
         let apply = bool_arg(apply)?;
-        let out = match (has_lod, &route, rest) {
-            (false, Return::Direct, []) => None,
-            (false, Return::Wrapper(_, _), [out]) => Some(out),
-            (true, Return::Wrapper(_, _), [Value::I32(0), out]) => Some(out),
+        let (out, level) = match (has_lod, &route, rest) {
+            (false, Return::Direct, []) => (None, 0),
+            (false, Return::Wrapper(_, _), [out]) => (Some(out), 0),
+            (true, Return::Wrapper(_, _), [Value::I32(level), out]) => (Some(out), *level),
             _ => return Err(host("unsupported Mesh triangle output or LOD")),
         };
         let object = mono6::asset_receiver(&engine, vm, &owner, CLASS_MESH, raw)?;
         let id = engine.world()?.id(&object)?;
         let data = mesh(&engine, id)?;
-        let words = super::modern_index_queries::rows(&data, *submesh, apply, true)?;
+        let words = super::modern_index_queries::rows(&data, *submesh, apply, true, level)?;
         if let (Some(out), Return::Wrapper(ty, nested)) = (out, &route) {
             write_out(vm, &owners, out, ty, *nested, 1, &words)?;
             return Ok(None);

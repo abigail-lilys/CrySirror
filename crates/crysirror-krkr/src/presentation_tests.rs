@@ -76,6 +76,71 @@ fn ordinary_resource_wait_and_active_frame_do_not_block_startup_presentation() {
 }
 
 #[test]
+fn sliced_portrait_copy_retains_only_intersecting_strips() {
+    use crysirror_core::image_processing::ImageInput;
+
+    let mut rt = Runtime::with_host(KrkrHost::new([8, 8], "default".into()));
+    natives::install(&mut rt);
+    natives::run_source(&mut rt, "strips.tjs", r#"
+        var window = new Window();
+        var root = new Layer(window, null);
+        var face = new Layer(window, root);
+        var strip = new Layer(window, root);
+        face.setImageSize(4, 4);
+        strip.setImageSize(4, 2);
+        strip.fillRect(0, 0, 4, 2, 0xff405060);
+        for (var i = 3; i <= 8; i++) {
+            face.copyRect(0, 0, strip, 0, -i, 4, 2);
+        }
+        face.copyRect(0, 0, strip, 0, -1, 4, 2);
+    "#, None).unwrap();
+    let face = rt.global_member("face").object_handle().unwrap();
+    let ImageInput::Composite { layers, .. } = crate::image_api::input(&rt, face).unwrap() else {
+        panic!("the intersecting row was lost");
+    };
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].source, [0, -1, 4, 2]);
+}
+
+#[test]
+fn soft_light_batch_omits_tiles_outside_the_draw_clip() {
+    use crysirror_core::image_processing::ImageInput;
+
+    let mut host = KrkrHost::new([8, 8], "default".into());
+    host.can_suspend = true;
+    let mut rt = Runtime::with_host(host);
+    natives::install(&mut rt);
+    natives::run_source(
+        &mut rt,
+        "clipped-tiles.tjs",
+        r#"
+            var window = new Window();
+            var root = new Layer(window, null);
+            var portrait = new Layer(window, root);
+            var tint = new Layer(window, root);
+            portrait.setImageSize(8, 8);
+            portrait.fillRect(0, 0, 8, 8, 0xff405060);
+            tint.setImageSize(2, 2);
+            tint.fillRect(0, 0, 2, 2, 0xff707070);
+            portrait.setClip(2, 2, 2, 2);
+            portrait.operateRect(0, 0, tint, 0, 0, 2, 2, 20, 255);
+            portrait.operateRect(2, 2, tint, -2, 0, 2, 2, 20, 255);
+            portrait.operateRect(1, 2, tint, 0, 0, 2, 2, 20, 255);
+        "#,
+        None,
+    )
+    .unwrap();
+    let portrait = rt.global_member("portrait").object_handle().unwrap();
+    let ImageInput::Composite { layers, .. } = crate::image_api::input(&rt, portrait).unwrap() else {
+        panic!("the intersecting blend was lost");
+    };
+    assert_eq!(rt.host().bitmap_batch.as_ref().unwrap().operations, 1);
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].destination, [1, 2]);
+    assert_eq!(layers[0].clip, Some([2, 2, 2, 2]));
+}
+
+#[test]
 fn tiled_overlay_batches_preserve_pixels_and_native_instruction_order() {
     use crysirror_core::{
         image_processing::{ImageInput, ImageJob},
@@ -226,4 +291,74 @@ if({callback}) {{
             assert!(!vm.presentation_pending());
         }
     }
+}
+
+#[test]
+fn masked_paint_keeps_the_previous_frame_until_the_whole_paint_pass_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    let project = serde_json::from_value(json!({
+        "schema": 2, "name": "cut-in", "content_revision": "1", "canvas": [8, 8],
+        "assets": "assets", "clients": [{"name": "game", "adapter": "krkr", "game": "synthetic",
+            "config": {"canvas": [8, 8]}}]
+    })).unwrap();
+    let path = dir.path().join("project.json");
+    std::fs::write(&path, serde_json::to_vec(&project).unwrap()).unwrap();
+    let mut registry = crysirror_runtime::AdapterRegistry::default();
+    crate::register(&mut registry).unwrap();
+    let mut owner = crysirror_runtime::Runtime::with_registry(
+        project, &path, &dir.path().join("state"), registry,
+    ).unwrap();
+
+    let client = ClientId(1);
+    let mut host = KrkrHost::new([8, 8], "default".into());
+    host.client = client.0;
+    host.images = Some(owner.host.image_metadata(client).unwrap());
+    let mut rt = Runtime::with_host(host);
+    natives::install(&mut rt);
+    rt.register_global_native("waitForFrameArt", |rt: &mut Rt, _, _| {
+        if !rt.global_member("frameArtReady").is_truthy() {
+            return Err(crysirror_tjs2::TjsError::resource_pending("cut-in frame art"));
+        }
+        Ok(Variant::Void)
+    });
+    natives::run_source(&mut rt, "cut-in.tjs", r#"
+        Plugins.link('layerExBTOA.dll');
+        var w=new Window(),root=new Layer(w,null);
+        var head=new Layer(w,root),mask=new Layer(w,root),frame=new Layer(w,root);
+        mask.setImageSize(4,1);mask.fillRect(0,0,4,1,0x80ffffff);
+        head.setImageSize(4,1);
+        head.onPaint=function() {
+            this.fillRect(0,0,4,1,0xff405060);
+            this.clipAlphaRect(0,0,mask,0,0,4,1,0);
+            global.headClipped=true;
+        };
+        head.update();
+        frame.onPaint=function() {
+            global.frameStarted=true;
+            waitForFrameArt();
+            global.framePainted=true;
+        };
+        frame.update();
+    "#, None).unwrap();
+    let mut vm = KrkrVm::new(client, serde_json::from_value(json!({"canvas": [8, 8]})).unwrap()).unwrap();
+    vm.rt = Some(rt);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        vm.execute(&mut owner.host, InputFrame::default()).unwrap();
+        let rt = vm.rt.as_ref().unwrap();
+        if rt.global_member("frameStarted").is_truthy() {
+            assert!(rt.global_member("headClipped").is_truthy());
+            assert!(!rt.global_member("framePainted").is_truthy());
+            assert!(vm.presentation_pending(), "the frame art is still waiting");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+
+    vm.rt.as_mut().unwrap().set_global_member("frameArtReady", Variant::Integer(1));
+    vm.execute(&mut owner.host, InputFrame::default()).unwrap();
+    assert!(vm.rt.as_ref().unwrap().global_member("framePainted").is_truthy());
+    assert!(!vm.presentation_pending(), "both parts of the redraw are ready");
 }

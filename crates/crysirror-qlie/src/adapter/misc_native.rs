@@ -413,17 +413,38 @@ impl QlieVm {
                     .context("QLIE original executable is not present in the game folder")
             };
             if op == "bsno" || (op == "fsha" && name.eq_ignore_ascii_case("self")) {
-                let exe = executable()?;
-                let path = VfsPath::new(Mount::Asset, &crate::program::canonical(&exe)?)?;
-                let storage = h.storage(self.client)?;
                 let build = op == "bsno";
+                let exe = if build {
+                    executable()?
+                } else {
+                    let Some(exe) = self.config.executable.clone() else {
+                        m.result_text(0, "");
+                        return Ok(true);
+                    };
+                    exe
+                };
+                let canon = crate::program::canonical(&exe)?;
+                let path = VfsPath::new(Mount::Asset, &canon)?;
+                let storage = h.storage(self.client)?;
                 let task = self.pool.spawn(move |cancel| {
                     cancel.check()?;
-                    let bytes = storage.read(&path)?;
-                    let digest = crysirror_resource::checksum::sha256(&bytes);
                     if !build {
+                        if storage
+                            .metadata(Mount::Asset, &canon)?
+                            .is_none_or(|info| info.is_directory)
+                        {
+                            return Ok(MiscIo::Digest(None));
+                        }
+                        let reader = storage.open_read(&path)?;
+                        let digest = crysirror_resource::checksum::sha256_reader(
+                            reader.as_ref(),
+                            256 * 1024 * 1024,
+                        )?;
+                        cancel.check()?;
                         return Ok(MiscIo::Digest(Some(digest)));
                     }
+                    let bytes = storage.read(&path)?;
+                    let digest = crysirror_resource::checksum::sha256(&bytes);
                     let keys = build_keys(&bytes)?;
                     Ok(MiscIo::Build { keys, name: extract_file_name(&exe).to_owned(), digest })
                 })?;
@@ -493,8 +514,13 @@ impl QlieVm {
                     if !digest {
                         return Ok(MiscIo::Exists(true));
                     }
-                    let bytes = storage.read(&VfsPath::new(mount, &path)?)?;
-                    return Ok(MiscIo::Digest(Some(crysirror_resource::checksum::sha256(&bytes))));
+                    let reader = storage.open_read(&VfsPath::new(mount, &path)?)?;
+                    let digest = crysirror_resource::checksum::sha256_reader(
+                        reader.as_ref(),
+                        256 * 1024 * 1024,
+                    )?;
+                    cancel.check()?;
+                    return Ok(MiscIo::Digest(Some(digest)));
                 }
                 Ok(if digest { MiscIo::Digest(None) } else { MiscIo::Exists(false) })
             })?;
@@ -663,5 +689,172 @@ mod tests {
 
         let padded_upper = format!("  {} \t", short_id.to_ascii_uppercase());
         assert!(padded_upper.trim().eq_ignore_ascii_case(&short_id));
+    }
+
+    #[test]
+    fn fsha_self_dispatches_through_misc_and_hashes_executable() {
+        use crysirror_core::{
+            Error,
+            Result as CoreResult,
+            path::{Mount, VfsPath},
+            service::{
+                ClientStorage, FileSystem, HostServices, MemoryAssetReader, StorageMetadata,
+            },
+            state::{ClientId, Command},
+        };
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default)]
+        struct MemStorage {
+            assets: Mutex<BTreeMap<String, Vec<u8>>>,
+        }
+        impl ClientStorage for MemStorage {
+            fn read(&self, path: &VfsPath) -> CoreResult<Vec<u8>> {
+                if path.mount() != Mount::Asset {
+                    return Err(Error::NotFound);
+                }
+                self.assets
+                    .lock()
+                    .unwrap()
+                    .get(path.relative())
+                    .cloned()
+                    .ok_or(Error::NotFound)
+            }
+            fn open_asset(
+                &self,
+                path: &VfsPath,
+            ) -> CoreResult<Arc<dyn crysirror_core::service::AssetReader>> {
+                let bytes = self.read(path)?;
+                Ok(Arc::new(MemoryAssetReader(bytes.into())))
+            }
+            fn open_read(
+                &self,
+                path: &VfsPath,
+            ) -> CoreResult<Arc<dyn crysirror_core::service::AssetReader>> {
+                let bytes = self.read(path)?;
+                Ok(Arc::new(MemoryAssetReader(bytes.into())))
+            }
+            fn write_atomic(&self, _: &VfsPath, _: &[u8]) -> CoreResult<()> {
+                Ok(())
+            }
+            fn remove(&self, _: &VfsPath) -> CoreResult<()> {
+                Err(Error::NotFound)
+            }
+            fn list(&self, mount: Mount, _: &str) -> CoreResult<Vec<String>> {
+                if mount != Mount::Asset {
+                    return Ok(Vec::new());
+                }
+                Ok(self.assets.lock().unwrap().keys().cloned().collect())
+            }
+            fn metadata(&self, mount: Mount, relative: &str) -> CoreResult<Option<StorageMetadata>> {
+                if mount != Mount::Asset {
+                    return Ok(None);
+                }
+                let assets = self.assets.lock().unwrap();
+                Ok(assets.get(relative).map(|b| StorageMetadata {
+                    is_directory: false,
+                    size: Some(b.len() as u64),
+                    created_ms: None,
+                    modified_ms: None,
+                    accessed_ms: None,
+                }))
+            }
+        }
+        struct MemHost {
+            storage: Arc<MemStorage>,
+        }
+        impl FileSystem for MemHost {
+            fn read(&mut self, _: ClientId, _: &VfsPath) -> CoreResult<Vec<u8>> {
+                Err(Error::NotFound)
+            }
+            fn write_atomic(&mut self, _: ClientId, _: &VfsPath, _: &[u8]) -> CoreResult<()> {
+                Ok(())
+            }
+        }
+        impl HostServices for MemHost {
+            fn now_ms(&self) -> u64 {
+                0
+            }
+            fn submit(&mut self, _: ClientId, _: &[Command]) -> CoreResult<()> {
+                Ok(())
+            }
+            fn storage(&mut self, _: ClientId) -> CoreResult<Arc<dyn ClientStorage>> {
+                Ok(self.storage.clone())
+            }
+        }
+
+        let exe_bytes = b"synthetic-executable-payload".to_vec();
+        let key_bytes = b"synthetic-key-payload".to_vec();
+        let expected_exe = sha_hex(&crysirror_resource::checksum::sha256(&exe_bytes));
+        let expected_key = sha_hex(&crysirror_resource::checksum::sha256(&key_bytes));
+
+        let storage = Arc::new(MemStorage::default());
+        storage.assets.lock().unwrap().insert("game.exe".into(), exe_bytes);
+        storage.assets.lock().unwrap().insert("dll/key.fkey".into(), key_bytes);
+        let mut host = MemHost { storage };
+
+        let program = Arc::new(
+            crate::program::Program::parse(
+                "startup.s",
+                b"@@top\n\\scp,misc\n\\fsha,self\n\\fsha,\"DLL\\key.fkey\"\n",
+            )
+            .unwrap(),
+        );
+        let code = program.code.clone();
+        let mut machine = Machine::new(
+            BTreeMap::from([("startup.s".into(), program)]),
+            "startup.s",
+        )
+        .unwrap();
+        let mut vm = QlieVm::new(
+            ClientId(1),
+            Config {
+                script: "startup.s".into(),
+                canvas: [800, 600],
+                assets: BTreeMap::new(),
+                parameters: Vec::new(),
+                executable: Some("Game.EXE".into()),
+                loose_overrides: Vec::new(),
+                pc_system_data_path: None,
+            },
+        )
+        .unwrap();
+
+        let scp_ins = code.iter().find(|i| i.op == "scp").unwrap();
+        assert!(vm.native_inner(&mut host, &mut machine, scp_ins).unwrap());
+
+        let fsha_self = code
+            .iter()
+            .find(|i| i.op == "fsha" && i.args.first().map(String::as_str) == Some("self"))
+            .unwrap();
+        let mut completed = false;
+        for _ in 0..200 {
+            if vm.native_inner(&mut host, &mut machine, fsha_self).unwrap() {
+                completed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(completed, "fsha,self did not complete");
+        assert_eq!(machine.eval("ResultStr[0]").unwrap().text(), expected_exe);
+
+        let fsha_key = code
+            .iter()
+            .find(|i| i.op == "fsha" && i.args.first().map(String::as_str) != Some("self"))
+            .unwrap();
+        let mut completed = false;
+        for _ in 0..200 {
+            if vm.native_inner(&mut host, &mut machine, fsha_key).unwrap() {
+                completed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(completed, "fsha,key did not complete");
+        assert_eq!(machine.eval("ResultStr[0]").unwrap().text(), expected_key);
+
+        vm.config.executable = None;
+        assert!(vm.native_inner(&mut host, &mut machine, fsha_self).unwrap());
+        assert_eq!(machine.eval("ResultStr[0]").unwrap().text(), "");
     }
 }

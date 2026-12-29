@@ -728,7 +728,7 @@ impl AdvKag {
 
     /// `KagScript.ClearCallStack` (`DLL_KAG_ClearCallStack`). Whether the
     /// native `KagStackCall` list of `R_call` is part of that stack is not
-    /// traced (SATD-cm3d2-game-logic); it is kept.
+    /// traced; it is kept.
     pub fn clear_call_stack(&mut self) {
         self.parser.clear_call_stack();
     }
@@ -1031,7 +1031,7 @@ impl AdvKag {
                     None => (false, crate::text::atoi(target.trim_start_matches(|c: char| !c.is_ascii_digit()).as_bytes()).max(0) as usize),
                 };
                 let per = self.chara_per(a, "")?.unwrap_or_default();
-                // SATD-cm3d2-game-logic: PenisPer (vecChinkoOffset) placement.
+                // TODO: PenisPer (vecChinkoOffset) placement.
                 let extra_offsets = a.keys().any(|key| matches!(key.as_str(), "peniscommonbase" | "penisamend" | "penisdouper" | "penisshincho"));
                 self.ui.push(AdvUi::ManOffset { man, target, split, per, extra_offsets });
                 None
@@ -1698,7 +1698,7 @@ impl AdvKag {
                 None
             }
             // BaseKagManager.TagPlaySe without `wait`; delayed SEs use the
-            // wait-event list (SATD-cm3d2-game-logic).
+            // wait-event list.
             "playse" => {
                 use crate::sound::{ogg, Kind, SoundOp};
                 let file = ogg(property(a, name, "file")?);

@@ -1,7 +1,6 @@
 # 0053: KiriKiri (TJS2) adapter over engine Layer/Canvas services
 
-Date: 2026-10-26. Status: implemented (first slice). Implementation,
-compilation and behaviour evidence are recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md).
+Status: accepted.
 
 ## Context
 
@@ -53,26 +52,3 @@ original VM semantics, engine-owned resources, no second renderer.
   to shared CrySirror services, so native scripts operate on engine-owned state.
 - **Unsafe borrowed host pointer inside TJS natives.** Replaced by the
   long-lived `image_metadata` handle, the same pattern as `storage()`.
-
-## Follow-up implementation
-
-Shared XP3 mounts/protection are covered by ADRs 0091/0096, engine font metrics by
-0063, KAG3/audio/storage mappings by 0088, menus/awaitable services by 0066, vector
-and worker effects by 0090/0093, and isolated subtree transitions by 0094.
-These retire the original five-item bootstrap checklist. Complete plugin/native
-save profiles, compatibility errors and game regressions remain tracked in
-NATIVE_ADAPTERS.md and dated [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md) entries. A successful boot is not full
-capability extraction or all-game acceptance.
-
-## Acceptance evidence (this slice)
-
-- `crysirror-scene` `presentation_attaches_under_parent_layer_and_follows_it`.
-- `crysirror-krkr` tests: a self-authored script with a script subclass of
-  `Layer`, a Timer on the engine clock and a click produce engine Layer and
-  Canvas state inspectable without the VM; unsupported members fail with
-  their capability names; Shift_JIS scripts and case-insensitive storage.
-- `examples/krkr-demo` (self-authored script, generated images) renders
-  through the desktop renderer; the current build needs no engine-specific flag.
-- This initial slice did not run a commercial KiriKiri title. Later KAG3 and
-  installed-game evidence is recorded separately in [archived validation log](https://github.com/xmoezzz/CrySirror/blob/f838310b3951eebe49a072a7fe4813c2a8dcacec/STATUS.md); it does not turn
-  the original slice's tests into complete game acceptance.

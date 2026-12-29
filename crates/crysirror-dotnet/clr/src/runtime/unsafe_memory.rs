@@ -17,9 +17,9 @@ fn integer(value: &Value) -> Result<isize> {
 impl Runtime {
     pub(crate) fn address_element_type(&mut self, address: &ManagedByRef) -> Result<TypeHandle> {
         match address {
-            ManagedByRef::Native { element, .. } => Ok(element.clone()),
-            ManagedByRef::MemoryView { target_element, .. }
-            | ManagedByRef::Reinterpreted { target_element, .. } => Ok(target_element.clone()),
+            ManagedByRef::Native { element, .. } => Ok(element.as_ref().clone()),
+            ManagedByRef::MemoryView(view) => Ok(view.target_element.clone()),
+            ManagedByRef::Reinterpreted(view) => Ok(view.target_element.clone()),
             ManagedByRef::ArrayElement { array, .. } => match self.heap.get(*array)? {
                 ObjectData::Array { element_type, .. } => Ok(element_type.clone()),
                 _ => Err(invalid("array address owner")),
@@ -27,12 +27,12 @@ impl Runtime {
             ManagedByRef::StringElement { .. } => Ok(TypeHandle::builtin(3)),
             ManagedByRef::Local { frame, index } => {
                 let frame = self.frame(*frame)?;
-                let signature = frame
-                    .body
-                    .locals
-                    .get(*index)
-                    .cloned()
-                    .ok_or_else(|| invalid("local address index"))?;
+                let Some(signature) = frame.body.locals.get(*index).cloned() else {
+                    // `newobj` constructs a value type in a slot behind the
+                    // declared locals; the value itself names its type.
+                    let value = frame.locals.get(*index).cloned();
+                    return self.value_type(&value.ok_or_else(|| invalid("local address index"))?);
+                };
                 let method = frame.method.clone();
                 self.resolve_sig(
                     method.assembly,
@@ -125,7 +125,7 @@ impl Runtime {
         match value {
             Value::NativeInt(address) => Ok(ManagedByRef::Native {
                 address: *address as usize,
-                element: element.clone(),
+                element: element.clone().into(),
                 read_only: false,
             }),
             Value::ByRef(reference) => {
@@ -286,7 +286,7 @@ impl Runtime {
                 "NullRef" if self.unsafe_shape(e, args, 1, &[], &reference) => {
                     Ok(Some(Value::ByRef(ManagedByRef::Native {
                         address: 0,
-                        element: ty,
+                        element: ty.into(),
                         read_only: false,
                     })))
                 }
@@ -299,13 +299,13 @@ impl Runtime {
                         &boolean,
                     ) =>
                 {
-                    let Value::ByRef(address) = &args[0] else {
-                        return Err(invalid("IsNullRef requires byref").into());
+                    let null = match &args[0] {
+                        Value::ByRef(address) => matches!(address, ManagedByRef::Native { address: 0, .. }),
+                        Value::NativeInt(address) => *address == 0,
+                        Value::Null => true,
+                        _ => return Err(invalid("IsNullRef requires byref").into()),
                     };
-                    Ok(Some(Value::I32(i32::from(matches!(
-                        address,
-                        ManagedByRef::Native { address: 0, .. }
-                    )))))
+                    Ok(Some(Value::I32(i32::from(null))))
                 }
                 "As" if e.method_args.len() == 2 => {
                     let to = e.method_args[1].clone();
@@ -350,7 +350,7 @@ impl Runtime {
                         Value::ByRef(address) => self.writable_address(address.clone()),
                         Value::NativeInt(address) => ManagedByRef::Native {
                             address: *address as usize,
-                            element: ty,
+                            element: ty.into(),
                             read_only: false,
                         },
                         _ => return Err(invalid("Unsafe.AsRef address").into()),

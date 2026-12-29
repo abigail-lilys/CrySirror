@@ -29,9 +29,13 @@ mod com3d2;
 mod cmvs;
 mod system_nnn;
 mod system4;
+mod ai5win;
+mod system3;
+mod system35;
 mod bgi;
 mod softpal;
 mod qlie;
+mod entisgls;
 mod sugarpot;
 mod nsystem;
 mod n2system;
@@ -43,12 +47,38 @@ mod srpgstudio;
 mod artemis;
 mod bishop;
 mod pasture;
+mod luca;
+mod mages;
+mod kid;
+mod leaf;
+mod illusion;
 mod livemaker;
+mod yuris;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use crate::source_path::SourcePath;
 use crysirror_translation::siglus as scene_patches;
+
+/// Installation identified from its on-disk structure without an executable
+/// runtime. Kept separate from Plan so no caller can start a placeholder VM.
+#[derive(Debug, serde::Serialize)]
+pub struct RecognitionOnly {
+    engine: &'static str,
+    profile: &'static str,
+    playable: bool,
+    executable: String,
+    evidence: Value,
+}
+
+impl std::fmt::Display for RecognitionOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "recognized {} ({}, {}), but this engine profile has no runtime yet",
+               self.engine, self.profile, self.executable)
+    }
+}
+
+impl std::error::Error for RecognitionOnly {}
 
 /// What `play` runs.
 #[derive(Debug, serde::Serialize)]
@@ -158,7 +188,7 @@ pub fn detect_source_with_entry(dir: &SourcePath, entry: Option<&str>) -> Result
             let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "game".into());
             flash::plan(dir, movie, &name)?
         }
-        None => detect_layout(dir, explicit_exe, executable)?,
+        None => detect_layout(dir, explicit_exe, executable, entry)?,
     };
     // Original engines clear the game screen to black before their first
     // draw; the authored-project default is a demo colour.
@@ -194,7 +224,8 @@ pub fn detect_source_with_entry(dir: &SourcePath, entry: Option<&str>) -> Result
     if let Some(exe) = main_exe(&client_dir, &names) {
         inputs.insert(scoped(&exe));
     }
-    if plan.engine == "Siglus" {
+    if plan.engine == "Siglus" && config["scene"].as_str()
+        .and_then(|s| s.rsplit('/').next()).is_some_and(|f| f.eq_ignore_ascii_case(scene_patches::BASE)) {
         let folder = config["scene"].as_str().and_then(|p| p.rsplit_once('/')).map(|(d, _)| d);
         let nested;
         let files = if let Some(d) = folder {
@@ -245,7 +276,7 @@ pub fn detect_source_with_entry(dir: &SourcePath, entry: Option<&str>) -> Result
     Ok(plan)
 }
 
-fn detect_layout(dir: &SourcePath, explicit_exe: Option<&str>, _unity_executable: Option<&str>) -> Result<Plan> {
+fn detect_layout(dir: &SourcePath, explicit_exe: Option<&str>, _unity_executable: Option<&str>, entry: Option<&str>) -> Result<Plan> {
     let names = listing(dir)?;
     let name = dir
         .file_name()
@@ -288,14 +319,18 @@ fn detect_layout(dir: &SourcePath, explicit_exe: Option<&str>, _unity_executable
     if let Some(plan) = amanatsu::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = naughty_dog::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = system4::detect(dir, &names, &name)? { return Ok(plan); }
+    if let Some(plan) = system35::detect(dir, &names, &name)? { return Ok(plan); }
+    if let Some(plan) = system3::detect(dir, &names, &name)? { return Ok(plan); }
+    if let Some(plan) = ai5win::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = majiro::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = silky::detect(dir, &names, &name, explicit_exe)? { return Ok(plan); }
     if let Some(plan) = cmvs::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = system_nnn::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = bgi::detect(dir,&names,&name)? {return Ok(plan);}
     if let Some(plan) = softpal::detect(dir,&names,&name)? {return Ok(plan);}
-    if let Some(plan) = qlie::detect(dir,&names,&name)? {return Ok(plan);}
+    if let Some(plan) = qlie::detect(dir,&names,&name,explicit_exe)? {return Ok(plan);}
     if let Some(plan) = minori::detect(dir, &names, &name)? { return Ok(plan); }
+    if let Some(plan) = entisgls::detect(dir,&names,&name)? {return Ok(plan);}
     if let Some(plan) = sugarpot::detect(dir,&names,&name)? {return Ok(plan);}
     if let Some(plan) = nsystem::detect(dir,&names,&name)? {return Ok(plan);}
     if let Some(plan) = malie::detect(dir,&names,&name)? {return Ok(plan);}
@@ -308,6 +343,11 @@ fn detect_layout(dir: &SourcePath, explicit_exe: Option<&str>, _unity_executable
     if let Some(plan) = bishop::detect(dir,&names,&name)? {return Ok(plan);}
     if let Some(plan) = pasture::detect(dir, &names, &name)? { return Ok(plan); }
     if let Some(plan) = livemaker::detect(dir,&names,&name)? {return Ok(plan);}
+    if let Some(plan) = yuris::detect(dir, &name)? { return Ok(plan); }
+    if let Some(plan) = luca::detect(dir, &names, explicit_exe, &name)? { return Ok(plan); }
+    if let Some(plan) = mages::detect(dir, &names, &name)? { return Ok(plan); }
+    if let Some(plan) = kid::detect(dir, &names, &name)? { return Ok(plan); }
+    if let Some(plan) = leaf::detect(dir, &names, &name)? { return Ok(plan); }
     if find(&names, "data.xp3").is_some() || find(&names, "arc").is_some() {
         let archives = krkr_probe::with_archive_directory(dir, &names)?;
         if krkr_probe::startup_archive(&archives).is_some() {
@@ -339,6 +379,9 @@ fn detect_layout(dir: &SourcePath, explicit_exe: Option<&str>, _unity_executable
         .any(|s| find(&names, s).is_some())
     {
         return nscripter(dir, &names, &name);
+    }
+    if let Some((scene, gameexe)) = siglus_pair(&names, entry)? {
+        return siglus_plan(dir, &names, &name, scene.to_owned(), gameexe, true);
     }
     if find(&names, scene_patches::BASE).is_some() {
         return siglus(dir, &names, &name, "", &names);
@@ -464,8 +507,16 @@ fn detect_layout(dir: &SourcePath, explicit_exe: Option<&str>, _unity_executable
     if let Some(plan) = flash::detect(dir, &names, &name)? { return Ok(plan); }
     #[cfg(feature = "unity-player")]
     if let Some(plan) = unity::detect(dir, &names, &name, _unity_executable)? { return Ok(plan); }
+    if let Some(report) = illusion::recognize(dir, &names, entry)? {
+        if let Some(plan) = illusion::scene_plan(dir, &names, &name, &report)? {
+            return Ok(plan);
+        }
+        return Err(report.into());
+    }
     bail!("no supported game engine recognized in {}", dir.display())
 }
+
+pub(crate) const INSTALLED_GAME: &str = "local-installed";
 
 fn project(name: &str, canvas: [u32; 2], adapter: &str, config: Value) -> Value {
     json!({
@@ -475,7 +526,7 @@ fn project(name: &str, canvas: [u32; 2], adapter: &str, config: Value) -> Value 
         // Informational: `play` passes the game folder as the asset root.
         "assets": "game",
         "canvas": canvas,
-        "clients": [{"name": "game", "game": "local-installed", "adapter": adapter, "config": config}],
+        "clients": [{"name": "game", "game": INSTALLED_GAME, "adapter": adapter, "config": config}],
     })
 }
 
@@ -576,6 +627,21 @@ fn voice_packs_in(dir: &SourcePath, root: &SourcePath, folders: &[SourcePath]) -
 struct KrkrEntry {
     executable: String,
     overlay: Option<crysirror_krkr::storage::LauncherOverlay>,
+    language: Option<&'static str>,
+    offline_steam_app_id: Option<u32>,
+}
+
+fn kari_offline_steam_app_id(dir: &SourcePath, names: &[String]) -> Option<u32> {
+    let provider = find(names, "steam_api.dll")?;
+    let bytes = read_bounded(dir, provider, 16 * 1024 * 1024).ok()?;
+    // This edition ships a local Steam API provider alongside the language
+    // launcher. Ordinary Steam SDK DLLs export the same functions, so their
+    // presence alone cannot select the local mode.
+    let markers: &[&[u8]] = &[b"gbe_fork", b"steam_settings", b"SteamAPI_Init\0",
+        b"SteamAPI_RestartAppIfNecessary\0"];
+    (bytes.starts_with(b"MZ") && markers.iter().all(|marker|
+        bytes.windows(marker.len()).any(|part| part == *marker)
+    )).then_some(4204940)
 }
 
 #[derive(serde::Deserialize)]
@@ -591,17 +657,40 @@ struct KrkrPatchManifest {
 }
 
 fn krkr_entry(dir: &SourcePath, names: &[String], entry: Option<&str>) -> Result<KrkrEntry> {
-    let Some(entry) = entry else {
-        let executable = main_exe(dir, names).context("KiriKiri game without an executable")?;
-        return Ok(KrkrEntry { executable, overlay: None });
-    };
-    let selected = find(names, entry).context("selected KiriKiri executable missing")?;
     let root = dir.canonicalize()?;
     let scoped_file = |name: &str| -> Result<SourcePath> {
         let file = root.join(name).canonicalize()?;
         ensure!(file.starts_with(&root) && file.is_file(), "KiriKiri entry outside game directory");
         Ok(file)
     };
+    // This launcher supplies the locale the runtime needs before it loads
+    // localization scripts. Recognize its bounded command data only. The
+    // native datapath is replaced by CrySirror's scoped save root.
+    if entry.is_none_or(|name| name.eq_ignore_ascii_case("karigurashi.exe"))
+        && let Some(launcher) = find(names, "karigurashi.exe")
+    {
+        scoped_file(launcher)?;
+        if let Ok(bytes) = read_bounded(dir, launcher, 1024 * 1024) {
+            let command: Vec<_> = "kari.exe\" -datapath=$(exepath)\\savedata_chs -langid=chs\0"
+                .encode_utf16().flat_map(u16::to_le_bytes).collect();
+            if bytes.starts_with(b"MZ") && bytes.windows(command.len()).any(|part| part == command) {
+                let runtime = find(names, "kari.exe").context("Kari launcher runtime kari.exe missing")?;
+                scoped_file(runtime)?;
+                log::info!("KiriKiri selected launcher {launcher}; runtime {runtime}, language chs");
+                return Ok(KrkrEntry {
+                    executable: runtime.clone(),
+                    overlay: None,
+                    language: Some("chs"),
+                    offline_steam_app_id: kari_offline_steam_app_id(dir, names),
+                });
+            }
+        }
+    }
+    let Some(entry) = entry else {
+        let executable = main_exe(dir, names).context("KiriKiri game without an executable")?;
+        return Ok(KrkrEntry { executable, overlay: None, language: None, offline_steam_app_id: None });
+    };
+    let selected = find(names, entry).context("selected KiriKiri executable missing")?;
     let selected_file = scoped_file(selected)?;
     if let Some(manifest) = find(names, "KrkrPatch.json") {
         // Identify the launcher before consulting its manifest. A second
@@ -643,21 +732,29 @@ fn krkr_entry(dir: &SourcePath, names: &[String], entry: Option<&str>) -> Result
                 }
                 Some(overlay)
             };
-            return Ok(KrkrEntry { executable: runtime.to_owned(), overlay });
+            return Ok(KrkrEntry { executable: runtime.to_owned(), overlay, language: None, offline_steam_app_id: None });
         }
     }
     log::info!("KiriKiri selected runtime {selected}");
-    Ok(KrkrEntry { executable: selected.to_owned(), overlay: None })
+    Ok(KrkrEntry { executable: selected.to_owned(), overlay: None, language: None, offline_steam_app_id: None })
 }
 
 fn krkr(dir: &SourcePath, names: &[String], name: &str, explicit_exe: Option<&str>) -> Result<Plan> {
     use krkr_probe::*;
-    let KrkrEntry { executable: exe, overlay } = krkr_entry(dir, names, explicit_exe)?;
+    let KrkrEntry { executable: exe, overlay, language, offline_steam_app_id } =
+        krkr_entry(dir, names, explicit_exe)?;
     let tpm = filter_modules(dir, names);
     // Profiles in order of evidence; the first that opens data.xp3 and
     // finds its startup wins.
     let mut tried = Vec::new();
-    let mut candidates = vec![Protection::ArchiveFilter];
+    let mut candidates = Vec::new();
+    if let Some(profile) = find(names, "crysirror-nana.local.json") {
+        let setup_file = exe.rsplit_once('.')
+            .and_then(|(stem, _)| find(names, &format!("{stem}.key")))
+            .filter(|name| dir.join(name).is_file()).cloned();
+        candidates.push(Protection::Nana { profile: profile.clone(), setup_file });
+    }
+    candidates.push(Protection::ArchiveFilter);
     if !tpm.is_empty() {
         candidates.push(Protection::AdlerXor {
             modules: tpm.clone(),
@@ -697,7 +794,38 @@ fn krkr(dir: &SourcePath, names: &[String], name: &str, explicit_exe: Option<&st
                     Ok(canvas) => {
                         let archives: Vec<_> = with_ext(names, "xp3")
                             .filter(|n| !dir.join(n).is_dir()).cloned().collect();
+                        let prmi = matches!(protection, Protection::AdlerXor { .. })
+                            && archive.has_prmi_filter(dir);
                         let mut plan = plan(&archives, name, &exe, protection, canvas)?;
+                        if prmi {
+                            let mut shells = vec!["prmi.tpm"];
+                            if exe.eq_ignore_ascii_case("プラマイウォーズ.exe") {
+                                // This release only registers krflash. A shell is valid
+                                // solely on hosts without the built-in SWF player.
+                                if !crysirror_krkr::has_builtin_plugin("krflash.dll")
+                                    && prumai_krflash_revision(dir)
+                                {
+                                    shells.push("krflash.dll");
+                                }
+                                if prumai_chinese_patch(dir, names) {
+                                    plan.project["clients"][0]["config"]["locale"] = json!("zh-CN");
+                                }
+                            }
+                            plan.project["clients"][0]["config"]["plugin_shells"] = json!(shells);
+                        }
+                        if let Some(language) = language {
+                            plan.project["clients"][0]["config"]["arguments"]["-langid"] = json!(language);
+                            plan.project["clients"][0]["config"]["locale"] = json!("zh-CN");
+                        }
+                        if exe.eq_ignore_ascii_case("WagamamaHighSpecOC_ct.exe")
+                            && wagamama_localized_project(dir) {
+                            plan.project["clients"][0]["config"]["loose_override_directory"] = json!("Project");
+                            log::info!("KiriKiri selected the launcher's Project resource directory");
+                        }
+                        if let Some(app_id) = offline_steam_app_id {
+                            plan.project["clients"][0]["config"]["offline_steam_app_id"] = json!(app_id);
+                            log::info!("KiriKiri using the launcher's local Steam API profile");
+                        }
                         if let Some(overlay) = overlay {
                             configure_krkr_overlay(&mut plan, overlay)?;
                         }
@@ -845,6 +973,7 @@ mod krkr_probe {
     pub enum Protection {
         ArchiveFilter,
         Hxv4,
+        Nana { profile: String, setup_file: Option<String> },
         Cxdec { modules: Vec<String>, setup: bool },
         AdlerXor { modules: Vec<String> },
         HashFoldXor { key_bias: Option<u8>, zero_key: Option<u8> },
@@ -855,6 +984,7 @@ mod krkr_probe {
             match self {
                 Self::ArchiveFilter => "archive-authenticated XP3 filter",
                 Self::Hxv4 => "HXV4",
+                Self::Nana { .. } => "Nana (local dls profile)",
                 Self::HashFoldXor { .. } => "checksum-authenticated folded Adler XOR",
                 Self::AdlerXor { .. } => "rotating Adler XOR",
                 Self::Cxdec { modules, setup: false } if modules.len() > 1 => "CXDEC (combined modules)",
@@ -887,6 +1017,11 @@ mod krkr_probe {
                 let startup = opened.find("startup.tjs").context("missing KiriKiri startup script")?;
                 opened.archive.open(startup, &opened.context)?;
                 return Ok(self.clone());
+            }
+
+            if matches!(self, Self::Nana { setup_file: Some(_), .. }) {
+                ensure!(opened.find("__cxdec/protection.json").is_some(),
+                    "Nana startup input has no matching archive bootstrap");
             }
             if let Self::Cxdec{modules,setup:true}=self {
                 // The format publishes a bootstrap only for setupArchiveData
@@ -924,6 +1059,11 @@ mod krkr_probe {
                 } => json!({"cxdec_modules": modules,
                     "cxdec_bootstrap_profile": "__cxdec/protection.json"}),
                 Self::Cxdec { modules, .. } => json!({"cxdec_modules": modules}),
+                Self::Nana { profile, setup_file: Some(setup_file) } => json!({
+                    "cxdec_nana_profile": profile, "cxdec_nana_setup_file": setup_file,
+                    "cxdec_bootstrap_profile": "__cxdec/protection.json",
+                }),
+                Self::Nana { profile, setup_file: None } => json!({"cxdec_nana_profile": profile}),
                 Self::ArchiveFilter | Self::Plain => json!({}),
             }
         }
@@ -988,6 +1128,87 @@ mod krkr_probe {
     pub struct Opened {
         pub(super) archive: Box<dyn Archive>,
         pub(super) context: DecodeContext,
+    }
+
+    // This revision's V2Link/V2Unlink only set/clear the XP3 extraction
+    // callback. The archive reader has already assumed that responsibility.
+    // A matching filter inside a different plug-in does not prove that its
+    // remaining entry-point behavior can be represented as registration only.
+    const PRMI_FILTER_SHA256: [u8; 32] = [
+        0x35, 0x9a, 0xbb, 0xe2, 0x4e, 0xfb, 0x60, 0xa7,
+        0x40, 0xf4, 0xcc, 0x4b, 0xd2, 0x44, 0x7a, 0x4a,
+        0xc9, 0x7a, 0xc5, 0xa3, 0x48, 0xb9, 0x5a, 0xe0,
+        0x2f, 0xac, 0x84, 0x40, 0xaa, 0x01, 0xee, 0x58,
+    ];
+
+    // This companion opens its translation assets in Project by basename.
+    pub(super) fn wagamama_localized_project(dir: &SourcePath) -> bool {
+        const MODULE_SHA256: [u8; 32] = [
+            0x25,0x83,0x70,0x74,0x3b,0x72,0x32,0x09,0x0e,0x5f,0x8e,0x7e,0x00,0x1b,0x45,0xe3,
+            0xa3,0xc2,0x06,0xc4,0xb2,0xf6,0x59,0x05,0xc3,0x5a,0x11,0xf0,0xee,0x44,0x95,0x8e,
+        ];
+        dir.join("Project/first.ks").is_file()
+            && read_bounded(dir, "WagamamaHighSpecOC.dll", 128 * 1024).is_ok_and(|bytes|
+                crysirror_resource::checksum::sha256(&bytes) == MODULE_SHA256)
+    }
+
+    pub(super) fn prumai_krflash_revision(dir: &SourcePath) -> bool {
+        const MODULE_SHA256: [u8; 32] = [
+            0x3e, 0x43, 0x02, 0x05, 0xce, 0x45, 0x28, 0x79,
+            0x1e, 0x35, 0x16, 0xf8, 0x93, 0x6c, 0x7f, 0x31,
+            0xdb, 0x16, 0x25, 0xea, 0x4a, 0xec, 0x9e, 0xa1,
+            0x9c, 0x0d, 0xad, 0xa1, 0xbc, 0xc9, 0xe4, 0x57,
+        ];
+        read_bounded(dir, "plugin/krflash.dll", 512 * 1024).is_ok_and(|bytes| {
+            crysirror_resource::checksum::sha256(&bytes) == MODULE_SHA256
+        })
+    }
+
+    pub(super) fn prumai_chinese_patch(dir: &SourcePath, names: &[String]) -> bool {
+        const PATCH_SHA256: [u8; 32] = [
+            0x06, 0x93, 0x14, 0xfd, 0xf6, 0xcf, 0x4f, 0x8a,
+            0x39, 0x4e, 0x8c, 0x20, 0x67, 0x4f, 0x42, 0x13,
+            0xf2, 0x4d, 0xfe, 0x6b, 0xe2, 0x48, 0xa2, 0x3e,
+            0x16, 0x16, 0x2c, 0xce, 0xa8, 0x3d, 0xd3, 0xd2,
+        ];
+        ["patch2.xp3", "patch.xp3"].iter().find_map(|name| find(names, name))
+            .is_some_and(|name| read_bounded(dir, name, 8 * 1024 * 1024).is_ok_and(|bytes| {
+                crysirror_resource::checksum::sha256(&bytes) == PATCH_SHA256
+            }))
+    }
+
+    fn reported_prmi_modules(metadata: &Value) -> impl Iterator<Item = &str> {
+        let filter = &metadata["adler_xor"];
+        filter["modules"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str)
+            .filter(|module| filter["period"] == 31 && (
+                module.eq_ignore_ascii_case("prmi.tpm")
+                    || module.eq_ignore_ascii_case("plugin/prmi.tpm")))
+    }
+
+    impl Opened {
+        pub(super) fn has_prmi_filter(&self, dir: &SourcePath) -> bool {
+            let Some(metadata) = self.archive.entries().iter().find_map(|entry| {
+                let metadata = self.archive.entry_metadata(entry.id);
+                metadata["adler_xor"]["modules"].is_array().then_some(metadata)
+            }) else {
+                return false;
+            };
+            reported_prmi_modules(&metadata)
+                .any(|module| read_bounded(dir, module, 64 * 1024).is_ok_and(|bytes| {
+                    crysirror_resource::checksum::sha256(&bytes) == PRMI_FILTER_SHA256
+                }))
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn prmi_requires_the_matching_reported_archive_companion() {
+        let report = json!({"adler_xor": {"period": 31, "modules": ["Plugin/PRMI.tpm", "plugin/unrelated.tpm"]}});
+        assert_eq!(reported_prmi_modules(&report).collect::<Vec<_>>(), ["Plugin/PRMI.tpm"]);
+        let wrong_family = json!({"adler_xor": {"period": 17, "modules": ["prmi.tpm"]}});
+        assert!(reported_prmi_modules(&wrong_family).next().is_none());
+        assert!(reported_prmi_modules(&json!({})).next().is_none());
     }
 
     pub fn open(dir: &SourcePath, exe: &str, protection: &Protection) -> Result<Opened> {
@@ -1185,7 +1406,7 @@ mod krkr_probe {
                 config["bootstrap_profile"] = "__bootstrap/protection.json".into();
                 config.as_object_mut().unwrap().remove("executable");
             }
-            Protection::Cxdec { setup: true, .. } => {
+            Protection::Cxdec { setup: true, .. } | Protection::Nana { setup_file: Some(_), .. } => {
                 config["startup"] = "startup.tjs".into();
                 config["bootstrap_profile"] = "__cxdec/protection.json".into();
             }
@@ -1233,18 +1454,21 @@ mod krkr_probe {
     }
 }
 
-/// Read bounded launch metadata, never an entire archive. A symlink companion
-/// still has to resolve inside the selected game's capability root.
-fn read_bounded(dir: &SourcePath, path: &str, limit: usize) -> Result<Vec<u8>> {
-    use std::io::Read;
+/// Symlinks must resolve inside the selected game's capability root.
+fn metadata_file(dir: &SourcePath, path: &str) -> Result<crate::source_path::SourceFile> {
     let full = dir.join(path).canonicalize()?;
     let root = dir.canonicalize()?;
     ensure!(
         full.starts_with(root),
         "launch metadata escapes game folder: {path}"
     );
+    Ok(crate::source_path::SourceFile::open(full)?)
+}
+
+fn read_bounded(dir: &SourcePath, path: &str, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
     let mut bytes = Vec::new();
-    crate::source_path::SourceFile::open(full)?
+    metadata_file(dir, path)?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)?;
     ensure!(
@@ -1439,14 +1663,36 @@ fn rfvp(dir: &SourcePath, names: &[String], name: &str) -> Result<Plan> {
     })
 }
 
+/// A localized release ships independent scene/configuration pairs. An explicit
+/// member selects its language. Ordinary Scene.pck installations keep priority.
+fn siglus_pair<'a>(names: &'a [String], entry: Option<&str>) -> Result<Option<(&'a str, &'a str)>> {
+    use scene_patches::LOCALIZED_PAIRS as PAIRS;
+    let selected = PAIRS.iter().find(|(scene, game)| {
+        entry.is_some_and(|f| f.eq_ignore_ascii_case(scene) || f.eq_ignore_ascii_case(game))
+    });
+    if selected.is_none() && find(names, scene_patches::BASE).is_some() {
+        return Ok(None);
+    }
+    let mut incomplete = false;
+    for (scene, game) in PAIRS {
+        if selected.is_some_and(|pair| *pair != (scene, game)) {
+            continue;
+        }
+        let pack = scene_patches::lookup(names, scene)?;
+        let config = scene_patches::lookup(names, game)?;
+        if let (Some(pack), Some(config)) = (pack, config) {
+            return Ok(Some((pack, config)));
+        }
+        ensure!(selected.is_none(), "Siglus needs both {scene} and {game}");
+        incomplete |= pack.is_some();
+    }
+    ensure!(!incomplete, "Siglus localized Scene pack needs a matching Gameexe of the same language");
+    Ok(None)
+}
+
 fn siglus(
     dir: &SourcePath, names: &[String], name: &str, folder: &str, files: &[String],
 ) -> Result<Plan> {
-    use crysirror_siglus_integrated::{
-        gameexe::{decode_gameexe_dat_bytes, GameexeConfig},
-        decode_material,
-        key_toml,
-    };
     let selected = if find(files, scene_patches::BASE).is_some() {
         scene_patches::BASE
     } else {
@@ -1469,6 +1715,16 @@ fn siglus(
     let gameexe = find(names, "Gameexe.dat")
         .or_else(|| find(names, "Gameexe.ini"))
         .context("Siglus Gameexe.dat/ini missing")?;
+    siglus_plan(dir, names, name, scene, gameexe, false)
+}
+
+fn siglus_plan(
+    dir: &SourcePath, names: &[String], name: &str, scene: String, gameexe: &str, localized: bool,
+) -> Result<Plan> {
+    use crysirror_siglus_integrated::{
+        gameexe::{decode_gameexe_dat_bytes, GameexeConfig},
+        decode_material, key_toml,
+    };
     let key = find(names, "key.toml").or_else(|| find(names, ".crysirror-validation-key.toml"));
     let materials = if let Some(path) = key {
         let bytes = read_bounded(dir, path, 64 * 1024)?;
@@ -1477,12 +1733,18 @@ fn siglus(
         key_toml::KeyTomlConfig::default()
     };
     let bytes = read_bounded(dir, gameexe, 16 * 1024 * 1024)?;
-    let scene_bytes = read_bounded(dir, &scene, scene_patches::MAX_BYTES)?;
-    let materials = decode_material::resolve(&bytes, &scene_bytes, materials)
-        .context("Siglus automatic Gameexe/Scene decode material")?;
+    let materials = if localized {
+        scene_patches::validate_localized(metadata_file(dir, &scene)?, &bytes, materials.exe_key16.is_some())
+            .map_err(|err| anyhow::anyhow!("{gameexe} / {scene}: {err:#}"))?;
+        materials
+    } else {
+        let scene_bytes = read_bounded(dir, &scene, scene_patches::MAX_BYTES)?;
+        decode_material::resolve(&bytes, &scene_bytes, materials)
+            .context("Siglus automatic Gameexe/Scene decode material")?
+    };
     let options = decode_material::game_options(&materials);
     let (text, _) = decode_gameexe_dat_bytes(&bytes, &options)
-        .context("Siglus Gameexe decode after material resolution")?;
+        .with_context(|| format!("Siglus cannot read {gameexe} for {scene} with the supplied configuration"))?;
     let ini = GameexeConfig::from_text(&text);
     let size = ini
         .get_entry("SCREEN_SIZE")
@@ -1519,6 +1781,35 @@ fn siglus(
 /// A system font for engines that need one (the game's own embedded fonts
 /// are loaded by the game itself).
 pub fn system_font() -> Option<PathBuf> {
+    system_font_for_locale(None)
+}
+
+/// Pick a suitable host fallback for a detected text locale.
+pub fn system_font_for_locale(locale: Option<&str>) -> Option<PathBuf> {
+    let simplified_chinese = locale.is_some_and(|value| {
+        value.eq_ignore_ascii_case("zh-CN") || value.eq_ignore_ascii_case("zh-Hans")
+    });
+    let traditional_chinese = locale.is_some_and(|value| {
+        value.eq_ignore_ascii_case("zh-TW") || value.eq_ignore_ascii_case("zh-Hant")
+    });
+    let preferred: &[&str] = if traditional_chinese && cfg!(target_os = "windows") {
+        &[
+            r"C:\Windows\Fonts\msjh.ttc",
+            r"C:\Windows\Fonts\mingliu.ttc",
+        ]
+    } else if traditional_chinese && cfg!(target_os = "macos") {
+        &["/System/Library/Fonts/Hiragino Sans GB.ttc"]
+    } else if simplified_chinese && cfg!(target_os = "windows") {
+        &[
+            "C:\\Windows\\Fonts\\NotoSansSC-VF.ttf",
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\simsun.ttc",
+        ]
+    } else if simplified_chinese && cfg!(target_os = "macos") {
+        &["/System/Library/Fonts/Hiragino Sans GB.ttc"]
+    } else {
+        &[]
+    };
     let candidates: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
@@ -1541,7 +1832,7 @@ pub fn system_font() -> Option<PathBuf> {
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         ]
     };
-    candidates.iter().map(PathBuf::from).find(|p| p.is_file())
+    preferred.iter().chain(candidates).map(PathBuf::from).find(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -1550,6 +1841,42 @@ mod krkr_overlay_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kari_launcher_recovers_language_without_changing_a_direct_runtime_launch() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = super::SourcePath::local(temp.path());
+        let names = ["karigurashi.exe", "kari.exe", "steam_api.dll"].map(String::from);
+        let launcher = temp.path().join(&names[0]);
+        std::fs::write(temp.path().join(&names[1]), b"MZruntime").unwrap();
+        std::fs::write(&launcher, b"MZunrelated").unwrap();
+        assert!(super::krkr_entry(&dir, &names, Some("karigurashi.exe")).unwrap().language.is_none());
+
+        let mut wrapper = b"MZ".to_vec();
+        wrapper.extend("kari.exe\" -datapath=$(exepath)\\savedata_chs -langid=chs\0".encode_utf16().flat_map(u16::to_le_bytes));
+        std::fs::write(launcher, wrapper).unwrap();
+        for selected in [None, Some("KARIGURASHI.EXE")] {
+            let entry = super::krkr_entry(&dir, &names, selected).unwrap();
+            assert_eq!(entry.executable, "kari.exe");
+            assert_eq!(entry.language, Some("chs"));
+            assert!(entry.offline_steam_app_id.is_none());
+        }
+        let provider = temp.path().join(&names[2]);
+        let exports = b"MZSteamAPI_Init\0SteamAPI_RestartAppIfNecessary\0";
+        std::fs::write(&provider, exports).unwrap();
+        assert!(super::krkr_entry(&dir, &names, None).unwrap().offline_steam_app_id.is_none());
+        let mut local = exports.to_vec();
+        local.extend(b"gbe_fork\0steam_settings\0");
+        std::fs::write(provider, local).unwrap();
+        for selected in [None, Some("karigurashi.exe")] {
+            assert_eq!(super::krkr_entry(&dir, &names, selected).unwrap().offline_steam_app_id,
+                Some(4204940));
+        }
+        let direct = super::krkr_entry(&dir, &names, Some("kari.exe")).unwrap();
+        assert_eq!(direct.executable, "kari.exe");
+        assert!(direct.language.is_none());
+        assert!(direct.offline_steam_app_id.is_none());
+    }
+
     #[test]
     fn explicit_krkr_entry_uses_its_manifest_only_for_the_launcher() {
         let temp = tempfile::tempdir().unwrap();
@@ -2008,12 +2335,16 @@ mod siglus_override_tests {
     const GAMEEXE: &[u8] = b"#START_SCENE=\"entry\"\n#SCREEN_SIZE=640,360\n#MENU_SCENE=\"_menu\"\n";
 
     fn scene_pack(tag: &[u8]) -> Vec<u8> {
+        named_scene_pack("entry", tag)
+    }
+
+    fn named_scene_pack(name: &str, tag: &[u8]) -> Vec<u8> {
         let chunk = if tag.is_empty() {
             vec![0u8; 8]
         } else {
             tag.to_vec()
         };
-        let name: Vec<u16> = "entry".encode_utf16().collect();
+        let name: Vec<u16> = name.encode_utf16().collect();
         let name_index_ofs = 92usize;
         let name_list_ofs = name_index_ofs + 8;
         let data_index_ofs = name_list_ofs + name.len() * 2;
@@ -2053,6 +2384,190 @@ mod siglus_override_tests {
             std::fs::write(dir.path().join("Scene-loc.pck"), bytes).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn localized_pairs_keep_language_case_canvas_and_evidence_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("SceneEN.pck"), scene_pack(b"en")).unwrap();
+        std::fs::write(root.join("GAMEEXEZH.dat"), GAMEEXE).unwrap();
+        assert!(detect(root).unwrap_err().to_string().contains("same language"));
+        std::fs::write(root.join("GameexeEN.dat"), b"#START_SCENE=\"entry\"\n#SCREEN_SIZE=1280,720\n#MENU_SCENE=\"_menu\"\n").unwrap();
+        assert_eq!(detect(root).unwrap().project["canvas"], json!([1280,720]));
+        std::fs::write(root.join("sceneZH.PCK"), scene_pack(b"zh")).unwrap();
+        std::fs::write(root.join("Scene-loc.pck"), b"unrelated").unwrap();
+        let zh = detect(root).unwrap();
+        assert_eq!(zh.project["clients"][0]["config"]["scene"], "sceneZH.PCK");
+        assert_eq!(zh.project["clients"][0]["config"]["gameexe"], "GAMEEXEZH.dat");
+        assert_eq!(zh.project["canvas"], json!([640,360]));
+        assert!(!zh.evidence.iter().any(|e| e.path == "Scene-loc.pck"));
+        let mut project: crysirror_runtime::Project = serde_json::from_value(zh.project).unwrap();
+        let state = tempfile::tempdir().unwrap();
+        crate::integrated_roots::bind(&mut project, root, state.path(), None).unwrap();
+        if let Some(font) = system_font_for_locale(Some("zh-CN")) {
+            assert_eq!(project.clients[0].config["font_file"], json!(font.canonicalize().unwrap()));
+        }
+        for entry in ["SceneEN.pck", "GameexeEN.dat"] {
+            let en = detect_source_with_entry(&SourcePath::local(root), Some(entry)).unwrap();
+            assert_eq!(en.project["clients"][0]["config"]["scene"], "SceneEN.pck");
+            assert_eq!(en.project["clients"][0]["config"]["gameexe"], "GameexeEN.dat");
+            assert_eq!(en.project["canvas"], json!([1280,720]));
+        }
+        std::fs::write(root.join("SceneEN.pck"), b"broken").unwrap();
+        assert!(detect_source_with_entry(&SourcePath::local(root), Some("SceneEN.pck"))
+            .unwrap_err().to_string().contains("invalid Siglus scene index"));
+    }
+
+    #[test]
+    fn localized_protected_pair_fails_before_script_loading() {
+        let mut scene = scene_pack(b"entry");
+        scene[21 * 4] = 1;
+        let dir = patch_share(&[
+            ("SceneZH.pck", &scene),
+            ("GameexeZH.dat", GAMEEXE),
+            ("SceneEN.pck", &scene_pack(b"entry")),
+            ("GameexeEN.dat", &[0, 0, 0, 0, 1, 0, 0, 0]),
+        ]);
+        for entry in ["SceneZH.pck", "SceneEN.pck"] {
+            let err = detect_source_with_entry(&dir, Some(entry)).unwrap_err().to_string();
+            assert!(err.contains(entry) && err.contains("key.toml"), "{err}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an offscreen Siglus GPU device"]
+    fn localized_pair_reaches_integrated_session() -> Result<()> {
+        use crysirror_core::service::{InputFrame, buttons};
+        use std::time::{Duration, Instant};
+
+        fn command(code: &mut Vec<u8>, elements: &[u32], args: &[u32], result: u32) {
+            code.push(0x08); // ELM_POINT
+            for &value in elements.iter().chain(args) {
+                code.push(0x02); // PUSH int
+                code.extend(10u32.to_le_bytes());
+                code.extend(value.to_le_bytes());
+            }
+            code.push(0x30); // COMMAND
+            code.extend(0u32.to_le_bytes());
+            code.extend((args.len() as u32).to_le_bytes());
+            for _ in args {
+                code.extend(10u32.to_le_bytes());
+            }
+            code.extend(0u32.to_le_bytes()); // no named arguments
+            code.extend(result.to_le_bytes());
+        }
+
+        let game = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        let mut code = Vec::new();
+        command(&mut code, &[36], &[], 10); // SAVEPOINT
+        code.push(0x03); // discard normal or restored return value
+        code.extend(10u32.to_le_bytes());
+        code.push(0x01); // NL marks the continuation
+        code.extend(88u32.to_le_bytes());
+        command(&mut code, &[55], &[60_000], 10); // TIMEWAIT_KEY
+        code.push(0x03);
+        code.extend(10u32.to_le_bytes());
+        command(&mut code, &[63, 242], &[], 0); // SYSCOM.END_GAME
+        code.push(0x16);
+        let load_pc = code.len() as u32;
+        command(&mut code, &[63, 269], &[], 0); // SYSCOM.END_LOAD
+        code.push(0x16);
+
+        let mut header = [0u32; 33];
+        header[0] = 132;
+        for i in (1..33).step_by(2) {
+            header[i] = 132;
+        }
+        header[2] = code.len() as u32;
+        header[9] = 132 + header[2];
+        header[10] = 2;
+        let mut scene: Vec<u8> = header.into_iter().flat_map(u32::to_le_bytes).collect();
+        scene.extend(code);
+        scene.extend(0u32.to_le_bytes());
+        scene.extend(load_pc.to_le_bytes());
+        // The unselected language must not supply the canvas or script.
+        std::fs::write(game.path().join("GameexeEN.dat"),
+            b"#START_SCENE=entry,9\n#SCREEN_SIZE=800,600\n#MENU_SCENE=_menu\n")?;
+        std::fs::write(game.path().join("SceneEN.pck"), b"unused")?;
+        let saves = state.path().join("siglus/local-installed/save");
+
+        // Try the same save against an incompatible edition, then make
+        // sure the original game can still resume it.
+        for (name, entry, corrupt_read) in [
+            ("entry", 0, false), ("other", 1, false),
+            ("entry", 1, false), ("entry", 0, true),
+        ] {
+            std::fs::write(game.path().join("SceneZH.pck"), named_scene_pack(name, &scene))?;
+            if corrupt_read {
+                std::fs::write(saves.join("read.sav"), b"truncated")?;
+            }
+            std::fs::write(game.path().join("GameexeZH.dat"),
+                format!("#START_SCENE=\"{name}\",{entry}\n#SCREEN_SIZE=640,360\n#MENU_SCENE=_menu\n"))?;
+            let plan = detect(game.path())?;
+            let mut project: crysirror_runtime::Project = serde_json::from_value(plan.project)?;
+            crate::integrated_roots::bind(&mut project, game.path(), state.path(), None)?;
+            let mut registry = crysirror_runtime::AdapterRegistry::default();
+            crysirror_siglus_integrated::register(&mut registry)?;
+            let mut runtime = crysirror_runtime::Runtime::with_asset_root(
+                project, game.path(), state.path(), registry,
+            )?;
+            if name == "other" {
+                let slot = saves.join("0013.sav");
+                let original = std::fs::read(&slot)?;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let result = (|| -> Result<()> {
+                    crate::core::settle_vm_preparations(&mut runtime)?;
+                    while !runtime.vm_sessions_halted() {
+                        ensure!(Instant::now() < deadline, "mismatched save timed out");
+                        runtime.tick_control(16, InputFrame::default())?;
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Ok(())
+                })();
+                let error = result.unwrap_err();
+                ensure!(format!("{error:#}").contains("scene not found: entry"), "{error:#}");
+                drop(runtime);
+                assert_eq!(std::fs::read(slot)?, original);
+                continue;
+            }
+            if corrupt_read {
+                let error = crate::core::settle_vm_preparations(&mut runtime).unwrap_err();
+                ensure!(format!("{error:#}").contains("read.sav"), "{error:#}");
+                drop(runtime);
+                assert_eq!(std::fs::read(saves.join("read.sav"))?, b"truncated");
+                continue;
+            }
+            crate::core::settle_vm_preparations(&mut runtime)?;
+            assert_eq!(runtime.project.canvas, [640, 360]);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut reached = false;
+            let mut released = false;
+            while !runtime.vm_sessions_halted() {
+                let status = runtime.inspect()["sessions"][0]["native"]["native"].clone();
+                ensure!(Instant::now() < deadline, "Siglus entry {entry} did not halt: {status}");
+                let mut input = InputFrame::default();
+                if !reached && status.as_str().is_some_and(|s| s.contains("line=88 ")) {
+                    reached = true;
+                    input.buttons_down = buttons::ENTER;
+                    input.buttons_pressed = buttons::ENTER;
+                } else if reached {
+                    released = true;
+                }
+                runtime.tick_control(16, input)?;
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            ensure!(reached && released, "entry {entry} bypassed TIMEWAIT_KEY");
+            // Default native slot counts are ten regular and three quick slots.
+            for name in ["config.sav", "global.sav", "read.sav", "0013.sav"] {
+                let bytes = std::fs::read(saves.join(name)).with_context(|| format!("missing {name}"))?;
+                crysirror_siglus_integrated::validate_native_save(name, &bytes)?;
+            }
+            assert!(!game.path().join("savedata").exists());
+            assert!(!game.path().join("savedata_zh").exists());
+        }
+        Ok(())
     }
 
     #[test]

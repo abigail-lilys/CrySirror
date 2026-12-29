@@ -172,6 +172,12 @@ mod reference_tests {
         let version = env::var("UNITY_FRAMEWORK_VERSION")?;
         let mut vm = Runtime::with_game_config(Default::default());
         let asm = vm.load_assembly(&fs::read(dir.join("UnityEngine.CoreModule.dll"))?)?;
+        for module in ["UnityEngine.ManagedKernelModule.dll", "UnityEngine.ScriptingModule.dll"] {
+            let path = dir.join(module);
+            if path.exists() {
+                vm.load_assembly(&fs::read(path)?)?;
+            }
+        }
         let e = session::empty_engine_for_target(&version, [320, 180], Some(24));
         assert!(mono6::verified_linux_core(
             &e,
@@ -238,6 +244,7 @@ mod reference_tests {
         };
         assert_eq!(read_int(&mut vm, &asset, "get_vertexCount")?, 3);
         assert_eq!(read_int(&mut vm, &asset, "get_vertexBufferCount")?, 1);
+        mesh::buffers::device::exercise(&e, &mut vm, asm, a, &asset)?;
         for (attr, got) in [(0, 1), (1, 0)] {
             assert_eq!(
                 call(

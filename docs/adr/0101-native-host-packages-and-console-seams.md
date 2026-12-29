@@ -1,6 +1,6 @@
 # ADR 0101: Native application packages and console host seams
 
-Status: accepted for host packaging/scaffolding; console device backends deferred.
+Status: accepted.
 
 Native app hosts reuse CrySirror's existing Runtime, adapters, resource workers,
 shared renderer and audio. The desktop package exposes `crysirror_player`; the
@@ -26,13 +26,11 @@ The freestanding Switch target checks core/alloc code; it does not make the
 full std-based engine linkable. Vita's partial std support likewise requires
 filesystem/threading and dependency validation. Future driver work stays in
 host/backend crates, preserving safe window/device-free core/compat and native
-VM/NLS/save semantics. Console hardware, packaging and performance claims
-require separate actual results.
+VM/NLS/save semantics.
 
 See [native packaging](../NATIVE_PACKAGING.md),
 [Vita scaffold](../../platform/psv/README.md),
 [Switch scaffold](../../platform/switch/README.md).
-
 
 ## Native view replacement
 

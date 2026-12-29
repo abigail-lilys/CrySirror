@@ -59,7 +59,7 @@
 //! and the sub-family `0..=15`, i.e. the id names a sheet family and the low
 //! half names the cell inside it.
 //!
-//! Open (`SATD-srpgstudio-map-scene`): the native search compares the chip id
+//! Open: the native search compares the chip id
 //! for equality against a *per-chip* list (`0x48E660`), and this port has not
 //! decoded where that list gets its per-chip nodes — the group this module
 //! reads carries one node per sheet, so the port maps a chip id to the sheet
@@ -79,14 +79,14 @@ use anyhow::{Context, Result, bail};
 use crate::archive::srts::{self, PoolSet};
 use crate::draw::ChipSheet;
 
-/// Debt id: the per-chip list's source and the project's map-chip size.
-pub const SATD_MAP_CHIP: &str = "SATD-srpgstudio-map-scene";
+/// Gap: the per-chip list's source and the project's map-chip size.
+pub const GAP_MAP_CHIP: &str = "map scene";
 
 /// The map chip size the port draws with until project `+0x708`/`+0x70C` is
 /// decoded: the engine's runtime map-chip size is the fixed `32x32` (the
 /// runtime tree ignores the editor's larger sizes), and the pool page default
 /// `[0x4FD460]`/`[0x4FD464]` is `0x20`. The project override stays open
-/// (`SATD_MAP_CHIP`).
+/// (`GAP_MAP_CHIP`).
 pub const DEFAULT_CHIP_SIZE: [u32; 2] = [32, 32];
 
 /// Decode the map chip sheets from the `runtime.rts` bytes.
@@ -105,7 +105,7 @@ pub fn decode(rts: &[u8]) -> Result<Vec<ChipSheet>> {
     if records.is_empty() {
         bail!(
             "srpgstudio map chip: the pool's set A slot 0 declares no map chip sheet \
-             ({SATD_MAP_CHIP})"
+             ({GAP_MAP_CHIP})"
         );
     }
     let mut sheets = Vec::with_capacity(records.len());

@@ -61,6 +61,12 @@ impl Backend {
     pub fn controller_samples(&self) -> Vec<crysirror_core::service::ControllerInputSample> {
         self.navigation.controller_samples()
     }
+    pub fn set_rumble(&self, levels: std::collections::BTreeMap<u32, [u16; 2]>) {
+        if let Some(source) = &self.source {
+            source.set_rumble(levels);
+        }
+    }
+
     pub fn reset_navigation(&mut self) {
         if let Some(source) = &mut self.source {
             source.reset_controls();

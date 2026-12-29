@@ -77,6 +77,7 @@ mod linq;
 mod list;
 mod loader;
 mod managed_loading;
+mod lazy;
 mod legacy_policy;
 mod modern;
 mod reference_tuple;
@@ -195,7 +196,7 @@ impl MethodKey {
     }
 }
 pub type HostCallback = Arc<dyn Fn(&mut Runtime, &[Value]) -> Result<Option<Value>> + Send + Sync>;
-type ClosedMethodCallback = Arc<dyn Fn(&mut Runtime, &MethodHandle, &[Value]) -> Result<Option<Value>> + Send + Sync>;
+pub type ClosedMethodCallback = Arc<dyn Fn(&mut Runtime, &MethodHandle, &[Value]) -> Result<Option<Value>> + Send + Sync>;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ExternalMethod {
     pub owner: TypeHandle,
@@ -234,20 +235,38 @@ pub(crate) struct DecodedBody {
     body: Arc<MethodBody>,
     boundaries: Arc<HashSet<usize>>,
     fast: Arc<[interpreter::fast::FastOp]>,
+    /// Metadata token of each instruction with an inline cache, in IL order.
+    site_tokens: Arc<[u32]>,
+}
+
+/// Immutable execution state of one method instantiation. All its frames
+/// share one reference instead of cloning every component per call.
+#[derive(Debug)]
+pub(crate) struct FrameCode {
+    pub(crate) method: Arc<MethodHandle>,
+    /// Identity of `method` for per-site token caches.
+    pub(crate) serial: u64,
+    pub(crate) body: Arc<MethodBody>,
+    pub(crate) boundaries: Arc<HashSet<usize>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) leaf: Option<Arc<leaf_jit::Kernel>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) regions: Option<Arc<leaf_jit::Regions>>,
+    pub(crate) fast: Arc<[interpreter::fast::FastOp]>,
+    pub(crate) site_tokens: Arc<[u32]>,
+    /// First entry of this instantiation in `RuntimeDomain::sites`.
+    pub(crate) site_base: usize,
+    pub(crate) returns: bool,
 }
 
 pub(crate) struct PreparedMethod {
-    /// The method, shared by its frames.
-    handle: Arc<MethodHandle>,
+    code: Arc<FrameCode>,
     serial: u64,
     definition: MethodDef,
     owner: TypeHandle,
     body: Arc<MethodBody>,
-    boundaries: Arc<HashSet<usize>>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     leaf: Option<Arc<leaf_jit::Kernel>>,
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    regions: Option<Arc<leaf_jit::Regions>>,
     fast: Arc<[interpreter::fast::FastOp]>,
     locals: Vec<Value>,
     /// Bodies short enough to run at the call site without a frame.
@@ -349,7 +368,7 @@ pub(crate) enum Source {
 #[derive(Clone)]
 pub(crate) enum SiteEntry {
     Method(CallTarget),
-    Field(FieldHandle),
+    Field(Arc<FieldHandle>),
     Type(TypeHandle),
 }
 /// Admitted method whose invocation does not push an IL frame: a host
@@ -362,9 +381,61 @@ pub(crate) struct PreparedCall {
 pub(crate) enum PreparedAction {
     Scalar(HostCallback),
     Closed(ClosedMethodCallback),
-    Host(HostCallback),
+    Host(PreparedHost),
     External(ExternalMethod),
 }
+/// CIL stack floats can have either precision. The native ABI, unlike the
+/// evaluation stack, has a fixed width for each by-value floating argument.
+/// Cache just those slots, including the receiver offset, when linking a call.
+#[derive(Clone)]
+pub(crate) struct PreparedHost {
+    callback: HostCallback,
+    floats: Box<[FloatArgument]>,
+}
+
+#[derive(Clone, Copy)]
+enum FloatArgument {
+    Single(usize),
+    Double(usize),
+}
+
+impl PreparedHost {
+    fn new(callback: HostCallback, signature: &MethodSig) -> Self {
+        let floats = signature.params.iter().enumerate().filter_map(|(index, mut ty)| {
+            let slot = index + usize::from(signature.has_this);
+            while let TypeSig::Modified { ty: inner, .. } = ty {
+                ty = inner;
+            }
+            match ty {
+                TypeSig::R4 => Some(FloatArgument::Single(slot)),
+                TypeSig::R8 => Some(FloatArgument::Double(slot)),
+                _ => None,
+            }
+        }).collect();
+        Self { callback, floats }
+    }
+
+    fn invoke(&self, vm: &mut Runtime, args: &mut [Value]) -> Result<Option<Value>> {
+        // Both dispatch paths already checked arity. Leave byrefs, boxed
+        // values and invalid non-floating operands for the binding to handle.
+        for &slot in self.floats.iter() {
+            match slot {
+                FloatArgument::Single(i) => {
+                    if let Value::F64(n) = args[i] {
+                        args[i] = Value::F32(n as f32);
+                    }
+                }
+                FloatArgument::Double(i) => {
+                    if let Value::F32(n) = args[i] {
+                        args[i] = Value::F64(f64::from(n));
+                    }
+                }
+            }
+        }
+        vm.call_host_binding(&self.callback, args)
+    }
+}
+
 pub(crate) type ExternalKeyId = (usize, TypeHandle, String, MethodSig, Vec<TypeHandle>);
 #[derive(Clone, Debug)]
 pub(crate) enum TypeInit {
@@ -386,10 +457,7 @@ pub(crate) enum ManagedStart {
 #[derive(Clone, Debug)]
 pub(crate) struct Frame {
     id: u64,
-    method: Arc<MethodHandle>,
-    /// Identity of `method` for per-site token caches.
-    serial: u64,
-    body: Arc<MethodBody>,
+    code: Arc<FrameCode>,
     pc: usize,
     last_pc: usize,
     args: Vec<Value>,
@@ -398,14 +466,15 @@ pub(crate) struct Frame {
     stack: Vec<Value>,
     exception: Option<ObjectRef>,
     prefixes: Prefixes,
-    boundaries: Arc<HashSet<usize>>,
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    leaf: Option<Arc<leaf_jit::Kernel>>,
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    regions: Option<Arc<leaf_jit::Regions>>,
-    fast: Arc<[interpreter::fast::FastOp]>,
     continuation: Option<CallContinuation>,
     profile: Option<method_profile::FrameMark>,
+}
+impl std::ops::Deref for Frame {
+    type Target = FrameCode;
+    #[inline(always)]
+    fn deref(&self) -> &FrameCode {
+        &self.code
+    }
 }
 #[derive(Clone, Debug)]
 pub(crate) struct ExceptionPlan {
@@ -453,6 +522,8 @@ pub struct RuntimeDomain {
     app_context_host: app_context::HostState,
     time_zone_state: time::zone::State,
     memory_view_layouts: HashMap<TypeHandle, Arc<memory_views::MemoryViewLayout>>,
+    /// Fields reached through native addresses: offset, owner size, type.
+    native_fields: HashMap<FieldHandle, (usize, usize, TypeHandle)>,
     cil_layouts: HashMap<TypeHandle, Arc<crate::heap::NativeValueLayout>>,
     native_memory: native_memory::NativeMemoryState,
     native_import_paths: HashMap<String, String>,
@@ -461,6 +532,8 @@ pub struct RuntimeDomain {
     binding_frozen: bool,
     pub(crate) builtins: HashMap<String, u32>,
     builtin_names: builtin_names::BuiltinNames,
+    /// `RuntimeTypeHandle.Value` of the types asked for.
+    type_handle_addresses: HashMap<TypeHandle, isize>,
     next_builtin: u32,
     pub(crate) statics: HashMap<FieldHandle, Value>,
     pub(crate) type_init: HashMap<TypeHandle, TypeInit>,
@@ -470,6 +543,7 @@ pub struct RuntimeDomain {
     host_exports: HashMap<(String, String), HostCallback>,
     pub(crate) bindings: HashMap<MethodKey, HostCallback>,
     closed_method_bindings: HashMap<(usize, u32), ClosedMethodCallback>,
+    external_method_fallback: Option<ClosedMethodCallback>,
     pub(crate) interned: HashMap<Vec<u16>, ObjectRef>,
     reflection_types: HashMap<TypeHandle, ObjectRef>,
     generic_constraints: generic_constraints::GenericConstraintState,
@@ -512,7 +586,9 @@ pub struct RuntimeDomain {
     pub(crate) corlib_reflection: corlib_reflection::CorlibReflection,
     /// Serial numbers of executed method instantiations. A serial names one
     /// exact generic context, so (serial, token) identifies a resolution.
-    method_serials: HashMap<MethodHandle, u64>,
+    /// Serial and first inline-cache slot of each prepared instantiation.
+    method_serials: HashMap<MethodHandle, (u64, usize)>,
+    pub(crate) sites: Vec<interpreter::fast::Site>,
     /// Cleared value vectors of finished frames, reused for arguments,
     /// locals and evaluation stacks.
     pub(crate) value_pool: Vec<Vec<Value>>,
@@ -637,6 +713,7 @@ impl Runtime {
                 app_context_host: app_context::HostState::default(),
                 time_zone_state: time::zone::State::default(),
                 memory_view_layouts: HashMap::default(),
+                native_fields: HashMap::default(),
                 cil_layouts: HashMap::default(),
                 native_memory: native_memory::NativeMemoryState::default(),
                 native_import_paths: HashMap::default(),
@@ -645,6 +722,7 @@ impl Runtime {
                 binding_frozen: false,
                 builtins: HashMap::default(),
                 builtin_names: Default::default(),
+                type_handle_addresses: HashMap::default(),
                 next_builtin: 0x100,
                 statics: HashMap::default(),
                 type_init: HashMap::default(),
@@ -657,6 +735,7 @@ impl Runtime {
                 },
                 bindings: HashMap::default(),
                 closed_method_bindings: HashMap::default(),
+                external_method_fallback: None,
                 interned: HashMap::default(),
                 reflection_types: HashMap::default(),
                 generic_constraints: generic_constraints::GenericConstraintState::default(),
@@ -680,6 +759,7 @@ impl Runtime {
                 emit_field_types: HashMap::default(),
                 corlib_reflection: Default::default(),
                 method_serials: HashMap::default(),
+                sites: Vec::new(),
                 value_pool: Vec::new(),
                 site_cache: HashMap::default(),
                 corlib_il: None,
@@ -750,6 +830,36 @@ impl Runtime {
         let id = self.admit_assembly(bytes)?;
         self.notify_host_assembly_loaded(id)?;
         Ok(id)
+    }
+    /// Loads a host-constructed metadata-only [`Assembly`] (for example,
+    /// reflected from an IL2CPP runtime) into this domain.
+    pub fn load_metadata_assembly(&mut self, assembly: Assembly) -> Result<usize> {
+        let identity = assembly.identity()?;
+        if let Some(&id) = self.assembly_identities.get(&identity) {
+            return Err(Error::TypeLoad(format!(
+                "assembly '{identity}' already loaded at index {id}; duplicate full identities are not silently merged"
+            )));
+        }
+        let id = self.assemblies.len();
+        self.assemblies
+            .try_reserve(1)
+            .map_err(|error| Error::ResourceLimit(error.to_string()))?;
+        self.assembly_identities
+            .try_reserve(1)
+            .map_err(|error| Error::ResourceLimit(error.to_string()))?;
+        self.reserve_metadata_admission()?;
+        self.assembly_identities.insert(identity, id);
+        self.assemblies.push(Arc::new(assembly));
+        self.commit_metadata_admission(0);
+        self.notify_host_assembly_loaded(id)?;
+        Ok(id)
+    }
+    /// Installs (or clears) a host fallback for bodyless methods that have no
+    /// registered internal-call binding, allowing an external guest runtime
+    /// (such as IL2CPP) to execute managed methods invoked by the host.
+    pub fn set_external_method_fallback(&mut self, callback: Option<ClosedMethodCallback>) {
+        self.external_method_fallback = callback;
+        self.reset_prepared();
     }
     fn admit_assembly(&mut self, bytes: &[u8]) -> Result<usize> {
         self.check_metadata_admission(bytes.len())?;
@@ -842,8 +952,7 @@ impl Runtime {
         callback: impl Fn(&mut Runtime, &[Value]) -> Result<Option<Value>> + Send + Sync + 'static,
     ) {
         self.bindings.insert(key, Arc::new(callback));
-        self.prepared.clear();
-        self.prepared_calls.clear();
+        self.reset_prepared();
     }
     /// Bind the closed instantiations of a specific loaded generic MethodDef.
     /// Normal assembly admission and managed generic constraints still apply.
@@ -857,9 +966,24 @@ impl Runtime {
             return Err(Error::InvalidProgram("a generic method definition is required".into()));
         }
         self.closed_method_bindings.insert((method.assembly, method.token), Arc::new(callback));
+        self.reset_prepared();
+        Ok(())
+    }
+    fn has_plain_overload(&self, assembly: usize, generic: &crate::metadata::MethodDef) -> Result<bool> {
+        let asm = self.assembly(assembly)?;
+        Ok(asm.type_def(generic.owner)?.methods.iter().filter_map(|t| asm.method(*t).ok()).any(|m| {
+            m.name == generic.name
+                && m.signature.generic_arity == 0
+                && m.signature.has_this == generic.signature.has_this
+                && m.signature.params == generic.signature.params
+        }))
+    }
+    /// Host bindings changed: forget prepared bodies and the inline caches
+    /// that hold them. Slots keep their positions; live frames refer to them.
+    pub(crate) fn reset_prepared(&mut self) {
         self.prepared.clear();
         self.prepared_calls.clear();
-        Ok(())
+        self.sites.fill_with(Default::default);
     }
     pub fn output(&self) -> &str {
         &self.output
@@ -1383,9 +1507,7 @@ impl Runtime {
             stack.reserve(usize::from(prepared.body.max_stack));
             self.frames.push(Frame {
                 id,
-                method: prepared.handle.clone(),
-                serial: prepared.serial,
-                body: prepared.body.clone(),
+                code: prepared.code.clone(),
                 pc: 0,
                 last_pc: 0,
                 args,
@@ -1394,12 +1516,6 @@ impl Runtime {
                 stack,
                 exception: None,
                 prefixes: Prefixes::default(),
-                boundaries: prepared.boundaries.clone(),
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                leaf: prepared.leaf.clone(),
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                regions: prepared.regions.clone(),
-                fast: prepared.fast.clone(),
                 continuation: None,
                 profile: self.profile_mark(),
             });
@@ -1419,20 +1535,20 @@ impl Runtime {
             // Host code may re-enter managed execution and collect; the
             // popped arguments stay rooted for the whole call.
             let mark = self.transient_roots.len();
-            self.transient_roots.push(Value::MethodPtr(method.clone()));
+            self.transient_roots.push(Value::MethodPtr(method.clone().into()));
             self.transient_roots.extend(args.iter().cloned());
             let result = if self.method_init_satisfied(&prepared.owner) {
                 Ok(())
             } else {
                 self.ensure_method_initialized(&prepared.owner, &prepared.definition)
             }
-            .and_then(|()| self.run_prepared_call(&prepared, &method, &args));
+            .and_then(|()| self.run_prepared_call(&prepared, &method, &mut args));
             self.transient_roots.truncate(mark);
             self.recycle_values(args);
             return result;
         }
         let mark = self.transient_roots.len();
-        self.transient_roots.push(Value::MethodPtr(method.clone()));
+        self.transient_roots.push(Value::MethodPtr(method.clone().into()));
         self.transient_roots.extend(args.iter().cloned());
         let result = (|| {
         let image = self.assembly_arc(method.assembly)?;
@@ -1511,13 +1627,13 @@ impl Runtime {
             if method.assembly == scalar_il::ASSEMBLY {
                 if let Some(action) = self.scalar_il.intrinsics.get(&method.token).cloned() {
                     let call = prepare(self, PreparedAction::Scalar(action));
-                    return self.run_prepared_call(&call, &method, &args);
+                    return self.run_prepared_call(&call, &method, &mut args);
                 }
             }
             if !method.method_args.is_empty() {
                 if let Some(callback) = self.closed_method_bindings.get(&(method.assembly, method.token)).cloned() {
                     let call = prepare(self, PreparedAction::Closed(callback));
-                    return self.run_prepared_call(&call, &method, &args);
+                    return self.run_prepared_call(&call, &method, &mut args);
                 }
             }
             let key = self.external_key(&ext)?;
@@ -1525,11 +1641,17 @@ impl Runtime {
             let binding = if definition.body.is_none() {
                 self.host_binding(&key)
             } else {
-                self.bindings.get(&key).cloned()
+                // Keys do not tell a generic method from its plain overload,
+                // which is the one an exact key names.
+                match self.bindings.get(&key).cloned() {
+                    Some(_) if definition.signature.generic_arity != 0 && self.has_plain_overload(method.assembly, definition)? => None,
+                    binding => binding,
+                }
             };
             if let Some(callback) = binding {
-                let call = prepare(self, PreparedAction::Host(callback));
-                return self.run_prepared_call(&call, &method, &args);
+                let host = PreparedHost::new(callback, &definition.signature);
+                let call = prepare(self, PreparedAction::Host(host));
+                return self.run_prepared_call(&call, &method, &mut args);
             }
             if definition.signature.sentinel.is_some()
                 || (definition.signature.calling_convention != 5 && !optional_types.is_empty()) {
@@ -1539,17 +1661,21 @@ impl Runtime {
                 return Err(Error::Unsupported("native vararg invocation requires a host binding".into()).into());
             }
             if definition.body.is_none() {
+                if let Some(callback) = self.external_method_fallback.clone() {
+                    let call = prepare(self, PreparedAction::Closed(callback));
+                    return self.run_prepared_call(&call, &method, &mut args);
+                }
                 let call = prepare(self, PreparedAction::External(ext));
-                return self.run_prepared_call(&call, &method, &args);
+                return self.run_prepared_call(&call, &method, &mut args);
             }
             let key = (method.assembly, method.token);
-            let DecodedBody { body, boundaries, fast } = if let Some(decoded) = self.bodies.get(&key) {
+            let DecodedBody { body, boundaries, fast, site_tokens } = if let Some(decoded) = self.bodies.get(&key) {
                 decoded.clone()
             } else {
                 let body = Arc::new(definition.body.clone().ok_or_else(|| Error::MissingMethod(definition.name.clone()))?);
                 let boundaries = Arc::new(interpreter::validate_code(&body)?);
-                let fast = interpreter::fast::decode(&body.code, &boundaries);
-                let decoded = DecodedBody { body, boundaries, fast };
+                let (fast, site_tokens) = interpreter::fast::decode(&body.code, &boundaries);
+                let decoded = DecodedBody { body, boundaries, fast, site_tokens };
                 self.bodies.insert(key, decoded.clone());
                 decoded
             };
@@ -1567,12 +1693,14 @@ impl Runtime {
                 .next_frame
                 .checked_add(1)
                 .ok_or_else(|| Error::ResourceLimit("frame id exhausted".into()))?;
-            let serial = match self.method_serials.get(&method) {
-                Some(&serial) => serial,
+            let (serial, site_base) = match self.method_serials.get(&method) {
+                Some(&known) => known,
                 None => {
-                    let serial = self.method_serials.len() as u64 + 1;
-                    self.method_serials.insert(method.clone(), serial);
-                    serial
+                    let known = (self.method_serials.len() as u64 + 1, self.sites.len());
+                    self.method_serials.insert(method.clone(), known);
+                    let end = known.1 + site_tokens.len();
+                    self.sites.resize_with(end, Default::default);
+                    known
                 }
             };
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -1583,12 +1711,26 @@ impl Runtime {
             } else {
                 self.leaf_jit.as_ref().and_then(|cache| cache.regions(&method))
             };
+            let code = Arc::new(FrameCode {
+                method: Arc::new(method.clone()),
+                serial,
+                body: body.clone(),
+                boundaries,
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                leaf: leaf.clone(),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                regions,
+                fast: fast.clone(),
+                site_tokens,
+                site_base,
+                returns: !definition.signature.return_type.is_void(),
+            });
             // Locals of reference-free defaults can be reused as a template.
             if locals.iter().all(|v| !matches!(v, Value::Object(_) | Value::ByRef(_))) {
                 self.prepared.insert(
                     method.clone(),
                     Arc::new(PreparedMethod {
-                        handle: Arc::new(method.clone()),
+                        code: code.clone(),
                         serial,
                         // Initialization and arity checks only need metadata.
                         // The IL is already held by the shared decoded body.
@@ -1603,11 +1745,8 @@ impl Runtime {
                         },
                         owner: owner.clone(),
                         body: body.clone(),
-                        boundaries: boundaries.clone(),
                         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                         leaf: leaf.clone(),
-                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                        regions: regions.clone(),
                         fast: fast.clone(),
                         locals: locals.clone(),
                         trivial: Trivial::detect(definition, &body),
@@ -1617,9 +1756,7 @@ impl Runtime {
             }
             self.frames.push(Frame {
                 id,
-                method: Arc::new(method),
-                serial,
-                body,
+                code,
                 pc: 0,
                 last_pc: 0,
                 args,
@@ -1628,12 +1765,6 @@ impl Runtime {
                 stack: Vec::new(),
                 exception: None,
                 prefixes: Prefixes::default(),
-                boundaries,
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                leaf,
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                regions,
-                fast,
                 continuation: None,
                 profile: self.profile_mark(),
             });
@@ -1646,10 +1777,11 @@ impl Runtime {
         &mut self,
         call: &PreparedCall,
         method: &MethodHandle,
-        args: &[Value],
+        args: &mut [Value],
     ) -> VmResult<ManagedStart> {
         let result = match &call.action {
-            PreparedAction::Scalar(callback) | PreparedAction::Host(callback) => {
+            PreparedAction::Host(host) => host.invoke(self, args).map_err(Trap::from),
+            PreparedAction::Scalar(callback) => {
                 self.call_host_binding(callback, args).map_err(Trap::from)
             }
             PreparedAction::Closed(callback) => self

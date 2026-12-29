@@ -128,7 +128,10 @@ impl NativeMsgSkip {
         let program = machine.program.clone();
         let library = &program.libraries[library];
         let function = &library.functions[function];
-        if library.name != b"MsgSkip" {
+        // The same library as DALK Gaiden has it: a question about a message
+        // also marks it, and what `Init` does there is done by `Open`.
+        let vm = library.name == b"vmMsgSkip";
+        if library.name != b"MsgSkip" && !vm {
             ensure!(
                 self.pending.is_none(),
                 "System4 changed pending MsgSkip library"
@@ -137,14 +140,38 @@ impl NativeMsgSkip {
         }
         ensure!(owner == self.owner, "System4 foreign MsgSkip owner");
         let args = machine.hll_arguments(call)?;
-        if function.name == b"Init" {
+        if vm && self.pending.is_none() {
+            let result = match (function.name.as_slice(), args.as_slice()) {
+                (b"Init", _) => Some(HllReturn::Void),
+                (b"Close", _) => {
+                    self.exit_flushed = false;
+                    Some(HllReturn::Void)
+                }
+                (b"EnumHandle", _) => Some(HllReturn::Scalar(self.flags.is_some().into())),
+                (b"Query", [_, Argument::Scalar { bits, .. }]) => {
+                    let seen = self.flags.as_ref().is_some_and(|f| f.get(*bits));
+                    if let Some(flags) = &mut self.flags {
+                        flags.mark(*bits);
+                        self.exit_flushed = false;
+                    }
+                    Some(HllReturn::Scalar((self.state && seen).into()))
+                }
+                _ => None,
+            };
+            if let Some(result) = result {
+                machine.complete_hll(call, result)?;
+                return Ok(Some(Dispatch::Completed));
+            }
+        }
+        if function.name == if vm { &b"Open"[..] } else { b"Init" } {
             ensure!(
                 function.return_kind == 10,
                 "System4 MsgSkip.Init return ABI"
             );
-            let [Argument::String { bytes, .. }] = args.as_slice() else {
+            let [Argument::String { bytes, .. }, rest @ ..] = args.as_slice() else {
                 anyhow::bail!("System4 MsgSkip.Init filename ABI")
             };
+            ensure!(vm || rest.is_empty(), "System4 MsgSkip.Init filename ABI");
             if self.pending.is_none() {
                 let (path, original) = files.save_path(bytes)?;
                 let messages = program.messages.len();

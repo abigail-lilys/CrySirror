@@ -50,6 +50,25 @@ fn original_audio_clip_creation_and_sample_round_trip() -> Result<()> {
         .context("original AudioClip.Create result")?;
     let id = e.world()?.id(&wrapper)?;
     assert_eq!(e.world()?.obj(id)?.name, "Resident test");
+    if let Ok(valid) = vm.find_method(asm, CLIP, "IsValidAmbisonicChannelCount", 1) {
+        for n in (-1..=25).chain([i32::MIN, i32::MAX]) {
+            let accepted = vm.invoke(valid.clone(), &[Value::I32(n)])?;
+            assert_eq!(accepted, Some(Value::I32(i32::from(matches!(n, 4 | 9 | 16)))), "channels {n}");
+        }
+    }
+    if let Ok(legacy) = vm.find_method(asm, CLIP, "IsLegacyFormat", 0) {
+        assert_eq!(vm.invoke(legacy.clone(), std::slice::from_ref(&wrapper))?, Some(Value::I32(1)));
+        let persistent = vm.new_object(&clip_type)?;
+        let mut w = e.world()?;
+        let imported = w.allocate_id(false);
+        w.insert(&mut vm, imported, persistent, CLASS_AUDIO_CLIP, clip_type.clone(), "Imported".into(),
+            world::Kind::Asset(world::Asset {
+                source: Some(crate::native::assets::Source { file: 0, path_id: 7 }),
+                fields: None,
+            }))?;
+        drop(w);
+        assert_eq!(vm.invoke(legacy, &[Value::Object(persistent)])?, Some(Value::I32(0)));
+    }
     for (property, expected) in [
         ("get_samples", Value::I32(3)),
         ("get_channels", Value::I32(2)),
@@ -86,7 +105,7 @@ fn original_audio_clip_creation_and_sample_round_trip() -> Result<()> {
     );
     let expected = [0.75, 0.5, 0.0, 0.0, 0.25, -0.5].map(Value::F32);
     assert_eq!(vm.array_values(&Value::Object(output))?, expected);
-    // A snapshot already held by playback remains valid across a rejected write.
+    // A repeated write reuses the PCM. A real edit preserves the mixer snapshot.
     let snapshot = e
         .audio()?
         .runtime_clips
@@ -94,7 +113,15 @@ fn original_audio_clip_creation_and_sample_round_trip() -> Result<()> {
         .context("runtime clip")?
         .samples
         .clone();
-    assert_eq!(vm.invoke(set, &inputs)?, Some(Value::I32(0)));
+    assert_eq!(vm.invoke(set.clone(), &inputs)?, Some(Value::I32(1)));
+    assert!(std::sync::Arc::ptr_eq(&snapshot, &e.audio()?.runtime_clips[&id].samples));
+    vm.write_byref(&crysirror_dotnet::clr::value::ManagedByRef::ArrayElement {
+        array: input, index: 3,
+    }, Value::F32(-0.875))?;
+    assert_eq!(vm.invoke(set, &inputs)?, Some(Value::I32(1)));
+    assert_eq!(&**e.audio()?.runtime_clips[&id].samples, &[0.75, -0.875, 0.0, 0.0, 0.25, -0.5]);
+    vm.invoke(get.clone(), &[wrapper.clone(), Value::Object(output), Value::I32(0)])?;
+    assert_eq!(vm.array_values(&Value::Object(output))?[1], Value::F32(-0.875));
     assert_eq!(&**snapshot, &[0.75, 0.5, 0.0, 0.0, 0.25, -0.5]);
     let count = e.world()?.objects.len();
     let mut streaming = template;
