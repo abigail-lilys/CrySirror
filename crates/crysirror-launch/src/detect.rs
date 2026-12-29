@@ -1285,8 +1285,9 @@ mod krkr_probe {
         archive: &Opened,
         protection: &Protection,
     ) -> Result<[u32; 2]> {
-        if let Ok(c) = canvas_in(archive, protection) {
-            return Ok(c);
+        match canvas_in(archive, protection) {
+            Ok(c) => return Ok(c),
+            Err(e) => log::warn!("canvas data.xp3: {e:#}"),
         }
         for name in with_archive_directory(dir, &listing(dir)?)?
             .iter()
@@ -1323,9 +1324,20 @@ mod krkr_probe {
             "macro/userMacro.ks",
             "startup.tjs",
         ] {
-            let Some(bytes) = archive.read(&format!("{prefix}{path}")) else {
-                continue;
+            let full = format!("{prefix}{path}");
+            let Some(id) = archive.find(&full) else { continue };
+            let bytes = match archive.archive.open(id, &archive.context)
+                .map_err(anyhow::Error::from)
+                .and_then(|r| read_all(r.as_ref(), 4 * 1024 * 1024)
+                    .map_err(anyhow::Error::from))
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    log::warn!("canvas: {full} read failed: {e:#}");
+                    continue;
+                }
             };
+            log::warn!("canvas: {full} read ok, {} bytes", bytes.len());
             let text = if bytes.starts_with(b"TJS2") {
                 let file = crysirror_tjs2::bytecode::BytecodeFile::parse(&bytes)?;
                 let out = crysirror_tjs2::decompile::decompile(&file, &Default::default())?;
